@@ -38,6 +38,12 @@ func preloadConversation(ctx context.Context, client *gatewayclient.Client, run 
 		if int64(len(detail.Comments)) != detail.CommentCount {
 			return "", 0, fmt.Errorf("gateway did not return all task comments")
 		}
+		if handoff := detail.Task.Handoff; handoff != nil {
+			history.WriteString("\nCurrent task handoff:\n")
+			if err := encode.Encode(handoff); err != nil {
+				return "", 0, err
+			}
+		}
 		if len(detail.Comments) > 0 {
 			history.WriteString("\nTask comments, including handoff instructions:\n")
 			for i := len(detail.Comments) - 1; i >= 0; i-- {

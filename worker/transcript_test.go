@@ -20,6 +20,7 @@ func TestFreshWorkerPreloadsEveryEntryAndAttributedTaskComment(t *testing.T) {
 	owner := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "claude", OS: "windows"}
 	author := agent.Attribution{AgentID: uuid.NewString(), DisplayName: "Previous contributor",
 		Origin: agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}}
+	const instructions = "Verify the published branch with the Windows toolchain"
 	longToolResult := strings.Repeat("complete early report ", 1000) + "last line of detailed tool output"
 	const watermark = 651
 	thread := storage.Conversation{ID: id, ProjectIdent: "tasks", TaskID: id, Owner: owner, Generation: 1, Watermark: watermark}
@@ -47,7 +48,7 @@ func TestFreshWorkerPreloadsEveryEntryAndAttributedTaskComment(t *testing.T) {
 				storage.Task
 				Comments []storage.TaskComment `json:"comments"`
 				Count    int                   `json:"comment_count"`
-			}{storage.Task{ID: id, ProjectIdent: "tasks", Status: "in_progress"}, []storage.TaskComment{{ID: uuid.NewString(), TaskID: id,
+			}{storage.Task{ID: id, ProjectIdent: "tasks", Status: "in_progress", Handoff: &storage.TaskHandoffReceipt{Instructions: instructions, Previous: author.Origin}}, []storage.TaskComment{{ID: uuid.NewString(), TaskID: id,
 				Content: "Handoff: use the first tool result", Attribution: &author}}, 1})
 		default:
 			http.NotFound(w, req)
@@ -63,6 +64,9 @@ func TestFreshWorkerPreloadsEveryEntryAndAttributedTaskComment(t *testing.T) {
 	})
 	if err != nil || at != watermark {
 		t.Fatalf("transcript watermark %d %v", at, err)
+	}
+	if !strings.Contains(text, instructions) {
+		t.Fatal("first provider prompt lacks the recorded handoff instructions")
 	}
 	if strings.Count(text, `"sequence":`) != watermark || !strings.Contains(text, longToolResult) || !strings.Contains(text, author.DisplayName) ||
 		!strings.Contains(text, author.AgentID) || !strings.Contains(text, "Handoff: use the first tool result") || strings.Contains(text, "after captured watermark") {
