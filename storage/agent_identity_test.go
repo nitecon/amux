@@ -81,7 +81,7 @@ func TestEnrolledAgentIdentityAndAttributionSurviveJournalReplacement(t *testing
 	if err != nil || after.Agent == nil || *after.Agent != *one.Agent {
 		t.Fatalf("new journal received a different durable identity: %+v, %v", after, err)
 	}
-	if _, err := register(enrolled, first, 1, now.Add(2*time.Second)); !errors.Is(err, ErrTargetBinding) {
+	if _, err := register(enrolled, first, 1, now.Add(2*time.Second)); !errors.Is(err, ErrAgentSessionRetired) {
 		t.Fatalf("old execution reclaimed the stable slot: %v", err)
 	}
 	if _, err := store.AddTaskComment(enrolled, "team", task.ID, "", "agent", "stale write", nil, &first); !errors.Is(err, ErrTaskOwnership) {
@@ -94,6 +94,9 @@ func TestEnrolledAgentIdentityAndAttributionSurviveJournalReplacement(t *testing
 	if identity, err := store.AgentByID(ctx, "other", one.Agent.ID); err != nil || identity != nil {
 		t.Fatalf("agent escaped its project scope: %+v, %v", identity, err)
 	}
+	if _, err := store.AssignTaskFromUser(ctx, "team", task.ID, two.Target, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := store.AddTaskComment(enrolled, "team", task.ID, "", "agent", "next owner", nil, &second); err != nil {
 		t.Fatalf("replacing slot 1 fenced slot 2: %v", err)
 	}
@@ -101,7 +104,7 @@ func TestEnrolledAgentIdentityAndAttributionSurviveJournalReplacement(t *testing
 		t.Fatal(err)
 	}
 	detail, err := store.Task(ctx, "team", task.ID)
-	if err != nil || len(detail.Comments) != 2 || detail.Comments[0].Attribution == nil || *detail.Comments[0].Attribution != *comment.Attribution || detail.Comments[1].Attribution == nil || detail.Comments[1].Attribution.AgentID != two.Agent.ID {
+	if err != nil || len(detail.Comments) != 3 || detail.Comments[0].Attribution == nil || *detail.Comments[0].Attribution != *comment.Attribution || detail.Comments[2].Attribution == nil || detail.Comments[2].Attribution.AgentID != two.Agent.ID {
 		t.Fatalf("authorship changed after replacement or rename: %+v, %v", detail, err)
 	}
 	events, err := store.TaskEvents(ctx, EventQuery{TaskID: &task.ID})

@@ -37,6 +37,10 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 	submissionFixtureGit(t, checkout, "add", "README")
 	submissionFixtureGit(t, checkout, "commit", "-m", "fixture")
 	submissionFixtureGit(t, checkout, "remote", "add", "origin", "https://"+canonicalRemote+".git")
+	gitOrigin := filepath.Join(base, "origin.git")
+	submissionFixtureGit(t, base, "init", "--bare", "--initial-branch=main", gitOrigin)
+	submissionFixtureGit(t, checkout, "config", "url."+filepath.ToSlash(gitOrigin)+".insteadOf", "https://"+canonicalRemote+".git")
+	submissionFixtureGit(t, checkout, "push", "origin", "main")
 
 	store, err := storage.Open(ctx, filepath.Join(base, "server.db"))
 	if err != nil {
@@ -51,6 +55,18 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 	recipient := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}
 	task, err := store.InsertTask(ctx, storage.TaskInsert{Project: "demo", Title: "Transfer this task", Reporter: "fixture", Labels: []string{"keep:fixture", "os:linux"}}, &actor)
 	if err != nil {
+		t.Fatal(err)
+	}
+	task, err = store.TransitionTask(ctx, "demo", task.ID, "in_progress", &actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch := "amux/" + task.ID
+	submissionFixtureGit(t, checkout, "checkout", "-b", branch)
+	submissionFixtureGit(t, checkout, "push", "--set-upstream", "origin", branch)
+	if _, err := store.BindTaskCheckout(ctx, "demo", task.ID, storage.TaskCheckoutBinding{
+		Repository: remote, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true,
+	}, &actor); err != nil {
 		t.Fatal(err)
 	}
 	generation := uuid.NewString()
@@ -72,6 +88,10 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 	}
 	if registered.Target.Origin != recipient || registered.Target.Generation != generation {
 		t.Fatalf("registered target identity=%+v", registered.Target)
+	}
+	if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: "recipient", Sequence: 1,
+		Agents: []storage.PresenceAgent{{ProjectIdent: "demo", Origin: recipient, Generation: &generation, AutoAssign: true, ExecutionIdle: true}}}); err != nil {
+		t.Fatal(err)
 	}
 
 	// A session with no matching live target must be rejected before task
@@ -104,6 +124,16 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 	stderr.Reset()
 	if err := runTasks(ctx, args, &stdout, &stderr, func(string) string { return "reassign-e2e-key" }); err != nil {
 		t.Fatalf("reassignment CLI: %v\n%s", err, stderr.String())
+	}
+	preview := filepath.Join(base, "handoff-preview.json")
+	if err := os.WriteFile(preview, stdout.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	confirmArgs := append(args[:len(args)-2], "--confirm", preview)
+	stdout.Reset()
+	stderr.Reset()
+	if err := runTasks(ctx, confirmArgs, &stdout, &stderr, func(string) string { return "reassign-e2e-key" }); err != nil {
+		t.Fatalf("confirm reassignment CLI: %v\n%s", err, stderr.String())
 	}
 	var receipt storage.Task
 	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil {
@@ -170,8 +200,16 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		chat, err := store.CreateConversation(ctx, "demo", task.ID, &actor)
+		chat, err := client.CreateConversation(ctx, "demo", task.ID, actor)
 		if err != nil {
+			t.Fatal(err)
+		}
+		branch := "amux/" + task.ID
+		submissionFixtureGit(t, checkout, "checkout", "-b", branch)
+		submissionFixtureGit(t, checkout, "push", "--set-upstream", "origin", branch)
+		if _, err := store.BindTaskCheckout(ctx, "demo", task.ID, storage.TaskCheckoutBinding{
+			Repository: remote, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true,
+		}, &actor); err != nil {
 			t.Fatal(err)
 		}
 		input := strings.Join([]string{
@@ -197,8 +235,8 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 			t.Fatalf("MCP did not report current worker identity: %s", replies[4])
 		}
 		current, err := store.Task(ctx, "demo", task.ID)
-		if err != nil || current.Task.OwnerOrigin == nil || *current.Task.OwnerOrigin != recipient {
-			t.Fatalf("MCP did not reassign task: %+v, %v", current, err)
+		if err != nil || current.Task.OwnerOrigin == nil || *current.Task.OwnerOrigin != actor || !strings.Contains(replies[3], branch) {
+			t.Fatalf("MCP preview changed task ownership or omitted the branch: %+v, %v, %s", current, err, replies[3])
 		}
 	})
 

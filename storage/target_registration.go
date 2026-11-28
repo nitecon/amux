@@ -206,7 +206,7 @@ func (s *Store) RegisterTarget(ctx context.Context, project string, request Targ
 			return RegisteredTarget{}, err
 		}
 		if superseded {
-			return RegisteredTarget{}, ErrTargetBinding
+			return RegisteredTarget{}, ErrAgentInstanceRetired
 		}
 		request.DisplayName = &identity.DisplayName
 	} else if request.Slot != nil {
@@ -231,6 +231,13 @@ func (s *Store) RegisterTarget(ctx context.Context, project string, request Targ
 		seenAt, remoteValue, nullableString(request.DisplayName), nullableString(request.Hostname))
 	if err != nil {
 		return RegisteredTarget{}, err
+	}
+	if identity != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE task_target_presence SET advertised=0
+ WHERE project_ident=? AND session_id=? AND instance_id<>?`,
+			project, request.Origin.SessionID, request.Origin.InstanceID); err != nil {
+			return RegisteredTarget{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return RegisteredTarget{}, err

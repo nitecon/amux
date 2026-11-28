@@ -68,11 +68,8 @@ func migrateTaskEvents(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	for _, column := range []string{"origin_json", "attribution_json"} {
-		if columns[column] {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, "ALTER TABLE task_events ADD COLUMN "+column+" TEXT"); err != nil {
+	if !columns["origin_json"] {
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE task_events ADD COLUMN origin_json TEXT"); err != nil {
 			return err
 		}
 	}
@@ -147,7 +144,8 @@ func readTaskEvents(ctx context.Context, q queryer, query EventQuery, limit int)
 	if project != nil && *project == "" {
 		project = nil
 	}
-	rows, err := q.QueryContext(ctx, `SELECT id,kind,project_ident,canonical_remote,task_json,comment_json,created_at,origin_json,attribution_json FROM task_events
+	rows, err := q.QueryContext(ctx, `SELECT id,kind,project_ident,canonical_remote,task_json,comment_json,created_at,origin_json,
+ (SELECT attribution_json FROM amux_task_event_authors WHERE event_id=task_events.id) FROM task_events
  WHERE (?1 IS NULL OR id>?1) AND (?2 IS NULL OR project_ident=?2) AND (?3 IS NULL OR json_extract(task_json,'$.id')=?3)
  ORDER BY CASE WHEN ?1 IS NOT NULL THEN id END ASC,id DESC LIMIT ?4`, query.After, project, query.TaskID, limit)
 	if err != nil {

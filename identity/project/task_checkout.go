@@ -20,6 +20,8 @@ type TaskCheckoutRequest struct {
 	Directory, Path, Branch, BaseBranch, BaseCommit string
 	IntegrationCommit, IntegrationTarget            string
 	Published, LargeRepository                      bool
+	HandoffID, HandoffCommit                        string
+	ForcedHandoff                                   bool
 }
 
 // WorktreeRoot returns the durable root shared by provisioning and maintenance.
@@ -328,6 +330,11 @@ func ensureTaskCheckout(ctx context.Context, request TaskCheckoutRequest) error 
 	}
 	defer mutation.Close()
 	directory, path, branch := request.Directory, request.Path, request.Branch
+	handoffMarker, err := pendingHandoffMarker(ctx, directory, request)
+	if err != nil {
+		return err
+	}
+	discardUnpublished := handoffMarker != "" && request.ForcedHandoff && !request.LargeRepository
 	ref := "refs/heads/" + branch
 	_, statErr := os.Lstat(path)
 	exists := statErr == nil
@@ -336,7 +343,7 @@ func ensureTaskCheckout(ctx context.Context, request TaskCheckoutRequest) error 
 	}
 	var head string
 	if exists {
-		head, err = validateTaskCheckout(ctx, directory, path, branch, request.LargeRepository)
+		head, err = inspectTaskCheckout(ctx, directory, path, branch, request.LargeRepository, discardUnpublished)
 		if err != nil {
 			return err
 		}
@@ -350,6 +357,9 @@ func ensureTaskCheckout(ctx context.Context, request TaskCheckoutRequest) error 
 	}
 	if request.IntegrationCommit != "" && tip != request.IntegrationCommit {
 		return fmt.Errorf("published branch %q moved since submission", branch)
+	}
+	if handoffMarker != "" && (tip == "" || (request.HandoffCommit != "" && tip != request.HandoffCommit)) {
+		return fmt.Errorf("published branch %q does not match handoff commit %s", branch, request.HandoffCommit)
 	}
 	base := tip
 	if tip == "" || request.BaseCommit != "" {
@@ -378,7 +388,7 @@ func ensureTaskCheckout(ctx context.Context, request TaskCheckoutRequest) error 
 		local, localErr := gitValue(ctx, directory, "rev-parse", "--verify", ref)
 		command := []string{"worktree", "add"}
 		if localErr == nil {
-			if local != base && local != tip {
+			if local != base && local != tip && !discardUnpublished {
 				return fmt.Errorf("local branch %q has unpublished commits", branch)
 			}
 			command = append(command, "--", path, branch)
@@ -391,6 +401,23 @@ func ensureTaskCheckout(ctx context.Context, request TaskCheckoutRequest) error 
 			return fmt.Errorf("create task worktree at %s: %w", path, err)
 		}
 		head, err = gitValue(ctx, path, "rev-parse", "--verify", "HEAD")
+		if err != nil {
+			return err
+		}
+	}
+	if discardUnpublished {
+		if _, err := gitValue(ctx, path, "reset", "--hard", base); err != nil {
+			return fmt.Errorf("restore the fenced task worktree to its published commit: %w", err)
+		}
+		if _, err := gitValue(ctx, path, "clean", "-fd"); err != nil {
+			return fmt.Errorf("clear unpublished files from the fenced task worktree: %w", err)
+		}
+		if !exists {
+			if err := markManagedWorktree(ctx, path); err != nil {
+				return err
+			}
+		}
+		head, err = validateTaskCheckout(ctx, directory, path, branch, false)
 		if err != nil {
 			return err
 		}
@@ -410,7 +437,7 @@ func ensureTaskCheckout(ctx context.Context, request TaskCheckoutRequest) error 
 		}
 	}
 	if request.LargeRepository {
-		return nil
+		return finishHandoff(handoffMarker)
 	}
 	if err := markManagedWorktree(ctx, path); err != nil {
 		return err
@@ -427,7 +454,38 @@ func ensureTaskCheckout(ctx context.Context, request TaskCheckoutRequest) error 
 	if _, err := gitValue(ctx, path, "branch", "--set-upstream-to=origin/"+branch, branch); err != nil {
 		return fmt.Errorf("set upstream for task branch %q: %w", branch, err)
 	}
-	return nil
+	return finishHandoff(handoffMarker)
+}
+
+func pendingHandoffMarker(ctx context.Context, directory string, request TaskCheckoutRequest) (string, error) {
+	if request.HandoffID == "" {
+		return "", nil
+	}
+	id, err := uuid.Parse(request.HandoffID)
+	if err != nil || id == uuid.Nil || id.String() != request.HandoffID || (request.HandoffCommit != "" && !validCommit(request.HandoffCommit)) {
+		return "", fmt.Errorf("invalid task handoff operation or commit")
+	}
+	common, err := commonGitDirectory(ctx, directory)
+	if err != nil {
+		return "", err
+	}
+	marker := filepath.Join(common, "amux-handoffs", request.HandoffID)
+	if info, err := os.Lstat(marker); err == nil && info.Mode().IsRegular() {
+		return "", nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("invalid handoff state at %s", marker)
+	}
+	return marker, nil
+}
+
+func finishHandoff(marker string) error {
+	if marker == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(marker), 0700); err != nil {
+		return err
+	}
+	return os.WriteFile(marker, []byte("applied\n"), 0600)
 }
 
 // VerifyIntegrationHead accepts the approved submission and first-parent merge
@@ -458,6 +516,10 @@ func VerifyIntegrationHead(ctx context.Context, directory, submitted, target, he
 }
 
 func validateTaskCheckout(ctx context.Context, directory, path, branch string, large bool) (string, error) {
+	return inspectTaskCheckout(ctx, directory, path, branch, large, false)
+}
+
+func inspectTaskCheckout(ctx context.Context, directory, path, branch string, large, allowUnpublished bool) (string, error) {
 	canonical, err := canonicalDirectory(path)
 	if err != nil {
 		return "", err
@@ -483,6 +545,9 @@ func validateTaskCheckout(ctx context.Context, directory, path, branch string, l
 	current, err := gitValue(ctx, path, "symbolic-ref", "--short", "HEAD")
 	if err != nil || current != branch {
 		return "", fmt.Errorf("checkout at %s must be on branch %q", path, branch)
+	}
+	if allowUnpublished {
+		return gitValue(ctx, path, "rev-parse", "--verify", "HEAD")
 	}
 	status, err := gitValue(ctx, path, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=all")
 	if err != nil || status != "" {

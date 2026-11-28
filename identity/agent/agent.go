@@ -52,6 +52,7 @@ func DisplayName(origin Origin) string {
 // Identity combines the saved worker origin with facts from its host.
 type Identity struct {
 	Origin
+	AgentID     string `json:"agent_id,omitempty"`
 	DisplayName string `json:"display_name"`
 	Hostname    string `json:"hostname"`
 	Arch        string `json:"arch"`

@@ -28,6 +28,12 @@ type targetListEntry struct {
 
 func targetRegistrationError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, storage.ErrAgentSessionRetired):
+		w.WriteHeader(http.StatusConflict)
+		writeJSON(w, map[string]string{"code": "agent_session_retired", "error": "worker session has been superseded"})
+	case errors.Is(err, storage.ErrAgentInstanceRetired):
+		w.WriteHeader(http.StatusConflict)
+		writeJSON(w, map[string]string{"code": "agent_instance_retired", "error": "worker execution has been superseded"})
 	case errors.Is(err, storage.ErrTargetInput):
 		writeError(w, http.StatusBadRequest, "invalid target registration")
 	case errors.Is(err, storage.ErrTargetBinding):

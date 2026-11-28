@@ -92,7 +92,7 @@ func TestReclaimRuntimeUsesCommittedPresenceAndStallsOfflineNativeWork(t *testin
 		t.Fatal(err)
 	}
 	var outboxCount int64
-	if err := s.db.QueryRow("SELECT COUNT(*) FROM amux_worker_outbox WHERE run_id=?", run.ID).Scan(&outboxCount); err != nil || outboxCount == 0 {
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM amux_thread_worker_outbox WHERE run_id=?", run.ID).Scan(&outboxCount); err != nil || outboxCount == 0 {
 		t.Fatalf("offline outbox fixture: %d %v", outboxCount, err)
 	}
 	gate := &gatedReminderPresence{Store: s, entered: make(chan struct{}), released: make(chan struct{})}
@@ -114,15 +114,16 @@ func TestReclaimRuntimeUsesCommittedPresenceAndStallsOfflineNativeWork(t *testin
 	close(gate.released)
 	waitRouterDeliveryState(t, s, tick.Event.Seq, "reclaim", "completed")
 	assertEqual(t, s.db, "SELECT status FROM tasks WHERE id='"+legacy.ID+"'", "stalled")
-	assertEqual(t, s.db, "SELECT status FROM tasks WHERE id='"+busyLegacy.ID+"'", "in_progress")
+	// Presence alone does not count as an accepted task action.
+	assertEqual(t, s.db, "SELECT status FROM tasks WHERE id='"+busyLegacy.ID+"'", "stalled")
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM task_comments WHERE task_id='"+legacy.ID+"' AND author='amux' AND author_type='system'", int64(1))
 	assertEqual(t, s.db, "SELECT state FROM amux_presence_agents WHERE source='native:offline'", "gone")
 	detail, err := s.Task(ctx, "presence", native.ID)
 	if err != nil || detail.Task.Status != "stalled" || detail.Task.OwnerOrigin == nil || *detail.Task.OwnerOrigin != owner || detail.Task.UpdatedAt != stale {
 		t.Fatalf("clock did not stall inactive native work: %+v %v", detail, err)
 	}
-	assertEqual(t, s.db, "SELECT state FROM amux_conversation_commands WHERE id='"+command.ID+"'", "claimed")
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_worker_outbox WHERE run_id='"+run.ID+"'", outboxCount)
+	assertEqual(t, s.db, "SELECT state FROM amux_thread_commands WHERE id='"+command.ID+"'", "claimed")
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_worker_outbox WHERE run_id='"+run.ID+"'", outboxCount)
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM task_events WHERE json_extract(task_json,'$.id')='"+native.ID+"'", nativeEvents)
 	if err := s.ReconcileRouterProgress(ctx, runtime.Registry(), tick.Event); err != nil {
 		t.Fatal(err)

@@ -25,19 +25,34 @@ func migrateAgentIdentity(ctx context.Context, tx *sql.Tx) error {
  session_id TEXT NOT NULL, agent_id TEXT NOT NULL REFERENCES amux_agents(id) ON DELETE CASCADE,
  PRIMARY KEY(project_ident,session_id), UNIQUE(session_id));
  CREATE INDEX IF NOT EXISTS amux_agent_sessions_agent ON amux_agent_sessions(agent_id);
+ CREATE TABLE IF NOT EXISTS amux_task_event_authors (
+ event_id INTEGER PRIMARY KEY REFERENCES task_events(id) ON DELETE CASCADE, attribution_json TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS amux_task_comment_authors (
+ comment_id TEXT PRIMARY KEY REFERENCES task_comments(id) ON DELETE CASCADE, attribution_json TEXT NOT NULL);
  CREATE TRIGGER IF NOT EXISTS amux_task_event_attribution AFTER INSERT ON task_events
  WHEN NEW.origin_json IS NOT NULL AND json_valid(NEW.origin_json)
  BEGIN
- UPDATE task_events SET attribution_json=(
- SELECT json_object('agent_id',a.id,'display_name',a.display_name,'origin',json(NEW.origin_json))
- FROM amux_agent_sessions s JOIN amux_agents a ON a.id=s.agent_id
- WHERE s.session_id=json_extract(NEW.origin_json,'$.session_id')
- AND a.provider=json_extract(NEW.origin_json,'$.provider')) WHERE id=NEW.id;
+ INSERT INTO amux_task_event_authors(event_id,attribution_json) `+actionAttributionSQL+`;
+ END;
+ CREATE TRIGGER IF NOT EXISTS amux_task_comment_attribution AFTER INSERT ON task_comments
+ WHEN NEW.author_type='agent' AND NEW.origin_json IS NOT NULL AND json_valid(NEW.origin_json)
+ BEGIN
+ INSERT INTO amux_task_comment_authors(comment_id,attribution_json) `+actionAttributionSQL+`;
  END;`)
 	return err
 }
 
+const actionAttributionSQL = `SELECT NEW.id, json_object('agent_id',a.id,'display_name',a.display_name,'origin',json(NEW.origin_json))
+ FROM amux_agent_sessions s JOIN amux_agents a ON a.id=s.agent_id
+ WHERE s.session_id=json_extract(NEW.origin_json,'$.session_id')
+ AND a.provider=json_extract(NEW.origin_json,'$.provider')`
+
 const agentIdentityColumns = "a.id,a.display_name,a.machine_id,a.project_ident,a.provider,a.slot"
+
+var (
+	ErrAgentSessionRetired  = errors.New("agent session has been superseded")
+	ErrAgentInstanceRetired = errors.New("agent execution instance has been superseded")
+)
 
 func scanRegisteredAgent(row scanner) (*agent.Registered, error) {
 	var identity agent.Registered
@@ -151,7 +166,17 @@ func resolveAgentSlot(ctx context.Context, tx *sql.Tx, project, machine string, 
 		return identity, nil
 	}
 	session, err := readAgentAttribution(ctx, tx, project, origin)
-	if errors.Is(err, ErrTaskOwnership) || (err == nil && (session == nil || session.AgentID != identity.ID)) {
+	if errors.Is(err, ErrTaskOwnership) {
+		previous, readErr := readRegisteredAgentForSession(ctx, tx, project, origin)
+		if readErr != nil {
+			return nil, readErr
+		}
+		if previous != nil && previous.ID == identity.ID {
+			return nil, ErrAgentSessionRetired
+		}
+		return nil, ErrTargetBinding
+	}
+	if err == nil && (session == nil || session.AgentID != identity.ID) {
 		return nil, ErrTargetBinding
 	}
 	if err != nil {

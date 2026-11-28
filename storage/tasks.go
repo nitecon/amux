@@ -53,6 +53,8 @@ type TaskParent struct {
 }
 type Task struct {
 	Handoff                 *TaskHandoffReceipt `json:"handoff,omitempty"`
+	Revision                int64               `json:"revision"`
+	CheckoutBlock           *string             `json:"checkout_block,omitempty"`
 	Changeset               []string            `json:"changeset"`
 	TaskType                string              `json:"-"`
 	Parent                  *TaskParent         `json:"parent"`
@@ -189,6 +191,8 @@ func (s *Store) taskMutation(ctx context.Context, origin *agent.Origin, mutate f
 }
 
 const taskSelect = `t.id,t.project_ident,t.title,t.description,t.details,t.status,t.rank,t.labels,t.hostname,t.owner_agent_id,t.reporter,t.created_at,t.updated_at,t.started_at,t.done_at,t.kind,t.delegated_to_project_ident,t.delegated_to_task_id,t.owner_origin_json,t.goal,t.routing_json,t.requester_json,
+ COALESCE((SELECT revision FROM task_revisions WHERE task_id=t.id),0),
+ (SELECT reason FROM task_checkout_blocks b WHERE b.task_id=t.id AND b.owner_json=t.owner_origin_json),
  (SELECT json_object('id',p.id,'project_ident',p.project_ident,'title',p.title) FROM task_subtasks s JOIN tasks p ON p.id=s.parent_id WHERE s.child_id=t.id),t.review_action,t.task_type,t.changeset_json,
  (SELECT origin_json FROM task_completion_owners WHERE task_id=t.id),
  (t.kind='delegated' AND EXISTS(SELECT 1 FROM task_delegations d JOIN tasks target ON target.id=d.target_task_id AND target.project_ident=d.target_project_ident WHERE d.source_project_ident=t.project_ident AND d.source_task_id=t.id AND target.status='done')),
@@ -206,7 +210,7 @@ const taskSelect = `t.id,t.project_ident,t.title,t.description,t.details,t.statu
 func scanTask(row scanner) (*Task, error) {
 	var t Task
 	var labels, origin, routing, requester, parent, changeset, completion, handoff, submission *string
-	err := row.Scan(&t.ID, &t.ProjectIdent, &t.Title, &t.Description, &t.Details, &t.Status, &t.Rank, &labels, &t.Hostname, &t.OwnerAgentID, &t.Reporter, &t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &t.DoneAt, &t.Kind, &t.DelegatedToProjectIdent, &t.DelegatedToTaskID, &origin, &t.Goal, &routing, &requester, &parent, &t.ReviewAction, &t.TaskType, &changeset, &completion, &t.DelegationReady, &t.WaitingOnUser, &handoff, &submission, &t.MergePending, &t.MergedCommit, &t.CheckoutCommit, &t.CheckoutBaseBranch, &t.IntegrationEvaluation)
+	err := row.Scan(&t.ID, &t.ProjectIdent, &t.Title, &t.Description, &t.Details, &t.Status, &t.Rank, &labels, &t.Hostname, &t.OwnerAgentID, &t.Reporter, &t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &t.DoneAt, &t.Kind, &t.DelegatedToProjectIdent, &t.DelegatedToTaskID, &origin, &t.Goal, &routing, &requester, &t.Revision, &t.CheckoutBlock, &parent, &t.ReviewAction, &t.TaskType, &changeset, &completion, &t.DelegationReady, &t.WaitingOnUser, &handoff, &submission, &t.MergePending, &t.MergedCommit, &t.CheckoutCommit, &t.CheckoutBaseBranch, &t.IntegrationEvaluation)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -414,6 +418,9 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 	if t == nil {
 		return nil, ErrTaskNotFound
 	}
+	if err := requireCurrentTaskExecution(ctx, tx, t, actor); err != nil {
+		return nil, err
+	}
 	if policy.HumanRequest && actor != nil {
 		return nil, fmt.Errorf("%w: user controls require an ordinary human task request", ErrTaskConflict)
 	}
@@ -535,7 +542,9 @@ func readTaskComments(ctx context.Context, q queryer, id string, limit *uint64) 
 			count = int64(*limit)
 		}
 	}
-	rows, err := q.QueryContext(ctx, "SELECT id,task_id,author,author_type,content,created_at,hostname,origin_json,attribution_json FROM task_comments WHERE task_id=? ORDER BY created_at DESC,rowid DESC LIMIT ?", id, count)
+	rows, err := q.QueryContext(ctx, `SELECT id,task_id,author,author_type,content,created_at,hostname,origin_json,
+ (SELECT attribution_json FROM amux_task_comment_authors WHERE comment_id=task_comments.id)
+ FROM task_comments WHERE task_id=? ORDER BY created_at DESC,rowid DESC LIMIT ?`, id, count)
 	if err != nil {
 		return nil, err
 	}
@@ -600,7 +609,6 @@ func insertTaskComment(ctx context.Context, q queryer, id, author, authorType, c
 	content = capTaskComment(content)
 	var raw any
 	var attribution *agent.Attribution
-	var attributionJSON any
 	if origin != nil {
 		encoded, _ := json.Marshal(origin)
 		raw = string(encoded)
@@ -611,12 +619,10 @@ func insertTaskComment(ctx context.Context, q queryer, id, author, authorType, c
 			}
 			if attribution != nil {
 				author = attribution.DisplayName
-				encoded, _ = json.Marshal(attribution)
-				attributionJSON = string(encoded)
 			}
 		}
 	}
-	if _, err := q.ExecContext(ctx, "INSERT INTO task_comments(id,task_id,author,author_type,content,created_at,hostname,origin_json,attribution_json) VALUES(?,?,?,?,?,?,?,?,?)", commentID.String(), id, author, authorType, content, now, hostname, raw, attributionJSON); err != nil {
+	if _, err := q.ExecContext(ctx, "INSERT INTO task_comments(id,task_id,author,author_type,content,created_at,hostname,origin_json) VALUES(?,?,?,?,?,?,?,?)", commentID.String(), id, author, authorType, content, now, hostname, raw); err != nil {
 		return nil, err
 	}
 	if _, err := q.ExecContext(ctx, "UPDATE tasks SET updated_at=? WHERE id=?", now, id); err != nil {
@@ -653,6 +659,9 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 			return ErrTaskNotFound
 		}
 		if actor != nil {
+			if err := requireCurrentTaskExecution(ctx, tx, t, actor); err != nil {
+				return err
+			}
 			if _, err := readAgentAttribution(ctx, tx, t.ProjectIdent, *actor); err != nil {
 				return err
 			}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -20,6 +21,18 @@ func TestReassignTaskHTTPRequiresCallerAndReturnsExactTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	task, err = store.TransitionTask(ctx, "tasks", task.ID, "in_progress", actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch := "amux/" + task.ID
+	if _, err := store.BindTaskCheckout(ctx, "tasks", task.ID, storage.TaskCheckoutBinding{
+		Repository: "github.com/example/tasks", Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true,
+	}, actor); err != nil {
+		t.Fatal(err)
+	}
+	proof := storage.TaskHandoffProof{OperationID: uuid.NewString(), Revision: task.Revision, Repository: "github.com/example/tasks",
+		Remote: "origin", Branch: branch, Commit: strings.Repeat("a", 40), Confirmed: true}
 	targetOrigin := *apiActor()
 	targetOrigin.SessionID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 	targetOrigin.InstanceID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
@@ -27,8 +40,12 @@ func TestReassignTaskHTTPRequiresCallerAndReturnsExactTask(t *testing.T) {
 	if _, err := store.RegisterTarget(ctx, "tasks", storage.TargetRegistration{Origin: targetOrigin, Generation: identity.Generation}, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.ReportPresence(ctx, storage.PresenceReport{Source: "handoff-target", Sequence: 1,
+		Agents: []storage.PresenceAgent{{ProjectIdent: "tasks", Origin: targetOrigin, AutoAssign: true, ExecutionIdle: true}}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	path := "/v1/projects/tasks/tasks/" + task.ID + "/reassign"
-	body, err := json.Marshal(map[string]any{"target": identity})
+	body, err := json.Marshal(map[string]any{"target": identity, "proof": proof})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +64,7 @@ func TestReassignTaskHTTPRequiresCallerAndReturnsExactTask(t *testing.T) {
 	}
 	stale := identity
 	stale.Generation = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	staleBody, err := json.Marshal(map[string]any{"target": stale})
+	staleBody, err := json.Marshal(map[string]any{"target": stale, "proof": proof})
 	if err != nil {
 		t.Fatal(err)
 	}

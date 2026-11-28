@@ -34,14 +34,22 @@ func (c *Client) TaskAgents(ctx context.Context, project, checkoutRemote, requir
 			break
 		}
 	}
-	if binding == nil || *binding != remote {
+	var canonical string
+	if binding != nil {
+		canonical, _ = projectid.CanonicalRemote(*binding)
+	}
+	if canonical != remote {
 		return storage.TargetDirectory{}, fmt.Errorf("current checkout is not bound to gateway project %q", project)
 	}
 	directory, err := c.taskTargetDirectory(ctx, project)
 	if err != nil {
 		return storage.TargetDirectory{}, err
 	}
-	if directory.CanonicalRemote == nil || *directory.CanonicalRemote != remote {
+	canonical = ""
+	if directory.CanonicalRemote != nil {
+		canonical, _ = projectid.CanonicalRemote(*directory.CanonicalRemote)
+	}
+	if canonical != remote {
 		return storage.TargetDirectory{}, fmt.Errorf("task target directory does not match the current checkout repository")
 	}
 	directory.Targets, err = selectLiveTaskTargets(directory, requiredOS, time.Now().UnixMilli())

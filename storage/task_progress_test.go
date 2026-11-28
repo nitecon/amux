@@ -12,7 +12,7 @@ import (
 	"github.com/nitecon/amux/conversation"
 )
 
-func TestTaskProgressTwoPingsRequeueAndAssignAnotherAgent(t *testing.T) {
+func TestTaskProgressThreeNudgesRequeueAndAssignAnotherAgent(t *testing.T) {
 	ctx := context.Background()
 	s := taskStore(t)
 	registry := reminderTestRegistry(t)
@@ -34,7 +34,7 @@ func TestTaskProgressTwoPingsRequeueAndAssignAnotherAgent(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE tasks SET updated_at=? WHERE id=?", now.UnixMilli(), task.ID); err != nil {
 		t.Fatal(err)
 	}
-	for i, offset := range []time.Duration{5*time.Minute - time.Millisecond, 5 * time.Minute, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute} {
+	for i, offset := range []time.Duration{5*time.Minute - time.Millisecond, 5 * time.Minute, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute, 20 * time.Minute} {
 		at := now.Add(offset)
 		// A fresh heartbeat and a permanent busy flag are not progress.
 		agent := idleAssignmentAgent("tasks", owner, at)
@@ -55,15 +55,18 @@ func TestTaskProgressTwoPingsRequeueAndAssignAnotherAgent(t *testing.T) {
 		if i == 3 {
 			wantPings = 2
 		}
-		if i == 4 {
-			wantStatus, wantPings = "todo", 2
+		if i >= 4 {
+			wantPings = 3
+		}
+		if i == 5 {
+			wantStatus = "todo"
 		}
 		assertReclaimValue(t, s, "SELECT status FROM tasks WHERE id=?", wantStatus, task.ID)
 		if count := reminderNoticeCount(t, s); count != wantPings {
 			t.Fatalf("step %d: pings %d want %d", i, count, wantPings)
 		}
 	}
-	assertReclaimValue(t, s, "SELECT COUNT(*) FROM task_revoked_conversations WHERE conversation_id=?", int64(1), conv.ID)
+	assertReclaimValue(t, s, "SELECT COUNT(*) FROM thread_revoked WHERE conversation_id=?", int64(1), conv.ID)
 	if _, err := s.TransitionTask(WithConversationFence(ctx, "tasks", conv.ID), "tasks", task.ID, "in_progress", &owner); !errors.Is(err, ErrTaskOwnership) {
 		t.Fatalf("revoked task mutation: %v", err)
 	}
@@ -73,14 +76,13 @@ func TestTaskProgressTwoPingsRequeueAndAssignAnotherAgent(t *testing.T) {
 	if _, err := s.ClaimConversationCommand(ctx, "tasks", conv.ID, command.ID, &owner); !errors.Is(err, ErrTaskOwnership) {
 		t.Fatalf("revoked command claimed: %v", err)
 	}
-	// Existing command outcomes remain flushable after stopping the old process.
-	if _, err := s.FinishConversationCommand(ctx, "tasks", conv.ID, command.ID, "interrupted", &owner); err != nil {
-		t.Fatal(err)
+	if _, err := s.FinishConversationCommand(ctx, "tasks", conv.ID, command.ID, "interrupted", &owner); !errors.Is(err, ErrTaskOwnership) {
+		t.Fatalf("revoked execution reported a command outcome: %v", err)
 	}
-	at := now.Add(15 * time.Minute)
+	at := now.Add(20 * time.Minute)
 	rotated := owner
 	rotated.InstanceID = uuid.NewString()
-	reportAssignmentPresence(t, s, at, "stalled", 6, idleAssignmentAgent("tasks", rotated, at), idleAssignmentAgent("tasks", other, at))
+	reportAssignmentPresence(t, s, at, "stalled", 7, idleAssignmentAgent("tasks", rotated, at), idleAssignmentAgent("tasks", other, at))
 	if err := s.ReconcileAssignments(ctx, at); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +101,7 @@ func TestTaskProgressQueuedReservationNeverBecomesStartedFromOwnerOutput(t *test
 	if _, err := s.db.Exec("UPDATE tasks SET updated_at=? WHERE id=?", now.UnixMilli(), task.ID); err != nil {
 		t.Fatal(err)
 	}
-	for i, offset := range []time.Duration{5 * time.Minute, 6 * time.Minute, 10 * time.Minute, 15 * time.Minute} {
+	for i, offset := range []time.Duration{5 * time.Minute, 6 * time.Minute, 10 * time.Minute, 15 * time.Minute, 20 * time.Minute} {
 		at := now.Add(offset)
 		agent := idleAssignmentAgent("tasks", owner, at)
 		agent.LastActivityAt = ptrI64(at.UnixMilli()) // output on unrelated work
@@ -113,27 +115,28 @@ func TestTaskProgressQueuedReservationNeverBecomesStartedFromOwnerOutput(t *test
 		if i >= 2 {
 			want = 2
 		}
+		if i >= 3 {
+			want = 3
+		}
 		if count := reminderNoticeCount(t, s); count != want {
 			t.Fatalf("pings=%d want %d", count, want)
 		}
 	}
 	assertReclaimValue(t, s, "SELECT owner_origin_json FROM tasks WHERE id=?", nil, task.ID)
-	assertReclaimValue(t, s, "SELECT COUNT(*) FROM task_recovery_sessions WHERE task_id=? AND session_id=?", int64(0), task.ID, owner.SessionID)
-	assertReclaimValue(t, s, "SELECT COUNT(*) FROM assignment_releases WHERE task_id=? AND session_id=?", int64(0), task.ID, owner.SessionID)
-	// The only agent was busy, not a failed execution. Once idle, it must
-	// consume the queued work rather than remain excluded indefinitely.
-	at := now.Add(16 * time.Minute)
-	reportAssignmentPresence(t, s, at, "reserved", 5, idleAssignmentAgent("tasks", owner, at))
+	assertReclaimValue(t, s, "SELECT COUNT(*) FROM task_recovery_sessions WHERE task_id=? AND session_id=?", int64(1), task.ID, owner.SessionID)
+	assertReclaimValue(t, s, "SELECT COUNT(*) FROM assignment_releases WHERE task_id=? AND session_id=?", int64(1), task.ID, owner.SessionID)
+	at := now.Add(21 * time.Minute)
+	reportAssignmentPresence(t, s, at, "reserved", 6, idleAssignmentAgent("tasks", owner, at))
 	if err := s.ReconcileAssignments(ctx, at); err != nil {
 		t.Fatal(err)
 	}
 	detail, err := s.Task(ctx, "tasks", task.ID)
-	if err != nil || detail.Task.Status != "in_progress" || detail.Task.OwnerOrigin == nil || *detail.Task.OwnerOrigin != owner || detail.Task.StartedAt == nil {
-		t.Fatalf("sole idle reserver could not start queued task: %+v %v", detail, err)
+	if err != nil || detail.Task.Status != "todo" || detail.Task.OwnerOrigin != nil || detail.Task.StartedAt != nil {
+		t.Fatalf("failed reservation was reassigned to its previous owner: %+v %v", detail, err)
 	}
 }
 
-func TestTaskProgressLegacyClaimsUseTheSameTwoPingRecovery(t *testing.T) {
+func TestTaskProgressLegacyClaimsUseTheSameThreeNudgeRecovery(t *testing.T) {
 	for _, kind := range []string{"unowned", "legacy-id", "partial-origin"} {
 		t.Run(kind, func(t *testing.T) {
 			s := taskStore(t)
@@ -149,7 +152,7 @@ func TestTaskProgressLegacyClaimsUseTheSameTwoPingRecovery(t *testing.T) {
 			if _, err := s.db.Exec("UPDATE tasks SET status='in_progress',updated_at=?,owner_agent_id=?,owner_origin_json=? WHERE id=?", now.UnixMilli(), owner, origin, task.ID); err != nil {
 				t.Fatal(err)
 			}
-			for i := 1; i <= 3; i++ {
+			for i := 1; i <= 4; i++ {
 				event := reminderClock(now.Add(time.Duration(i) * 5 * time.Minute))
 				if err := s.ReconcileRouterProgress(context.Background(), reminderTestRegistry(t), event); err != nil {
 					t.Fatal(err)
@@ -158,7 +161,7 @@ func TestTaskProgressLegacyClaimsUseTheSameTwoPingRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := "stalled"
-				if i == 3 {
+				if i == 4 {
 					want = "todo"
 				}
 				assertReclaimValue(t, s, "SELECT status FROM tasks WHERE id=?", want, task.ID)
@@ -243,8 +246,12 @@ func TestTaskProgressPingCountersSurviveRestart(t *testing.T) {
 	if err := s.ReconcileRouterProgress(ctx, reminderTestRegistry(t), reminderClock(now.Add(10*time.Minute))); err != nil {
 		t.Fatal(err)
 	}
+	assertReclaimValue(t, s, "SELECT ping_count FROM task_progress WHERE task_id=?", int64(3), task.ID)
+	if err := s.ReconcileRouterProgress(ctx, reminderTestRegistry(t), reminderClock(now.Add(15*time.Minute))); err != nil {
+		t.Fatal(err)
+	}
 	assertReclaimValue(t, s, "SELECT status FROM tasks WHERE id=?", "todo", task.ID)
-	if count := reminderNoticeCount(t, s); count != 2 {
+	if count := reminderNoticeCount(t, s); count != 3 {
 		t.Fatalf("restart duplicated pings: %d", count)
 	}
 }
@@ -300,7 +307,7 @@ func TestTaskProgressProviderToolActivityResumesAndResetsPings(t *testing.T) {
 	assertReclaimValue(t, s, "SELECT ping_count FROM task_progress WHERE task_id=?", int64(0), task.ID)
 	// Replaying the same event never renews the server receipt timestamp.
 	var received int64
-	if err := s.db.QueryRow("SELECT created_at FROM amux_conversation_events WHERE event_id=?", eventID).Scan(&received); err != nil {
+	if err := s.db.QueryRow("SELECT created_at FROM amux_thread_events WHERE event_id=?", eventID).Scan(&received); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.AppendConversationEvent(ctx, "tasks", conv.ID, eventID, conversation.Event{Kind: "tool_call", SessionID: "native", ToolCallID: "read"}, &owner); err != nil {
@@ -385,7 +392,7 @@ func TestTaskProgressOpenQuestionKeepsOwnerUntilAnsweredThenStartsFreshWindow(t 
 	if err != nil || detail.Task.OwnerOrigin == nil || *detail.Task.OwnerOrigin != owner || !detail.Task.WaitingOnUser {
 		t.Fatalf("waiting task lost its owner: %+v %v", detail, err)
 	}
-	assertReclaimValue(t, s, "SELECT COUNT(*) FROM task_revoked_conversations WHERE conversation_id=?", int64(0), conv.ID)
+	assertReclaimValue(t, s, "SELECT COUNT(*) FROM thread_revoked WHERE conversation_id=?", int64(0), conv.ID)
 
 	answer, err := s.AnswerTaskQuestion(ctx, "tasks", task.ID, question.ID, "Use main")
 	if err != nil {
@@ -395,11 +402,12 @@ func TestTaskProgressOpenQuestionKeepsOwnerUntilAnsweredThenStartsFreshWindow(t 
 		t.Fatalf("answer is not a user comment: %+v", answer)
 	}
 	answeredAt := time.UnixMilli(answer.CreatedAt).UTC()
-	tick(answeredAt.Add(4*time.Minute), 5)
+	tick(answeredAt, 5)
+	tick(answeredAt.Add(4*time.Minute), 6)
 	if count := reminderNoticeCount(t, s); count != 0 {
 		t.Fatalf("answer did not start a fresh progress window: %d pings", count)
 	}
-	tick(answeredAt.Add(6*time.Minute), 6)
+	tick(answeredAt.Add(6*time.Minute), 7)
 	if count := reminderNoticeCount(t, s); count != 1 {
 		t.Fatalf("answered task is exempt from recovery: %d pings", count)
 	}

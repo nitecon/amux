@@ -134,7 +134,8 @@ func TestWorkerPoolAttachRetryPreservesRunStateAndFinishKeepsReportHistory(t *te
 		t.Fatal(err)
 	}
 	finished, err := s.NextWorkerPoolReport(ctx, pool.ID, slot.ID)
-	if err != nil || finished.RunID != "" || finished.Owner.InstanceID != rotated || finished.ReportSequence != 2 || finished.LastActivityAt != finishedAt.UnixMilli() {
+	if err != nil || finished.RunID != "" || finished.Owner.InstanceID == rotated ||
+		finished.Owner.SessionID != next.Owner.SessionID || finished.ReportSequence != 2 || finished.LastActivityAt != finishedAt.UnixMilli() {
 		t.Fatalf("finished slot %+v: %v", finished, err)
 	}
 }

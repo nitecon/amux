@@ -9,6 +9,28 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
+func (a *api) taskCheckoutBlock(w http.ResponseWriter, r *http.Request) {
+	actor, ok := requestActor(w, r)
+	if !ok {
+		return
+	}
+	if actor == nil {
+		writeError(w, http.StatusBadRequest, "checkout block requires an exact execution")
+		return
+	}
+	var request struct {
+		Reason string `json:"reason"`
+	}
+	if !readTaskRequest(w, r, &request) {
+		return
+	}
+	if err := a.store.SetTaskCheckoutBlock(r.Context(), r.PathValue("ident"), r.PathValue("id"), *actor, request.Reason); err != nil {
+		taskError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (a *api) reassignTask(w http.ResponseWriter, r *http.Request) {
 	actor, ok := requestActor(w, r)
 	if !ok {
@@ -37,7 +59,7 @@ func (a *api) assignTask(w http.ResponseWriter, r *http.Request) {
 func (a *api) assignTaskHTTP(w http.ResponseWriter, r *http.Request, actor *agent.Origin) {
 	var request *struct {
 		Target *storage.RegisteredTargetIdentity `json:"target"`
-		Proof *storage.TaskHandoffProof `json:"proof,omitempty"`
+		Proof  *storage.TaskHandoffProof         `json:"proof,omitempty"`
 	}
 	if !readTaskRequest(w, r, &request) {
 		return
@@ -46,12 +68,18 @@ func (a *api) assignTaskHTTP(w http.ResponseWriter, r *http.Request, actor *agen
 		writeError(w, http.StatusBadRequest, "target is required")
 		return
 	}
+	if _, err := agent.NormalizeOrigin(&request.Target.Origin); err != nil {
+		writeError(w, http.StatusBadRequest, "target requires a complete execution origin")
+		return
+	}
 	var task *storage.Task
 	var err error
-	if actor != nil && request.Proof != nil {
+	if actor != nil {
+		if request.Proof == nil {
+			taskError(w, storage.ErrTaskConflict)
+			return
+		}
 		task, err = a.store.HandoffTask(r.Context(), r.PathValue("ident"), r.PathValue("id"), *actor, *request.Target, *request.Proof, time.Now().UTC())
-	} else if actor != nil {
-		task, err = a.store.ReassignTask(r.Context(), r.PathValue("ident"), r.PathValue("id"), *actor, *request.Target, time.Now().UTC())
 	} else {
 		task, err = a.store.AssignTaskFromUser(r.Context(), r.PathValue("ident"), r.PathValue("id"), *request.Target, time.Now().UTC())
 	}

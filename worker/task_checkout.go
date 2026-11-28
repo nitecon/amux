@@ -96,6 +96,7 @@ func observeCheckoutSize(ctx context.Context, client *gatewayclient.Client, proj
 
 func waitForTaskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, taskID string, reserved *os.File) (*os.File, error) {
 	lastQuestion := ""
+	lastBlock := ""
 	for {
 		project, err := retryValue(ctx, func() (*storage.ProjectOverview, error) {
 			return checkoutProject(ctx, client, run.Project)
@@ -122,7 +123,18 @@ func waitForTaskCheckout(ctx context.Context, client *gatewayclient.Client, run 
 			continue
 		}
 		lease, err := provisionTaskCheckout(ctx, client, run, project, task, reserved)
-		if err == nil || ctx.Err() != nil {
+		if err == nil {
+			if task.CheckoutBlock != nil && task.OwnerOrigin != nil && *task.OwnerOrigin == run.Owner && storage.IsActiveTaskStatus(task.Status) {
+				if err := client.SetTaskCheckoutBlock(ctx, run.Project, taskID, run.Owner, ""); err != nil {
+					if lease != nil {
+						_ = lease.Close()
+					}
+					return nil, err
+				}
+			}
+			return lease, nil
+		}
+		if ctx.Err() != nil {
 			return lease, err
 		}
 		if reserved != nil {
@@ -133,6 +145,13 @@ func waitForTaskCheckout(ctx context.Context, client *gatewayclient.Client, run 
 		// They must never reassign or reopen its task when checkout is blocked.
 		if task.OwnerOrigin == nil || *task.OwnerOrigin != run.Owner || !storage.IsActiveTaskStatus(task.Status) {
 			return nil, err
+		}
+		if reason := err.Error(); reason != lastBlock {
+			if blockErr := client.SetTaskCheckoutBlock(ctx, run.Project, taskID, run.Owner, reason); blockErr != nil {
+				log.Warn().Str("task", taskID).Err(blockErr).Msg("could not record checkout prerequisite")
+			} else {
+				lastBlock = reason
+			}
 		}
 		question := fmt.Sprintf("I cannot start work because the checkout is blocked. %s. Can you resolve this checkout issue?", err)
 		if !task.WaitingOnUser && question != lastQuestion && !gatewayclient.Retryable(err) {
@@ -212,6 +231,11 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 	request := projectid.TaskCheckoutRequest{
 		Directory: checkout.Directory, Path: checkout.Directory, Branch: binding.Branch,
 		BaseBranch: binding.DefaultBranch, Published: binding.Published, LargeRepository: binding.LargeRepository,
+	}
+	if task.Handoff != nil && binding.Published {
+		request.HandoffID = task.Handoff.OperationID
+		request.HandoffCommit = task.Handoff.PublishedCommit
+		request.ForcedHandoff = task.Handoff.Forced
 	}
 	if task.MergePending && task.Submission != nil && !binding.LargeRepository {
 		request.IntegrationCommit = task.Submission.Commit

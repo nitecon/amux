@@ -238,6 +238,9 @@ type taskConfirmationRequest struct {
 }
 
 func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWorkflowUpdate, actor *agent.Origin, routerReviews bool) (*Task, error) {
+	if err := requireCurrentTaskExecution(ctx, tx, t, actor); err != nil {
+		return nil, err
+	}
 	if err := checkExpectedTaskStatus(update.ExpectedStatus, t.Status); err != nil {
 		return nil, err
 	}

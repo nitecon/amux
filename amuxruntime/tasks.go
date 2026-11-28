@@ -377,23 +377,42 @@ func runTasks(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 	case "reassign":
 		fs := commandFlags("tasks reassign", stderr)
 		recipient := new(string)
-		fs.Flags = append(fs.Flags, &cli.StringFlag{Name: "to-agent", Value: "", Usage: "recipient agent session UUID", Destination: recipient, Aliases: []string{"to"}})
+		var receiptPath, instructions string
+		fs.Flags = append(fs.Flags,
+			&cli.StringFlag{Name: "to-agent", Usage: "recipient agent or session UUID", Destination: recipient, Aliases: []string{"to"}},
+			&cli.StringFlag{Name: "instructions", Usage: "instructions for the successor", Destination: &instructions},
+			&cli.StringFlag{Name: "confirm", Usage: "confirm the handoff preview in this JSON file", Destination: &receiptPath})
 
 		pos, parseErr := parseOperation(ctx, fs, opArgs)
 		if parseErr != nil {
 			return parseErr
 		}
-		if len(pos) != 1 || *recipient == "" {
-			return fmt.Errorf("usage: tasks reassign TASK_ID --to SESSION_UUID")
+		if len(pos) != 1 || (*recipient == "") == (receiptPath == "") {
+			return fmt.Errorf("usage: tasks reassign TASK_ID (--to AGENT_UUID | --confirm PREVIEW_FILE)")
 		}
 		id, parseErr := storage.CanonicalTaskID(pos[0])
 		if parseErr != nil {
 			return parseErr
 		}
-		if err = validateTaskCheckout(ctx, client, *project); err != nil {
-			return err
+		directory, cwdErr := os.Getwd()
+		if cwdErr != nil {
+			return cwdErr
 		}
-		value, err = client.ReassignTask(ctx, *project, id, *recipient, *origin)
+		if receiptPath == "" {
+			value, err = client.PreviewTaskHandoff(ctx, *project, id, *recipient, directory, instructions, *origin)
+		} else {
+			file, openErr := os.Open(receiptPath)
+			if openErr != nil {
+				return openErr
+			}
+			defer file.Close()
+			var handoff gatewayclient.TaskHandoffRequest
+			if decodeErr := json.NewDecoder(io.LimitReader(file, 64<<10)).Decode(&handoff); decodeErr != nil {
+				return fmt.Errorf("read handoff preview: %w", decodeErr)
+			}
+			handoff.Proof.Confirmed = true
+			value, err = client.ConfirmTaskHandoff(ctx, *project, id, directory, handoff, *origin)
+		}
 	case "cancel":
 		value, err = runTaskCancel(ctx, client, *project, opArgs, origin, stderr)
 	case "submit-work":
@@ -440,7 +459,7 @@ func writeTaskHelp(w io.Writer, operation string) error {
 		"cancellation":      "usage: amux tasks [common options] cancellation TASK_ID",
 		"create":            "usage: amux tasks [common options] create TITLE (--parent UUID | --root-reason user-directed|principle --specification TEXT) [--os linux|windows|macos] [--notify-results]",
 		"delegate":          "usage: amux tasks [native origin options] delegate TITLE --parent UUID --target-project IDENT [--specification TEXT] [--notify-results]",
-		"reassign":          "usage: amux tasks [native origin options] reassign TASK_ID --to-agent SESSION_UUID (alias: --to)",
+		"reassign":          "usage: amux tasks [native origin options] reassign TASK_ID (--to-agent AGENT_UUID [--instructions TEXT] | --confirm PREVIEW_FILE)",
 		"update-delegation": "usage: amux tasks [native origin options] update-delegation TASK_ID [--title TEXT] [--description TEXT] [--specification TEXT | --details TEXT] [--labels JSON_ARRAY]",
 		"watch":             "usage: amux tasks [native origin options] watch TASK_ID [--clear]",
 		"claim":             "usage: amux tasks [common options] claim TASK_UUID",

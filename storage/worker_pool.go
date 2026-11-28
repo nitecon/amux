@@ -246,6 +246,25 @@ func (s *Store) WorkerPoolSlots(ctx context.Context, poolID string) ([]WorkerPoo
 	return result, rows.Err()
 }
 
+// RotateInactiveWorkerSlot reinstates an explicitly resumed saved pool while
+// preserving its slot ordinal. It never replaces a session with recoverable work.
+func (s *Store) RotateInactiveWorkerSlot(ctx context.Context, poolID, slotID string, previous agent.Origin) error {
+	current := previous
+	current.SessionID, current.InstanceID = uuid.NewString(), uuid.NewString()
+	expected, _ := json.Marshal(previous)
+	replacement, _ := json.Marshal(current)
+	result, err := s.db.ExecContext(ctx, `UPDATE amux_worker_pool_slots SET owner_json=?
+ WHERE pool_id=? AND id=? AND run_id='' AND owner_json=?`, string(replacement), poolID, slotID, string(expected))
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err == nil && changed != 1 {
+		return ErrWorkerPoolConflict
+	}
+	return err
+}
+
 func (s *Store) NextWorkerPoolReport(ctx context.Context, poolID, slotID string) (*WorkerPoolSlot, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -371,7 +390,9 @@ func (s *Store) FinishWorkerPoolRun(ctx context.Context, poolID, slotID, runID s
 	if err != nil {
 		return err
 	}
-	owner, _ := json.Marshal(run.Owner)
+	next := run.Owner
+	next.InstanceID = uuid.NewString()
+	owner, _ := json.Marshal(next)
 	_, err = tx.ExecContext(ctx, `UPDATE amux_worker_pool_slots SET owner_json=?,run_id='',last_activity_at=? WHERE pool_id=? AND id=? AND run_id=?`, string(owner), now.UnixMilli(), poolID, slotID, runID)
 	if err != nil {
 		return err

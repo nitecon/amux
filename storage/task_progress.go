@@ -21,6 +21,7 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 	if event.ID != "clock.tick" || event.Version != 1 || !canonicalUUID(event.UID) {
 		return fmt.Errorf("task progress requires a clock.tick v1 event")
 	}
+	var ownershipChanged bool
 	err := s.taskMutation(ctx, nil, func(tx *sql.Tx, _ *agent.Origin) error {
 		enabled, err := pluginEnabled(ctx, tx, "reclaim")
 		if err != nil || !enabled {
@@ -77,13 +78,14 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(e.created_at),0)
 			 FROM amux_thread_events e JOIN amux_threads c ON c.id=e.conversation_id
 			 WHERE c.project_ident=? AND c.task_id=? AND json_extract(c.owner_json,'$.session_id')=?
-			 AND e.instance_id=? AND json_extract(e.event_json,'$.kind') NOT IN ('user_message','session_ready','closed')`,
+			 AND e.instance_id=? AND json_extract(e.event_json,'$.kind') NOT IN ('user_message','session_ready','closed','owner_handoff','local_error','state')`,
 				task.ProjectIdent, task.ID, owner.SessionID, owner.InstanceID).Scan(&providerAt); err != nil {
 				return err
 			}
 			var taskActionAt int64
 			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(created_at),0) FROM task_events
- WHERE project_ident=? AND json_extract(task_json,'$.id')=? AND json_extract(origin_json,'$.session_id')=?
+ WHERE project_ident=? AND json_valid(task_json) AND json_valid(origin_json) AND kind NOT IN ('task_created','task_assigned')
+ AND json_extract(task_json,'$.id')=? AND json_extract(origin_json,'$.session_id')=?
  AND json_extract(origin_json,'$.instance_id')=?
  AND json_extract(origin_json,'$.provider')=? AND json_extract(origin_json,'$.os')=?`,
 				task.ProjectIdent, task.ID, owner.SessionID, owner.InstanceID, owner.Provider, owner.OS).Scan(&taskActionAt); err != nil {
@@ -105,11 +107,7 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 				last, pings, pingAt = action, 0, 0
 			}
 			last = min(now, last)
-			var checkoutBlocked bool
-			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM task_checkout_blocks WHERE task_id=? AND owner_json=?)", task.ID, string(ownerJSON)).Scan(&checkoutBlocked); err != nil {
-				return err
-			}
-			waiting := task.WaitingOnUser || checkoutBlocked
+			waiting := task.WaitingOnUser || task.CheckoutBlock != nil
 			if waiting && pausedAt == 0 {
 				pausedAt = now
 			} else if !waiting && pausedAt != 0 {
@@ -135,6 +133,7 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 					if err := requeueStalledTask(ctx, tx, task, *owner, target, now); err != nil {
 						return err
 					}
+					ownershipChanged = true
 					continue
 				}
 				if task.Status != "todo" {
@@ -186,6 +185,9 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 		return err
 	})
 	if err == nil {
+		if ownershipChanged {
+			s.wakeConversations()
+		}
 		_ = s.bus.Publish(eventbus.Event{Topic: eventbus.RouterChanged})
 	}
 	return err
@@ -206,7 +208,7 @@ func requeueStalledTask(ctx context.Context, tx *sql.Tx, task *Task, owner agent
 		return err
 	}
 	// Insert after the routing edit/comment, whose triggers reset release guards.
-	if IsActiveTaskStatus(task.Status) && owner.SessionID != "" && owner.InstanceID != "" {
+	if owner.SessionID != "" && owner.InstanceID != "" {
 		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO assignment_releases(task_id,session_id,instance_id) VALUES(?,?,?)", task.ID, owner.SessionID, owner.InstanceID); err != nil {
 			return err
 		}

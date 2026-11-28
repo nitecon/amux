@@ -68,8 +68,8 @@ func TestRoutedTaskCreateHumanSessionUsesBearerAuditAndCanonicalBinding(t *testi
 		t.Fatalf("human create audit should be one event with no native origin: %+v err=%v", events, err)
 	}
 	reassigned := taskRequest(handler, http.MethodPost, "/v1/projects/routed/tasks/"+task.ID+"/reassign", `{"target":`+mustJSON(t, target)+`}`, apiActor())
-	if reassigned.Code != http.StatusOK {
-		t.Fatalf("same execution reassign after human create: %d %s", reassigned.Code, reassigned.Body.String())
+	if reassigned.Code != http.StatusConflict {
+		t.Fatalf("unconfirmed reassign after human create: %d %s", reassigned.Code, reassigned.Body.String())
 	}
 	destinationRemote := "github.com/acme/destination"
 	if err := store.InsertProject(context.Background(), storage.Project{Ident: "destination", ChannelName: "destination", Kind: "repo", CanonicalRemote: &destinationRemote}); err != nil {

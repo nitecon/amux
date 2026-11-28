@@ -12,6 +12,7 @@ import (
 
 	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/identity/agent"
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/taskplatform"
 )
 
@@ -25,6 +26,17 @@ func migrateTaskHandoff(ctx context.Context, tx *sql.Tx) error {
  CREATE TABLE IF NOT EXISTS task_checkout_blocks (
  task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
  owner_json TEXT NOT NULL, reason TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS task_revisions (
+ task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, revision INTEGER NOT NULL);
+ CREATE TRIGGER IF NOT EXISTS amux_task_revision AFTER UPDATE ON tasks BEGIN
+ INSERT INTO task_revisions(task_id,revision) VALUES(NEW.id,1)
+ ON CONFLICT(task_id) DO UPDATE SET revision=revision+1;
+ END;
+ CREATE INDEX IF NOT EXISTS amux_handoff_task_actions ON task_events(
+ project_ident,json_extract(task_json,'$.id'),json_extract(origin_json,'$.session_id'),
+ json_extract(origin_json,'$.instance_id'),created_at)
+ WHERE json_valid(task_json) AND json_valid(origin_json);
+ CREATE INDEX IF NOT EXISTS amux_handoff_provider_actions ON amux_thread_events(conversation_id,instance_id,created_at);
  CREATE INDEX IF NOT EXISTS task_handoffs_latest ON task_handoffs(task_id,created_at);`)
 	if err != nil {
 		return err
@@ -40,46 +52,93 @@ func migrateTaskHandoff(ctx context.Context, tx *sql.Tx) error {
 // TaskHandoffProof binds the sender's clean checkout verification to the exact
 // task version, remote branch, and requested operation.
 type TaskHandoffProof struct {
-	OperationID string `json:"operation_id"`
-	Revision int64 `json:"revision"`
-	Repository string `json:"repository"`
-	Remote string `json:"remote"`
-	Branch string `json:"branch"`
-	Commit string `json:"commit"`
+	OperationID  string `json:"operation_id"`
+	Revision     int64  `json:"revision"`
+	Repository   string `json:"repository"`
+	Remote       string `json:"remote"`
+	Branch       string `json:"branch"`
+	Commit       string `json:"commit"`
 	Instructions string `json:"instructions,omitempty"`
-	Confirmed bool `json:"confirmed"`
+	Confirmed    bool   `json:"confirmed"`
 }
 
 type TaskHandoffReceipt struct {
-	OperationID string `json:"operation_id"`
-	Previous agent.Origin `json:"previous"`
-	PublishedCommit string `json:"published_commit,omitempty"`
-	Instructions string `json:"instructions,omitempty"`
-	Forced bool `json:"forced"`
+	OperationID     string       `json:"operation_id"`
+	Previous        agent.Origin `json:"previous"`
+	PublishedCommit string       `json:"published_commit,omitempty"`
+	Instructions    string       `json:"instructions,omitempty"`
+	Forced          bool         `json:"forced"`
+}
+
+func requireCurrentTaskExecution(ctx context.Context, q queryer, task *Task, actor *agent.Origin) error {
+	if actor == nil || task.Handoff == nil {
+		return nil
+	}
+	origin, err := json.Marshal(actor)
+	if err != nil {
+		return err
+	}
+	var retired bool
+	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM task_handoffs WHERE task_id=? AND previous_json=?)",
+		task.ID, string(origin)).Scan(&retired); err != nil {
+		return err
+	}
+	if retired {
+		return ErrTaskOwnership
+	}
+	return nil
 }
 
 func verifyTaskHandoffProof(ctx context.Context, q queryer, task *Task, proof *TaskHandoffProof) error {
 	if proof == nil || !proof.Confirmed || !canonicalUUID(proof.OperationID) || proof.OperationID == "00000000-0000-0000-0000-000000000000" || len(proof.Instructions) > 8_000 {
 		return fmt.Errorf("%w: a confirmed handoff proof and operation UUID are required", ErrTaskConflict)
 	}
-	if task.UpdatedAt != proof.Revision {
+	if task.Revision != proof.Revision {
 		return fmt.Errorf("%w: task changed since the checkout was verified", ErrTaskConflict)
 	}
-	var repository, remote, branch string
-	var published bool
-	err := q.QueryRowContext(ctx, `SELECT repository,remote,branch,published FROM task_checkout_bindings WHERE task_id=?`, task.ID).Scan(&repository, &remote, &branch, &published)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("%w: the task has no published checkout binding", ErrTaskConflict)
-	}
+	binding, err := readTaskCheckoutBinding(ctx, q, task.ProjectIdent, task.ID)
 	if err != nil {
 		return err
 	}
 	_, decodeErr := hex.DecodeString(proof.Commit)
-	if !published || repository != proof.Repository || remote != proof.Remote || branch != proof.Branch ||
+	if binding == nil || !binding.Published || binding.Repository != proof.Repository || binding.Remote != proof.Remote || binding.Branch != proof.Branch ||
 		decodeErr != nil || (len(proof.Commit) != 40 && len(proof.Commit) != 64) || proof.Commit != strings.ToLower(proof.Commit) {
 		return fmt.Errorf("%w: the verified commit must belong to the task's published checkout binding", ErrTaskConflict)
 	}
 	return nil
+}
+
+// SetTaskCheckoutBlock persists a checkout prerequisite for the current
+// execution. Clearing or changing it cannot affect a successor.
+func (s *Store) SetTaskCheckoutBlock(ctx context.Context, project, id string, actor agent.Origin, reason string) error {
+	project = projectid.NormalizeIdent(project)
+	reason = strings.TrimSpace(reason)
+	if len(reason) > 4000 {
+		return fmt.Errorf("%w: checkout block reason exceeds 4000 bytes", ErrTaskConflict)
+	}
+	return s.taskMutation(ctx, &actor, func(tx *sql.Tx, normalized *agent.Origin) error {
+		task, err := readTask(ctx, tx, project, id)
+		if err != nil {
+			return err
+		}
+		if task == nil {
+			return ErrTaskNotFound
+		}
+		if task.OwnerOrigin == nil || *task.OwnerOrigin != *normalized || !IsActiveTaskStatus(task.Status) {
+			return ErrTaskOwnership
+		}
+		if reason == "" {
+			_, err := tx.ExecContext(ctx, "DELETE FROM task_checkout_blocks WHERE task_id=?", id)
+			return err
+		}
+		raw, err := json.Marshal(normalized)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO task_checkout_blocks(task_id,owner_json,reason) VALUES(?,?,?)
+ ON CONFLICT(task_id) DO UPDATE SET owner_json=excluded.owner_json,reason=excluded.reason`, id, string(raw), reason)
+		return err
+	})
 }
 
 // commitTaskOwnerTransfer is the SQLite settlement shared by explicit handoff
@@ -131,6 +190,9 @@ func commitTaskOwnerTransfer(ctx context.Context, tx *sql.Tx, task *Task, target
 			return err
 		}
 	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM amux_thread_runs WHERE task_id=?", task.ID); err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, "DELETE FROM task_checkout_blocks WHERE task_id=?", task.ID)
 	return err
 }
@@ -150,17 +212,14 @@ func recoveryTarget(ctx context.Context, tx *sql.Tx, task *Task, owner agent.Ori
 			continue
 		}
 		for _, candidate := range live {
-			if candidate.ProjectIdent != task.ProjectIdent || candidate.Origin != origin || candidate.State != "idle" ||
-				candidate.Busy || candidate.Draft || !candidate.AutoAssign || (task.Goal != nil && !sameOptionalString(candidate.Goal, task.Goal)) {
+			if !candidate.AvailableForHandoff(task, origin) {
 				continue
 			}
-			var holdsTask bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks
- WHERE id<>? AND project_ident=? AND status IN ('todo','in_progress','stalled')
- AND json_extract(owner_origin_json,'$.session_id')=?)`, task.ID, task.ProjectIdent, origin.SessionID).Scan(&holdsTask); err != nil {
+			available, err := handoffTargetHasCapacity(ctx, tx, task, origin)
+			if err != nil {
 				return nil, err
 			}
-			if holdsTask {
+			if !available {
 				continue
 			}
 			if err := ensureReviewer(ctx, tx, task, &origin); err != nil {
@@ -173,6 +232,20 @@ func recoveryTarget(ctx context.Context, tx *sql.Tx, task *Task, owner agent.Ori
 		}
 	}
 	return nil, nil
+}
+
+func handoffTargetHasCapacity(ctx context.Context, q queryer, task *Task, target agent.Origin) (bool, error) {
+	var busy bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks
+ WHERE id<>? AND project_ident=? AND status IN ('todo','in_progress','stalled')
+ AND json_extract(owner_origin_json,'$.session_id')=?)`, task.ID, task.ProjectIdent, target.SessionID).Scan(&busy)
+	return !busy, err
+}
+
+// AvailableForHandoff checks the presence facts shared by preview and settlement.
+func (candidate AgentPresence) AvailableForHandoff(task *Task, origin agent.Origin) bool {
+	return candidate.ProjectIdent == task.ProjectIdent && candidate.Origin == origin && candidate.State == "idle" &&
+		!candidate.Busy && !candidate.Draft && candidate.AutoAssign && (task.Goal == nil || sameOptionalString(candidate.Goal, task.Goal))
 }
 
 func recordTaskHandoff(ctx context.Context, tx *sql.Tx, result *Task, operation string, previous agent.Origin, target *RegisteredTargetIdentity, proof *TaskHandoffProof, now int64) error {
