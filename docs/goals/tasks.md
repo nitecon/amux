@@ -121,6 +121,28 @@ Use these gates when running the plan:
 | Release B cutover rehearsal | Quiesce writers and take a matched backup of the Release A database and device transcript sources. Exercise import and clean-install paths on separate copies. For the existing-data copy, initialize the Release B schema, resolve identity mappings, dry-run the version-specific importer, then apply and verify before admitting clients. For the clean-install copy, verify a new task starts with an empty transcript. Restore the Release A backup and binaries and verify they work together. |
 | Release B promotion | Record the candidate commit, platform checks, staging host roles, and results of both cross-host scenarios in milestone 8. Publish packages using the [release procedure](../updates.md#release-packages). Record the deployed gateway and client versions and post-deployment observations separately from package publication. |
 
+### Release gate evidence (2026-11-28)
+
+- Release A candidate `bc3bfd7` passed a Linux Docker rehearsal with the
+  packaged gateway, three headless clients, a scripted provider, loopback
+  bearer authentication, and a local bare Git remote. One worker submitted
+  from its assigned worktree, a second approved the submitted commit, and a
+  third evaluated the integrated commit. After all children closed, restarting
+  the workers removed all managed worktrees and retired the merged source
+  branch. The submitted change remained on the default branch.
+- Commit `6f24877` passed a macOS-to-Linux Docker WebSocket continuation
+  rehearsal with separately enrolled certificates and the same agent UUID at
+  generation 1. After reconnecting from sequence 5, the client received a
+  second response from the scripted provider. The export grew from six to
+  eleven records and preserved the original six byte-for-byte.
+- Tagged Release A `v0.11.0` packages passed macOS and Windows verification.
+  A spot check of the
+  `v0.12.0` importer passed dry run, apply, and retry on a disposable database
+  and archive.
+- The real Linux-to-Windows staging scenario, matched Release A-to-B staging
+  upgrade and recovery, rollout, and post-deployment checks remain pending.
+  These local/package results do not satisfy those deployment gates.
+
 ## Implementation contracts
 
 - Use the enrolled node identity, project, provider, and slot as the server's
