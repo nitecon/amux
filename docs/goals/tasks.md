@@ -53,19 +53,22 @@ export read the authoritative transcript without a local conversation file.
 
 Build only for this target state. The application carries no compatibility
 paths for the old conversation, agent, or project formats. After the upgrade
-it reads only the new format: existing tasks show no prior conversation, and
-unfinished tasks start a new one unless the operator imports their history before reopening the service.
+it reads only the new format. Existing deployments import prior conversations
+once before reopening clients; a clean install with no prior Amux data starts
+with empty history. Legacy data left unimported is not visible in Release B.
 
 A separate, one-time migration script can convert the old records. Running it
-is the user's choice. Today a task can have several conversations, one per
-past owner. The script merges them, in order, into the single task
+is an optional product capability for general deployments; the current fleet
+cutover requires it for every existing installation. Today a task can have
+several conversations, one per past owner. The script merges them, in order,
+into the single task
 conversation keyed by the task UUID. This is the only place conversations are
 merged.
 
 Credentials are outside this goal. Each project decides how its agents obtain
-credentials. Amux provides the distinct agent UUID, which a project may use to
-bind an agent to a credential. A handoff carries task context and never
-transfers credentials.
+credentials, including any OpenBao or SSH provisioning it operates. Amux
+provides the distinct agent UUID, which a project may use to bind an agent to a
+credential. Import and handoff do not provision or transfer credentials.
 
 ## Historical foundations
 
@@ -99,8 +102,11 @@ deployed and verified on staging or production.
 For Release B, inventory legacy gateway data, client archives, and worker
 journals, then prepare migration fixtures in milestone 3. Establish identity
 and the new transcript schema in milestones 4 and 5 before using the separate,
-versioned `migrate-v0.12.0` importer. The importer is optional and must run with
-gateway and client writers quiesced. Then complete ownership transfer in
+versioned `migrate-v0.12.0` importer. The importer remains an optional product
+capability for general deployments, but this fleet's existing installations
+must import prior history before clients resume; only a clean install can
+start empty. Run it with gateway and client writers quiesced. Then complete
+ownership transfer in
 milestone 6, timed recovery in milestone 7, and rehearse rollback and cutover
 in milestone 8. Each milestone's completion criteria apply to the normal
 client and server entry points. Deployment readiness means the matching
@@ -112,7 +118,7 @@ Use these gates when running the plan:
 | Gate | Evidence required to proceed |
 | --- | --- |
 | Release A deployment | Package the same commit for Linux, macOS, and Windows. Deploy the matching gateway and clients, then verify a task checkout, submission, merge evaluation, and cleanup on that deployment. Follow the [worktree rollout](../../deploy/README.md#release-a-task-worktrees). |
-| Release B cutover rehearsal | Quiesce writers and take a matched backup of the Release A database and device transcript sources. Exercise both choices on separate copies. For import, initialize the Release B schema, resolve identity mappings, dry-run the version-specific importer, then apply and verify before admitting clients. For skipped import, verify an unfinished task opens with an empty transcript. Restore the Release A backup and binaries and verify they work together. |
+| Release B cutover rehearsal | Quiesce writers and take a matched backup of the Release A database and device transcript sources. Exercise import and clean-install paths on separate copies. For the existing-data copy, initialize the Release B schema, resolve identity mappings, dry-run the version-specific importer, then apply and verify before admitting clients. For the clean-install copy, verify a new task starts with an empty transcript. Restore the Release A backup and binaries and verify they work together. |
 | Release B promotion | Record the candidate commit, platform checks, staging host roles, and results of both cross-host scenarios in milestone 8. Publish packages using the [release procedure](../updates.md#release-packages). Record the deployed gateway and client versions and post-deployment observations separately from package publication. |
 
 ## Implementation contracts
@@ -276,14 +282,17 @@ unified conversation, handoff, and the migration.
    overlap, interleave their next entries by recorded time, breaking ties by
    source conversation ID. Scope imported event identities by source
    conversation and event ID so equal IDs in separate streams survive retries.
-   The script lives outside the application and is optional.
-   The versioned importer is optional and is not a runtime compatibility path.
+   The script lives outside the application and remains optional product
+   support for general deployments. Existing installations in the current
+   fleet cutover must use it; clean installs may start empty. The versioned
+   importer is not a runtime compatibility path.
    **Done when** a dry run and an interrupted migration produce one ordered
    conversation per task with every original entry, and keep different tasks'
    transcripts apart, the task-to-project bindings, and the canonical UUIDs.
    Verify that repeat execution cannot import or delete the same data twice.
-   Verify that an upgraded system started without the migration shows no prior
-   conversations and starts unfinished tasks with a new one.
+   Verify the product's clean-install path starts empty. For an existing-data
+   upgrade, verify the import preserves prior conversations before clients
+   resume.
 4. **Make the server authoritative for agent identity.** Resolve or issue one
    durable agent UUID and name per enrolled machine, project, provider, and
    slot. Surface the identity to clients while requiring exact session and
@@ -359,12 +368,14 @@ unified conversation, handoff, and the migration.
    importer with `--worker-journal` on both dry run and apply; it refuses to
    open the gateway database if any journal is unreadable or has undelivered
    entries. Initialize the new schema before running
-   the optional versioned importer, and quiesce all writers during import.
-   With import enabled, verify counts,
+   the versioned importer, and quiesce all writers during import. Existing
+   installations must import prior history; only a clean install may start
+   empty. Verify counts,
    author attribution, order and bindings before deleting superseded records
-   and admitting clients. With import skipped, exercise a fresh conversation
-   on an existing unfinished task. Roll back by stopping upgraded writers and
-   restoring the matched backup and previous binaries. Clients renegotiate with the upgraded gateway and establish new
+   and admitting clients. Separately verify that a clean install with no legacy
+   sources starts with an empty transcript. Roll back by stopping upgraded
+   writers and restoring the matched backup and previous binaries. Clients
+   renegotiate with the upgraded gateway and establish new
    execution sessions using their own valid enrollment credentials. Reconnect
    by conversation UUID and fence old sessions from writing. Update the README,
    deployment instructions, and release notes with version and rollback steps.
@@ -403,7 +414,8 @@ unified conversation, handoff, and the migration.
 - **Delegation authority.** Any agent may delegate its work when it cannot
   complete it. Amux forces delegation under the inactivity rule.
 - **Credentials.** Out of scope. Each project decides how its agents obtain
-  credentials. A handoff never transfers them.
+  credentials, including project-run OpenBao or SSH provisioning. A handoff
+  never transfers them.
 - **Client upgrade.** Clients renegotiate with the upgraded server and establish
   fresh execution sessions using their own valid enrollment credentials. They
   resume the server transcript by UUID. The server fences old execution sessions.
@@ -411,8 +423,9 @@ unified conversation, handoff, and the migration.
   A separate, version-specific script migrates prior transcripts into the
   server format once, merging each task's old conversations into its single
   task conversation, then deletes the superseded records after verification.
-  Running it is the user's choice. Without it, tasks start with no prior
-  conversation. Legacy links are outside the new contract.
+  General deployments may use the product's clean-install path when no legacy
+  data exists. The current fleet rollout imports every existing installation
+  before clients resume. Legacy links are outside the new contract.
 - **Immutable bindings.** Tasks stay in their original projects. Conversations
   stay bound to their task or agent UUID and original project. Cross-project
   delegation creates a new target task UUID. A new session in an agent's own

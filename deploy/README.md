@@ -70,9 +70,11 @@ before starting the old binary.
 Release B changes transcript storage. Obtain the matching versioned
 `migrate-v0.12.0` binary from the checksummed release assets. The upgraded
 application does not read the legacy conversation tables or local Markdown
-archives. If you want to keep that history in the new gateway, run the
-separately shipped `migrate-v0.12.0` importer while all gateway and client
-writers are stopped.
+archives. For this deployment, every existing installation must run the
+separately shipped `migrate-v0.12.0` importer to move prior conversations
+before clients resume. There is no import choice for an existing installation.
+Only a clean install with no previous Amux database, client archive, or worker
+journal starts with empty history and skips this migration.
 The importer requires the Release B schema, so first install the matching
 Release B server and clients. Start just the gateway to initialize its schema.
 For standalone imports or explicit author mappings, register each required slot
@@ -86,7 +88,10 @@ Registration alone starts no provider and claims no task. Stop the gateway
 before running the importer. Keep the pre-upgrade server backup. Copy local
 archives into a staging directory for `--archive-root` and retain the original
 archives or a separate backup; `--apply` removes the verified files from the
-staging roots after the database commit.
+staging roots after the database commit. Verify the server backup can be read
+and restored on an isolated copy before `--apply`; retain it and the original
+archive backup until the imported history is verified and the rollback window
+has closed.
 
 Use one `--worker-journal` for every inventoried device journal on both the
 dry run and apply commands. The importer checks these journals before opening
@@ -118,15 +123,17 @@ invented agent identity.
 
 Review the dry-run source, destination, event, and archive counts. Pass the
 same complete worker-journal inventory when you rerun the command with
-`--apply`. The import verifies the destination rows and commits them with a
-receipt before removing superseded legacy conversation
-rows and the verified archive files. If validation fails, the database
-transaction rolls back and sources remain. After apply, check the committed
+`--apply`. Apply is required for an existing installation, even when the dry
+run reports zero source conversations. The import verifies the destination
+rows and commits them with a receipt before removing superseded legacy
+conversation rows and the verified archive files. If validation fails, the
+database transaction rolls back and sources remain. After apply, check the committed
 receipt, destination counts, and attribution. Retain the pre-upgrade server
-backup and original archive backups for rollback. If import is skipped, the old
-transcripts remain on disk but are not shown by Release B; unfinished tasks
-start a new conversation. Do not run `--apply` until the backup, mappings, and
-dry-run counts have been reviewed.
+backup and original archive backups for rollback. Do not start clients or
+report cutover complete until the receipt and imported history have been
+verified. A clean install has no legacy sources to import and starts with an
+empty transcript. Do not run `--apply` until the backup, mappings, and dry-run
+counts have been reviewed.
 
 A localhost rehearsal verifies the profile, schema, and importer path. Before
 a multi-host rollout, validate certificate enrollment and slot registration

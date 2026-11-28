@@ -48,10 +48,13 @@ and invitation. Enrolled profiles can also be used by `amux headless` via
 
 For server and client upgrades, including the one-time Release B transcript
 import, follow the [deployment and upgrade guide](../deploy/README.md#upgrade-an-existing-deployment).
-The importer is optional: without it, legacy transcripts remain in their old
-database tables and local archive files but are not visible in the upgraded
-application. If history is imported, stage and review the backup, source
-inventory, mappings, dry-run counts, and author attribution before `--apply`.
+For this fleet's Release B cutover, every existing installation must import its
+prior conversations before clients resume. Only a clean install with no prior
+Amux database, client archive, or worker journal starts empty. The product
+continues to support a no-import clean-install path; legacy data left behind
+by a skipped import is not visible in Release B. Stage and review the backup,
+source inventory, mappings, dry-run counts, and author attribution before
+`--apply`.
 Keep a worker's local journal across the upgrade. Allow reachable workers to
 publish queued entries before quiescing; for offline hosts, record pending
 event counts and retain the journal until it reconnects or rollback is chosen.
@@ -60,6 +63,10 @@ drained or recovered and verified. An offline journal with pending entries is
 an unresolved cutover item. Supply each inventoried journal with
 `--worker-journal` on both importer runs; an unreadable journal or pending
 outbox stops the importer before it opens the gateway database.
+
+Provider and Git credentials remain project-managed on each host (for example,
+through the project's OpenBao or SSH setup). Transcript import and task handoff
+do not copy or provision those credentials.
 
 ## Task and project commands
 
