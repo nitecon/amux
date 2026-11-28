@@ -22,7 +22,6 @@ type WorkerRun struct {
 	Server            string       `json:"server"`
 	Project           string       `json:"project"`
 	ConversationID    string       `json:"conversation_id"`
-	LocalTaskID       string       `json:"-"` // Task ID for a gateway without server-side conversations.
 	LargeRepository   bool         `json:"-"` // True for an execution on the shared default-branch checkout.
 	Directory         string       `json:"directory"`
 	Command           []string     `json:"command,omitempty"`
@@ -32,6 +31,7 @@ type WorkerRun struct {
 	CommandCursor     int64        `json:"command_cursor"`
 	EventCursor       int64        `json:"event_cursor"`
 	ThreadGeneration  int64        `json:"thread_generation"`
+	Standalone        bool         `json:"-"` // Set from the verified server thread before provider launch.
 	OutboxCursor      int64        `json:"outbox_cursor"`
 	PresenceSequence  int64        `json:"presence_sequence"`
 	Goal              *string      `json:"goal,omitempty"`
@@ -238,6 +238,18 @@ func (s *Store) AckWorkerOutbox(ctx context.Context, id string, sequence, remote
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "UPDATE amux_thread_worker_runs SET outbox_cursor=?,event_cursor=MAX(event_cursor,?) WHERE id=?", sequence, remoteSequence, id)
+		return err
+	})
+}
+
+// DiscardFencedWorkerOutbox clears local requests that cannot be accepted
+// after a verified ownership transfer. The gateway retains committed history.
+func (s *Store) DiscardFencedWorkerOutbox(ctx context.Context, id string, owner agent.Origin) error {
+	return s.mutateWorkerRun(ctx, id, func(tx *sql.Tx, run *WorkerRun) error {
+		if run.Owner != owner {
+			return ErrConversationConflict
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM amux_thread_worker_outbox WHERE run_id=?", id)
 		return err
 	})
 }

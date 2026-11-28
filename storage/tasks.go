@@ -274,6 +274,9 @@ func (s *Store) InsertTask(ctx context.Context, input TaskInsert, origin *agent.
 func insertTaskRecord(ctx context.Context, tx *sql.Tx, input TaskInsert, actor *agent.Origin, taskType string) (*Task, error) {
 
 	input.Project = projectid.NormalizeIdent(input.Project)
+	if err := requireEnrolledTaskExecution(ctx, tx, input.Project, actor); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(input.Title) == "" {
 		return nil, fmt.Errorf("title must be non-empty")
 	}
@@ -419,6 +422,9 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 		return nil, ErrTaskNotFound
 	}
 	if err := requireCurrentTaskExecution(ctx, tx, t, actor); err != nil {
+		return nil, err
+	}
+	if err := requireEnrolledTaskExecution(ctx, tx, t.ProjectIdent, actor); err != nil {
 		return nil, err
 	}
 	if policy.HumanRequest && actor != nil {

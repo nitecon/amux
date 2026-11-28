@@ -56,6 +56,11 @@ conversation on any machine, read what the agent is doing, and type to it.
 > a YAML configuration and must start with `amux server --config PATH`.
 > Follow the [deployment upgrade steps](deploy/README.md#upgrade-an-existing-deployment)
 > before restarting an old installation.
+> Release B uses a new transcript format. Importing old server conversations
+> and local Markdown archives is optional; follow the
+> [transcript cutover steps](deploy/README.md#release-b-transcript-cutover) if
+> you need that history. Keep client worker journals and offline archives
+> until they have been verified or the previous release has been restored.
 
 You need Git and at least one signed-in agent CLI
 ([Claude Code](https://claude.com/claude-code),

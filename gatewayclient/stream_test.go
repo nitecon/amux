@@ -26,7 +26,7 @@ func TestConversationStreamDeliversTranscriptAndCommandCursors(t *testing.T) {
 		defer c.CloseNow()
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
-		wsjson.Write(ctx, c, map[string]any{"type": "ready", "version": 1, "conversation_id": "thread", "owner": owner})
+		wsjson.Write(ctx, c, map[string]any{"type": "ready", "version": 1, "conversation_id": "thread", "generation": 1, "owner": owner})
 		sequence := int64(1)
 		if r.URL.Query().Get("after") == "1" {
 			if r.URL.Query().Get("after_commands") != "7" {
@@ -83,7 +83,7 @@ func TestConversationStreamRejectsGapBeforeProjection(t *testing.T) {
 			return
 		}
 		defer c.CloseNow()
-		wsjson.Write(r.Context(), c, map[string]any{"type": "ready", "version": 1, "conversation_id": "thread", "owner": agent.Origin{}})
+		wsjson.Write(r.Context(), c, map[string]any{"type": "ready", "version": 1, "conversation_id": "thread", "generation": 1, "owner": agent.Origin{}})
 		wsjson.Write(r.Context(), c, map[string]any{"type": "event", "version": 1, "event": storage.ConversationEvent{ConversationID: "thread", Sequence: 2}})
 		closed := c.CloseRead(r.Context())
 		<-closed.Done()

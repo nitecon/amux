@@ -10,7 +10,6 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
-	agentid "github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -55,6 +54,14 @@ func (b *Browser) loadConversationAgents(project string, generation uint64) {
 		host, _ := os.Hostname()
 		agents, err := b.client.Presence(ctx, project)
 		sortConversationAgents(agents, host)
+		names := map[string]string{}
+		if registrations, err := b.client.Targets(ctx, project); err == nil {
+			for _, registration := range registrations {
+				if registration.Agent != nil {
+					names[registration.Agent.ID] = registration.Agent.DisplayName
+				}
+			}
+		}
 		b.dispatch(func() {
 			if b.closing || b.selectedProject != project || b.projectConversationGeneration != generation {
 				return
@@ -78,17 +85,18 @@ func (b *Browser) loadConversationAgents(project string, generation uint64) {
 					b.conversationAgents.Add(browserSectionHeading(group))
 					heading = group
 				}
-				label := agentid.DisplayName(agent.Origin) + " · " + providerConversationLabel(agent.Origin.Provider)
-				{
-					button := widget.NewButton(label, func() { b.openFleetAgentConversation(agent) })
-					button.Alignment = widget.ButtonAlignLeading
-					if agent.Hostname == nil {
-						b.conversationAgents.Add(button)
-					} else {
-						host := widget.NewLabel(*agent.Hostname)
-						host.Truncation = fyne.TextTruncateEllipsis
-						b.conversationAgents.Add(container.NewVBox(button, host))
-					}
+				name := names[*agent.AgentID]
+				if name == "" {
+					name = "Agent"
+				}
+				button := widget.NewButton(name+" · "+providerConversationLabel(agent.Origin.Provider), func() { b.openFleetAgentConversation(agent) })
+				button.Alignment = widget.ButtonAlignLeading
+				if agent.Hostname == nil {
+					b.conversationAgents.Add(button)
+				} else {
+					host := widget.NewLabel(*agent.Hostname)
+					host.Truncation = fyne.TextTruncateEllipsis
+					b.conversationAgents.Add(container.NewVBox(button, host))
 				}
 			}
 			if len(b.conversationAgents.Objects) == 0 {

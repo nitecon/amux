@@ -1,16 +1,17 @@
 # Task worktrees
 
-Status: Release A implementation in progress. Task worktree provisioning,
-managed-worktree startup guidance, and a cleanup runner are implemented. The
-configured client reconciles on startup and every five minutes, and worker runs
-also reconcile before and after execution. At twice the configured local pool
-slots, it removes unused clean worktrees whose exact HEAD is still reachable
-from the live remote branch, and asks the current task owner about retained
-candidates. Completion cleanup also retires a task branch after the source task
-is done, its merged commit is verified on the live target, and its descendants
-are closed; deletion is guarded against a moved remote tip. This document records the target contract for Release A of the
-[task continuity milestones](goals/tasks.md#milestones). The code this builds
-on is listed under [existing foundations](goals/tasks.md#existing-foundations).
+Status: Release A implementation is complete. Task worktree provisioning,
+managed-worktree startup guidance, and cleanup are implemented. The configured
+client reconciles on startup and every five minutes, including while idle, and
+worker runs reconcile before and after execution. At twice the configured local
+pool slots, it removes unused clean worktrees whose exact HEAD is still
+recoverable from the live remote branch, and asks the current task owner about
+retained candidates. Completion cleanup also retires a task branch after the
+source task is done, its merged commit is verified on the live target, and its
+descendants are closed; deletion is guarded against a moved remote tip. This
+document records the contract for Release A of the
+[task continuity milestones](goals/tasks.md#milestones). The design-time code
+baseline is listed under [historical foundations](goals/tasks.md#historical-foundations).
 The [agreed decisions](#agreed-decisions) summarize the worktree contract.
 
 ## Goal

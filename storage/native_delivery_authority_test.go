@@ -57,7 +57,7 @@ func TestNativeDeliveryPendingReceiptSurvivesReopenAndIgnoresPayloadAuthority(t 
 			t.Fatalf("resumed notification: %v %v", pending, err)
 		}
 	}
-	assertEqual(t, reopened.db, "SELECT COUNT(*) FROM amux_conversation_commands WHERE conversation_id='"+c.ID+"'", int64(1))
+	assertEqual(t, reopened.db, "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id='"+c.ID+"'", int64(1))
 	assertEqual(t, reopened.db, "SELECT principal FROM amux_native_delivery_receipts WHERE notify_uid='"+emitted.Event.UID+"'", "client:delivery-test")
 	assertEqual(t, reopened.db, "SELECT source FROM router_events WHERE id='agent.notify_result' AND correlation='"+emitted.Event.UID+"'", "native:delivery-test")
 	assertEqual(t, reopened.db, "SELECT COUNT(*) FROM router_events WHERE id='agent.notify_result' AND correlation='"+emitted.Event.UID+"'", int64(1))
@@ -87,7 +87,7 @@ func TestNativeDeliveryReplacementExecutionCannotReceiveFrozenNotice(t *testing.
 			if pending, err := s.ReconcileNativeDelivery(ctx, registry, event); err != nil || pending {
 				t.Fatalf("known replacement should skip the old execution: %v %v", pending, err)
 			}
-			assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands", int64(0))
+			assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands", int64(0))
 			assertEqual(t, s.db, "SELECT json_extract(payload,'$.status') FROM router_events WHERE id='agent.notify_result' AND correlation='"+event.UID+"'", "skipped")
 		})
 	}
@@ -108,7 +108,7 @@ func TestNativeDeliveryCannotReuseAuthorityAfterTrustedInternalReport(t *testing
 	if _, err := s.ReconcileNativeDelivery(ctx, registry, event); err != nil {
 		t.Fatal(err)
 	}
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands", int64(0))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands", int64(0))
 }
 
 func TestNativeDeliveryRawObservationCannotAuthorizeExistingConversation(t *testing.T) {
@@ -139,7 +139,7 @@ func TestNativeDeliveryRawObservationCannotAuthorizeExistingConversation(t *test
 	if _, err := s.ReconcileNativeDelivery(ctx, registry, event); err != nil {
 		t.Fatal(err)
 	}
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands", int64(0))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands", int64(0))
 }
 
 func TestNativeDeliveryResultFailureRollsBackPromptAndKeepsFrozenReceipt(t *testing.T) {
@@ -159,7 +159,7 @@ func TestNativeDeliveryResultFailureRollsBackPromptAndKeepsFrozenReceipt(t *test
 	if _, err := s.ReconcileNativeDelivery(ctx, registry, event); err == nil {
 		t.Fatal("native result failure was swallowed")
 	}
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands", int64(0))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands", int64(0))
 	assertEqual(t, s.db, "SELECT status FROM amux_native_delivery_receipts WHERE notify_uid='"+event.UID+"'", "pending")
 	select {
 	case event := <-sub.C:
@@ -174,7 +174,7 @@ func TestNativeDeliveryResultFailureRollsBackPromptAndKeepsFrozenReceipt(t *test
 			t.Fatalf("delivery retry: %v %v", pending, err)
 		}
 	}
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands", int64(1))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands", int64(1))
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM router_events WHERE id='agent.notify_result' AND correlation='"+event.UID+"'", int64(1))
 }
 
@@ -188,7 +188,7 @@ func TestNativeDeliveryRequiresDurableResultSubscriber(t *testing.T) {
 	if _, err := s.ReconcileNativeDelivery(context.Background(), registry, event); err == nil {
 		t.Fatal("notification effect committed without a durable result")
 	}
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands", int64(0))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands", int64(0))
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_native_delivery_receipts", int64(0))
 }
 
@@ -239,6 +239,6 @@ func TestNativeDeliveryExpiredUnadoptedOfferCanCompensateWithoutStartingWork(t *
 		t.Fatal(err)
 	}
 	assertEqual(t, s.db, "SELECT status FROM tasks WHERE id='"+task.ID+"'", "todo")
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversations", int64(0))
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands", int64(0))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_threads", int64(0))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands", int64(0))
 }

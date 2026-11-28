@@ -74,7 +74,7 @@ func TestProviderApprovalSurfacesInEventsBeforeOpeningChat(t *testing.T) {
 	var emit conversation.Sink
 	open := b.watchApprovals(func(_ context.Context, _ storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
 		emit = sink
-		return &markdownFixtureSession{done: make(chan struct{})}, nil
+		return &transcriptFixtureSession{done: make(chan struct{})}, nil
 	}, nil)
 	run := storage.WorkerRun{Project: "demo", ConversationID: "conversation", Owner: agent.Origin{InstanceID: "instance", Provider: "antigravity"}}
 	session, err := open(ctx, run, func(context.Context, conversation.Event) error { return nil })

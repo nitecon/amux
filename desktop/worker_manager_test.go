@@ -67,6 +67,30 @@ func workerManagerFixture(t *testing.T, open worker.Open, observe ...func(http.R
 	return manager, local, remote, client, host.URL
 }
 
+func enrolledManagerFixture(t *testing.T, open worker.Open) (*WorkerManager, *storage.Store, *storage.Store, *gatewayclient.Client, string) {
+	t.Helper()
+	profile := t.TempDir()
+	gateway := startDesktopGatewayFixture(t, profile, 0, false, "")
+	if err := gateway.store.InsertProject(t.Context(), storage.Project{Ident: "demo", ChannelName: "demo", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	client, err := gatewayclient.NewEnrolledFromManifest(gateway.endpoint, filepath.Join(profile, "local-client.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := storage.Open(t.Context(), filepath.Join(t.TempDir(), "worker.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = local.Close() })
+	manager, err := NewWorkerManager(WorkerManagerConfig{Store: local, Client: client, Open: open})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = manager.Close() })
+	return manager, local, gateway.store, client, gateway.endpoint
+}
+
 func managerPoolConfig(serverURL, directory string) storage.WorkerPool {
 	osName := runtime.GOOS
 	if osName == "darwin" {
@@ -85,16 +109,16 @@ func TestWorkerManagerCreatesTasklessConversationBeforeOpeningProvider(t *testin
 	var created storage.Conversation
 	var opened storage.WorkerRun
 	stop := errors.New("synthetic provider stopped")
-	manager, _, _, client, _ := workerManagerFixture(t, func(_ context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
+	manager, _, _, client, _ := enrolledManagerFixture(t, func(_ context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
 		opened = run
 		return nil, stop
 	})
-	manager.conversationRoot = t.TempDir()
-	err := manager.RunConversation(ctx, "demo", "", "antigravity", func(chat storage.Conversation) { created = chat })
+	directory := t.TempDir()
+	err := manager.RunConversation(ctx, "demo", directory, "antigravity", func(chat storage.Conversation) { created = chat })
 	if !errors.Is(err, stop) || created.ID == "" || opened.ConversationID != created.ID || opened.Owner.Provider != "antigravity" {
 		t.Fatalf("launch order or result: created=%+v opened=%+v err=%v", created, opened, err)
 	}
-	wantDirectory, err := filepath.EvalSymlinks(filepath.Join(manager.conversationRoot, "demo", "conversations"))
+	wantDirectory, err := filepath.EvalSymlinks(directory)
 	if err != nil || opened.Directory != wantDirectory {
 		t.Fatalf("conversation working directory = %q, want %q (%v)", opened.Directory, wantDirectory, err)
 	}
@@ -108,16 +132,15 @@ func TestWorkerManagerPersistsConversationLaunchPreferencesInRunCommand(t *testi
 	ctx := context.Background()
 	var opened storage.WorkerRun
 	stop := errors.New("fixture provider stopped")
-	manager, local, _, _, _ := workerManagerFixture(t, func(_ context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
+	manager, local, _, _, _ := enrolledManagerFixture(t, func(_ context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
 		opened = run
 		return nil, stop
 	})
-	manager.conversationRoot = t.TempDir()
 	command, err := providerLaunchCommand("claude", ConversationLaunchPreferences{Model: "sonnet", Persona: "reviewer"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = manager.RunConversationWithCommand(ctx, "demo", "", "claude", command, func(storage.Conversation) {})
+	err = manager.RunConversationWithCommand(ctx, "demo", t.TempDir(), "claude", command, func(storage.Conversation) {})
 	if !errors.Is(err, stop) {
 		t.Fatalf("conversation result error=%v", err)
 	}
@@ -135,11 +158,10 @@ func TestWorkerManagerBindsRepositoryConversationToCheckoutRoot(t *testing.T) {
 	ctx := context.Background()
 	var opened storage.WorkerRun
 	stop := errors.New("fixture provider stopped")
-	manager, _, remote, _, _ := workerManagerFixture(t, func(_ context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
+	manager, _, remote, _, _ := enrolledManagerFixture(t, func(_ context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
 		opened = run
 		return nil, stop
 	})
-	manager.conversationRoot = t.TempDir()
 	upstream := "github.com/example/widget"
 	if err := remote.InsertProject(ctx, storage.Project{Ident: "widget", ChannelName: "widget", Kind: "repo", CanonicalRemote: &upstream}); err != nil {
 		t.Fatal(err)
@@ -180,7 +202,7 @@ func TestWorkerManagerLiveACPTasklessReply(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	manager, _, remote, client, endpoint := workerManagerFixture(t, worker.OpenNative)
+	manager, _, remote, client, endpoint := enrolledManagerFixture(t, worker.OpenNative)
 	if executable := os.Getenv("AMUX_LIVE_ACP_TASK_TOOLS"); executable != "" {
 		const credentialEnv = "AMUX_LIVE_ACP_GATEWAY_KEY"
 		t.Setenv(credentialEnv, "manager-secret")
@@ -191,9 +213,9 @@ func TestWorkerManagerLiveACPTasklessReply(t *testing.T) {
 	}
 	created := make(chan storage.Conversation, 1)
 	done := make(chan error, 1)
-	manager.conversationRoot = t.TempDir()
+	directory := t.TempDir()
 	go func() {
-		done <- manager.RunConversation(ctx, "demo", "", "antigravity", func(chat storage.Conversation) { created <- chat })
+		done <- manager.RunConversation(ctx, "demo", directory, "antigravity", func(chat storage.Conversation) { created <- chat })
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -255,55 +277,24 @@ func TestWorkerManagerLiveACPTasklessReply(t *testing.T) {
 	}
 }
 
-func TestBrowserNewConversationKeepsWorkerForWindowLifetime(t *testing.T) {
+func TestBrowserOffersNewSessionOnlyForSelectedAgentConversation(t *testing.T) {
 	app := fynetest.NewApp()
 	t.Cleanup(app.Quit)
-	deadlines := make(chan bool, 2)
-	stopped := make(chan string, 2)
-	manager, _, _, client, _ := workerManagerFixture(t, func(ctx context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
-		_, bounded := ctx.Deadline()
-		deadlines <- bounded
-		<-ctx.Done()
-		stopped <- run.ConversationID
-		return nil, ctx.Err()
-	})
-	manager.conversationRoot = t.TempDir()
-	callbacks := newUICallbacks()
-	browser, err := NewBrowser(BrowserConfig{Client: client, WorkerManager: manager, Project: "demo", Dispatch: callbacks.dispatch})
+	_, _, _, client, _ := workerManagerFixture(t, nil)
+	browser, err := NewBrowser(BrowserConfig{Client: client, Project: "demo"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { browser.Close(); browser.Wait(); callbacks.pump() })
-	browser.Start(context.Background())
-	waitBrowser(t, callbacks, func() bool { return browser.selectedProject == "demo" })
-	browser.setMainView("Conversations")
-	waitBrowser(t, callbacks, func() bool { return !browser.projectConversationsLoading })
-	fynetest.Tap(browser.providerTabs["antigravity"])
-	select {
-	case bounded := <-deadlines:
-		if bounded {
-			t.Fatal("native provider inherited the short gateway request timeout")
+	t.Cleanup(browser.Close)
+	host := "linux-host"
+	browser.projectConversationItems = []storage.Conversation{{ID: "agent", FleetHostname: &host}, {ID: "task", TaskID: "task"}}
+	for _, id := range []string{"", "task", "agent", "missing"} {
+		browser.selection.ProjectConversation = id
+		browser.refreshConversationLaunchControls()
+		if browser.newChatButton.Visible() != (id == "agent") {
+			t.Fatalf("reset visibility for %q = %v", id, browser.newChatButton.Visible())
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("New Conversation did not start the worker")
 	}
-	waitBrowser(t, callbacks, func() bool {
-		return len(browser.conversationHistory) == 1 && browser.selection.ProjectConversation != ""
-	})
-	previous := browser.selection.ProjectConversation
-	fynetest.Tap(browser.newChatButton)
-	waitBrowser(t, callbacks, func() bool {
-		return len(browser.conversationHistory) == 2 && browser.selection.ProjectConversation != previous
-	})
-	select {
-	case id := <-stopped:
-		if id != previous {
-			t.Fatalf("New Chat stopped %q, want %q", id, previous)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("New Chat left the previous provider worker running")
-	}
-
 }
 
 func waitForManagerPresence(t *testing.T, ctx context.Context, manager *WorkerManager, remote *storage.Store) {

@@ -58,8 +58,8 @@ func (r Runner) Reconcile(ctx context.Context) error {
 		managed = r.ManagedCount
 	}
 	pressure := pressureReached(managed, r.Slots)
-	currentTask := r.Run.LocalTaskID
-	if currentTask == "" && r.Run.Project == r.Project && r.Run.ConversationID != "" {
+	currentTask := ""
+	if r.Run.Project == r.Project && r.Run.ConversationID != "" {
 		if conversation, lookupErr := r.Client.Conversation(ctx, r.Run.Project, r.Run.ConversationID); lookupErr == nil {
 			currentTask = conversation.TaskID
 		}
@@ -320,14 +320,11 @@ func (r Runner) askCleanupQuestion(ctx context.Context, projectRoot string, cand
 	if previous, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(previous)) == encoded {
 		return nil
 	}
-	taskID := r.Run.LocalTaskID
-	if taskID == "" {
-		conversation, err := r.Client.Conversation(ctx, r.Project, r.Run.ConversationID)
-		if err != nil {
-			return err
-		}
-		taskID = conversation.TaskID
+	conversation, err := r.Client.Conversation(ctx, r.Project, r.Run.ConversationID)
+	if err != nil {
+		return err
 	}
+	taskID := conversation.TaskID
 	if taskID == "" {
 		return nil
 	}

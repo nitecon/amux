@@ -109,7 +109,7 @@ func TestAdoptWorkerAssignmentWithGoalValidatesScopeBeforeRetryOrCreation(t *tes
 		t.Fatalf("case-mismatched selected goal accepted: %v", err)
 	}
 	var count int
-	if err = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_assignment_runs").Scan(&count); err != nil || count != 0 {
+	if err = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_runs").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("mismatched selection created binding count=%d err=%v", count, err)
 	}
 	selected := "  ship  "
@@ -157,14 +157,14 @@ func TestAdoptWorkerAssignmentRollsBackOnPromptInsertFailure(t *testing.T) {
 	migrateTestAssignmentAdoption(t, s)
 	actor := taskActor()
 	ownedInProgressTask(t, s, actor)
-	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER fail_adoption_prompt BEFORE INSERT ON amux_conversation_commands WHEN NEW.kind='prompt' BEGIN SELECT RAISE(ABORT,'injected prompt failure'); END`); err != nil {
+	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER fail_adoption_prompt BEFORE INSERT ON amux_thread_commands WHEN NEW.kind='prompt' BEGIN SELECT RAISE(ABORT,'injected prompt failure'); END`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.AdoptWorkerAssignment(ctx, "tasks", actor); err == nil {
 		t.Fatal("prompt insertion failure was ignored")
 	}
 	var count int
-	for _, table := range []string{"amux_assignment_runs", "amux_conversations", "amux_conversation_commands"} {
+	for _, table := range []string{"amux_thread_runs", "amux_threads", "amux_thread_commands"} {
 		query := "SELECT COUNT(*) FROM " + table
 		if err := s.db.QueryRowContext(ctx, query).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("partial adoption in %s: count %d, error %v", table, count, err)
@@ -187,10 +187,10 @@ func TestAdoptWorkerAssignmentBoundsEncodedPrompt(t *testing.T) {
 		t.Fatalf("oversized encoded prompt returned %v", err)
 	}
 	var conversations, assignments int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_conversations").Scan(&conversations); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_threads").Scan(&conversations); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_assignment_runs").Scan(&assignments); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_runs").Scan(&assignments); err != nil {
 		t.Fatal(err)
 	}
 	if conversations != 0 || assignments != 0 {
@@ -215,17 +215,15 @@ func TestAdoptWorkerAssignmentCreatesFreshBindingForNewClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	second, err := s.AdoptWorkerAssignment(ctx, "tasks", actor)
-	if err != nil || second == nil || second.RunID == first.RunID || second.Conversation.ID == first.Conversation.ID {
+	if err != nil || second == nil || second.RunID == first.RunID || second.Conversation.ID != first.Conversation.ID {
 		t.Fatalf("new claim reused prior adoption %+v: %v", second, err)
 	}
 	retry, err := s.AdoptWorkerAssignment(ctx, "tasks", actor)
 	if err != nil || retry == nil || retry.RunID != second.RunID || retry.Conversation.ID != second.Conversation.ID {
 		t.Fatalf("same claim retry changed binding %+v: %v", retry, err)
 	}
-	for _, id := range []string{first.Conversation.ID, second.Conversation.ID} {
-		commands, err := s.ConversationCommands(ctx, "tasks", id, 0, 10)
-		if err != nil || len(commands) != 1 || commands[0].Command.Kind != "prompt" {
-			t.Fatalf("claim conversation %s prompt count %d: %v", id, len(commands), err)
-		}
+	commands, err := s.ConversationCommands(ctx, "tasks", first.Conversation.ID, 0, 10)
+	if err != nil || len(commands) != 2 || commands[0].Command.Kind != "prompt" || commands[1].Command.Kind != "prompt" {
+		t.Fatalf("canonical conversation prompt count %d: %v", len(commands), err)
 	}
 }

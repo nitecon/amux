@@ -67,12 +67,13 @@ credentials. Amux provides the distinct agent UUID, which a project may use to
 bind an agent to a credential. A handoff carries task context and never
 transfers credentials.
 
-## Existing foundations
+## Historical foundations
 
-Most of this goal extends code that already exists. Each milestone names the
-parts it builds on.
+This table records the code baseline when the design was written. It is
+historical context, not a current implementation inventory; use the milestone
+status and linked source files to check what has since changed.
 
-| Area | What exists today | Change needed |
+| Area | Design-time baseline | Change needed |
 | --- | --- | --- |
 | Server transcript | `amux_conversations` and `amux_conversation_events` in [conversations.go](../../storage/conversations.go) store events with a per-conversation sequence and a unique event ID. A conversation has its own ID and an optional task ID, and a task can have several conversations, one per owner execution. | Key the task conversation by the task UUID and make the owner a changeable field. The storage and deduplication are already in place. |
 | Agent's own conversation | `amux_fleet_conversations` in [fleet_conversations.go](../../storage/fleet_conversations.go) holds one conversation per project and worker session, with the hostname. | Key it by the server-issued agent UUID. |
@@ -84,22 +85,28 @@ parts it builds on.
 | Checkouts | [worktree.go](../../identity/project/worktree.go) only reads checkout status. Clone locking exists under [identity/project](../../identity/project). [machine_checkouts.go](../../storage/machine_checkouts.go) records each host's reported checkouts as display metadata. | Worktree creation, the checkout lock for launch, submission, and cleanup, and the size measurement are new. |
 | Review | [submission_review.go](../../storage/submission_review.go) applies a review verdict to the source task. A review is its own task. | Give the review its own worktree at the submitted commit. Start the merge on approval. |
 | Startup guidance | [guidance.go](../../startupguidance/guidance.go) builds the startup context. | Add the worktree and large-repository instructions. |
-| Local transcripts | [internal/localconversation](../../internal/localconversation) writes task and fleet transcripts to local files. | Remove once the server transcript is authoritative. |
+| Local transcripts | Previous clients wrote task and fleet transcripts to local files. | Remove once the server transcript is authoritative. |
 
-## Execution order
+## Execution order and release status
 
-Use this file as the release checklist. Complete milestones 1 and 2 and deploy
-Release A before upgrading a server to Release B. Both releases must work with
-their matching desktop and headless clients. Release A uses the current worker
-identity and reclaim behavior. Its merge and cleanup gates must work before
-the new handoff controller ships.
+Use this file as the release checklist. Release A (milestones 1 and 2) is
+implemented and committed. Its matching desktop and headless clients must be
+staged together and its gates verified before Release B is upgraded. See the
+[worktree contract](../worktrees.md), [deployment guide](../../deploy/README.md),
+and [update guide](../updates.md) for operator steps. A packaged build passing
+CI or local packaging checks is not evidence that the release has been
+deployed and verified on staging or production.
 
-For Release B, inventory the legacy data and prepare fixtures in milestone 3.
-Implement the identity and transcript destinations in milestones 4 and 5
-before running the importer against those fixtures. Then wire explicit
-transfer in milestone 6, timed recovery in milestone 7, and rehearse both
-cutover paths in milestone 8. Each milestone's completion criteria apply to
-the normal client and server entry points.
+For Release B, inventory legacy gateway data, client archives, and worker
+journals, then prepare migration fixtures in milestone 3. Establish identity
+and the new transcript schema in milestones 4 and 5 before using the separate,
+versioned `migrate-v0.12.0` importer. The importer is optional and must run with
+gateway and client writers quiesced. Then complete ownership transfer in
+milestone 6, timed recovery in milestone 7, and rehearse rollback and cutover
+in milestone 8. Each milestone's completion criteria apply to the normal
+client and server entry points. Deployment readiness means the matching
+server/client build has also passed a staging upgrade and recovery rehearsal;
+production deployment remains a separate operator action.
 
 ## Implementation contracts
 
@@ -263,6 +270,7 @@ unified conversation, handoff, and the migration.
    source conversation ID. Scope imported event identities by source
    conversation and event ID so equal IDs in separate streams survive retries.
    The script lives outside the application and is optional.
+   The versioned importer is optional and is not a runtime compatibility path.
    **Done when** a dry run and an interrupted migration produce one ordered
    conversation per task with every original entry, and keep different tasks'
    transcripts apart, the task-to-project bindings, and the canonical UUIDs.
@@ -333,11 +341,19 @@ unified conversation, handoff, and the migration.
    repeated failover. Verify that a successor starts from the last published
    commit, can read prior context, test the existing branch, and complete the
    same task. Run the relevant race tests, Go suite, and desktop build.
-8. **Package, deploy, and verify the upgrade.** Rehearse backup, restore, and
+8. **Package, stage, and verify the upgrade.** Rehearse backup, restore, and
    the migration on a copy with active tasks, agent conversations, existing
    links, and managed worktrees. Verify repeat startup after an interrupted
-   migration. Quiesce writers and back up the server and any local transcript
-   sources before switching binaries. With import enabled, verify counts,
+   migration. Quiesce writers and back up the server, local transcript
+   archives, and every device worker journal before switching binaries. Drain
+   reachable outboxes before quiescing; record pending event counts and retain
+   journals from offline devices. Do not report cutover complete until those
+   entries are drained or recovered and verified. Pass every journal to the
+   importer with `--worker-journal` on both dry run and apply; it refuses to
+   open the gateway database if any journal is unreadable or has undelivered
+   entries. Initialize the new schema before running
+   the optional versioned importer, and quiesce all writers during import.
+   With import enabled, verify counts,
    author attribution, order and bindings before deleting superseded records
    and admitting clients. With import skipped, exercise a fresh conversation
    on an existing unfinished task. Roll back by stopping upgraded writers and
@@ -346,7 +362,9 @@ unified conversation, handoff, and the migration.
    by conversation UUID and fence old sessions from writing. Update the README,
    deployment instructions, and release notes with version and rollback steps.
    **Done when** the full Go suite, race checks, and Linux, macOS, and Windows
-   packaging and upgrade tests pass. Verify Linux-to-Windows delegation and
+   packages pass, and a matching staging deployment completes upgrade,
+   continuation, and rollback checks. Keep packaging success distinct from
+   staging acceptance and production rollout. Verify Linux-to-Windows delegation and
    MacBook-to-Linux conversation continuation on an upgraded staging deployment.
    Verify rollback from a backup before promoting the release. After deployment,
    check provider failures, blocked checkouts, handoff outcomes, and cleanup

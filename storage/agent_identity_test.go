@@ -49,6 +49,22 @@ func TestEnrolledAgentIdentityAndAttributionSurviveJournalReplacement(t *testing
 	if _, err := register(otherMachine, first, 1, now); !errors.Is(err, ErrTargetBinding) {
 		t.Fatalf("foreign enrollment claimed an existing execution: %v", err)
 	}
+	if err := store.InsertProject(ctx, Project{Ident: "other", Kind: "adhoc", ChannelName: "internal"}); err != nil {
+		t.Fatal(err)
+	}
+	foreignTask, err := store.InsertTask(ctx, TaskInsert{Project: "other", Title: "Another project", Reporter: "user"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.TransitionTask(enrolled, "other", foreignTask.ID, "in_progress", &first); !errors.Is(err, ErrTaskOwnership) {
+		t.Fatalf("hosted agent claimed outside its registered project: %v", err)
+	}
+	if _, err := store.InsertTask(enrolled, TaskInsert{Project: "other", Title: "Foreign assignment", Reporter: "agent"}, &first); !errors.Is(err, ErrTaskOwnership) {
+		t.Fatalf("hosted agent created owned work outside its registered project: %v", err)
+	}
+	if _, err := store.AdoptWorkerTask(otherMachine, "team", "", &first, nil, ""); !errors.Is(err, ErrTaskOwnership) {
+		t.Fatalf("foreign enrollment adopted another machine's worker: %v", err)
+	}
 	unknown := enrolledOrigin()
 	if _, err := store.RegisterTarget(enrolled, "team", TargetRegistration{Origin: unknown, Generation: unknown.InstanceID}, now); !errors.Is(err, ErrTargetInput) {
 		t.Fatalf("enrolled target registered without a slot: %v", err)

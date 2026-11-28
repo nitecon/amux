@@ -29,6 +29,7 @@ func reportProjectInboxNative(t *testing.T, s *Store, project string, origin age
 
 func createInboxConversation(t *testing.T, s *Store, project string, origin *agent.Origin) *Conversation {
 	t.Helper()
+	registerThreadAgent(t, s, project, "inbox-agent-"+origin.SessionID, *origin)
 	created, err := s.CreateConversation(context.Background(), project, "", origin)
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +45,7 @@ func TestReconcileProjectInboxQueuesDelegatedTargetCommentAsSourcePromptAndRepla
 	if _, err := s.EnqueueConversationCommand(ctx, conv.ProjectIdent, conv.ID, initialID, conversation.Command{Kind: "prompt", Text: "initial provider prompt"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE amux_conversation_commands SET state='claimed' WHERE conversation_id=? AND id=?`, conv.ID, initialID); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE amux_thread_commands SET state='claimed' WHERE conversation_id=? AND id=?`, conv.ID, initialID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.AddTaskComment(ctx, delegated.TargetTask.ProjectIdent, delegated.TargetTask.ID, "target-agent", "agent", "progress is ready", nil, nil); err != nil {
@@ -100,7 +101,7 @@ func TestReconcileProjectInboxDefersDraftAndRequiresAuthenticatedCurrentSource(t
 	if count != 0 {
 		t.Fatalf("draft inbox message was acknowledged: %d", count)
 	}
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_conversation_commands WHERE conversation_id=?", conversation.ID).Scan(&count); err != nil || count != 0 {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id=?", conversation.ID).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("draft session received command count=%d err=%v", count, err)
 	}
 	// An in-process report may refresh presence but cannot borrow the earlier
@@ -140,7 +141,7 @@ func TestReconcileProjectInboxRollsBackCommandWhenPerAgentAckFails(t *testing.T)
 		t.Fatal("expected per-agent ack failure")
 	}
 	var commands, acks int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_conversation_commands WHERE conversation_id=?", conversation.ID).Scan(&commands); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id=?", conversation.ID).Scan(&commands); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_confirmations WHERE message_id=?", messageID).Scan(&acks); err != nil {
@@ -155,7 +156,7 @@ func TestReconcileProjectInboxRollsBackCommandWhenPerAgentAckFails(t *testing.T)
 	if err := s.ReconcileProjectInbox(ctx, projectInboxTick(now)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_conversation_commands WHERE conversation_id=?", conversation.ID).Scan(&commands); err != nil || commands != 1 {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id=?", conversation.ID).Scan(&commands); err != nil || commands != 1 {
 		t.Fatalf("retry did not deliver once commands=%d err=%v", commands, err)
 	}
 }
@@ -180,7 +181,7 @@ func TestProjectInboxRejectsAmbiguousLiveSessionIncludingDraftInstance(t *testin
 		t.Fatalf("ambiguous identity delivered=%t err=%v", delivered, err)
 	}
 	var commands, acks int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_conversation_commands WHERE conversation_id=?", conversation.ID).Scan(&commands); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id=?", conversation.ID).Scan(&commands); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_confirmations WHERE message_id=?", messageID).Scan(&acks); err != nil || commands != 0 || acks != 0 {
@@ -189,12 +190,14 @@ func TestProjectInboxRejectsAmbiguousLiveSessionIncludingDraftInstance(t *testin
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM amux_presence_agents WHERE project_ident='tasks' AND instance_id=?", other.InstanceID); err != nil {
 		t.Fatal(err)
 	}
-	createInboxConversation(t, s, "tasks", actor)
+	if reopened := createInboxConversation(t, s, "tasks", actor); reopened.ID != conversation.ID {
+		t.Fatal("reopen duplicated the agent's conversation")
+	}
 	if err := s.ReconcileProjectInbox(ctx, projectInboxTick(now)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_confirmations WHERE message_id=?", messageID).Scan(&acks); err != nil || acks != 0 {
-		t.Fatalf("ambiguous exact-owner conversations were acknowledged count=%d err=%v", acks, err)
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_confirmations WHERE message_id=?", messageID).Scan(&acks); err != nil || acks != 1 {
+		t.Fatalf("canonical conversation did not acknowledge once: count=%d err=%v", acks, err)
 	}
 }
 
@@ -228,13 +231,13 @@ func TestProjectInboxBacklogDrainsAcrossTicksAndFullRecipientDoesNotStarvePeer(t
 			}
 		}
 		var queued, acknowledgements int
-		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_conversation_commands WHERE conversation_id=? AND state IN('queued','claimed') AND kind='prompt'", conv.ID).Scan(&queued); err != nil || queued != 128 {
+		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id=? AND state IN('queued','claimed') AND kind='prompt'", conv.ID).Scan(&queued); err != nil || queued != 128 {
 			t.Fatalf("full backlog queue=%d err=%v", queued, err)
 		}
 		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_confirmations WHERE project_ident='tasks' AND agent_id=?", actor.SessionID).Scan(&acknowledgements); err != nil || acknowledgements != 128 {
 			t.Fatalf("full backlog acknowledgements=%d err=%v", acknowledgements, err)
 		}
-		if _, err := s.db.ExecContext(ctx, `UPDATE amux_conversation_commands SET state='completed' WHERE conversation_id=? AND sequence<=4`, conv.ID); err != nil {
+		if _, err := s.db.ExecContext(ctx, `UPDATE amux_thread_commands SET state='completed' WHERE conversation_id=? AND sequence<=4`, conv.ID); err != nil {
 			t.Fatal(err)
 		}
 		tick := projectInboxTick(now.Add(6 * time.Second))
@@ -274,7 +277,7 @@ func TestProjectInboxBacklogDrainsAcrossTicksAndFullRecipientDoesNotStarvePeer(t
 		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_confirmations WHERE message_id=? AND agent_id=?", messageID, second.SessionID).Scan(&secondAcks); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_conversation_commands WHERE conversation_id=?", secondConv.ID).Scan(&secondCommands); err != nil || firstAcks != 0 || secondAcks != 1 || secondCommands != 1 {
+		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id=?", secondConv.ID).Scan(&secondCommands); err != nil || firstAcks != 0 || secondAcks != 1 || secondCommands != 1 {
 			t.Fatalf("recipient isolation firstAcks=%d secondAcks=%d secondCommands=%d err=%v", firstAcks, secondAcks, secondCommands, err)
 		}
 	})

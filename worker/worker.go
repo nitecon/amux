@@ -22,9 +22,6 @@ import (
 // partial provider resources; Run will not call methods on the failed result.
 type Open func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error)
 
-// EventArchive attaches a local transcript to a worker run.
-type EventArchive func(context.Context, storage.WorkerRun) (conversation.Sink, error)
-
 // EventObserver receives journal events after the gateway acknowledges them.
 type EventObserver func(storage.WorkerRun, string, conversation.Event)
 
@@ -35,7 +32,6 @@ type Maintenance func(context.Context, storage.WorkerRun) error
 type Config struct {
 	Observe           EventObserver
 	Maintenance       Maintenance
-	Archive           EventArchive
 	Store             *storage.Store
 	Client            *gatewayclient.Client
 	RunID             string
@@ -161,17 +157,6 @@ func Run(parent context.Context, config Config) (runErr error) {
 	if err != nil {
 		return err
 	}
-	type preload struct {
-		instructions string
-		watermark    int64
-	}
-	history, err := retryValue(parent, func() (preload, error) {
-		instructions, watermark, err := preloadConversation(parent, config.Client, *r)
-		return preload{instructions, watermark}, err
-	})
-	if err != nil {
-		return err
-	}
 	var checkoutLease *os.File
 	defer func() {
 		if checkoutLease != nil {
@@ -231,6 +216,17 @@ func Run(parent context.Context, config Config) (runErr error) {
 		}
 		return err
 	}
+	type preload struct {
+		instructions string
+		watermark    int64
+	}
+	history, err := retryValue(parent, func() (preload, error) {
+		instructions, watermark, err := preloadConversation(parent, config.Client, r)
+		return preload{instructions, watermark}, err
+	})
+	if err != nil {
+		return err
+	}
 	failures := make(chan error, 3)
 	launch := func(fn func() error) {
 		group.Add(1)
@@ -244,16 +240,13 @@ func Run(parent context.Context, config Config) (runErr error) {
 	}
 	if config.AdvertisePresence && !config.followUp {
 		launch(func() error {
-			taskID := r.LocalTaskID
-			if taskID == "" {
-				conv, err := retryValue(ctx, func() (*storage.Conversation, error) {
-					return config.Client.Conversation(ctx, r.Project, r.ConversationID)
-				})
-				if err != nil {
-					return err
-				}
-				taskID = conv.TaskID
+			conv, err := retryValue(ctx, func() (*storage.Conversation, error) {
+				return config.Client.Conversation(ctx, r.Project, r.ConversationID)
+			})
+			if err != nil {
+				return err
 			}
+			taskID := conv.TaskID
 			if taskID == "" {
 				return nil
 			}
@@ -276,14 +269,8 @@ func Run(parent context.Context, config Config) (runErr error) {
 			}
 		})
 	}
-	var archive conversation.Sink
-	if config.Archive != nil {
-		archive, err = config.Archive(ctx, *r)
-		if err != nil {
-			return err
-		}
-	}
 	var mu sync.Mutex
+	var replayingPrompt bool
 	pending := map[string]string{}
 	sink := func(_ context.Context, event conversation.Event) error {
 		// Local commits remain available during network loss and bounded shutdown.
@@ -291,14 +278,14 @@ func Run(parent context.Context, config Config) (runErr error) {
 		defer cancel()
 		mu.Lock()
 		defer mu.Unlock()
+		// The worker already recorded the actual user request. Provider
+		// echoes of the context bootstrap would duplicate the transcript.
+		if replayingPrompt && (event.Kind == "user_delta" || event.Kind == "user_snapshot") {
+			return nil
+		}
 		id, err := config.Store.QueueWorkerEvent(saveCtx, r.ID, event)
 		if err != nil {
 			return err
-		}
-		if archive != nil {
-			if err := archive(saveCtx, event); err != nil {
-				return err
-			}
 		}
 		switch event.Kind {
 		case "permission":
@@ -441,7 +428,23 @@ func Run(parent context.Context, config Config) (runErr error) {
 						err = sink(turnCtx, conversation.Event{Kind: "user_message", SessionID: current.NativeSessionID, MessageID: id, Text: text})
 					}
 					if err == nil {
+						mu.Lock()
+						replayingPrompt = prior != ""
+						mu.Unlock()
 						_, err = session.Prompt(turnCtx, prior+text)
+						mu.Lock()
+						replayingPrompt = false
+						mu.Unlock()
+					}
+					if prior != "" && providerContextLimit(err) {
+						const block = "The provider could not accept the complete saved conversation. Which provider or model with a larger context should continue this work?"
+						if thread, lookupErr := config.Client.Conversation(ctx, r.Project, r.ConversationID); lookupErr == nil && thread.TaskID != "" {
+							if _, askErr := config.Client.AskTaskQuestion(ctx, r.Project, thread.TaskID, block, nil, &r.Owner); askErr != nil {
+								err = errors.Join(err, askErr)
+							}
+						} else if lookupErr == nil {
+							err = errors.Join(err, sink(ctx, conversation.Event{Kind: "local_error", SessionID: current.NativeSessionID, Text: block}))
+						}
 					}
 					outcome := "done"
 					if err != nil {

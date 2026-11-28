@@ -73,6 +73,8 @@ func TestCleanupThresholdAndQuestionDeduplication(t *testing.T) {
 			_, _ = w.Write([]byte("[]"))
 		case r.URL.Path == "/v1/questions" && r.Method == http.MethodGet:
 			_, _ = w.Write([]byte("[]"))
+		case strings.Contains(r.URL.Path, "/conversations/"):
+			_ = json.NewEncoder(w).Encode(storage.Conversation{ID: taskTwo, ProjectIdent: "demo", TaskID: taskTwo})
 		case strings.HasSuffix(r.URL.Path, "/questions") && r.Method == http.MethodPost:
 			questions.Add(1)
 			w.WriteHeader(http.StatusCreated)
@@ -81,7 +83,7 @@ func TestCleanupThresholdAndQuestionDeduplication(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": strings.TrimPrefix(strings.Split(r.URL.Path, "/tasks/")[1], "/questions"), "project_ident": "demo", "title": "occupied task", "status": "in_progress"})
 		}
 	})
-	run := storage.WorkerRun{Project: "demo", LocalTaskID: taskTwo, Owner: agent.Origin{SessionID: "session", InstanceID: "instance"}}
+	run := storage.WorkerRun{Project: "demo", ConversationID: taskTwo, Owner: agent.Origin{SessionID: "session", InstanceID: "instance"}}
 	runner := Runner{Client: client, Root: root, Project: "demo", Checkout: project, Slots: 1, ManagedCount: 2, Run: run}
 	for i := 0; i < 2; i++ {
 		if err := runner.Reconcile(ctx); err != nil {

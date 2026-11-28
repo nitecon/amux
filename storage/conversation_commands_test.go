@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/identity/agent"
 )
@@ -28,7 +29,7 @@ func commandConversation(t *testing.T) (*Store, *Conversation, *agent.Origin) {
 }
 
 func TestPendingTaskConversationsUsesPendingPromptIndex(t *testing.T) {
-	ctx := context.Background()
+	ctx := auth.WithPrincipal(context.Background(), "api-key")
 	s, existing, actor := commandConversation(t)
 	c, err := s.CreateConversationWithPrincipal(ctx, "tasks", existing.TaskID, actor, nil, "api-key")
 	if err != nil {
@@ -56,8 +57,8 @@ func TestPendingTaskConversationsUsesPendingPromptIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	details := strings.Join(plan, "\n")
-	if !strings.Contains(details, "USING INDEX amux_pending_conversation_prompts") ||
-		!strings.Contains(details, "SEARCH c USING INDEX sqlite_autoindex_amux_conversations_1 (id=?)") {
+	if !strings.Contains(details, "USING INDEX amux_pending_thread_prompts") ||
+		!strings.Contains(details, "SEARCH c USING INDEX sqlite_autoindex_amux_threads_1 (id=?)") {
 		t.Fatalf("discovery must scan pending prompts and look up conversations by ID:\n%s", details)
 	}
 

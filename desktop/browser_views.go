@@ -12,7 +12,6 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
 	"github.com/nitecon/amux/gatewayclient"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
 )
@@ -179,7 +178,7 @@ func (b *Browser) openStandaloneConversation(chat storage.Conversation) {
 		b.persist()
 		content := child.Content()
 		if chat.FleetHostname != nil {
-			identity := agent.DisplayName(chat.Owner) + " · " + providerConversationLabel(chat.Provider)
+			identity := conversationOwnerName(chat) + " · " + providerConversationLabel(chat.Provider)
 			if *chat.FleetHostname != "" {
 				identity += " · " + *chat.FleetHostname
 			}

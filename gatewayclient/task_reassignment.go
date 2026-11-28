@@ -160,7 +160,7 @@ func (c *Client) boundTaskTargetDirectory(ctx context.Context, project string) (
 
 func validateTaskAssignmentReceipt(raw json.RawMessage, project, id string, target storage.RegisteredTargetIdentity, requiredOS, operation string) (*storage.Task, error) {
 	ack, err := taskAcknowledgement(raw, project, id)
-	if err != nil || ack.Status != "todo" || ack.OwnerOrigin == nil || *ack.OwnerOrigin != target.Origin {
+	if err != nil || (ack.Status != "todo" && !(operation == "assignment" && storage.IsActiveTaskStatus(ack.Status))) || ack.OwnerOrigin == nil || *ack.OwnerOrigin != target.Origin {
 		return nil, fmt.Errorf("%s receipt did not confirm the requested owner; inspect the task before retrying", operation)
 	}
 	var routing struct {

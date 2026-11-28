@@ -133,7 +133,7 @@ jobs:
           fi
           python scripts/test_release_handoff.py "$directory/amux-${{ matrix.platform }}-$TAG.${{ matrix.archive }}" --source-bin bin
       - name: Build the one-time conversation importer
-        if: github.ref == 'refs/tags/v0.12.0'
+        if: github.ref_type != 'tag' || github.ref == 'refs/tags/v0.12.0'
         shell: bash
         run: |
           go build -trimpath -o "dist/amux-migrate-v0.12.0-${{ matrix.platform }}${{ matrix.ext }}" ./tools/migrate-v0.12.0

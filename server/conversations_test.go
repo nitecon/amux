@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/identity/agent"
@@ -28,20 +29,61 @@ func TestConversationAPIReplaysTaskTranscriptAndFencesWorker(t *testing.T) {
 		t.Fatalf("create %d %s", created.Code, created.Body)
 	}
 	var c storage.Conversation
-	if err = json.Unmarshal(created.Body.Bytes(), &c); err != nil {
+	if err = json.Unmarshal(created.Body.Bytes(), &c); err != nil || c.ID != task.ID || c.Generation != 1 {
 		t.Fatal(err)
 	}
 	path := "/v1/projects/tasks/conversations/" + c.ID
-	bound := taskRequest(h, "PUT", path+"/session", `{"native_session_id":"provider-session"}`, actor)
+	bound := taskRequest(h, "PUT", path+"/session", `{"native_session_id":"provider-session","generation":1}`, actor)
 	if bound.Code != 200 {
 		t.Fatalf("bind %d %s", bound.Code, bound.Body)
 	}
-	raw, _ := json.Marshal(map[string]any{"id": uuid.NewString(), "event": conversation.Event{Kind: "tool_call", SessionID: "provider-session", ToolCallID: "tool-1", Title: "Inspect", Status: "pending"}})
-	for i := 0; i < 2; i++ {
-		posted := taskRequest(h, "POST", path+"/events", string(raw), actor)
-		if posted.Code != 200 {
-			t.Fatalf("post %d %s", posted.Code, posted.Body)
+	input := conversation.Append{ID: uuid.NewString(), Generation: 1, Event: conversation.Event{Kind: "tool_call", SessionID: "provider-session", ToolCallID: "tool-1", Title: "Inspect", Status: "pending"}}
+	server := httptest.NewServer(h)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	connect := func(owner *agent.Origin) (*websocket.Conn, *http.Response, error) {
+		header := http.Header{"Authorization": []string{"Bearer task-key"}}
+		header.Set("X-Agent-Session-Id", owner.SessionID)
+		header.Set("X-Agent-Instance-Id", owner.InstanceID)
+		header.Set("X-Agent-Provider", owner.Provider)
+		header.Set("X-Agent-OS", owner.OS)
+		return websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+path+"/append", &websocket.DialOptions{HTTPHeader: header})
+	}
+	first, _, err := connect(actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Write(ctx, first, input); err != nil {
+		t.Fatal(err)
+	}
+	// A committed frame is present before the client reads its receipt.
+	for {
+		thread, err := s.Conversation(ctx, "tasks", task.ID)
+		if err != nil {
+			t.Fatal(err)
 		}
+		if thread.Watermark == 1 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("event was not committed")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	first.CloseNow()
+	connection, _, err := connect(actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.CloseNow()
+	var receipt conversation.AppendReceipt
+	if err := wsjson.Write(ctx, connection, input); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Read(ctx, connection, &receipt); err != nil || receipt.Status != 200 || receipt.Sequence != 1 || receipt.ID != input.ID {
+		t.Fatalf("reconnect receipt %+v %v", receipt, err)
 	}
 	replay := taskRequest(h, "GET", path+"/events?after=0&limit=10", "", nil)
 	var events []storage.ConversationEvent
@@ -50,13 +92,18 @@ func TestConversationAPIReplaysTaskTranscriptAndFencesWorker(t *testing.T) {
 	}
 	other := *actor
 	other.InstanceID = uuid.NewString()
-	resume := taskRequest(h, "POST", path+"/resume", `{"previous_instance_id":"`+actor.InstanceID+`"}`, &other)
+	resume := taskRequest(h, "POST", path+"/resume", `{"previous_instance_id":"`+actor.InstanceID+`","generation":1}`, &other)
 	if resume.Code != 200 {
 		t.Fatalf("resume %d %s", resume.Code, resume.Body)
 	}
-	stale := taskRequest(h, "POST", path+"/events", string(raw), actor)
-	if stale.Code != 409 {
-		t.Fatalf("stale retry accepted %d %s", stale.Code, stale.Body)
+	if err := wsjson.Write(ctx, connection, input); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Read(ctx, connection, &receipt); err != nil || receipt.Status != 409 {
+		t.Fatalf("open stale writer accepted: %+v %v", receipt, err)
+	}
+	if _, stale, err := connect(actor); err == nil || stale == nil || stale.StatusCode != 409 {
+		t.Fatalf("stale retry accepted: %v %v", stale, err)
 	}
 	foreign := taskRequest(h, "GET", "/v1/projects/foreign/conversations/"+c.ID, "", nil)
 	if foreign.Code != 404 {
@@ -89,7 +136,7 @@ func TestConversationAPIRejectsMalformedRequests(t *testing.T) {
 		{"PUT", "/session", `{"native_session_id":""}`, actor, 400},
 		{"PUT", "/session", `{"native_session_id":"native","unknown":true}`, actor, 400},
 		{"POST", "/resume", `{}`, actor, 400},
-		{"POST", "/events", `{"id":"bad","event":{}}`, actor, 400},
+		{"POST", "/events", `{"id":"bad","event":{}}`, actor, 405},
 		{"GET", "/events?after=-1", "", nil, 400},
 		{"GET", "/events?limit=1001", "", nil, 400},
 		{"GET", "/events?after=0&after=1", "", nil, 400},

@@ -168,9 +168,12 @@ func TestPendingTaskConversationsAreScopedToAuthenticatedPrincipal(t *testing.T)
 	if _, err := s.BindConversationSessionWithPrincipal(ctx, "tasks", c.ID, "provider-session", actor, "node-b"); !errors.Is(err, storage.ErrTaskOwnership) {
 		t.Fatalf("foreign principal rebind err=%v", err)
 	}
-	// A legacy conversation has no recorded principal. Binding it, even by a
-	// foreign client, must not establish ownership or reveal it as pending.
-	legacy, err := s.CreateConversation(ctx, "tasks", task.ID, actor)
+	// An unbound test thread does not acquire a principal from session binding.
+	unboundTask, err := s.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Unbound test", Reporter: "user"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := s.CreateConversation(ctx, "tasks", unboundTask.ID, actor)
 	if err != nil {
 		t.Fatal(err)
 	}

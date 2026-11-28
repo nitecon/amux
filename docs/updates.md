@@ -76,6 +76,12 @@ Each stable tag publishes these assets together after all three platform jobs pa
 | macOS Apple Silicon | `amux-macos-aarch64-vMAJOR.MINOR.PATCH.zip` |
 | All platforms | `SHA256SUMS` |
 
+Release v0.12.0 also publishes a separate checksummed transcript importer for
+each platform. The assets are `amux-migrate-v0.12.0-linux-x86_64`,
+`amux-migrate-v0.12.0-windows-x86_64.exe`, and
+`amux-migrate-v0.12.0-macos-aarch64`. Use the binary for the host holding
+the gateway database. See the [cutover procedure](../deploy/README.md#release-b-transcript-cutover).
+
 Linux and Windows bundles contain the CLI, desktop, bundled tools, model
 catalog and build metadata at the archive root. On macOS they are inside
 `amux.app`, which is sealed with an ad-hoc code signature. The updater verifies

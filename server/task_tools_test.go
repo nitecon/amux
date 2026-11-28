@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/gatewayclient"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
@@ -78,8 +80,8 @@ func TestAgentTaskToolsCatalogSchemas(t *testing.T) {
 	}
 }
 
-func TestLocalConversationTaskToolsCatalogSchemas(t *testing.T) {
-	tools := LocalConversationTaskTools()
+func TestStandaloneConversationTaskToolsCatalogSchemas(t *testing.T) {
+	tools := StandaloneConversationTaskTools()
 	want := []string{"task_get", "project_message_thread", "task_list", "task_create", "task_delegate", "task_comment"}
 	if len(tools) != len(want) {
 		t.Fatalf("local catalog length %d, want %d", len(tools), len(want))
@@ -146,7 +148,7 @@ func TestLocalConversationTaskToolsCatalogSchemas(t *testing.T) {
 		t.Fatalf("ParseTaskDelegateArgs local mode accepted notify_results: %v", err)
 	}
 	tools[0].InputSchema[0] = 'x'
-	if LocalConversationTaskTools()[0].InputSchema[0] != '{' {
+	if StandaloneConversationTaskTools()[0].InputSchema[0] != '{' {
 		t.Fatal("local catalog schema bytes are shared with callers")
 	}
 }
@@ -307,10 +309,15 @@ func TestTaskToolRootCreationRules(t *testing.T) {
 	}
 }
 
-func TestTaskToolLinksFirstCreatedTaskToStandaloneConversation(t *testing.T) {
+func TestTaskToolCreatesTasksWithoutChangingStandaloneIdentity(t *testing.T) {
 	store, _ := taskAPI(t)
 	ctx := context.Background()
 	actor := apiActor()
+	slot := 1
+	target, err := store.RegisterTarget(auth.WithEnrolledMachine(ctx, "test-host"), "tasks", storage.TargetRegistration{Slot: &slot, Origin: *actor, Generation: actor.InstanceID}, time.Now())
+	if err != nil || target.Agent == nil {
+		t.Fatalf("register actor: %+v %v", target, err)
+	}
 	chat, err := store.CreateConversation(ctx, "tasks", "", actor)
 	if err != nil {
 		t.Fatal(err)
@@ -336,11 +343,11 @@ func TestTaskToolLinksFirstCreatedTaskToStandaloneConversation(t *testing.T) {
 	first := create("First conversation task")
 	second := create("Further conversation task")
 	linked, err := store.Conversation(ctx, "tasks", chat.ID)
-	if err != nil || linked == nil || linked.TaskID != first.ID || linked.TaskID == second.ID {
+	if err != nil || linked == nil || linked.TaskID != "" || linked.ID != target.Agent.ID || first.ID == second.ID {
 		t.Fatalf("conversation link %+v: %v", linked, err)
 	}
 	items, err := store.TaskConversations(ctx, "tasks", first.ID, "", 10)
-	if err != nil || len(items) != 1 || items[0].ID != chat.ID {
+	if err != nil || len(items) != 0 {
 		t.Fatalf("linked task history %+v: %v", items, err)
 	}
 }

@@ -68,7 +68,15 @@ func TestNativeACPHelper(t *testing.T) {
 			respond(map[string]any{})
 		case "session/prompt":
 			promptID = req.ID
-			file, err := os.OpenFile("prompts", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+			marker := "prompts"
+			if directory := os.Getenv("AMUX_TEST_ACP_MARKERS"); directory != "" {
+				cwd, err := os.Getwd()
+				if err != nil {
+					os.Exit(13)
+				}
+				marker = filepath.Join(directory, filepath.Base(cwd)+".prompts")
+			}
+			file, err := os.OpenFile(marker, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 			if err != nil {
 				os.Exit(13)
 			}
@@ -90,7 +98,9 @@ func TestNativeACPHelper(t *testing.T) {
 			encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": promptID, "result": map[string]any{"stopReason": "end_turn"}})
 		}
 	}
-	os.WriteFile("closed", []byte("EOF"), 0600)
+	if os.Getenv("AMUX_TEST_ACP_MARKERS") == "" {
+		os.WriteFile("closed", []byte("EOF"), 0600)
+	}
 	os.Exit(0)
 }
 
@@ -368,7 +378,7 @@ func TestWorkerInvalidGoalFailsBeforeSavingRun(t *testing.T) {
 	}
 	defer db.Close()
 	var runs int64
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_worker_runs").Scan(&runs); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_worker_runs").Scan(&runs); err != nil {
 		t.Fatal(err)
 	}
 	if runs != 0 {

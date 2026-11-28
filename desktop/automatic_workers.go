@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/internal/localconversation"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
 )
@@ -61,7 +60,6 @@ func (m *WorkerManager) runAutomaticWorkers(ctx context.Context, updates <-chan 
 	providers := make(map[string]bool)
 	var scopes []automaticWorkerScope
 	var workers sync.WaitGroup
-	var presence *localconversation.RustPresence
 	defer workers.Wait()
 	timer := time.NewTimer(automaticWorkerSteadyInterval)
 	defer timer.Stop()
@@ -75,7 +73,7 @@ func (m *WorkerManager) runAutomaticWorkers(ctx context.Context, updates <-chan 
 		timer.Reset(interval)
 	}
 	var checked time.Time
-	capabilitiesKnown, native := false, false
+	capabilitiesKnown := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -92,20 +90,12 @@ func (m *WorkerManager) runAutomaticWorkers(ctx context.Context, updates <-chan 
 				resetTimer(automaticWorkerRetryInterval)
 				continue
 			}
-			if !available && (!m.useTaskStream || m.taskConversationRoot == "") {
+			if !available {
 				report("Automatic agents: the gateway does not support native worker assignment.")
 				resetTimer(automaticWorkerSteadyInterval)
 				continue
 			}
-			capabilitiesKnown, native = true, available
-			if !native {
-				presence = localconversation.NewRustPresence()
-				workers.Add(1)
-				go func() {
-					defer workers.Done()
-					presence.Run(ctx, m.client)
-				}()
-			}
+			capabilitiesKnown = true
 		}
 		if len(scopes) > 0 && time.Since(checked) >= time.Minute {
 			for _, provider := range defaultChatProviders {
@@ -164,12 +154,8 @@ func (m *WorkerManager) runAutomaticWorkers(ctx context.Context, updates <-chan 
 				workers.Add(1)
 				go func() {
 					defer workers.Done()
-					if !native {
-						run.done <- (localconversation.LegacyTaskWorker{Store: m.store, Client: m.client, TranscriptRoot: m.taskConversationRoot, Open: m.open}).Run(ctx, *pool, run.drain, presence)
-						return
-					}
 					run.done <- runAutomaticPool(ctx, worker.PoolConfig{
-						Store: m.store, Client: m.client, PoolID: pool.ID, Open: m.open, Archive: m.archive, Drain: run.drain, StreamAssignments: m.useTaskStream,
+						Store: m.store, Client: m.client, PoolID: pool.ID, Open: m.open, Drain: run.drain, StreamAssignments: m.useTaskStream,
 					})
 				}()
 			}
@@ -207,7 +193,7 @@ func (m *WorkerManager) automaticPool(ctx context.Context, id, project, director
 		if len(command) == 0 {
 			command = []string{"agy", "acp", "--stdio"}
 		}
-		command[0] = localProviderExecutable(command[0])
+		command[0] = worker.ProviderExecutable(command[0])
 		return m.store.CreateWorkerPool(ctx, storage.WorkerPool{
 			ID: id, Server: m.client.Endpoint(), Project: project, Directory: directory, Provider: provider, OS: machineOS, SlotCount: 1, Command: command,
 		})
@@ -218,4 +204,4 @@ func (m *WorkerManager) automaticPool(ctx context.Context, id, project, director
 	return pool, err
 }
 
-var providerAvailable = localconversation.ProviderAvailable
+var providerAvailable = worker.ProviderAvailable

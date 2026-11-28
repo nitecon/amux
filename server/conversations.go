@@ -20,6 +20,7 @@ func (a *api) registerConversationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/projects/{ident}/conversations", a.createConversation)
 	mux.HandleFunc("GET /v1/projects/{ident}/tasks/{id}/conversations", a.listConversations)
 	mux.HandleFunc("GET /v1/projects/{ident}/conversations", a.listConversations)
+	mux.HandleFunc("GET /v1/projects/{ident}/conversation-approvals", a.conversationApprovals)
 	mux.HandleFunc("GET /v1/projects/{ident}/conversations/{conversation}", a.getConversation)
 	mux.HandleFunc("PUT /v1/projects/{ident}/conversations/{conversation}/session", a.bindConversation)
 	mux.HandleFunc("POST /v1/projects/{ident}/conversations/{conversation}/resume", a.resumeConversation)
@@ -27,6 +28,15 @@ func (a *api) registerConversationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/projects/{ident}/conversations/{conversation}/reset", a.resetStandaloneConversation)
 	mux.HandleFunc("GET /v1/projects/{ident}/conversations/{conversation}/events", a.conversationEvents)
 	mux.HandleFunc("GET /v1/projects/{ident}/conversations/{conversation}/stream", a.conversationStream)
+}
+
+func (a *api) conversationApprovals(w http.ResponseWriter, r *http.Request) {
+	result, err := a.store.ConversationApprovals(r.Context(), r.PathValue("ident"))
+	if err != nil {
+		conversationError(w, err)
+		return
+	}
+	writeJSON(w, result)
 }
 func conversationError(w http.ResponseWriter, err error) {
 	switch {

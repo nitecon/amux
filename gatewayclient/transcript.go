@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 
 	"github.com/nitecon/amux/storage"
 )
@@ -37,6 +39,12 @@ func (c *Client) ReplayConversation(ctx context.Context, thread storage.Conversa
 		}
 	}
 	return nil
+}
+
+func (c *Client) ConversationApprovals(ctx context.Context, project string) ([]storage.ConversationApproval, error) {
+	var result []storage.ConversationApproval
+	err := c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/conversation-approvals", nil, nil, &result)
+	return result, err
 }
 
 // ExportConversation streams one committed transcript snapshot as JSON Lines.

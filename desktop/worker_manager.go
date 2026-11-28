@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sync"
 
 	"github.com/google/uuid"
@@ -17,12 +15,10 @@ import (
 )
 
 type WorkerManagerConfig struct {
-	Store                *storage.Store
-	Client               *gatewayclient.Client
-	Open                 worker.Open
-	ConversationRoot     string
-	TaskConversationRoot string
-	UseTaskStream        bool
+	Store         *storage.Store
+	Client        *gatewayclient.Client
+	Open          worker.Open
+	UseTaskStream bool
 }
 
 type WorkerManagerState string
@@ -52,15 +48,12 @@ type workerManagerRun struct {
 // WorkerManager owns one RunPool lifetime. The caller owns the profile lock and
 // Store lifetime and must wait for Close before closing the Store.
 type WorkerManager struct {
-	mu                   sync.Mutex
-	store                *storage.Store
-	client               *gatewayclient.Client
-	open                 worker.Open
-	archive              worker.EventArchive
-	useTaskStream        bool
-	taskStreamDone       chan struct{}
-	conversationRoot     string
-	taskConversationRoot string
+	mu             sync.Mutex
+	store          *storage.Store
+	client         *gatewayclient.Client
+	open           worker.Open
+	useTaskStream  bool
+	taskStreamDone chan struct{}
 
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -77,12 +70,8 @@ func NewWorkerManager(config WorkerManagerConfig) (*WorkerManager, error) {
 	if config.Store == nil || config.Client == nil {
 		return nil, fmt.Errorf("worker manager requires a local store and gateway client")
 	}
-	var archive worker.EventArchive
-	if config.TaskConversationRoot != "" {
-		archive = archiveTaskWorker(config.TaskConversationRoot, config.Client)
-	}
 	return &WorkerManager{
-		store: config.Store, client: config.Client, open: config.Open, archive: archive, useTaskStream: config.UseTaskStream, conversationRoot: config.ConversationRoot, taskConversationRoot: config.TaskConversationRoot,
+		store: config.Store, client: config.Client, open: config.Open, useTaskStream: config.UseTaskStream,
 		snapshot: WorkerManagerSnapshot{State: WorkerManagerIdle},
 	}, nil
 }
@@ -130,13 +119,7 @@ func (m *WorkerManager) RunConversationWithCommand(ctx context.Context, project,
 		return err
 	}
 	if directory == "" {
-		if m.conversationRoot == "" || project == "" || projectid.SanitizeIdent(project) != project {
-			return fmt.Errorf("a valid project and conversation directory are required")
-		}
-		directory = filepath.Join(m.conversationRoot, project, "conversations")
-		if err := os.MkdirAll(directory, 0700); err != nil {
-			return fmt.Errorf("create project conversation directory: %w", err)
-		}
+		return fmt.Errorf("worker requires a project checkout directory")
 	}
 	run, chat, err := worker.PrepareRun(ctx, m.store, m.client, project, "", directory, provider, command, nil)
 	if err != nil {
@@ -314,7 +297,7 @@ func (m *WorkerManager) launch(gen uint64, pool *storage.WorkerPool, ctx context
 	m.snapshot.Pool = cloneWorkerPool(pool)
 	m.mu.Unlock()
 	go func() {
-		err := worker.RunPool(ctx, worker.PoolConfig{Store: m.store, Client: m.client, PoolID: pool.ID, Open: m.open, Archive: m.archive, StreamAssignments: m.useTaskStream})
+		err := worker.RunPool(ctx, worker.PoolConfig{Store: m.store, Client: m.client, PoolID: pool.ID, Open: m.open, StreamAssignments: m.useTaskStream})
 		lifetimeErr := ctx.Err()
 		cancel()
 		m.finish(gen, lifetimeErr, err)

@@ -188,8 +188,6 @@ func run(parent context.Context, args []string) error {
 	stopFleet()
 	activeGatewayMode := gatewayPrefs.Mode
 
-	chatRoot := filepath.Join(filepath.Dir(clientConfigPath), "conversations")
-
 	windowApp := app.New()
 	windowApp.Settings().SetTheme(desktop.WorkspaceTheme())
 	restartRequested := false
@@ -243,7 +241,7 @@ func run(parent context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	view, err = desktop.NewBrowser(desktop.BrowserConfig{ClientConfigPath: clientConfigPath, Client: client, LocalConversationsDirectory: chatRoot, PreferencesPath: preferences, WorkPreferencesPath: workPreferencesPath, GatewaySetup: setupConfig, NewWindow: windowApp.NewWindow, NotifyGlobal: func(message string) {
+	view, err = desktop.NewBrowser(desktop.BrowserConfig{ClientConfigPath: clientConfigPath, Client: client, PreferencesPath: preferences, WorkPreferencesPath: workPreferencesPath, GatewaySetup: setupConfig, NewWindow: windowApp.NewWindow, NotifyGlobal: func(message string) {
 		windowApp.SendNotification(fyne.NewNotification("Amux notification", message))
 	}, AppControls: desktop.NewAppControlsPanel(cliExecutable, func(archive string) error {
 		if err := scheduleDesktopUpdate(ctx, cliExecutable, clientConfigPath, client.Endpoint(), archive, args); err != nil {

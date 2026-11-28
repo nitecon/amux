@@ -151,6 +151,9 @@ func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent
 		if !human && (currentActor == nil || task.OwnerOrigin == nil || *task.OwnerOrigin != *currentActor) {
 			return ErrTaskOwnership
 		}
+		if err := requireCurrentTaskExecution(ctx, tx, task, &target.Origin); err != nil {
+			return err
+		}
 		if proof != nil {
 			if err := verifyTaskHandoffProof(ctx, tx, task, proof); err != nil {
 				return err
@@ -164,6 +167,21 @@ func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent
 			}
 			if auth.EnrolledMachineID(ctx) != "" && registered == nil {
 				return fmt.Errorf("%w: recipient has no enrolled agent identity", ErrTaskConflict)
+			}
+			presence, _, err := livePresenceSnapshot(ctx, tx, now.UnixMilli())
+			if err != nil {
+				return err
+			}
+			var available bool
+			for _, candidate := range presence {
+				available = available || candidate.AvailableForHandoff(task, target.Origin)
+			}
+			free, err := handoffTargetHasCapacity(ctx, tx, task, target.Origin)
+			if err != nil {
+				return err
+			}
+			if !available || !free {
+				return fmt.Errorf("%w: recipient is not idle and eligible to adopt the task", ErrTaskConflict)
 			}
 		}
 		requiredOS, err := taskplatform.RequiredOS(task.Labels)
@@ -182,6 +200,19 @@ func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent
 			return err
 		}
 		if err := ensureReviewer(ctx, tx, task, &target.Origin); err != nil {
+			return err
+		}
+		// A human selection can arrive after automatic assignment to the same
+		// execution. Preserve its conversation, commands and active checkout.
+		if human && task.OwnerOrigin != nil && *task.OwnerOrigin == target.Origin {
+			routing, err := json.Marshal(TaskRouting{Mode: "session", Target: &target})
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE tasks SET routing_json=?,updated_at=? WHERE id=? AND routing_json<>?", string(routing), now.UnixMilli(), task.ID, string(routing)); err != nil {
+				return err
+			}
+			result, err = readTask(ctx, tx, project, id)
 			return err
 		}
 		if err := commitTaskOwnerTransfer(ctx, tx, task, &target, now.UnixMilli()); err != nil {
@@ -214,5 +245,6 @@ func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent
 	if err != nil {
 		return nil, err
 	}
+	s.wakeConversations()
 	return result, nil
 }

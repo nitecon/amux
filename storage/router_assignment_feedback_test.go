@@ -224,7 +224,7 @@ func TestRouterAssignmentFeedbackAdoptionFencesNativeRelease(t *testing.T) {
 		t.Fatalf("adopted task released: %+v %v", current, err)
 	}
 	var prompts int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_conversation_commands WHERE kind='prompt'").Scan(&prompts); err != nil || prompts != 1 {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_commands WHERE kind='prompt'").Scan(&prompts); err != nil || prompts != 1 {
 		t.Fatalf("initial prompt count=%d err=%v", prompts, err)
 	}
 }
@@ -397,10 +397,10 @@ func TestRouterAssignmentFeedbackAdoptionRaceNeverReleasesAdoptedRun(t *testing.
 		t.Fatal(err)
 	}
 	var runs, prompts int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_assignment_runs WHERE task_id=?", task.ID).Scan(&runs); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_runs WHERE task_id=?", task.ID).Scan(&runs); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_conversation_commands WHERE kind='prompt'").Scan(&prompts); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_commands WHERE kind='prompt'").Scan(&prompts); err != nil {
 		t.Fatal(err)
 	}
 	if adopted.result != nil {

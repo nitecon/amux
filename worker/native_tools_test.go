@@ -1,12 +1,9 @@
 package worker
 
 import (
-	"context"
-	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/nitecon/amux/identity/agent"
@@ -24,7 +21,7 @@ func TestNativeMCPArgsUseSavedRunIdentity(t *testing.T) {
 		"--conversation", run.ConversationID, "--session", run.Owner.SessionID,
 		"--instance", run.Owner.InstanceID, "--provider", run.Owner.Provider,
 		"--os", run.Owner.OS, "--goal", goal}
-	if got := nativeMCPArgs(run, config.LocalConversation); !reflect.DeepEqual(got, want) {
+	if got := nativeMCPArgs(run); !reflect.DeepEqual(got, want) {
 		t.Fatalf("native MCP args = %#v, want %#v", got, want)
 	}
 }
@@ -32,7 +29,7 @@ func TestNativeMCPArgsUseSavedRunIdentity(t *testing.T) {
 func TestNativeMCPEnrolledLaunchOmitsCredentialArguments(t *testing.T) {
 	config := NativeToolsConfig{Executable: "/opt/amux", Server: "https://gateway.example", EnrolledProfile: "/private/profile/local-client.json"}
 	run := storage.WorkerRun{Server: config.Server, Project: "demo", Directory: "/checkout", ConversationID: "conversation", Owner: agent.Origin{SessionID: "session", InstanceID: "instance", Provider: "codex", OS: "linux"}}
-	args := nativeMCPArgs(run, config.LocalConversation)
+	args := nativeMCPArgs(run)
 	for _, arg := range args {
 		if arg == "--api-key-env" {
 			t.Fatalf("enrolled MCP args included bearer credential configuration: %#v", args)
@@ -145,7 +142,7 @@ func TestNativeProviderEnvUsesSavedRunIdentityWithoutDuplicateOverrides(t *testi
 
 func TestNativeMCPArgsEncodeUnscopedGoalExplicitly(t *testing.T) {
 	config := NativeToolsConfig{Server: "https://gateway.example", APIKeyEnv: "GATEWAY_API_KEY"}
-	args := nativeMCPArgs(storage.WorkerRun{Server: config.Server}, false)
+	args := nativeMCPArgs(storage.WorkerRun{Server: config.Server})
 	if len(args) < 2 || args[len(args)-2] != "--goal" || args[len(args)-1] != "" {
 		t.Fatalf("unscoped goal was not explicit in MCP args: %#v", args)
 	}
@@ -161,48 +158,5 @@ func TestValidEnvName(t *testing.T) {
 		if validEnvName(name) {
 			t.Errorf("invalid environment name %q accepted", name)
 		}
-	}
-}
-
-func TestLocalConversationMCPArgsAndValidation(t *testing.T) {
-	executable := filepath.Join(t.TempDir(), "amux")
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	config := NativeToolsConfig{
-		Executable: executable, Server: "https://gateway.example",
-		EnrolledProfile: "/private/profile/local-client.json", LocalConversation: true,
-	}
-	run := storage.WorkerRun{
-		Project: "demo", Directory: t.TempDir(), ConversationID: "018f0000-0000-7000-8000-000000000001",
-		Owner: agent.Origin{
-			SessionID: "018f0000-0000-7000-8000-000000000002", InstanceID: "018f0000-0000-7000-8000-000000000003",
-			Provider: "codex", OS: "macos",
-		},
-	}
-	args := nativeMCPArgs(run, config.LocalConversation)
-	foundLocalFlag := false
-	for _, arg := range args {
-		if arg == "--local-conversation" {
-			foundLocalFlag = true
-			break
-		}
-	}
-	if !foundLocalFlag {
-		t.Fatalf("local conversation MCP args omitted --local-conversation: %#v", args)
-	}
-	open := OpenWithNativeTools(config)
-	if _, err := open(context.Background(), storage.WorkerRun{Server: "https://other.example", Project: "demo", ConversationID: run.ConversationID, Owner: run.Owner}, nil); err == nil {
-		t.Fatal("accepted mismatched gateway server for local conversation")
-	}
-	missingOwner := run
-	missingOwner.Owner.SessionID = ""
-	if _, err := open(context.Background(), missingOwner, nil); err == nil {
-		t.Fatal("accepted incomplete agent identity for local conversation")
-	}
-	unsupported := run
-	unsupported.Owner.Provider = "unsupported"
-	if _, err := open(context.Background(), unsupported, nil); err == nil || !strings.Contains(err.Error(), "not implemented") {
-		t.Fatalf("local conversation with empty run.Server should fill config.Server before provider dispatch; got %v", err)
 	}
 }

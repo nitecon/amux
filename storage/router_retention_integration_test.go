@@ -175,7 +175,7 @@ func TestRetentionRuntimeKeepsOfflineNativeObligationsAndActiveDelivery(t *testi
 		t.Fatal(err)
 	}
 	protected := map[string]int64{}
-	for _, table := range []string{"amux_worker_runs", "amux_worker_commands", "amux_worker_outbox", "amux_conversations", "amux_conversation_events", "amux_conversation_commands", "amux_conversation_command_changes", "task_events", "task_stream_consumers", "task_event_deliveries", "task_review_outbox", "router_task_outbox", "amux_presence_outbox", "amux_heartbeat_outbox"} {
+	for _, table := range []string{"amux_thread_worker_runs", "amux_thread_worker_commands", "amux_thread_worker_outbox", "amux_threads", "amux_thread_events", "amux_thread_commands", "amux_thread_command_changes", "task_events", "task_stream_consumers", "task_event_deliveries", "task_review_outbox", "router_task_outbox", "amux_presence_outbox", "amux_heartbeat_outbox"} {
 		var count int64
 		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil || count == 0 {
 			t.Fatalf("missing native fixture %s count=%d: %v", table, count, err)

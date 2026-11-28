@@ -110,8 +110,8 @@ func TestAssignmentPluginWaitsForPresenceThenPreservesFIFOAndNativeAdoption(t *t
 	if err != nil || run.RunID != again.RunID || run.Conversation.ID != again.Conversation.ID {
 		t.Fatalf("native adoption duplicated run: %+v %+v %v", run, again, err)
 	}
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversations", int64(1))
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands WHERE kind='prompt'", int64(1))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_threads", int64(1))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands WHERE kind='prompt'", int64(1))
 	later, err = readTask(ctx, s.db, "presence", second.ID)
 	if err != nil || later.OwnerOrigin != nil {
 		t.Fatalf("replay allocated second task %+v %v", later, err)

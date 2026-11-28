@@ -3,6 +3,7 @@ package amuxruntime
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/nitecon/amux/config"
@@ -21,4 +22,13 @@ func CloseFleetConversation(ctx context.Context, project, id string) error {
 		return fmt.Errorf("close fleet conversation: %w", err)
 	}
 	return nil
+}
+
+func ExportConversation(ctx context.Context, project, id string, dst io.Writer) error {
+	settings := config.Get()
+	client, _, err := gatewayclient.NewForProfile(settings.GatewayEndpoint, settings.EnrolledProfile, os.Getenv(settings.APIKeyEnv))
+	if err != nil {
+		return err
+	}
+	return client.ExportConversation(ctx, project, id, dst)
 }

@@ -198,58 +198,37 @@ func TestDirectConversationsTabShowsTaskThreadNamesAndOrder(t *testing.T) {
 	if _, err := fixture.store.BindConversationSession(ctx, "demo", firstCreated.ID, "native-one", &agentOne); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(15 * time.Millisecond)
-	secondCreated, err := fixture.store.CreateConversation(ctx, "demo", fixture.first.ID, &agentTwo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(15 * time.Millisecond)
 	if _, err := fixture.store.AppendConversationEvent(ctx, "demo", firstCreated.ID, uuid.NewString(),
-		conversation.Event{Kind: "text_delta", SessionID: "native-one", Text: "latest update"}, &agentOne); err != nil {
+		conversation.Event{Kind: "text_delta", SessionID: "native-one", Text: "prior contributor report"}, &agentOne); err != nil {
 		t.Fatal(err)
 	}
-
-	for _, localDir := range []string{"", t.TempDir()} {
-		name := "gateway"
-		if localDir != "" {
-			name = "local_chats_dir"
-		}
-		t.Run(name, func(t *testing.T) {
-			b := fixture.browser
-			b.localConversationsDirectory = localDir
-			b.conversationItems = nil
-			b.taskThreadItems = nil
-			b.selection.ProjectConversation = secondCreated.ID
-			b.setMainView("Conversations")
-			waitBrowser(t, fixture.callbacks, func() bool {
-				return !b.projectConversationsLoading && len(b.standaloneChatHost.Objects) == 1 &&
-					len(taskThreadButtons(b.standaloneChatHost.Objects[0])) == 2
-			})
-
-			buttons := taskThreadButtons(b.standaloneChatHost.Objects[0])
-			listed, err := fixture.store.TaskConversations(ctx, "demo", fixture.first.ID, "", 10)
-			if err != nil {
-				t.Fatal(err)
-			}
-			sortTaskThreads(listed)
-			want := []string{conversationLabel(listed[0]), conversationLabel(listed[1])}
-			if listed[0].ID != firstCreated.ID || listed[1].ID != secondCreated.ID {
-				t.Fatalf("expected most recently updated (%s) first, got %+v", firstCreated.ID, listed)
-			}
-			if got := buttonLabels(buttons); !reflect.DeepEqual(got, want) {
-				t.Fatalf("direct Conversations tab thread labels = %#v, want %#v", got, want)
-			}
-			if buttons[0].Importance == widget.HighImportance || buttons[1].Importance != widget.HighImportance {
-				t.Fatalf("expected older-updated thread at index 1 to stay active without snapping left")
-			}
-			fynetest.Tap(buttons[0])
-			buttons = taskThreadButtons(b.standaloneChatHost.Objects[0])
-			if got := buttonLabels(buttons); !reflect.DeepEqual(got, want) {
-				t.Fatalf("after clicking leftmost thread, labels = %#v, want %#v", got, want)
-			}
-			if buttons[0].Importance != widget.HighImportance {
-				t.Fatalf("expected leftmost thread to be active after tap")
-			}
-		})
+	if _, err := fixture.store.UpdateTaskWorkflow(ctx, "demo", fixture.first.ID, storage.TaskWorkflowUpdate{
+		Status: "todo", Changeset: []byte("null"),
+	}, &agentOne); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := fixture.store.CreateConversation(ctx, "demo", fixture.first.ID, &agentTwo)
+	if err != nil || reopened.ID != firstCreated.ID || reopened.Watermark < 1 {
+		t.Fatalf("handoff did not keep the task thread: %+v %v", reopened, err)
+	}
+	b := fixture.browser
+	b.conversationItems = nil
+	b.taskThreadItems = nil
+	b.selection.ProjectConversation = reopened.ID
+	b.setMainView("Conversations")
+	waitBrowser(t, fixture.callbacks, func() bool {
+		chat := b.chats[chatKey("demo", reopened.ID)]
+		return !b.projectConversationsLoading && chat != nil && chat.model.Sequence() >= reopened.Watermark
+	})
+	buttons := taskThreadButtons(b.standaloneChatHost.Objects[0])
+	if len(buttons) != 1 || buttons[0].Importance != widget.HighImportance {
+		t.Fatalf("task view has %d threads after handoff", len(buttons))
+	}
+	var found bool
+	for _, item := range b.chats[chatKey("demo", reopened.ID)].Snapshot().Items {
+		found = found || item.Text == "prior contributor report"
+	}
+	if !found {
+		t.Fatal("prior agent transcript was lost during handoff")
 	}
 }

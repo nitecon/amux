@@ -57,17 +57,18 @@ func TestConversationAgentPickerOpensRemoteChatThroughGateway(t *testing.T) {
 	remoteHost := "remote-linux"
 	remote := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}
 	local := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: localOS}
-	chat := storage.Conversation{ID: uuid.NewString(), ProjectIdent: "demo", Provider: remote.Provider, Owner: remote}
+	remoteID, localID := uuid.NewString(), uuid.NewString()
+	chat := storage.Conversation{ID: remoteID, ProjectIdent: "demo", Provider: remote.Provider, Owner: remote, Generation: 1}
 	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler {
 		next = withoutComposerNavigationStream(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/v1/projects/demo/worker-presence":
 				_ = json.NewEncoder(w).Encode([]storage.AgentPresence{
-					{State: "idle", PresenceAgent: storage.PresenceAgent{ProjectIdent: "demo", Hostname: &remoteHost, Origin: remote}},
-					{State: "idle", PresenceAgent: storage.PresenceAgent{ProjectIdent: "demo", Hostname: &host, Origin: local}},
+					{State: "idle", PresenceAgent: storage.PresenceAgent{ProjectIdent: "demo", Hostname: &remoteHost, Origin: remote, AgentID: &remoteID}},
+					{State: "idle", PresenceAgent: storage.PresenceAgent{ProjectIdent: "demo", Hostname: &host, Origin: local, AgentID: &localID}},
 				})
-			case "/v1/projects/demo/fleet-agents/" + remote.SessionID + "/conversation":
+			case "/v1/projects/demo/fleet-agents/" + remoteID + "/conversation":
 				if r.Method != http.MethodPost {
 					w.WriteHeader(http.StatusMethodNotAllowed)
 					return

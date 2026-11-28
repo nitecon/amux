@@ -32,8 +32,8 @@ func TestCommandEnqueueSharesCallerEffectTransactionWithoutPrematureWake(t *test
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands", int64(0))
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_command_changes", int64(0))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands", int64(0))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_command_changes", int64(0))
 	select {
 	case event := <-sub.C:
 		t.Fatalf("rolled-back command was announced: %+v", event)
@@ -43,6 +43,6 @@ func TestCommandEnqueueSharesCallerEffectTransactionWithoutPrematureWake(t *test
 	if err != nil || accepted.ID != id || accepted.Sequence != 1 {
 		t.Fatalf("retry after rollback: %+v %v", accepted, err)
 	}
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands", int64(1))
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_command_changes", int64(1))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands", int64(1))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_command_changes", int64(1))
 }

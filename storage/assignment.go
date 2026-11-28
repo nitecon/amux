@@ -243,7 +243,9 @@ func assignmentReadyCandidates(ctx context.Context, q queryer, observed int64) (
 		return nil, err
 	}
 	busy := make(map[string]bool)
-	rows, err := q.QueryContext(ctx, "SELECT DISTINCT json_extract(owner_origin_json,'$.session_id') FROM tasks WHERE (status IN ('in_progress','stalled') OR (status='todo' AND EXISTS(SELECT 1 FROM assignment_offers o WHERE o.task_id=tasks.id))) AND owner_origin_json IS NOT NULL")
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT json_extract(owner_origin_json,'$.session_id') FROM tasks
+ WHERE (status IN ('in_progress','stalled') OR (status='todo' AND EXISTS(SELECT 1 FROM assignment_offers o WHERE o.task_id=tasks.id))) AND owner_origin_json IS NOT NULL
+ UNION SELECT session_id FROM amux_fleet_threads`)
 	if err != nil {
 		return nil, err
 	}
@@ -371,6 +373,14 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	}
 	if task.OwnerOrigin != nil && (task.OwnerOrigin.SessionID != candidate.origin.SessionID || task.OwnerOrigin.InstanceID != candidate.origin.InstanceID) {
 		return false, nil
+	}
+	if task.Handoff != nil && task.Handoff.Forced {
+		var sameAgent bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_agent_sessions previous
+ JOIN amux_agent_sessions current ON current.agent_id=previous.agent_id
+ WHERE previous.session_id=? AND current.session_id=?)`, task.Handoff.Previous.SessionID, candidate.origin.SessionID).Scan(&sameAgent); err != nil || sameAgent {
+			return false, err
+		}
 	}
 	var reworkSession sql.NullString
 	err := q.QueryRowContext(ctx, `SELECT session_id FROM amux_review_rework WHERE source_task_id=?`, task.ID).Scan(&reworkSession)

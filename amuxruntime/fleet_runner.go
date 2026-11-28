@@ -16,7 +16,7 @@ import (
 	"github.com/nitecon/amux/worker"
 )
 
-func runFleetConversations(ctx context.Context, store *storage.Store, client *gatewayclient.Client, open worker.Open, archive worker.EventArchive, observe worker.EventObserver,
+func runFleetConversations(ctx context.Context, store *storage.Store, client *gatewayclient.Client, open worker.Open, observe worker.EventObserver,
 	checkout func(string, string) string, changed <-chan struct{}, stderr io.Writer,
 ) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -59,7 +59,12 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 		err     error
 	}
 	exits := make(chan runExit)
-	active := make(map[string]context.CancelFunc)
+	type activeRun struct {
+		stop       context.CancelFunc
+		generation int64
+		session    string
+	}
+	active := make(map[string]activeRun)
 	retries := make(map[string]fleetRetry)
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -80,17 +85,44 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 				continue
 			}
 			for _, slot := range slots {
-				local[workerKey{pool.Project, slot.Owner.SessionID}] = pool
+				if slot.RunID == "" {
+					local[workerKey{pool.Project, slot.Owner.SessionID}] = pool
+				}
 			}
 		}
+		targets := map[string][]storage.RegisteredTarget{}
 		desired := make(map[string]bool)
 		for _, chat := range available {
 			pool, ok := local[workerKey{chat.ProjectIdent, chat.Owner.SessionID}]
+			if !ok {
+				// A restarted host may have registered a new execution for
+				// the same durable slot. Reopen on that slot, keeping the
+				// generation, agent UUID and transcript.
+				if _, loaded := targets[chat.ProjectIdent]; !loaded {
+					targets[chat.ProjectIdent], _ = client.Targets(ctx, chat.ProjectIdent)
+				}
+				for _, target := range targets[chat.ProjectIdent] {
+					if target.Agent == nil || target.Agent.ID != chat.ID {
+						continue
+					}
+					session := target.Target.Origin.SessionID
+					if candidate, exists := local[workerKey{chat.ProjectIdent, session}]; exists {
+						refreshed, err := client.OpenFleetConversation(ctx, chat.ProjectIdent, chat.ID)
+						if err == nil && refreshed.Owner.SessionID == session {
+							chat, pool, ok = *refreshed, candidate, true
+						}
+					}
+					break
+				}
+			}
 			if !ok || pool.Provider != chat.Provider {
 				continue
 			}
 			desired[chat.ID] = true
-			if active[chat.ID] != nil {
+			if running, exists := active[chat.ID]; exists {
+				if running.generation != chat.Generation || running.session != chat.Owner.SessionID {
+					running.stop()
+				}
 				continue
 			}
 			if time.Now().Before(retries[chat.ID].next) {
@@ -123,8 +155,7 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 					continue
 				}
 				fresh = run.Owner.SessionID != current.Owner.SessionID || run.ThreadGeneration != current.Generation ||
-					(current.Owner.InstanceID != run.Owner.InstanceID && current.Owner.InstanceID != run.PendingInstanceID) ||
-					(current.NativeSessionID == "" && run.NativeSessionID != "")
+					(current.Owner.InstanceID != run.Owner.InstanceID && current.Owner.InstanceID != run.PendingInstanceID)
 			}
 			if fresh {
 				if id == "" {
@@ -143,20 +174,20 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 			}
 			runCtx, stop := context.WithCancel(ctx)
 			started := time.Now()
-			active[chat.ID] = stop
+			active[chat.ID] = activeRun{stop: stop, generation: current.Generation, session: current.Owner.SessionID}
 			jobs.Add(1)
 			go func() {
 				defer jobs.Done()
-				err := worker.Run(runCtx, worker.Config{Store: store, Client: client, RunID: id, Open: open, Archive: archive, Observe: observe})
+				err := worker.Run(runCtx, worker.Config{Store: store, Client: client, RunID: id, Open: open, Observe: observe})
 				select {
 				case exits <- runExit{runCtx, chat.ID, id, chat.ProjectIdent, started, err}:
 				case <-ctx.Done():
 				}
 			}()
 		}
-		for id, stop := range active {
+		for id, running := range active {
 			if !desired[id] {
-				stop()
+				running.stop()
 			}
 		}
 		for id := range retries {
@@ -181,7 +212,7 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 			if exit.ctx.Err() != nil {
 				exit.err = nil
 			}
-			active[exit.id]()
+			active[exit.id].stop()
 			delete(active, exit.id)
 			retry := retries[exit.id]
 			retry.finished(exit.started, time.Now(), exit.err)

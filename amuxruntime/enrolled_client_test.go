@@ -74,6 +74,12 @@ func TestEnrolledMCPKeepsNativeTaskToolsAndCallsGateway(t *testing.T) {
 	}
 	sessionID, instanceID := uuid.NewString(), uuid.NewString()
 	owner := agent.Origin{SessionID: sessionID, InstanceID: instanceID, Provider: "codex", OS: "linux"}
+	slot := 0
+	if _, err := client.RegisterTarget(context.Background(), "demo", storage.TargetRegistration{
+		Slot: &slot, Origin: owner, Generation: instanceID,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	conversation, err := client.CreateConversation(context.Background(), "demo", task.ID, owner)
 	if err != nil {
 		t.Fatal(err)

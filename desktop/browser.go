@@ -20,10 +20,8 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/gatewayclient"
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worker"
 	"github.com/nitecon/amux/worksubmission"
 )
 
@@ -764,13 +762,10 @@ func (b *Browser) buildUI() {
 		b.conversationSelection++
 		chat := b.conversationHistory[i]
 		b.openStandaloneConversation(chat)
-		if chat.TaskID == "" {
-			b.resumeDefaultConversation(chat)
-		}
 	}
 	b.newConversationStatus = widget.NewLabel("")
 	b.newConversationStatus.Wrapping = fyne.TextWrapWord
-	b.standaloneChatHost = container.NewMax(widget.NewLabel("Select a conversation or start a new one."))
+	b.standaloneChatHost = container.NewMax(widget.NewLabel("Select an agent or a conversation."))
 	b.alertList = widget.NewList(func() int { return len(b.alertItems) }, func() fyne.CanvasObject { return widget.NewLabel("Alert") }, func(i widget.ListItemID, obj fyne.CanvasObject) {
 		if i >= 0 && i < len(b.alertItems) {
 			item := b.alertItems[i]
@@ -1000,6 +995,9 @@ func (b *Browser) Start(parent context.Context) {
 	}
 	if b.notifyGlobal != nil {
 		b.launchWithTimeout(0, b.watchGlobalNotifications)
+	}
+	if b.clientConfigPath != "" {
+		b.launchWithTimeout(0, b.watchServerApprovals)
 	}
 	go b.runNavigationRefreshes(ctx)
 	go func() {
@@ -2508,11 +2506,18 @@ func chatKey(project, conversation string) string { return project + "\x00" + co
 // the fleet record or the owner's reported presence and is omitted when unknown.
 func conversationLabel(c storage.Conversation) string {
 	date := time.UnixMilli(c.CreatedAt).Format("Jan 2, 2006 15:04")
-	agent := agent.Name(c.Owner.SessionID) + " (" + providerConversationLabel(c.Provider) + ")"
+	agent := conversationOwnerName(c) + " (" + providerConversationLabel(c.Provider) + ")"
 	if host := conversationHostname(c); host != "" {
 		agent = host + " - " + agent
 	}
 	return agent + " @ " + date
+}
+
+func conversationOwnerName(c storage.Conversation) string {
+	if c.OwnerAttribution != nil && c.OwnerAttribution.DisplayName != "" {
+		return c.OwnerAttribution.DisplayName
+	}
+	return "Agent"
 }
 
 func conversationHostname(c storage.Conversation) string {

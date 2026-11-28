@@ -61,6 +61,26 @@ func PrepareRun(ctx context.Context, store *storage.Store, client *gatewayclient
 	if err != nil {
 		return nil, nil, err
 	}
+	if taskID != "" && conversation.Owner != owner {
+		args, _ := json.Marshal(map[string]string{"id": taskID})
+		claim, err := client.CallTaskToolWithGoal(ctx, project, conversation.ID, owner, selectedGoal, "task_claim", args)
+		if err != nil {
+			return nil, nil, err
+		}
+		if claim.IsError {
+			if len(claim.Content) != 0 {
+				return nil, nil, fmt.Errorf("claim conversation task: %s", claim.Content[0].Text)
+			}
+			return nil, nil, fmt.Errorf("claim conversation task: %w", storage.ErrTaskConflict)
+		}
+		conversation, err = client.Conversation(ctx, project, conversation.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if conversation.Owner != owner {
+			return nil, nil, storage.ErrTaskOwnership
+		}
+	}
 	run := &storage.WorkerRun{
 		ID: uuid.NewString(), Server: client.Endpoint(), Project: project, ConversationID: conversation.ID,
 		Directory: absPath, Command: append([]string(nil), command...), Owner: owner, Goal: selectedGoal,

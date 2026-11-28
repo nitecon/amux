@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nitecon/amux/internal/testfixture"
+	"github.com/nitecon/amux/testfixture"
 )
 
 func TestTasksReportOfflineUsesFixtureAndDoesNotWriteRepositoryState(t *testing.T) {

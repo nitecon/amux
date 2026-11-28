@@ -250,7 +250,10 @@ func TestHeadlessClientAcceptsAssignmentFromAnotherEnrolledPeer(t *testing.T) {
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("headless assignment or unavailable checkout report was not observed for task %s: %+v", task.ID, conversations)
+			diagnostic, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			detail, detailErr := operator.TaskDetail(diagnostic, project, task.ID)
+			t.Fatalf("headless assignment or checkout report missing for %s: conversations=%+v task=%+v detailErr=%v", task.ID, conversations, detail, detailErr)
 		case <-tick.C:
 		}
 	}

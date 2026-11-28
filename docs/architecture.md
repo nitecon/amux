@@ -2,7 +2,11 @@
 
 This document records the design direction and owner decisions from October 18,
 2026. amux is a full rebuild in `nitecon/amux`; the contracts below are design
-requirements, not claims of implemented behavior or authorization to implement.
+requirements, not a current implementation inventory or authorization to
+implement. Release status lives in the milestone checklist, and operator
+cutover steps live in the [deployment guide](../deploy/README.md). Release A's
+implemented checkout and cleanup behavior is described in the
+[worktree contract](worktrees.md).
 The independent review and owner decisions are recorded on gateway task
 `01a14fd1-97e2-7583-a766-e4e1d8f18933`.
 

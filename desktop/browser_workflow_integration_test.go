@@ -380,11 +380,7 @@ func TestBrowserRestoresConversationViewAndSelection(t *testing.T) {
 	fixture := startEditorBrowser(t, withoutComposerNavigationStream)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	owner := &agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}
-	chat, err := fixture.store.CreateConversation(ctx, "demo", "", owner)
-	if err != nil {
-		t.Fatal(err)
-	}
+	chat := registeredDesktopConversation(t, fixture.store, "demo")
 	prefsPath := filepath.Join(t.TempDir(), "navigation.json")
 	prefs := NavigationPreferences{
 		Favorites: map[string]bool{},

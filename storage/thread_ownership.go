@@ -5,10 +5,48 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nitecon/amux/identity/agent"
 )
+
+// ClaimConversationTask claims the task and records the first conversation
+// owner together, including when a queued review has only an open placeholder.
+func (s *Store) ClaimConversationTask(ctx context.Context, project, id string, actor *agent.Origin, goal *string, principal string) (*Task, error) {
+	var result *Task
+	err := s.taskMutation(ctx, actor, func(tx *sql.Tx, owner *agent.Origin) error {
+		if owner == nil {
+			return ErrTaskOwnership
+		}
+		if _, err := readAgentAttribution(ctx, tx, project, *owner); err != nil {
+			return err
+		}
+		current, err := readConversation(ctx, tx, project, id)
+		if err != nil {
+			return err
+		}
+		if current.TaskID != id {
+			return ErrTaskOwnership
+		}
+		selected := ""
+		if goal != nil {
+			selected = strings.TrimSpace(*goal)
+		}
+		result, err = transitionActiveTask(ctx, tx, project, id, "in_progress", owner,
+			TaskTransitionPolicy{CheckGoal: true, SelectedGoal: selected})
+		if err != nil {
+			return err
+		}
+		_, err = openOwnedThread(ctx, tx, project, id, id, *owner, principal)
+		return err
+	})
+	if err == nil {
+		s.wakeConversations()
+	}
+	return result, err
+}
 
 // openOwnedThread opens a canonical thread in the transaction that established
 // the task claim or authenticated the registered agent execution.
@@ -41,10 +79,12 @@ func openOwnedThread(ctx context.Context, tx *sql.Tx, project, id, taskID string
 		return nil, err
 	}
 	if current.Owner == actor {
-		if currentPrincipal != principal {
+		if currentPrincipal != "" && currentPrincipal != principal {
 			return nil, ErrTaskOwnership
 		}
-		return current, nil
+		if currentPrincipal == principal {
+			return current, nil
+		}
 	}
 	if taskID == "" && currentPrincipal != principal {
 		return nil, ErrTaskOwnership
@@ -53,7 +93,7 @@ func openOwnedThread(ctx context.Context, tx *sql.Tx, project, id, taskID string
 		return nil, err
 	}
 	native := current.NativeSessionID
-	if actor.SessionID != current.Owner.SessionID || actor.Provider != current.Provider || currentPrincipal != principal {
+	if actor.SessionID != current.Owner.SessionID || actor.Provider != current.Provider || (currentPrincipal != "" && currentPrincipal != principal) {
 		native = ""
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE amux_threads SET owner_json=?,principal=?,provider=?,native_session_id=? WHERE id=?",
@@ -88,11 +128,18 @@ func resetStandaloneThreadIn(ctx context.Context, tx *sql.Tx, c *Conversation, g
 		"DELETE FROM amux_thread_events WHERE conversation_id=?",
 		"DELETE FROM amux_thread_command_changes WHERE conversation_id=?",
 		"DELETE FROM amux_thread_commands WHERE conversation_id=?",
-		"UPDATE amux_threads SET generation=generation+1,native_session_id='' WHERE id=?",
 	} {
 		if _, err := tx.ExecContext(ctx, statement, c.ID); err != nil {
 			return err
 		}
+	}
+	c.Owner.InstanceID = uuid.NewString()
+	nextOwner, err := json.Marshal(c.Owner)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE amux_threads SET generation=generation+1,native_session_id='',owner_json=? WHERE id=?", string(nextOwner), c.ID); err != nil {
+		return err
 	}
 	c.Generation++
 	c.Watermark, c.NativeSessionID = 0, ""

@@ -24,7 +24,7 @@ Live Discord provider and platform runtime acceptance are not established.
 
 Container and systemd setup is documented in [deploy/README.md](../deploy/README.md).
 
-### Go gateway enrollment and Rust cutover
+### Gateway upgrade and transcript cutover
 
 For a networked Go gateway, use a server profile and mTLS. The hostname or IP
 advertised to clients must be in the server certificate, and clients must
@@ -46,19 +46,31 @@ a peering key. On the other desktop, choose **Client** and enter the address
 and invitation. Enrolled profiles can also be used by `amux headless` via
 `enrolled_profile` in `~/.amux/config.yaml`.
 
-For a standalone server or same-host Rust cutover, follow the
-[deployment and upgrade guide](../deploy/README.md#upgrade-an-existing-deployment).
+For server and client upgrades, including the one-time Release B transcript
+import, follow the [deployment and upgrade guide](../deploy/README.md#upgrade-an-existing-deployment).
+The importer is optional: without it, legacy transcripts remain in their old
+database tables and local archive files but are not visible in the upgraded
+application. If history is imported, stage and review the backup, source
+inventory, mappings, dry-run counts, and author attribution before `--apply`.
+Keep a worker's local journal across the upgrade. Allow reachable workers to
+publish queued entries before quiescing; for offline hosts, record pending
+event counts and retain the journal until it reconnects or rollback is chosen.
+Do not report the transcript cutover complete until all queued entries are
+drained or recovered and verified. An offline journal with pending entries is
+an unresolved cutover item. Supply each inventoried journal with
+`--worker-journal` on both importer runs; an unreadable journal or pending
+outbox stops the importer before it opens the gateway database.
 
 ## Task and project commands
 
-amux automatically registers MCP for standard local chats. The chat can list
+Amux automatically registers MCP for each worker’s server conversation. The chat can list
 and inspect tasks, read project message threads, create and comment on tasks,
 and delegate across projects. It also exposes agent identity, worker discovery,
-and available bundled tools. Local `task_delegate` calls require an explicit
+and available bundled tools. Own-conversation `task_delegate` calls require an explicit
 `parent` UUID from the source project.
 
-Standard local chat MCP has no result subscriptions (`notify_results` or
-`task_set_requester`), task claiming, completion, reassignment, or `submit_work`.
+An agent’s own conversation offers read, comment, and task creation tools. Task workers handle result subscriptions (`notify_results` or
+`task_set_requester`), task claiming, completion, reassignment, and `submit_work`.
 Use queued tasks to have task workers execute the work and submit changes.
 
 Console task commands use the same guarded gateway API and emit JSON on stdout:
@@ -304,8 +316,10 @@ the Rust archives and unrelated history; event activity cannot renew routing lea
 The source-case map now covers all 14 Rust presence contracts with adapted tests.
 The inbound plugin commits channel messages and checkpoints together, deduplicates
 provider redelivery and preserves FIFO through failures and restart. The reclaim
-plugin reads committed Presence on shared ticks and releases stale legacy claims;
-native ownership and offline execution journals remain protected after expiry.
+plugin checks accepted actions from each task's current execution on shared
+ticks. It nudges at 5, 10, and 15 quiet minutes and transfers ownership at 20.
+An open question or recorded checkout block pauses the clock. Presence helps
+select a successor and does not itself count as task activity.
 The presence summary counts current agents, busy agents, machines and
 platforms, including machines with empty inventories. Accepted source metadata
 survives heartbeat draining and restart; its lease uses the shared monotonic clock.
@@ -563,87 +577,85 @@ slots.
 
 ## Fleet conversation recovery
 
-The current recovery behavior is described below. The
-[task continuity plan](goals/tasks.md#delegation-and-recovery) nudges
-task-backed work after 5, 10, and 15 minutes of inactivity and hands it off at
-20 minutes. It shares that ownership transition with explicit same-project
-delegation.
-
-Fleet conversations run on the enrolled node that owns the agent's worker pool.
-The companion applies backoff after failed worker runs. For successive failures
-where each run lasts no longer than the previous retry delay, the delay is
-1, 2, 4, 8, then 15 minutes, capped at 15 minutes. A clean exit clears retry
-history. If a worker fails after running longer than the previous retry delay,
-the delay starts again at one minute. Reconnect snapshots and configuration
-changes do not bypass an active delay. When a failed run stays on the retry
-path, the companion logs the failure and retry delay. If a native session is
-already bound, it also queues a `local_error` event with recovery instructions.
-
-If a fleet conversation becomes desired again while its worker is stopping
-cleanly, the companion restarts it as soon as the old worker finishes, without
-waiting for the periodic reconcile tick. A failed run still waits out its retry
-delay, and a conversation retired with `amux fleet close` stays closed.
-
-A missing provider rollout (`no rollout found for thread id ...`) cannot be
-recovered by resuming that thread, so the companion asks the gateway to fail the
-conversation over instead. The gateway moves it to another live worker pool
-slot in the same project that has no fleet conversation of its own; standalone
-`amux worker` runs are never chosen because no fleet runner starts them. It
-prefers a
-different provider, then the most recently seen agent. The conversation ID and
-transcript are kept. On success, the companion logs the move and skips the
-retry path. The gateway records an `owner_handoff` event with status
-`provider_failover` in the transcript. The new agent starts a fresh provider
-thread without the previous thread's context. Queued prompts move to the new
-agent, and claimed commands are interrupted. Opening the original agent again
-creates a new conversation. Before starting a conversation, the companion reads its current
-owner from the gateway. If that owner differs from the companion's saved run, as
-after any failover, the companion starts a new run instead of resuming the old
-thread. This covers a conversation that later returns to a previous agent and a
-move made by an administrator. The companion's request names the owner session,
-owner execution instance, and provider thread of the failed run. The gateway
-rejects the request if any of those values has changed. A successor execution
-with the same owner session and provider thread also prevents the stale request
-from moving the conversation. If no other agent is available, or the gateway
-predates failover, the companion keeps the capped retry and asks again on the
-next failure. Retrying never stops on its own.
-
-To retire a conversation, use the enrolled owning node or an administrator node:
+The same-project handoff keeps the task UUID, branch, comments, and server
+transcript. Use `task_agents` to find an eligible recipient and call
+`task_reassign` to preview the branch, remote, and published commit.
+Confirm by returning the preview as `handoff` with `proof.confirmed` set to
+`true`. The CLI equivalent stores the preview outside the checkout before
+confirming it.
 
 ```sh
-amux fleet close --project PROJECT --conversation CONVERSATION_UUID
+amux tasks [common options] reassign TASK_UUID --to AGENT_UUID > /tmp/mux-handoff.json
+amux tasks [common options] reassign TASK_UUID --confirm /tmp/mux-handoff.json
 ```
 
-The command reads `~/.amux/config.yaml` from the home directory of the account
-running it. For an enrolled connection, `enrolled_profile` in that file gives
-the absolute path to the enrollment manifest (`client-profile.json` or
-`local-client.json`). The optional `~/.amux/device.yaml` supplies device settings
-only. Both the command and gateway must
-include the fleet-close implementation. It does not start a companion or hosted
-gateway. Closing removes the fleet runner binding, notifies the companion to
-stop, and rejects future prompts and resumes. The transcript is retained.
-Opening the same agent again creates a new conversation with a fresh provider
-thread, provided that the agent still has live native presence.
+The source checkout must be clean and its head must match the remote branch.
+If the task revision changes, obtain a new preview. Repeating a confirmed
+operation returns its original receipt. The successor checks the recorded
+commit before starting and receives the handoff instructions and prior thread.
+The gateway interrupts claimed commands and carries unclaimed prompts forward.
+Cross-project delegation continues to create its own linked task.
 
-For the missing-rollout conversation reported on Defcon2:
+Timed handoff fences the previous execution even when no eligible agent is
+available. The task remains queued until another worker can take it. Recovery
+uses the published branch and can discard unpublished changes in a managed
+worktree once the previous worker releases its checkout lease. Shared default
+checkouts must be clean. A missing branch, changed commit, or checkout conflict
+surfaces as a blocked prerequisite and keeps the inactivity clock paused.
+
+### Server transcripts and agent sessions
+
+A task’s primary conversation uses its task UUID. An agent’s own conversation
+uses its registered agent UUID. Open that agent from any enrolled device with
+project access. The transcript comes from the gateway, and the provider runs on
+the agent’s enrolled host. An open own conversation reserves that agent slot
+until it closes. The host can resume a replacement execution for the same
+durable agent.
+
+In the desktop **Agents** view, select the agent to reopen its existing
+conversation. **New session** requires confirmation on the owning node or an
+administrator node. It keeps the agent UUID, clears the committed transcript,
+and fences writes from the old execution. A network reconnect keeps the same
+transcript and resumes replay from the last contiguous sequence.
+
+Export the gateway’s committed transcript through its current watermark.
 
 ```sh
-amux fleet close --project sre --conversation fce07a6d-47eb-4963-bf85-90651710612a
+amux conversation export --project PROJECT --id TASK_OR_AGENT_UUID
 ```
 
-API clients can send
-`DELETE /v1/projects/{ident}/fleet-conversations/{conversation}` over the normal
-enrolled connection. Success returns `204`; a different non-administrator node
-receives `403`, and an unknown/already closed conversation or wrong project
-receives `404`. Bearer-only credentials cannot close fleet conversations.
-`POST /v1/projects/{ident}/fleet-conversations/{conversation}/failover` uses
-the same authorization. An optional JSON body
-`{"session_id": "...", "instance_id": "...", "native_session_id": "..."}` moves
-the conversation only while its owner session, owner execution instance and
-provider thread still match those values. It returns
-the moved conversation, or `409` when no other agent is available or the body no
-longer matches. A body that is malformed or omits any of the three
-values receives `400` and moves nothing; send no body for an unconditional move.
+The exporter emits one JSON record per event with its sequence and recorded
+author. This command uses the connection in `~/.amux/config.yaml`. The worker
+journal stores queued writes awaiting acknowledgment. The gateway stores the
+transcript used for replay, continuation and export.
+
+### Recovering a provider thread
+
+If a bound provider thread is missing, the worker asks the gateway to restart
+the provider on the same durable agent. The request names the exact owner
+execution and native thread. A newer execution fences the request. The gateway
+keeps the transcript, carries queued prompts to the new instance and marks
+claimed commands interrupted. The replacement opens a fresh native thread and
+receives the committed history through the launch watermark. When a task
+provider cannot accept the saved history because of its context limit, the
+worker asks which larger-context provider or model should continue the task.
+
+Other worker failures retry with delays of 1, 2, 4, 8 and 15 minutes. A clean
+exit clears the retry. A run that lasted longer than the prior delay starts
+again at one minute if it fails. Reconnect preserves the active delay. When
+the desired state returns while a worker is stopping, the companion waits for
+that worker to exit before starting another.
+
+Stop running an agent’s own conversation on its enrolled host with this command.
+
+```sh
+amux fleet close --project PROJECT --conversation AGENT_UUID
+```
+
+The owning node or an administrator node can close it. The command removes the
+runner binding and fences its execution. Opening the agent afterward resumes
+the same committed transcript.
+
 
 ## Desktop startup
 
@@ -655,7 +667,7 @@ has been saved. Choose projects and conversations in the browser.
 ### Tool approval rules
 
 In desktop browser mode, a permission card offers **Always allow…** for local
-chats and fleet conversations on this machine, when the request names a shell
+fleet conversations running on this machine, when the request names a shell
 command or tool and offers an `allow_once` option. Choosing **Always allow…**
 opens an editable command pattern and directory, prefilled from the request or
 conversation. For example, change `git log --oneline` to `git log *`, confirm
@@ -666,12 +678,11 @@ request before it can be saved through this action.
 
 Rules are stored under `directory_tool_approvals` in `work-preferences.json`
 (the shared preferences file selected by `work_preferences` in
-`~/.amux/device.yaml` or `AMUX_WORK_SUBMISSION_PREFERENCES`). Local chats and
+`~/.amux/device.yaml` or `AMUX_WORK_SUBMISSION_PREFERENCES`). Fleet conversations and
 native task workers read the file for each permission request, so new rules
 apply without restarting the provider. The request's working directory takes
 precedence over the conversation's directory. Existing `tool_approvals` string
-rules remain global for compatibility. Remote fleet workers and archived task
-transcripts do not offer local rule saving.
+rules remain global for compatibility. Permission cards offer local rule saving only for fleet conversations hosted on the current machine.
 
 The two keys have this shape in `work-preferences.json`.
 

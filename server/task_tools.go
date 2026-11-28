@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
 )
@@ -43,7 +44,7 @@ func AgentTaskTools() []storage.TaskTool {
 	return cloneTaskTools(agentTaskTools)
 }
 
-var localConversationTaskTools = []storage.TaskTool{
+var standaloneConversationTaskTools = []storage.TaskTool{
 	mustTaskTool("task_get"),
 	mustTaskTool("project_message_thread"),
 	mustTaskTool("task_list"),
@@ -60,10 +61,9 @@ var localConversationTaskTools = []storage.TaskTool{
 	mustTaskTool("task_comment"),
 }
 
-// LocalConversationTaskTools returns the task tools supported by standalone
-// local conversations that are not bound to a server conversation or task.
-func LocalConversationTaskTools() []storage.TaskTool {
-	return cloneTaskTools(localConversationTaskTools)
+// StandaloneConversationTaskTools returns the operations available without a task binding.
+func StandaloneConversationTaskTools() []storage.TaskTool {
+	return cloneTaskTools(standaloneConversationTaskTools)
 }
 
 func cloneTaskTools(source []storage.TaskTool) []storage.TaskTool {
@@ -88,7 +88,7 @@ type taskToolRequest struct {
 }
 
 func (a *api) callTaskTool(w http.ResponseWriter, r *http.Request) {
-	actor, ok := requestActor(w, r)
+	actor, ok := a.conversationActor(w, r)
 	if !ok {
 		return
 	}
@@ -100,10 +100,6 @@ func (a *api) callTaskTool(w http.ResponseWriter, r *http.Request) {
 	conversation, err := a.store.Conversation(r.Context(), project, conversationID)
 	if err != nil {
 		conversationError(w, err)
-		return
-	}
-	if conversation.Owner != *actor {
-		conversationError(w, storage.ErrTaskOwnership)
 		return
 	}
 	var req *taskToolRequest
@@ -119,8 +115,47 @@ func (a *api) callTaskTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	selectedGoal, err := selectedTaskGoal(r.Header)
+	if conversation.TaskID == "" {
+		permitted := false
+		for _, tool := range standaloneConversationTaskTools {
+			permitted = permitted || tool.Name == req.Name
+		}
+		if !permitted {
+			writeJSON(w, taskToolResult("This operation requires a task conversation.", true))
+			return
+		}
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid task goal")
+		return
+	}
+	if req.Name == "task_claim" && conversation.TaskID != "" {
+		fields, parseErr := decodeTaskToolArgs(req.Arguments, "id")
+		var taskID string
+		if parseErr == nil {
+			parseErr = decodeField(fields, "id", &taskID, true)
+		}
+		if parseErr != nil {
+			writeJSON(w, taskToolResult(safeTaskToolError(parseErr), true))
+			return
+		}
+		if taskID == conversation.TaskID {
+			value, err := a.store.ClaimConversationTask(r.Context(), project, taskID, actor, selectedGoal, auth.PrincipalID(r.Context()))
+			if err != nil {
+				writeJSON(w, taskToolResult(safeTaskToolError(err), true))
+				return
+			}
+			encoded, err := json.Marshal(value)
+			if err != nil {
+				writeJSON(w, taskToolResult("Task operation failed.", true))
+				return
+			}
+			writeJSON(w, taskToolResult(string(encoded), false))
+			return
+		}
+	}
+	if conversation.Owner != *actor {
+		conversationError(w, storage.ErrTaskOwnership)
 		return
 	}
 	ctx := storage.WithConversationFence(r.Context(), project, conversationID)

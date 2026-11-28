@@ -18,11 +18,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/clientcontrol"
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/gatewayclient"
 	"github.com/nitecon/amux/gatewayprocess"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/internal/localconversation"
 	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
@@ -110,12 +108,6 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 		return err
 	}
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	conversationRoot := filepath.Join(home, ".amux", "conversations")
-	archive := localconversation.ArchiveTaskWorker(conversationRoot, client)
 	tools := worker.NativeToolsConfig{Executable: executable, Server: client.Endpoint(),
 		EnrolledProfile: settings.EnrolledProfile, APIKeyEnv: settings.APIKeyEnv,
 		WorkPreferencesPath: settings.WorkPreferences}
@@ -142,25 +134,7 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 	reloads := make(chan clientReload)
 	signals, stopSignals := clientReloadSignals()
 	defer stopSignals()
-	var rustPresence *localconversation.RustPresence
-	presenceDone := make(chan struct{})
-	defer func() {
-		if rustPresence != nil {
-			cancel()
-			<-presenceDone
-		}
-	}()
-	taskApprovals := localconversation.NewTaskApprovals()
-	observe := func(run storage.WorkerRun, id string, event conversation.Event) {
-		info := storage.Conversation{ProjectIdent: run.Project, ID: run.ConversationID, Provider: run.Owner.Provider, Owner: run.Owner}
-		taskApprovals.Observe(info, id, event, func(ctx context.Context, option string) error {
-			return client.Enqueue(ctx, run.Project, run.ConversationID, uuid.NewString(), conversation.Command{
-				Kind: "permission", PermissionEventID: id, OptionID: option,
-			})
-		})
-	}
-	legacyWorker := localconversation.LegacyTaskWorker{Store: store, Client: client, TranscriptRoot: conversationRoot, Open: open, Approvals: taskApprovals}
-	capabilityKnown, native := false, false
+	capabilityKnown := false
 	type workspaceSnapshot struct {
 		clientcontrol.Workspace
 		providers []string
@@ -188,7 +162,7 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 		fleetDone := make(chan struct{})
 		go func() {
 			defer close(fleetDone)
-			runFleetConversations(fleetCtx, store, client, open, localconversation.ArchiveFleetWorker(conversationRoot, client), observe, func(project, provider string) string {
+			runFleetConversations(fleetCtx, store, client, open, nil, func(project, provider string) string {
 				workspace := currentWorkspace.Load().(workspaceSnapshot)
 				for _, enabled := range workspace.providers {
 					if enabled == provider {
@@ -215,11 +189,7 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 			_ = http.NewResponseController(w).Flush()
 			cancel()
 		})
-		localTools := tools
-		localTools.LocalConversation = true
-		return localconversation.RegisterControl(mux, ctx, conversationRoot, func(project string) string {
-			return executionCheckout(currentWorkspace.Load().(workspaceSnapshot).Workspace, project)
-		}, worker.OpenWithNativeTools(localTools), taskApprovals)
+		return nil
 	})
 	if err != nil {
 		return err
@@ -264,15 +234,10 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 			stop()
 			if err != nil {
 				failures = append(failures, fmt.Sprintf("check gateway assignment capability: %v", err))
+			} else if !supported {
+				failures = append(failures, "gateway does not support native assignments")
 			} else {
-				capabilityKnown, native = true, supported
-				if !native {
-					rustPresence = localconversation.NewRustPresence()
-					go func() {
-						defer close(presenceDone)
-						rustPresence.Run(ctx, client)
-					}()
-				}
+				capabilityKnown = true
 			}
 		}
 		var draining []string
@@ -313,7 +278,7 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 			results := make(chan checkResult, len(probes))
 			for provider, directory := range probes {
 				go func() {
-					results <- checkResult{provider, localconversation.ProviderAvailable(probeCtx, provider, directory)}
+					results <- checkResult{provider, worker.ProviderAvailable(probeCtx, provider, directory)}
 				}()
 			}
 			for range probes {
@@ -330,12 +295,7 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 				run := &configuredPoolRun{directory: directory, drain: make(chan struct{})}
 				active[key] = run
 				go func() {
-					var err error
-					if native {
-						err = worker.RunPool(ctx, worker.PoolConfig{Store: store, Client: client, PoolID: pool.ID, Open: open, Archive: archive, Observe: observe, Maintenance: WorktreeMaintenance(store, client), Drain: run.drain, StreamAssignments: true})
-					} else {
-						err = legacyWorker.Run(ctx, *pool, run.drain, rustPresence)
-					}
+					err := worker.RunPool(ctx, worker.PoolConfig{Store: store, Client: client, PoolID: pool.ID, Open: open, Maintenance: WorktreeMaintenance(store, client), Drain: run.drain, StreamAssignments: true})
 					exits <- configuredPoolExit{key, err}
 				}()
 			}

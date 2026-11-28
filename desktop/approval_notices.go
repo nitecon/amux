@@ -11,8 +11,6 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/identity/agent"
-	"github.com/nitecon/amux/internal/localconversation"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
@@ -45,7 +43,6 @@ func (b *Browser) watchApprovals(open worker.Open, local *storage.Conversation) 
 	return func(ctx context.Context, run storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
 		key := approvalKey{project: run.Project, conversation: run.ConversationID, instance: run.Owner.InstanceID}
 		active := &approvalSession{}
-		ready := make(chan struct{})
 		report := func(event conversation.Event) {
 			request := key
 			request.request = event.RequestID
@@ -69,20 +66,6 @@ func (b *Browser) watchApprovals(open worker.Open, local *storage.Conversation) 
 						b.approvalNotices = make(map[approvalKey]approvalNotice)
 					}
 					notice := approvalNotice{run: run, title: title, local: local}
-					if run.LocalTaskID != "" {
-						notice.options = event.Options
-						notice.resolve = func(ctx context.Context, requestID, optionID string) error {
-							select {
-							case <-ready:
-								if active.Session != nil {
-									return active.ResolvePermission(ctx, requestID, optionID)
-								}
-								return context.Canceled
-							case <-ctx.Done():
-								return ctx.Err()
-							}
-						}
-					}
 					b.approvalNotices[request] = notice
 					if app := fyne.CurrentApp(); app != nil {
 						app.SendNotification(approvalNotification(run.Project, run.Owner.Provider, title))
@@ -110,12 +93,10 @@ func (b *Browser) watchApprovals(open worker.Open, local *storage.Conversation) 
 			return nil
 		})
 		if err != nil {
-			close(ready)
 			report(conversation.Event{Kind: "closed"})
 			return nil, err
 		}
 		active.Session, active.report = session, report
-		close(ready)
 		return active, nil
 	}
 }
@@ -241,20 +222,7 @@ func (b *Browser) openApprovalConversation(notice approvalNotice) {
 		return
 	}
 	b.launch(func(ctx context.Context) {
-		var chat *storage.Conversation
-		var err error
-		if notice.run.LocalTaskID != "" {
-			items, readErr := listLocalTaskThreads(b.localConversationsDirectory, notice.run.Project, notice.run.LocalTaskID)
-			err = readErr
-			for _, item := range items {
-				if item.ID == notice.run.ConversationID {
-					chat = &item
-					break
-				}
-			}
-		} else {
-			chat, err = b.client.Conversation(ctx, notice.run.Project, notice.run.ConversationID)
-		}
+		chat, err := b.client.Conversation(ctx, notice.run.Project, notice.run.ConversationID)
 		b.dispatch(func() {
 			if b.closing {
 				return
@@ -268,76 +236,76 @@ func (b *Browser) openApprovalConversation(notice approvalNotice) {
 	})
 }
 
-func (b *Browser) watchManagedApprovals(ctx context.Context) {
-	remote := localconversation.Remote{ConfigPath: b.clientConfigPath}
+func (b *Browser) watchServerApprovals(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
 	for ctx.Err() == nil {
-		err := remote.WatchApprovals(ctx, func(approvals []localconversation.Approval) error {
-			b.dispatch(func() {
-				if b.closing {
-					return
+		projects, err := b.client.Projects(ctx)
+		var pending []storage.ConversationApproval
+		if err == nil {
+			for _, project := range projects {
+				if project.ArchivedAt != nil {
+					continue
 				}
-				b.approvalWatchUnavailable = false
-				if b.approvalNotices == nil {
-					b.approvalNotices = make(map[approvalKey]approvalNotice)
+				var approvals []storage.ConversationApproval
+				approvals, err = b.client.ConversationApprovals(ctx, project.Ident)
+				if err != nil {
+					break
 				}
-				unseen := make(map[approvalKey]bool)
-				for _, approval := range approvals {
-					info, event := approval.Conversation, approval.Event
-					key := approvalKey{info.ProjectIdent, info.ID, "local-client", event.Event.RequestID}
-					unseen[key] = true
-					if _, ok := b.approvalNotices[key]; ok {
-						continue
-					}
-					title := strings.TrimSpace(event.Event.Title)
-					if title == "" {
-						title = "Agent requests approval"
-					}
-					notice := approvalNotice{
-						run:   storage.WorkerRun{Project: info.ProjectIdent, ConversationID: info.ID, Owner: agent.Origin{Provider: info.Provider}},
-						local: &info, title: title, options: event.Event.Options,
-						resolve: func(ctx context.Context, _, option string) error {
-							return remote.Enqueue(ctx, info.ProjectIdent, info.ID, uuid.NewString(), conversation.Command{
-								Kind: "permission", PermissionEventID: event.ID, OptionID: option,
-							})
-						},
-					}
-					if approval.Task {
-						if info.TaskID == "" {
-							notice.local = nil
-						}
-						notice.resolve = func(ctx context.Context, _, option string) error {
-							return remote.ResolveTaskApproval(ctx, event.ID, option)
-						}
-					}
-					b.approvalNotices[key] = notice
-					if app := fyne.CurrentApp(); app != nil {
-						app.SendNotification(approvalNotification(info.ProjectIdent, info.Provider, title))
-					}
-				}
-				for key := range b.approvalNotices {
-					if key.instance == "local-client" && !unseen[key] {
-						delete(b.approvalNotices, key)
-					}
-				}
-				b.refreshApprovalNotices()
-			})
-			return ctx.Err()
-		})
+				pending = append(pending, approvals...)
+			}
+		}
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil {
-			b.dispatch(func() {
-				if !b.closing {
-					b.approvalWatchUnavailable = true
-					b.refreshApprovalNotices()
-				}
-			})
-		}
+		b.dispatch(func() { b.applyServerApprovals(pending, err) })
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Second):
+		case <-ticker.C:
 		}
 	}
+}
+
+func (b *Browser) applyServerApprovals(pending []storage.ConversationApproval, err error) {
+	if b.closing {
+		return
+	}
+	b.approvalWatchUnavailable = err != nil
+	if err == nil {
+		if b.approvalNotices == nil {
+			b.approvalNotices = make(map[approvalKey]approvalNotice)
+		}
+		unseen := make(map[approvalKey]bool, len(pending))
+		for _, approval := range pending {
+			event := approval.Event
+			key := approvalKey{approval.Project, event.ConversationID, "gateway", event.ID}
+			unseen[key] = true
+			if _, ok := b.approvalNotices[key]; ok {
+				continue
+			}
+			title := strings.TrimSpace(event.Event.Title)
+			if title == "" {
+				title = "Agent requests approval"
+			}
+			b.approvalNotices[key] = approvalNotice{
+				run:   storage.WorkerRun{Project: approval.Project, ConversationID: event.ConversationID, Owner: approval.Owner},
+				title: title, options: event.Event.Options,
+				resolve: func(ctx context.Context, _, option string) error {
+					return b.client.Enqueue(ctx, approval.Project, event.ConversationID, uuid.NewString(), conversation.Command{
+						Kind: "permission", PermissionEventID: event.ID, OptionID: option,
+					})
+				},
+			}
+			if app := fyne.CurrentApp(); app != nil {
+				app.SendNotification(approvalNotification(approval.Project, approval.Owner.Provider, title))
+			}
+		}
+		for key := range b.approvalNotices {
+			if key.instance == "gateway" && !unseen[key] {
+				delete(b.approvalNotices, key)
+			}
+		}
+	}
+	b.refreshApprovalNotices()
 }

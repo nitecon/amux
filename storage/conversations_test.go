@@ -106,7 +106,7 @@ func TestCreateConversationWithGoalValidatesBeforeClaimAndCreatesAtomically(t *t
 		}
 		detail, readErr := s.Task(ctx, "tasks", task.ID)
 		var conversations int
-		countErr := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_conversations WHERE task_id=?", task.ID).Scan(&conversations)
+		countErr := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_threads WHERE task_id=?", task.ID).Scan(&conversations)
 		if readErr != nil || detail.Task.Status != "todo" || detail.Task.OwnerOrigin != nil || countErr != nil || conversations != 0 {
 			t.Fatalf("rejected selection changed state: task=%+v conversations=%d read=%v count=%v", detail, conversations, readErr, countErr)
 		}
@@ -140,7 +140,7 @@ func TestCreateConversationWithGoalChecksAlreadyOwnedTaggedTask(t *testing.T) {
 		}
 	}
 	var conversations int
-	if err = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_conversations WHERE task_id=?", task.ID).Scan(&conversations); err != nil || conversations != 0 {
+	if err = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_threads WHERE task_id=?", task.ID).Scan(&conversations); err != nil || conversations != 0 {
 		t.Fatalf("rejected already-owned scope created conversation count=%d err=%v", conversations, err)
 	}
 	selected := " review "
@@ -266,7 +266,7 @@ func TestResumeConversationPersistsOwnerHandoffAtomically(t *testing.T) {
 		t.Fatalf("handoff origin data %+v: %v", data, err)
 	}
 	var recordedInstance string
-	if err = s.db.QueryRowContext(ctx, "SELECT instance_id FROM amux_conversation_events WHERE conversation_id=? AND sequence=2", c.ID).Scan(&recordedInstance); err != nil || recordedInstance != next.InstanceID {
+	if err = s.db.QueryRowContext(ctx, "SELECT instance_id FROM amux_thread_events WHERE conversation_id=? AND sequence=2", c.ID).Scan(&recordedInstance); err != nil || recordedInstance != next.InstanceID {
 		t.Fatalf("handoff event instance %q: %v", recordedInstance, err)
 	}
 	// The new owner can retry its resume call without adding another boundary.
@@ -278,7 +278,8 @@ func TestResumeConversationPersistsOwnerHandoffAtomically(t *testing.T) {
 		t.Fatalf("same-owner retry duplicated handoff: %d events, %v", len(replay), err)
 	}
 
-	unbound, err := s.CreateConversation(ctx, "tasks", task.ID, previous)
+	newTask := makeTask(t, s, nil)
+	unbound, err := s.CreateConversation(ctx, "tasks", newTask.ID, previous)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,14 +365,8 @@ func TestResumeConversationLeavesForeignTaskOwnerUnchanged(t *testing.T) {
 	}
 	conversationOwner := *foreign
 	conversationOwner.InstanceID = uuid.NewString()
-	c, err := s.CreateConversation(ctx, "tasks", task.ID, &conversationOwner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	next := conversationOwner
-	next.InstanceID = uuid.NewString()
-	if _, err = s.ResumeConversation(ctx, "tasks", c.ID, conversationOwner.InstanceID, &next); err != nil {
-		t.Fatal(err)
+	if _, err := s.CreateConversation(ctx, "tasks", task.ID, &conversationOwner); !errors.Is(err, ErrTaskOwnership) {
+		t.Fatalf("foreign task owner could create canonical thread: %v", err)
 	}
 	loaded, err := s.Task(ctx, "tasks", task.ID)
 	if err != nil || loaded.Task.OwnerOrigin == nil || *loaded.Task.OwnerOrigin != *foreign {
@@ -480,16 +475,16 @@ func TestTaskConversationsStaySeparateAndPageWithoutRepeats(t *testing.T) {
 		}
 	}
 	first, err := s.TaskConversations(ctx, "tasks", task.ID, "", 1)
-	if err != nil || len(first) != 1 {
+	if err != nil || len(first) != 1 || first[0].ID != task.ID {
 		t.Fatalf("first page %+v %v", first, err)
 	}
 	second, err := s.TaskConversations(ctx, "tasks", task.ID, first[0].ID, 1)
-	if err != nil || len(second) != 1 || second[0].ID == first[0].ID || second[0].TaskID != task.ID {
+	if err != nil || len(second) != 0 {
 		t.Fatalf("second page %+v %v", second, err)
 	}
-	last, err := s.TaskConversations(ctx, "tasks", task.ID, second[0].ID, 1)
-	if err != nil || len(last) != 0 {
-		t.Fatalf("last page %+v %v", last, err)
+	otherThreads, err := s.TaskConversations(ctx, "tasks", other.ID, "", 1)
+	if err != nil || len(otherThreads) != 1 || otherThreads[0].ID != other.ID {
+		t.Fatalf("other task thread %+v %v", otherThreads, err)
 	}
 }
 

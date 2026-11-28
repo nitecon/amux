@@ -19,7 +19,6 @@ import (
 type PoolConfig struct {
 	Observe           EventObserver
 	Maintenance       Maintenance
-	Archive           EventArchive
 	Drain             <-chan struct{}
 	StreamAssignments bool
 	Store             *storage.Store
@@ -152,7 +151,23 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		omitPoolSlot(config, pool, slot)
 	}()
 	if err := poolPresence(ctx, config, pool, slot, slot.RunID != ""); err != nil && ctx.Err() == nil {
-		return err
+		if slot.RunID != "" && gatewayErrorCode(err, "agent_instance_retired") {
+			// Resume the prepared instance before refreshing its presence.
+		} else if slot.RunID != "" || !gatewayErrorCode(err, "agent_session_retired") {
+			return err
+		} else {
+			if err := config.Store.RotateInactiveWorkerSlot(ctx, pool.ID, slot.ID, slot.Owner); err != nil {
+				return err
+			}
+			var readErr error
+			slot, readErr = poolSlot(ctx, config.Store, pool.ID, slot.ID)
+			if readErr != nil {
+				return readErr
+			}
+			if err := poolPresence(ctx, config, pool, slot, false); err != nil {
+				return err
+			}
+		}
 	}
 	poll := time.NewTicker(config.PollInterval)
 	defer poll.Stop()
@@ -186,10 +201,12 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			if ctx.Err() != nil {
 				return nil
 			}
-			if err != nil {
-				return err // Keep the run journal intact for exact recovery.
+			if taskErr := checkPoolTask(ctx, config, &slot, activeTask); !errors.Is(taskErr, errPoolTaskFinished) {
+				if err != nil || taskErr != nil {
+					return errors.Join(err, taskErr)
+				}
+				return fmt.Errorf("saved worker run ended unexpectedly")
 			}
-			return fmt.Errorf("saved worker run ended unexpectedly")
 		case err := <-followUpDone:
 			followUpCancel()
 			followUpDone = nil
@@ -219,6 +236,9 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				if ctx.Err() != nil {
 					return nil
 				}
+				if slot.RunID != "" && gatewayErrorCode(err, "agent_instance_retired") {
+					continue
+				}
 				return err
 			}
 			continue
@@ -238,11 +258,9 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				if err := checkPoolTask(ctx, config, &slot, activeTask); err != nil {
 					if errors.Is(err, errPoolTaskFinished) {
 						activeCancel()
-						if workerErr := <-activeDone; workerErr != nil && ctx.Err() == nil {
-							return workerErr
-						}
+						<-activeDone
 						activeCancel, activeDone = nil, nil
-						if err = retry(ctx, func() error { return Flush(ctx, config.Store, config.Client, slot.RunID) }); err != nil {
+						if err = settleFinishedPoolRun(ctx, config, slot.RunID, activeTask); err != nil {
 							return err
 						}
 						if err = config.Store.FinishWorkerPoolRun(ctx, pool.ID, slot.ID, slot.RunID, time.Now().UTC()); err != nil {
@@ -281,7 +299,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				activeTask = conv.TaskID
 				if err = checkPoolTask(ctx, config, &slot, activeTask); err != nil {
 					if errors.Is(err, errPoolTaskFinished) {
-						if err = retry(ctx, func() error { return Flush(ctx, config.Store, config.Client, run.ID) }); err != nil {
+						if err = settleFinishedPoolRun(ctx, config, run.ID, activeTask); err != nil {
 							return err
 						}
 						if err = config.Store.FinishWorkerPoolRun(ctx, pool.ID, slot.ID, run.ID, time.Now().UTC()); err != nil {
@@ -307,7 +325,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				activeCancel = stop
 				activeDone = make(chan error, 1)
 				go func() {
-					activeDone <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Archive: config.Archive, Observe: config.Observe, Maintenance: config.Maintenance})
+					activeDone <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance})
 				}()
 				continue
 			}
@@ -330,7 +348,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 					followUpDone = make(chan error, 1)
 					done := followUpDone
 					go func() {
-						done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Archive: config.Archive, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true})
+						done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true})
 					}()
 					continue
 				}
@@ -412,7 +430,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			activeCancel = stop
 			activeDone = make(chan error, 1)
 			go func() {
-				activeDone <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Archive: config.Archive, Observe: config.Observe, Maintenance: config.Maintenance, checkoutReserved: reserved})
+				activeDone <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, checkoutReserved: reserved})
 			}()
 		}
 	}
@@ -451,6 +469,34 @@ func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.Wo
 }
 
 var errPoolTaskFinished = errors.New("worker pool task is no longer owned and active")
+
+func gatewayErrorCode(err error, code string) bool {
+	var response *gatewayclient.HTTPError
+	return errors.As(err, &response) && response.Code == code
+}
+
+func settleFinishedPoolRun(ctx context.Context, config PoolConfig, runID, taskID string) error {
+	run, err := config.Store.WorkerRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	task, err := retryValue(ctx, func() (*storage.Task, error) {
+		return config.Client.Task(ctx, run.Project, taskID)
+	})
+	if err != nil {
+		return err
+	}
+	conv, err := retryValue(ctx, func() (*storage.Conversation, error) {
+		return config.Client.Conversation(ctx, run.Project, run.ConversationID)
+	})
+	if err != nil {
+		return err
+	}
+	if conv.Owner != run.Owner || (task.OwnerOrigin == nil && task.Handoff != nil && task.Handoff.Previous == run.Owner) {
+		return config.Store.DiscardFencedWorkerOutbox(ctx, runID, run.Owner)
+	}
+	return retry(ctx, func() error { return Flush(ctx, config.Store, config.Client, runID) })
+}
 
 func checkPoolTask(ctx context.Context, config PoolConfig, slot *storage.WorkerPoolSlot, taskID string) error {
 	return checkRunTask(ctx, config.Store, config.Client, slot.RunID, taskID)

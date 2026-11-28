@@ -22,14 +22,13 @@ import (
 
 // Binding identifies the worker session served by this MCP process.
 type Binding struct {
-	Native            bool
-	Project           string
-	ConversationID    string
-	LocalTask         string
-	LocalConversation bool
-	Origin            agent.Origin
-	Goal              *string
-	Directory         *string
+	Native         bool
+	Standalone     bool
+	Project        string
+	ConversationID string
+	Origin         agent.Origin
+	Goal           *string
+	Directory      *string
 }
 
 // Start serves the bound session over the official MCP transport.
@@ -95,19 +94,14 @@ func Start(ctx context.Context, transport sdk.Transport, binding Binding) error 
 			return err
 		}
 	}
-	if binding.LocalTask != "" {
-		if binding.LocalConversation {
-			return fmt.Errorf("--local-conversation cannot be combined with --local-task")
-		}
-		if _, err := storage.CanonicalTaskID(binding.LocalTask); err != nil {
-			return err
-		}
-	}
 	directory := ""
 	if binding.Directory != nil {
 		directory = *binding.Directory
 	}
-	catalog := mcpTools(ctx, client, binding.Project, id.String(), binding.LocalTask, directory, workingDirectory, settings.WorkPreferences, origin, selectedGoal, binding.LocalConversation)
+	// MCP initialization and local bundled tools must work without a live
+	// gateway. Server-backed calls still carry the bound conversation and actor,
+	// and the gateway validates ownership when those calls are made.
+	catalog := mcpTools(ctx, client, binding.Project, id.String(), directory, workingDirectory, settings.WorkPreferences, origin, selectedGoal, binding.Standalone)
 	server := sdk.NewServer(&sdk.Implementation{Name: "amux", Version: "1.0.0"}, &sdk.ServerOptions{Instructions: catalog.instructions})
 	for _, tool := range catalog.tools {
 		server.AddTool(&sdk.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
@@ -139,7 +133,7 @@ type toolCatalog struct {
 	call         func(context.Context, string, json.RawMessage) (storage.ToolResult, error)
 }
 
-func mcpTools(ctx context.Context, client *gatewayclient.Client, project, conversationID, localTask, directory, workingDirectory, workPreferences string, origin agent.Origin, selectedGoal *string, localConversation bool) toolCatalog {
+func mcpTools(ctx context.Context, client *gatewayclient.Client, project, conversationID, directory, workingDirectory, workPreferences string, origin agent.Origin, selectedGoal *string, standalone bool) toolCatalog {
 	nativeRequested := client != nil
 	executable, err := os.Executable()
 	if err != nil {
@@ -147,22 +141,19 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, project, conver
 	}
 	runner := bundledToolRunner{Executable: executable, OverrideDirectory: os.Getenv("AMUX_BUNDLED_DIR"), Directory: workingDirectory}
 	configuredWorkPreferences := os.Getenv("AMUX_WORK_SUBMISSION_PREFERENCES")
-	instructions := mcpStartupInstructionsFor(ctx, origin.Provider, os.Getenv("AMUX_AGENT_PROVIDER"), runner, localConversation)
+	instructions := mcpStartupInstructionsFor(ctx, origin.Provider, os.Getenv("AMUX_AGENT_PROVIDER"), runner, standalone)
+	taskTools := server.AgentTaskTools()
+	if standalone {
+		taskTools = server.StandaloneConversationTaskTools()
+	}
 	tools := make([]storage.TaskTool, 0, len(bundledToolCatalog)+len(server.AgentTaskTools())+len(taskRoutingMCPTools)+1)
 	if nativeRequested {
-		if localConversation {
-			tools = append(tools, server.LocalConversationTaskTools()...)
-		} else {
-			for _, tool := range server.AgentTaskTools() {
-				if localTask != "" && !localGatewayTaskTool(tool.Name) {
-					continue
-				}
-				tools = append(tools, tool)
-			}
+		tools = append(tools, taskTools...)
+		if !standalone {
 			tools = append(tools, submitWorkMCPTool())
 		}
 		for _, tool := range taskRoutingMCPTools {
-			if localConversation && tool.Name == "task_reassign" {
+			if standalone && tool.Name == "task_reassign" {
 				continue
 			}
 			tools = append(tools, tool)
@@ -170,32 +161,19 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, project, conver
 	}
 	tools = append(tools, runner.AvailableTools()...)
 	return toolCatalog{tools: tools, instructions: instructions, call: func(callCtx context.Context, name string, args json.RawMessage) (storage.ToolResult, error) {
-		if name == "submit_work" && nativeRequested && !localConversation {
+		if name == "submit_work" && nativeRequested && !standalone {
 			preferencesPath, err := worksubmission.OptionalPreferencesPath(workPreferences, configuredWorkPreferences)
 			if err != nil {
 				return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
 			}
-			conversation := conversationID
-			if localTask != "" {
-				if err := verifyLocalGatewayTaskWrite(callCtx, client, project, localTask, origin, args, "task_id"); err != nil {
-					return localGatewayToolResult(nil, err), nil
-				}
-				conversation = ""
-			}
-			return callSubmitWorkMCP(callCtx, client, project, conversation, directory, origin, selectedGoal, preferencesPath, args)
+			return callSubmitWorkMCP(callCtx, client, project, conversationID, directory, origin, selectedGoal, preferencesPath, args)
 		}
 		if nativeRequested {
-			if name == "agent_identity" || name == "task_agents" || (!localConversation && name == "task_reassign") {
-				return callTaskRoutingMCP(callCtx, client, project, conversationID, localTask, workingDirectory, origin, name, args), nil
+			if name == "agent_identity" || name == "task_agents" || (!standalone && name == "task_reassign") {
+				return callTaskRoutingMCP(callCtx, client, project, conversationID, "", workingDirectory, origin, name, args), nil
 			}
-			if localTask != "" && localGatewayTaskTool(name) {
-				return callLocalGatewayTaskTool(callCtx, client, project, localTask, origin, selectedGoal, name, args), nil
-			}
-			if localConversation && localConversationTaskTool(name) {
-				return callLocalConversationTaskTool(callCtx, client, project, origin, selectedGoal, name, args), nil
-			}
-			for _, tool := range server.AgentTaskTools() {
-				if localTask != "" || localConversation || name != tool.Name {
+			for _, tool := range taskTools {
+				if name != tool.Name {
 					continue
 				}
 				if name == "task_finish_review" {

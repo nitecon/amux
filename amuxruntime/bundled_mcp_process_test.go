@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/bundledtools"
-	"github.com/nitecon/amux/internal/testfixture"
+	"github.com/nitecon/amux/testfixture"
 	"github.com/nitecon/amux/storage"
 )
 

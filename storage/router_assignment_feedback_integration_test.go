@@ -157,8 +157,8 @@ func TestAssignmentFeedbackRuntimeRefusalAndNativeAdoptionBoundary(t *testing.T)
 	if err != nil || current.Task.Status != "in_progress" || current.Task.OwnerOrigin == nil || *current.Task.OwnerOrigin != agent.Origin {
 		t.Fatalf("callback released adopted native work: %+v %v", current, err)
 	}
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_assignment_runs WHERE run_id='"+adopted.RunID+"'", int64(1))
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands WHERE conversation_id='"+adopted.Conversation.ID+"' AND kind='prompt'", int64(1))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_runs WHERE run_id='"+adopted.RunID+"'", int64(1))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id='"+adopted.Conversation.ID+"' AND kind='prompt'", int64(1))
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM assignment_offers", int64(0))
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM pragma_foreign_key_check", int64(0))
 }

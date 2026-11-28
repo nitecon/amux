@@ -27,7 +27,7 @@ func TestConversationResumeFailureRollsBackTaskOwnerAndCommandInterruption(t *te
 	if _, err := s.ClaimConversationCommand(ctx, "tasks", c.ID, commandID, owner); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER fail_owner_handoff BEFORE UPDATE ON amux_conversations BEGIN SELECT RAISE(ABORT,'injected owner handoff failure'); END;`); err != nil {
+	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER fail_owner_handoff BEFORE UPDATE ON amux_threads BEGIN SELECT RAISE(ABORT,'injected owner handoff failure'); END;`); err != nil {
 		t.Fatal(err)
 	}
 	next := *owner

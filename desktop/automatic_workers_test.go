@@ -4,9 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,22 +19,35 @@ import (
 	"github.com/nitecon/amux/worker"
 )
 
-type automaticFixtureSession struct{ *markdownFixtureSession }
+type transcriptFixtureSession struct {
+	sink conversation.Sink
+	done chan struct{}
+}
+
+func (s *transcriptFixtureSession) Done() <-chan struct{}                                 { return s.done }
+func (*transcriptFixtureSession) Err() error                                              { return nil }
+func (*transcriptFixtureSession) ResolvePermission(context.Context, string, string) error { return nil }
+func (s *transcriptFixtureSession) Close() error                                          { close(s.done); return nil }
+func (s *transcriptFixtureSession) Prompt(ctx context.Context, _ string) (string, error) {
+	for _, text := range []string{"Local ", "reply"} {
+		if err := s.sink(ctx, conversation.Event{Kind: "text_delta", SessionID: "fixture-native", MessageID: "reply", Text: text}); err != nil {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
+type automaticFixtureSession struct{ *transcriptFixtureSession }
 
 func (s *automaticFixtureSession) Prompt(ctx context.Context, text string) (string, error) {
-	result, err := s.markdownFixtureSession.Prompt(ctx, text)
+	result, err := s.transcriptFixtureSession.Prompt(ctx, text)
 	if err == nil {
 		err = s.sink(ctx, conversation.Event{Kind: "turn_completed", SessionID: "fixture-native"})
 	}
 	return result, err
 }
 
-func TestAutomaticWorkerRegistersAndArchivesAssignedTask(t *testing.T) {
-	t.Run("native gateway", func(t *testing.T) { testAutomaticAssignment(t, true) })
-	t.Run("Rust-compatible gateway", func(t *testing.T) { testAutomaticAssignment(t, false) })
-}
-
-func testAutomaticAssignment(t *testing.T, native bool) {
+func TestAutomaticWorkerRegistersAndAppendsAssignedTask(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var streams, adoptionRequests, opens atomic.Int32
@@ -48,20 +59,8 @@ func testAutomaticAssignment(t *testing.T, native bool) {
 		if err := sink(ctx, conversation.Event{Kind: "session_ready", SessionID: "fixture-native"}); err != nil {
 			return nil, err
 		}
-		return &automaticFixtureSession{&markdownFixtureSession{sink: sink, done: make(chan struct{})}}, nil
+		return &automaticFixtureSession{&transcriptFixtureSession{sink: sink, done: make(chan struct{})}}, nil
 	}, func(w http.ResponseWriter, r *http.Request) bool {
-		if !native {
-			if r.URL.Path == "/v1/tasks/capabilities" {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{}`))
-				return true
-			}
-			if strings.HasSuffix(r.URL.Path, "/worker-assignment") || r.URL.Path == "/v1/worker-presence" {
-				t.Errorf("Rust-compatible worker used Go-only endpoint %s", r.URL.Path)
-				http.NotFound(w, r)
-				return true
-			}
-		}
 		if r.URL.Path == "/v1/tasks/stream" {
 			streams.Add(1)
 		}
@@ -70,12 +69,10 @@ func testAutomaticAssignment(t *testing.T, native bool) {
 		}
 		return false
 	})
-	root, checkout := t.TempDir(), t.TempDir()
+	checkout := t.TempDir()
 	if output, err := exec.Command("git", "-C", checkout, "init", "--quiet").CombinedOutput(); err != nil {
 		t.Fatalf("initialize fixture checkout: %v: %s", err, output)
 	}
-	manager.archive = archiveTaskWorker(root, client)
-	manager.taskConversationRoot = root
 	manager.useTaskStream = true
 	streamCtx, disconnect := context.WithCancel(ctx)
 	defer disconnect()
@@ -168,10 +165,22 @@ func testAutomaticAssignment(t *testing.T, native bool) {
 		worker.WatchAssignments(ctx, local, client)
 	}()
 	defer func() { cancel(); <-reconnectDone }()
-	path := filepath.Join(root, "demo", "tasks", task.ID, target.Origin.SessionID+".md")
-	waitFor("archived task transcript", func() bool {
-		content, err := os.ReadFile(path)
-		return err == nil && strings.Contains(string(content), "> Local reply") && strings.Contains(string(content), "Assigned fixture task")
+	waitFor("server task transcript", func() bool {
+		events, err := client.ConversationEvents(ctx, "demo", task.ID, 0, 100)
+		if err != nil {
+			return false
+		}
+		var reply strings.Builder
+		var prompt bool
+		for _, entry := range events {
+			if entry.Event.Kind == "user_message" && strings.Contains(entry.Event.Text, "Assigned fixture task") {
+				prompt = true
+			}
+			if entry.Event.Kind == "text_delta" {
+				reply.WriteString(entry.Event.Text)
+			}
+		}
+		return prompt && strings.Contains(reply.String(), "Local reply")
 	})
 	if got := streams.Load(); got != 2 {
 		t.Fatalf("task stream connections after reconnect: %d, want 2", got)

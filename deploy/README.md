@@ -28,13 +28,25 @@ Older deployments must be upgraded before they can resume work. A per-user
 installer replaces the app bundle. A systemd service or container needs its
 own binary or image update.
 
-1. Stop the old gateway and connected desktops or headless workers. Closing
-   a desktop window can leave its background processes running. For systemd,
+1. Before quiescing, let reachable workers finish and reconnect so their
+   queued journal entries can publish. Then stop the old gateway and connected
+   desktops or headless workers. Closing a desktop window can leave its
+   background processes running. For systemd,
    use `systemctl stop amux-client.service` and `systemctl stop amux-server.service`
    on their respective hosts. For Docker, stop the container and keep its state volume.
 2. Back up the full server profile or the standalone SQLite database and its
    sidecar files, along with the service configuration and environment file.
-   Keep each client's enrollment credentials, YAML files, and worker journal.
+   Keep each client's enrollment credentials, YAML files, local transcript
+   archives, and worker journal. For a journal that cannot reconnect, record
+   the pending event count and retain the
+   journal unchanged; do not discard undelivered entries. The cutover is not
+   complete while any offline journal has unresolved entries. Recover and
+   verify those entries before declaring the transcript cutover complete. A
+   read-only inventory for a journal at `JOURNAL` is:
+
+   ```sh
+   sqlite3 JOURNAL "SELECT r.id, SUM(o.kind='event') AS pending_events, COUNT(o.sequence) AS pending_entries FROM amux_worker_runs r LEFT JOIN amux_worker_outbox o ON o.run_id=r.id GROUP BY r.id ORDER BY r.id;"
+   ```
 3. Install the same release on the server and clients. Translate standalone server
    launch flags into YAML starting from [amux-server.yml](amux-server.yml). Set
    exactly one of `database` or `profile` to the existing state location. Update
@@ -52,6 +64,69 @@ and ports reachable and include the client-facing name in `profile-tls-name`.
 Existing enrollments can reconnect using their saved credentials. To roll back
 after the gateway has opened the database, restore the pre-upgrade backup
 before starting the old binary.
+
+### Release B transcript cutover
+
+Release B changes transcript storage. Obtain the matching versioned
+`migrate-v0.12.0` binary from the checksummed release assets. The upgraded
+application does not read the legacy conversation tables or local Markdown archives. If you want to keep
+that history in the new gateway, run the separately shipped
+`migrate-v0.12.0` importer while all gateway and client writers are stopped.
+The importer requires the Release B schema, so first install the matching
+Release B server and clients. Start just the gateway to initialize its schema.
+For standalone imports or explicit author mappings, register each required slot
+while workers are stopped. From the enrolled host, send its certificate-authenticated
+`POST /v1/projects/<project>/task-targets` with the slot ordinal, enrolled
+project’s canonical remote (null for an adhoc project), and a fresh execution
+generation. Use the normal X-Agent-Session-Id, X-Agent-Instance-Id,
+X-Agent-Provider, and X-Agent-OS headers, with the instance UUID as the
+generation. Record the returned `agent.id` against the source inventory.
+Registration alone starts no provider and claims no task. Stop the gateway
+before running the importer. Keep the pre-upgrade server backup and
+every client archive until the import has been verified.
+
+Use one `--worker-journal` for every inventoried device journal on both the
+dry run and apply commands. The importer checks these journals before opening
+the gateway database and refuses to proceed if a journal cannot be inspected
+or still has undelivered outbox entries. If an offline journal cannot be
+checked, keep the cutover unresolved until its entries are recovered and
+verified. Use one `--archive-root` for each collected local transcript
+directory. The dry run reads the gateway database and archives and rolls back
+all database changes. Include an explicit mapping file for standalone conversations that
+cannot be resolved from existing enrollment data:
+
+```sh
+./amux-migrate-v0.12.0-linux-x86_64 --database /path/to/application.sqlite \
+  --worker-journal /path/to/device-1/workers.db \
+  --worker-journal /path/to/device-2/workers.db \
+  --archive-root /path/to/collected/transcripts \
+  --standalone-map /secure/path/standalone-map.json \
+  --author-map /secure/path/author-map.json
+```
+
+The standalone map is keyed by legacy conversation UUID, with values such as
+`{"agent_id":"AGENT_UUID","principal":"ENROLLED_MACHINE_ID"}`. The optional
+author map is nested by project and legacy session UUID, for example
+`{"project":{"LEGACY_SESSION_UUID":"AGENT_UUID"}}`. It assigns historical
+message authors only; it does not create or change agent registrations. The
+importer checks mapped identities against the existing project and provider.
+Unmapped historical authors retain their original execution origin without an
+invented agent identity.
+
+Review the dry-run source, destination, event, and archive counts. Pass the
+same complete worker-journal inventory when you rerun the command with
+`--apply`. The import verifies the destination rows and commits them with a
+receipt before removing superseded legacy conversation
+rows and the verified archive files. If validation fails, the database
+transaction rolls back and sources remain. If import is skipped, the old
+transcripts remain on disk but are not shown by Release B; unfinished tasks
+start a new conversation. Do not run `--apply` until the backup, mappings, and
+dry-run counts have been reviewed.
+
+For rollback, stop all Release B writers and restore the matching pre-upgrade
+gateway backup and previous binaries. Restore any client journal backup before
+restarting its previous client. Keep undelivered worker journal entries and
+offline client archives until the chosen cutover or rollback has verified them.
 
 ### Release A task worktrees
 

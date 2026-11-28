@@ -30,18 +30,19 @@ type Conversation struct {
 	WorkingDirectory string  `json:"working_directory,omitempty"`
 	FleetHostname    *string `json:"fleet_hostname,omitempty"`
 	// OwnerHostname is the owner session's last reported machine, when known.
-	OwnerHostname   *string      `json:"owner_hostname,omitempty"`
-	ID              string       `json:"id"`
-	ProjectIdent    string       `json:"project_ident"`
-	TaskID          string       `json:"task_id"`
-	UpdatedAt       int64        `json:"updated_at,omitempty"`
-	TaskTitle       string       `json:"task_title,omitempty"`
-	Provider        string       `json:"provider"`
-	NativeSessionID string       `json:"native_session_id"`
-	Owner           agent.Origin `json:"owner"`
-	CreatedAt       int64        `json:"created_at"`
-	Generation      int64        `json:"generation"`
-	Watermark       int64        `json:"watermark"`
+	OwnerHostname    *string            `json:"owner_hostname,omitempty"`
+	ID               string             `json:"id"`
+	ProjectIdent     string             `json:"project_ident"`
+	TaskID           string             `json:"task_id"`
+	UpdatedAt        int64              `json:"updated_at,omitempty"`
+	TaskTitle        string             `json:"task_title,omitempty"`
+	Provider         string             `json:"provider"`
+	NativeSessionID  string             `json:"native_session_id"`
+	Owner            agent.Origin       `json:"owner"`
+	OwnerAttribution *agent.Attribution `json:"owner_attribution,omitempty"`
+	CreatedAt        int64              `json:"created_at"`
+	Generation       int64              `json:"generation"`
+	Watermark        int64              `json:"watermark"`
 }
 type ConversationEvent struct {
 	ID             string             `json:"id"`
@@ -71,7 +72,10 @@ func migrateConversations(ctx context.Context, tx *sql.Tx) error {
 }
 
 const threadColumns = `c.id,c.project_ident,c.task_id,c.provider,c.native_session_id,c.owner_json,c.created_at,c.generation,
- COALESCE((SELECT MAX(e.sequence) FROM amux_thread_events e WHERE e.conversation_id=c.id),0)`
+ COALESCE((SELECT MAX(e.sequence) FROM amux_thread_events e WHERE e.conversation_id=c.id),0),
+ (SELECT json_object('agent_id',a.id,'display_name',a.display_name,'origin',json(c.owner_json))
+ FROM amux_agent_sessions s JOIN amux_agents a ON a.id=s.agent_id
+ WHERE s.project_ident=c.project_ident AND s.session_id=json_extract(c.owner_json,'$.session_id') AND a.provider=c.provider)`
 
 func readConversation(ctx context.Context, q queryer, project, id string) (*Conversation, error) {
 	return scanConversation(q.QueryRowContext(ctx, "SELECT "+threadColumns+" FROM amux_threads c WHERE c.project_ident=? AND c.id=?", project, id), false)
@@ -80,7 +84,8 @@ func scanConversation(row interface{ Scan(...any) error }, withTitle bool, extra
 	var c Conversation
 	var owner string
 	var taskID sql.NullString
-	fields := []any{&c.ID, &c.ProjectIdent, &taskID, &c.Provider, &c.NativeSessionID, &owner, &c.CreatedAt, &c.Generation, &c.Watermark}
+	var ownerAttribution *string
+	fields := []any{&c.ID, &c.ProjectIdent, &taskID, &c.Provider, &c.NativeSessionID, &owner, &c.CreatedAt, &c.Generation, &c.Watermark, &ownerAttribution}
 	if withTitle {
 		fields = append(fields, &c.TaskTitle, &c.UpdatedAt)
 	}
@@ -96,6 +101,11 @@ func scanConversation(row interface{ Scan(...any) error }, withTitle bool, extra
 	}
 	if err = json.Unmarshal([]byte(owner), &c.Owner); err != nil {
 		return nil, fmt.Errorf("invalid stored conversation owner: %w", err)
+	}
+	if ownerAttribution != nil {
+		if err := json.Unmarshal([]byte(*ownerAttribution), &c.OwnerAttribution); err != nil {
+			return nil, err
+		}
 	}
 	return &c, nil
 }
@@ -201,6 +211,16 @@ func (s *Store) CreateConversationWithPrincipal(ctx context.Context, project, ta
 			if task.Goal != nil && !sameOptionalString(task.Goal, selectedGoal) {
 				return fmt.Errorf("%w: select the task's goal before creating its conversation", ErrTaskConflict)
 			}
+			if task.Status == "todo" && isReviewAssignment(*task) {
+				// Opening the canonical review thread does not replace the
+				// reviewed task's explicit peer-selection claim.
+				if _, err := tx.ExecContext(ctx, `INSERT INTO amux_threads(id,project_ident,task_id,provider,owner_json,created_at)
+ VALUES(?,?,?,'','{}',?) ON CONFLICT(id) DO NOTHING`, task.ID, task.ProjectIdent, task.ID, time.Now().UnixMilli()); err != nil {
+					return err
+				}
+				c, err = readConversation(ctx, tx, task.ProjectIdent, task.ID)
+				return err
+			}
 			if task.Status == "todo" {
 				selected := ""
 				if selectedGoal != nil {
@@ -280,13 +300,16 @@ func (s *Store) mutateConversation(ctx context.Context, project, id string, orig
 	return c, nil
 }
 func (s *Store) BindConversationSession(ctx context.Context, project, id, nativeID string, origin *agent.Origin) (*Conversation, error) {
-	return s.BindConversationSessionWithPrincipal(ctx, project, id, nativeID, origin, "")
+	return s.BindConversationSessionWithPrincipal(ctx, project, id, nativeID, origin, auth.PrincipalID(ctx))
 }
 
 // BindConversationSessionWithPrincipal rejects a principal other than the one
 // recorded at creation. Binding never records a principal, so a conversation
 // without one (legacy rows) stays withheld from pending discovery.
 func (s *Store) BindConversationSessionWithPrincipal(ctx context.Context, project, id, nativeID string, origin *agent.Origin, principal string) (*Conversation, error) {
+	if principal != "" {
+		ctx = auth.WithPrincipal(ctx, principal)
+	}
 	return s.BindThreadSession(ctx, project, id, nativeID, 1, origin, principal)
 }
 

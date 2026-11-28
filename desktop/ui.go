@@ -617,6 +617,9 @@ func (u *UI) renderItem(item chat.Item) fyne.CanvasObject {
 		} else {
 			role = strings.ToUpper(role[:1]) + role[1:]
 		}
+		if item.Role == "assistant" && item.Author != nil && item.Author.DisplayName != "" {
+			role = item.Author.DisplayName
+		}
 		header := selectableLabel(role)
 		header.TextStyle = fyne.TextStyle{Bold: true}
 		body := wrappedLabel(item.Text)

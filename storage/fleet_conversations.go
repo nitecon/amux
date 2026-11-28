@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -85,6 +86,18 @@ func (s *Store) OpenFleetConversation(ctx context.Context, project, id string, n
 	if current != nil && current.Owner.SessionID == origin.SessionID {
 		origin = current.Owner
 	}
+	var occupied bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE project_ident=? AND status IN ('todo','in_progress','stalled')
+ AND json_extract(owner_origin_json,'$.session_id')=?)`, project, origin.SessionID).Scan(&occupied); err != nil {
+		return nil, err
+	}
+	if occupied {
+		if current != nil && current.TaskID == "" {
+			current.FleetHostname = &hostname
+			return &FleetConversation{Conversation: *current, Hostname: hostname}, nil
+		}
+		return nil, ErrFleetAgentUnavailable
+	}
 	info, err := openOwnedThread(ctx, tx, project, id, "", origin, principal)
 	if err != nil {
 		return nil, err
@@ -137,6 +150,9 @@ func (s *Store) FleetConversationWriteAllowed(ctx context.Context, id, principal
 
 func (s *Store) CloseFleetConversation(ctx context.Context, project, id, principal string, administrator bool) error {
 	return s.mutateFleetThread(ctx, project, id, principal, administrator, func(tx *sql.Tx, info *Conversation) error {
+		if err := rotateFleetProvider(ctx, tx, info, info.NativeSessionID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO thread_revoked(conversation_id,revoked_at) VALUES(?,?)`, id, time.Now().UnixMilli()); err != nil {
 			return err
 		}
@@ -158,13 +174,21 @@ func (s *Store) RestartFleetProviderThread(ctx context.Context, project, id, pri
 		if info.Owner.SessionID != expect.SessionID || info.Owner.InstanceID != expect.InstanceID || info.NativeSessionID == "" || info.NativeSessionID != expect.NativeSessionID {
 			return ErrConversationConflict
 		}
-		now := time.Now().UnixMilli()
-		if err := handoffConversationCommands(ctx, tx, id, info.Owner.InstanceID, now); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, "UPDATE amux_threads SET native_session_id='' WHERE id=?", id)
-		return err
+		return rotateFleetProvider(ctx, tx, info, "")
 	})
+}
+
+func rotateFleetProvider(ctx context.Context, tx *sql.Tx, info *Conversation, nativeID string) error {
+	info.Owner.InstanceID = uuid.NewString()
+	encoded, err := json.Marshal(info.Owner)
+	if err != nil {
+		return err
+	}
+	if err := handoffConversationCommands(ctx, tx, info.ID, info.Owner.InstanceID, time.Now().UnixMilli()); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE amux_threads SET owner_json=?,native_session_id=? WHERE id=?", string(encoded), nativeID, info.ID)
+	return err
 }
 
 func (s *Store) mutateFleetThread(ctx context.Context, project, id, principal string, administrator bool, change func(*sql.Tx, *Conversation) error) error {

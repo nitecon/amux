@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -158,7 +159,7 @@ func TestACPAnonymousDeltasGroupUntilBoundaries(t *testing.T) {
 	}
 }
 
-func TestApplyRejectsCrossConversationAndSession(t *testing.T) {
+func TestApplyKeepsConversationAndAuthorAcrossProviderSessions(t *testing.T) {
 	events := loadFixture(t, "acp-events.jsonl")
 	m := New()
 	if err := m.Apply(events[0]); err != nil {
@@ -171,11 +172,20 @@ func TestApplyRejectsCrossConversationAndSession(t *testing.T) {
 	}
 	crossSession := events[1]
 	crossSession.Event.SessionID = "other-session"
-	if err := m.Apply(crossSession); !errors.Is(err, ErrConflict) {
-		t.Fatalf("cross-session event was accepted: %v", err)
+	crossSession.Author = &agent.Attribution{DisplayName: "Successor"}
+	if err := m.Apply(crossSession); err != nil {
+		t.Fatal(err)
 	}
-	if m.Snapshot().Sequence != 1 {
-		t.Fatal("rejected event changed sequence")
+	if err := m.Apply(crossSession); err != nil {
+		t.Fatalf("identical replay: %v", err)
+	}
+	crossSession.Author.DisplayName = "Other agent"
+	if err := m.Apply(crossSession); !errors.Is(err, ErrConflict) {
+		t.Fatalf("accepted changed historical author: %v", err)
+	}
+	snapshot := m.Snapshot()
+	if snapshot.Sequence != 2 || len(snapshot.Items) != 2 || snapshot.Items[1].Author.DisplayName != "Successor" {
+		t.Fatalf("successor history: %+v", snapshot)
 	}
 }
 

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nitecon/amux/internal/testfixture"
+	"github.com/nitecon/amux/testfixture"
 )
 
 const reportCITestSHA = "0123456789abcdef0123456789abcdef01234567"

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/amuxruntime"
+	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/server"
 	"github.com/rs/zerolog"
@@ -64,7 +64,7 @@ func newCommand() *cli.Command {
 			return ctx, nil
 		},
 		Action: startDesktop,
-		Commands: []*cli.Command{updateCommand(), fleetCommand(),
+		Commands: []*cli.Command{updateCommand(), fleetCommand(), conversationCommand(),
 			{
 				Name:    "server",
 				Aliases: []string{"s"},

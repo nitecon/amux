@@ -5,9 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
@@ -64,31 +67,36 @@ func TestNavigationReadsProjectsTasksDetailsAndConversationPages(t *testing.T) {
 		t.Fatalf("detail %+v %v", detail, err)
 	}
 	first, err := c.TaskConversations(ctx, "demo", task.ID, "", 1)
-	if err != nil || len(first) != 1 {
+	if err != nil || len(first) != 1 || first[0].ID != task.ID {
 		t.Fatalf("first conversation page %+v %v", first, err)
 	}
 	next, err := c.TaskConversations(ctx, "demo", task.ID, first[0].ID, 1)
-	if err != nil || len(next) != 1 || next[0].ID <= first[0].ID {
+	if err != nil || len(next) != 0 {
 		t.Fatalf("next conversation page %+v %v", next, err)
 	}
-	projectPage, err := c.ProjectConversations(ctx, "demo", first[0].ID, 1)
-	if err != nil || len(projectPage) != 1 || projectPage[0].ID != next[0].ID || projectPage[0].TaskID != task.ID || projectPage[0].TaskTitle != task.Title {
+	projectPage, err := c.ProjectConversations(ctx, "demo", "", 1)
+	if err != nil || len(projectPage) != 1 || projectPage[0].ID != first[0].ID || projectPage[0].TaskID != task.ID || projectPage[0].TaskTitle != task.Title {
 		t.Fatalf("project conversation page %+v %v", projectPage, err)
 	}
 	otherPage, err := c.ProjectConversations(ctx, "other", "", 10)
 	if err != nil || len(otherPage) != 0 {
 		t.Fatalf("project conversation scope %+v %v", otherPage, err)
 	}
+	slot := 1
+	registered, err := s.RegisterTarget(auth.WithEnrolledMachine(ctx, "navigation-host"), "demo", storage.TargetRegistration{Origin: owner, Generation: owner.InstanceID, Slot: &slot}, time.Now())
+	if err != nil || registered.Agent == nil {
+		t.Fatalf("register standalone agent: %+v %v", registered, err)
+	}
 	standalone, err := c.CreateConversation(ctx, "demo", "", owner)
-	if err != nil || standalone == nil || standalone.TaskID != "" || standalone.ProjectIdent != "demo" {
+	if err != nil || standalone == nil || standalone.ID != registered.Agent.ID || standalone.TaskID != "" || standalone.ProjectIdent != "demo" {
 		t.Fatalf("standalone conversation %+v %v", standalone, err)
 	}
 	reopened, err := c.Conversation(ctx, "demo", standalone.ID)
-	if err != nil || *reopened != *standalone {
+	if err != nil || !reflect.DeepEqual(reopened, standalone) {
 		t.Fatalf("reopened standalone conversation %+v %v", reopened, err)
 	}
 	all, err := c.ProjectConversations(ctx, "demo", "", 10)
-	if err != nil || len(all) != 3 {
+	if err != nil || len(all) != 2 {
 		t.Fatalf("project conversations after standalone creation %+v %v", all, err)
 	}
 	bad, err := New(host.URL, "wrong-key", nil)

@@ -51,6 +51,10 @@ func TestReviewTaskToolsPreferAvailablePeerAndPermitFallback(t *testing.T) {
 	if _, err := s.ReportPresence(ctx, report, now); err != nil {
 		t.Fatal(err)
 	}
+	opened, err := s.CreateConversation(ctx, "reviews", review.ID, &owner)
+	if err != nil || opened.ID != review.ID || opened.Owner.SessionID != "" {
+		t.Fatalf("opening a review bypassed the explicit claim: %+v %v", opened, err)
+	}
 	h, err := server.NewHandler(s, "key")
 	if err != nil {
 		t.Fatal(err)

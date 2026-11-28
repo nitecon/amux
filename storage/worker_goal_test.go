@@ -36,7 +36,7 @@ func TestMigrateWorkerGoalsIsAdditiveAndIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = db.ExecContext(ctx, `INSERT INTO amux_worker_pools(id,server,project,directory,provider,os,command_json,slot_count) VALUES('pool','https://host','project','/tmp','codex','linux','[]',1)`); err == nil {
-		_, err = db.ExecContext(ctx, `INSERT INTO amux_worker_runs(id,server,project,conversation_id,directory,command_json,owner_json) VALUES('run','https://host','project','conversation','/tmp','[]','{}')`)
+		_, err = db.ExecContext(ctx, `INSERT INTO amux_thread_worker_runs(id,server,project,conversation_id,directory,command_json,owner_json) VALUES('run','https://host','project','conversation','/tmp','[]','{}')`)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func TestMigrateWorkerGoalsIsAdditiveAndIdempotent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, table := range []string{"amux_worker_pools", "amux_worker_runs"} {
+	for _, table := range []string{"amux_worker_pools", "amux_thread_worker_runs"} {
 		found, err := sqliteTableHasColumn(ctx, db, table, "goal")
 		if err != nil || !found {
 			t.Fatalf("%s.goal found=%v err=%v", table, found, err)

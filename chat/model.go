@@ -85,7 +85,7 @@ func (m *Model) Apply(e storage.ConversationEvent) error {
 	}
 	if e.Sequence <= m.sequence {
 		prior, ok := m.bySequence[e.Sequence]
-		if !ok || prior.ID != e.ID || prior.ConversationID != e.ConversationID || !sameEvent(prior.Event, e.Event) {
+		if !ok || prior.ID != e.ID || prior.ConversationID != e.ConversationID || !sameEvent(prior.Event, e.Event) || !sameAuthor(prior.Author, e.Author) {
 			return ErrConflict
 		}
 		return nil
@@ -98,6 +98,10 @@ func (m *Model) Apply(e storage.ConversationEvent) error {
 	}
 	// Validate and reduce before committing the replay cursor so a malformed
 	// event can be retried after its source is corrected.
+	if e.Author != nil {
+		author := *e.Author
+		e.Author = &author
+	}
 	if err := m.reduce(e); err != nil {
 		return err
 	}
@@ -148,6 +152,10 @@ func (m *Model) TranscriptWindow(end, limit int) (Snapshot, int, int) {
 		s.Items[i] = item
 		s.Items[i].Details = append(json.RawMessage(nil), item.Details...)
 		s.Items[i].Expanded = item.Kind == "tool" && m.expanded[item.ToolCallID]
+		if item.Author != nil {
+			author := *item.Author
+			s.Items[i].Author = &author
+		}
 	}
 	for i, permission := range m.permissions {
 		s.Permissions[i] = permission
@@ -484,6 +492,13 @@ func appendToolDetail(existing json.RawMessage, e storage.ConversationEvent) jso
 	details = append(details, detail)
 	out, _ := json.Marshal(details)
 	return out
+}
+
+func sameAuthor(a, b *agent.Attribution) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func sameEvent(a, b conversation.Event) bool {

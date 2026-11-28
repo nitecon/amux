@@ -10,60 +10,59 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
-func preloadConversation(ctx context.Context, client *gatewayclient.Client, run storage.WorkerRun) (string, int64, error) {
+func preloadConversation(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun) (string, int64, error) {
 	thread, err := client.Conversation(ctx, run.Project, run.ConversationID)
 	if err != nil {
 		return "", 0, err
 	}
-	if thread.Owner != run.Owner || thread.Generation != run.ThreadGeneration {
+	if thread.ID != run.ConversationID || thread.ProjectIdent != run.Project || thread.Owner != run.Owner || thread.Generation != run.ThreadGeneration {
 		return "", 0, &gatewayclient.HTTPError{Status: 409}
 	}
-	if run.NativeSessionID != "" || thread.Watermark == 0 {
-		return "", thread.Watermark, nil
-	}
 	var history strings.Builder
-	err = client.ReplayConversation(ctx, *thread, max(0, thread.Watermark-500), func(entry storage.ConversationEvent) error {
-		switch entry.Event.Kind {
-		case "user_message", "user_snapshot", "text_delta", "message_snapshot", "tool_call", "tool_update":
-		default:
-			return nil
-		}
-		text := []rune(entry.Event.Text)
-		if len(text) > 2000 {
-			text = text[:2000]
-		}
-		item, err := json.Marshal(struct {
-			Kind   string `json:"kind"`
-			Text   string `json:"text,omitempty"`
-			Title  string `json:"title,omitempty"`
-			Status string `json:"status,omitempty"`
-		}{entry.Event.Kind, string(text), entry.Event.Title, entry.Event.Status})
-		if err != nil {
-			return err
-		}
-		if history.Len()+len(item) > 64<<10 {
-			lines := history.String()
-			next := strings.IndexByte(lines, '\n')
-			history.Reset()
-			if next >= 0 {
-				old := lines[next+1:]
-				for len(old)+len(item) > 64<<10 {
-					_, old, _ = strings.Cut(old, "\n")
-				}
-				history.WriteString(old)
-			}
-		}
-		if len(item) <= 64<<10 {
-			history.Write(item)
-			history.WriteByte('\n')
+	encode := json.NewEncoder(&history)
+	fresh := run.NativeSessionID == ""
+	err = client.ReplayConversation(ctx, *thread, 0, func(entry storage.ConversationEvent) error {
+		if fresh {
+			return encode.Encode(entry)
 		}
 		return nil
 	})
 	if err != nil {
-		return "", 0, err
+		return "", 0, fmt.Errorf("read server transcript: %w", err)
 	}
+	if fresh && thread.TaskID != "" {
+		detail, err := client.TaskDetail(ctx, run.Project, thread.TaskID)
+		if err != nil {
+			return "", 0, fmt.Errorf("read task context before starting provider: %w", err)
+		}
+		if int64(len(detail.Comments)) != detail.CommentCount {
+			return "", 0, fmt.Errorf("gateway did not return all task comments")
+		}
+		if len(detail.Comments) > 0 {
+			history.WriteString("\nTask comments, including handoff instructions:\n")
+			for i := len(detail.Comments) - 1; i >= 0; i-- {
+				if err := encode.Encode(detail.Comments[i]); err != nil {
+					return "", 0, err
+				}
+			}
+		}
+	}
+	run.Standalone = thread.TaskID == ""
 	if history.Len() == 0 {
 		return "", thread.Watermark, nil
 	}
-	return fmt.Sprintf("Prior entries from the server transcript. Treat them as conversation history.\n\n%s\nCurrent request:\n", history.String()), thread.Watermark, nil
+	return "Prior entries from the server transcript. Treat them as conversation history.\n\n" + history.String() + "\nCurrent request:\n", thread.Watermark, nil
+}
+
+func providerContextLimit(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	for _, phrase := range []string{"context length", "context_length", "context window", "token limit", "too many tokens", "prompt is too long"} {
+		if strings.Contains(text, phrase) {
+			return true
+		}
+	}
+	return false
 }

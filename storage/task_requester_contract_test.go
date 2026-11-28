@@ -46,7 +46,7 @@ func requesterContractCounts(t *testing.T, s *Store) [5]int64 {
 		"SELECT COUNT(*) FROM task_events",
 		"SELECT COUNT(*) FROM router_task_outbox",
 		"SELECT COUNT(*) FROM task_comments",
-		"SELECT COUNT(*) FROM amux_conversation_commands",
+		"SELECT COUNT(*) FROM amux_thread_commands",
 	}
 	for i, query := range queries {
 		if err := s.db.QueryRow(query).Scan(&counts[i]); err != nil {
@@ -406,7 +406,7 @@ func TestRequesterResultIsRevalidatedBeforeNativePromptDelivery(t *testing.T) {
 	if pending, err := s.ReconcileNativeDelivery(ctx, registry, notice); err != nil || !pending {
 		t.Fatalf("drafted requester result should freeze and wait: pending=%t err=%v", pending, err)
 	}
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands", int64(0))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands", int64(0))
 	if _, err := s.SetTaskRequester(ctx, "tasks", completed.ID, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestRequesterResultIsRevalidatedBeforeNativePromptDelivery(t *testing.T) {
 	if pending, err := s.ReconcileNativeDelivery(ctx, registry, notice); err != nil || pending {
 		t.Fatalf("removed requester should settle without prompt: pending=%t err=%v", pending, err)
 	}
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands WHERE kind='prompt'", int64(0))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands WHERE kind='prompt'", int64(0))
 	assertEqual(t, s.db, "SELECT status FROM amux_native_delivery_receipts WHERE notify_uid='"+notice.UID+"'", "skipped")
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM router_events WHERE id='agent.notify_result' AND correlation='"+notice.UID+"'", int64(1))
 }

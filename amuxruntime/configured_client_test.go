@@ -17,14 +17,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/clientcontrol"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/gatewayclient"
 	agentid "github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/clientcontrol"
-	"github.com/nitecon/amux/internal/localconversation"
-	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -115,6 +113,8 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 		t.Setenv("HOME", home)
 	}
 	t.Setenv("AMUX_GO_ACP_TEST", "1")
+	markers := t.TempDir()
+	t.Setenv("AMUX_TEST_ACP_MARKERS", markers)
 	// Allow time for multiple worker restarts and presence updates on Windows CI.
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -225,12 +225,12 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 			}
 		}
 	}
-	findTarget := func(owner agentid.Origin) *storage.RegisteredTargetIdentity {
+	findTarget := func(owner agentid.Origin) *storage.RegisteredTarget {
 		targets, err := operator.Targets(ctx, project)
 		if err == nil {
 			for _, registered := range targets {
 				if registered.Target.Origin.SessionID == owner.SessionID {
-					return &registered.Target
+					return &registered
 				}
 			}
 		}
@@ -244,7 +244,7 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 			t.Fatal(err)
 		}
 		waitFor("task did not enter expected checkout "+dir, func() bool {
-			_, err := os.Stat(filepath.Join(projectsRoot, ".amux", "worktrees", project, task.ID, "prompts"))
+			_, err := os.Stat(filepath.Join(markers, task.ID+".prompts"))
 			return err == nil
 		})
 		var thread string
@@ -255,6 +255,9 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 			}
 			return thread != ""
 		})
+		if thread != task.ID {
+			t.Fatalf("primary conversation %s does not match %s", thread, task.ID)
+		}
 		return task.ID, thread
 	}
 
@@ -298,6 +301,11 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 		t.Fatalf("client checkout returned %+v, %v", attached, err)
 	}
 	firstTask, firstThread := beginTask("Task held at approval while checkout moves", owners[0], first)
+	registered := findTarget(owners[0])
+	if registered == nil || registered.Agent == nil {
+		t.Fatal("running agent has no durable identity")
+	}
+	agentID := registered.Agent.ID
 	badConfig := []byte("unknown: invalid\n")
 	if err := os.WriteFile(configPath, badConfig, 0600); err != nil {
 		t.Fatal(err)
@@ -315,35 +323,28 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 	if target := findTarget(owners[1]); target != nil {
 		t.Fatal("replacement registered before the active task finished")
 	}
-	finishTask := func(task, thread, directory string, owner agentid.Origin) {
+	finishTask := func(task, thread, directory string) {
 		t.Helper()
-		streamCtx, stopStream := context.WithTimeout(ctx, 5*time.Second)
-		defer stopStream()
-		seenPermission := errors.New("saw permission")
-		remote := localconversation.Remote{ConfigPath: configPath}
 		var permission string
-		err := remote.WatchApprovals(streamCtx, func(approvals []localconversation.Approval) error {
+		waitFor("draining checkout lost its active approval", func() bool {
+			approvals, err := operator.ConversationApprovals(ctx, project)
+			if err != nil {
+				return false
+			}
 			for _, approval := range approvals {
-				if approval.Task && approval.Conversation.ID == thread {
+				if approval.TaskID == task && approval.Event.ConversationID == thread {
 					permission = approval.Event.ID
-					return seenPermission
+					return true
 				}
 			}
-			return nil
+			return false
 		})
-		if !errors.Is(err, seenPermission) || permission == "" {
-			t.Fatalf("draining checkout did not retain its active approval: %v", err)
-		}
-		if err := remote.ResolveTaskApproval(ctx, permission, "reject"); err != nil {
-			t.Fatal(err)
-		}
-		transcript, err := localconversation.TaskDirectory(filepath.Join(home, ".amux", "conversations"), project, task)
-		if err != nil {
+		if err := operator.Enqueue(ctx, project, thread, uuid.NewString(), conversation.Command{Kind: "permission", PermissionEventID: permission, OptionID: "reject"}); err != nil {
 			t.Fatal(err)
 		}
 		waitFor("task did not finish in "+directory, func() bool {
-			header, events, err := localconversation.Read(filepath.Join(transcript, owner.SessionID+".md"), true)
-			if err != nil || header.Directory != filepath.Join(projectsRoot, ".amux", "worktrees", project, task) {
+			events, err := operator.ConversationEvents(ctx, project, thread, 0, 100)
+			if err != nil {
 				return false
 			}
 			for _, event := range events {
@@ -357,7 +358,7 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 			t.Fatal(err)
 		}
 	}
-	finishTask(firstTask, firstThread, first, owners[0])
+	finishTask(firstTask, firstThread, first)
 	secondTask, secondThread := beginTask("Next task runs in the new checkout", owners[1], second)
 	setExcluded := func(excluded bool) string {
 		t.Helper()
@@ -378,13 +379,10 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 	if result := setExcluded(true); !strings.Contains(result, "draining ["+project+"/antigravity]") {
 		t.Fatalf("exclude execution: %s", result)
 	}
-	finishTask(secondTask, secondThread, second, owners[1])
+	finishTask(secondTask, secondThread, second)
 	snapshot, err = clientcontrol.LoadWorkspace(ctx, configPath)
 	if err != nil || !snapshot.ExcludedProjects[project] || snapshot.Projects[project] != second || len(snapshot.LocalCheckouts) != 2 {
 		t.Fatalf("excluded checkout was not preserved in the workspace: %+v, %v", snapshot, err)
-	}
-	if _, err := (localconversation.Remote{ConfigPath: configPath}).Create(ctx, project, "antigravity", "", providers.Preferences{}); err == nil {
-		t.Fatal("excluded project accepted a new local chat")
 	}
 	waitFor("excluded worker still advertised itself for assignments", func() bool {
 		workers, err := operator.Presence(ctx, project)
@@ -400,7 +398,7 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 	})
 	setExcluded(false)
 	resumedTask, resumedThread := beginTask("Task runs again after allowing execution", owners[1], second)
-	finishTask(resumedTask, resumedThread, second, owners[1])
+	finishTask(resumedTask, resumedThread, second)
 	settings.ProjectsDirectory = ""
 	if result := applyBindings(nil); !strings.Contains(result, "Applied 0 project bindings") {
 		t.Fatalf("remove checkout: %s", result)
@@ -412,7 +410,7 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 	applyBindings(map[string]string{project: first})
 	var chat *storage.FleetConversation
 	waitFor("operator could not open an enrolled fleet chat", func() bool {
-		opened, err := operator.OpenFleetConversation(ctx, project, owners[0].SessionID)
+		opened, err := operator.OpenFleetConversation(ctx, project, agentID)
 		if err == nil {
 			chat = opened
 		}
@@ -447,14 +445,15 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 	if !errors.Is(err, finished) || !receivedInput || !receivedOutput {
 		t.Fatalf("fleet turn got input %v, output %v, err %v", receivedInput, receivedOutput, err)
 	}
-	fleetFile := filepath.Join(home, ".amux", "conversations", project, "fleet", chat.ID+".md")
-	header, _, err := localconversation.Read(fleetFile, true)
-	if err != nil || header.Directory != first {
-		t.Fatalf("fleet conversation ran in %q instead of %q: %v", header.Directory, first, err)
+	if _, err := os.Stat(filepath.Join(markers, filepath.Base(first)+".prompts")); err != nil {
+		t.Fatalf("fleet conversation did not run on the host checkout %q: %v", first, err)
 	}
-	reopened, err := operator.OpenFleetConversation(ctx, project, owners[0].SessionID)
-	if err != nil || reopened.ID != chat.ID {
+	reopened, err := operator.OpenFleetConversation(ctx, project, agentID)
+	if err != nil || reopened.ID != chat.ID || reopened.Watermark == 0 || reopened.Generation != chat.Generation {
 		t.Fatalf("default fleet conversation changed: %+v, %v", reopened, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".amux", "conversations")); !os.IsNotExist(err) {
+		t.Fatalf("configured client wrote local transcripts: %v", err)
 	}
 
 }

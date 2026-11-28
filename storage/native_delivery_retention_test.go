@@ -58,7 +58,7 @@ func TestNativeDeliveryReceiptRetentionPreservesReplayAndUnfinishedCommands(t *t
 	}
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_native_delivery_receipts", int64(4))
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_native_delivery_receipts WHERE notify_uid IN ('old-closed','old-done-effect')", int64(0))
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands WHERE state='queued'", int64(1))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands WHERE state='queued'", int64(1))
 	if _, err := s.ClaimConversationCommand(ctx, c.ProjectIdent, c.ID, pending.ID, owner); err != nil {
 		t.Fatal(err)
 	}

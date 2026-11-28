@@ -16,7 +16,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const maxGoMigrationVersion = conversationTaskOptionalMigration
+const maxGoMigrationVersion = serverThreadsMigration
 
 // Store owns its database connections. Callers must close it after stopping workers.
 type Store struct {
@@ -242,6 +242,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO amux_go_migrations(version) VALUES(?)", conversationTaskOptionalMigration); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO amux_go_migrations(version) VALUES(?)", serverThreadsMigration); err != nil {
 		return err
 	}
 	if err := migrateFleetConversations(ctx, tx); err != nil {

@@ -69,7 +69,7 @@ func (s *Store) AdoptWorkerTask(ctx context.Context, project, taskID string, ori
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err := readAgentAttribution(ctx, tx, project, *actor); err != nil {
+	if err := requireEnrolledTaskExecution(ctx, tx, project, actor); err != nil {
 		return nil, err
 	}
 	var active bool
@@ -231,6 +231,15 @@ func AssignmentPrompt(task *Task) string {
 	}
 	if task.Details != nil && *task.Details != "" {
 		fmt.Fprintf(&prompt, "\n\nDetails:\n%s", *task.Details)
+	}
+	if task.Handoff != nil {
+		prompt.WriteString("\n\nContinue the existing task and review its previous messages and comments.")
+		if task.Handoff.PublishedCommit != "" {
+			fmt.Fprintf(&prompt, "\nVerified handoff commit %s.", task.Handoff.PublishedCommit)
+		}
+		if task.Handoff.Instructions != "" {
+			fmt.Fprintf(&prompt, "\nHandoff instructions:\n%s", task.Handoff.Instructions)
+		}
 	}
 	return prompt.String()
 }

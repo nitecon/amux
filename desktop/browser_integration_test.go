@@ -12,6 +12,7 @@ import (
 	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/gatewayclient"
 	"github.com/nitecon/amux/identity/agent"
@@ -151,11 +152,11 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 	if b.chats[chatKey("demo", c1.ID)] != firstChat || firstChat.composer.Text != "Draft survives navigation" {
 		t.Fatal("navigation replaced the cached chat or its draft")
 	}
-	if _, err := s.CreateConversation(ctx, "demo", first.ID, &owner); err != nil {
-		t.Fatal(err)
+	if reopened, err := s.CreateConversation(ctx, "demo", first.ID, &owner); err != nil || reopened.ID != first.ID {
+		t.Fatalf("reopening created another task thread: %+v %v", reopened, err)
 	}
 	b.Refresh()
-	wait("discover a new conversation on refresh", func() bool { return len(b.conversationItems) == 2 })
+	wait("preserve the canonical task thread on refresh", func() bool { return len(b.conversationItems) == 1 && b.conversationItems[0].ID == first.ID })
 	if b.selectedConversation != c1.ID || firstChat.composer.Text != "Draft survives navigation" {
 		t.Fatal("refresh discarded current chat selection or draft")
 	}
@@ -163,10 +164,7 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 	if err := writeHUDPNG(window.Canvas(), filepath.Join(t.TempDir(), "amux-browser-integration-preview.png")); err != nil {
 		t.Fatal(err)
 	}
-	standalone, err := s.CreateConversation(ctx, "demo", "", &owner)
-	if err != nil {
-		t.Fatal(err)
-	}
+	standalone := registeredDesktopConversation(t, s, "demo")
 	rail, offset := b.root.Leading, b.root.Offset
 	for i, conversation := range b.conversationItems {
 		if conversation.ID == c1.ID {
@@ -178,7 +176,7 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 		t.Fatal("task conversation link did not open Task Thread")
 	}
 	wait("list task conversations and discover the default chat", func() bool {
-		return len(b.projectConversationItems) == 3 && b.defaultChats["codex"].ID == standalone.ID
+		return len(b.projectConversationItems) == 3
 	})
 	if b.root.Leading != rail || b.root.Offset != offset {
 		t.Fatal("Conversations changed the Projects rail or its width")
@@ -192,7 +190,12 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 	if b.mainView != "Conversations" || b.standaloneChatHost.Objects[0] == firstChat.Content() {
 		t.Fatal("linked chat must stay in Conversations with a task link")
 	}
-	fynetest.Tap(b.providerTabs["codex"])
+	for i, chat := range b.conversationHistory {
+		if chat.ID == standalone.ID {
+			b.projectConversationList.Select(i)
+			break
+		}
+	}
 	if b.mainView != "Conversations" || b.chats[chatKey("demo", standalone.ID)] == nil {
 		t.Fatal("standalone chat did not open in the Conversations view")
 	}
@@ -209,4 +212,21 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 	if _, empty := b.standaloneChatHost.Objects[0].(*widget.Label); !empty {
 		t.Fatal("the previous project's transcript stayed open")
 	}
+}
+
+func registeredDesktopConversation(t *testing.T, store *storage.Store, project string) *storage.Conversation {
+	t.Helper()
+	owner := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}
+	const principal = "desktop-agent-host"
+	ctx := auth.WithEnrolledMachine(auth.WithPrincipal(t.Context(), principal), principal)
+	slot := 1
+	target, err := store.RegisterTarget(ctx, project, storage.TargetRegistration{Origin: owner, Generation: owner.InstanceID, Slot: &slot}, time.Now())
+	if err != nil || target.Agent == nil {
+		t.Fatalf("register agent: %+v %v", target, err)
+	}
+	thread, err := store.CreateConversationWithPrincipal(ctx, project, "", &owner, nil, principal)
+	if err != nil || thread.ID != target.Agent.ID {
+		t.Fatalf("open agent thread: %+v %v", thread, err)
+	}
+	return thread
 }

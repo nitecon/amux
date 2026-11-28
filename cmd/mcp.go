@@ -18,8 +18,7 @@ func newMCPCommand(transport sdk.Transport) *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "project", Usage: "bound project identifier"},
 			&cli.StringFlag{Name: "conversation", Usage: "bound conversation UUID"},
-			&cli.StringFlag{Name: "local-task", Usage: "bound task UUID for a gateway without server-side conversations"},
-			&cli.BoolFlag{Name: "local-conversation", Usage: "local conversation without a server-side conversation record"},
+			&cli.BoolFlag{Name: "standalone", Usage: "server-backed own conversation for a registered agent"},
 			&cli.StringFlag{Name: "session", Usage: "bound agent session UUID"},
 			&cli.StringFlag{Name: "instance", Usage: "bound agent instance UUID"},
 			&cli.StringFlag{Name: "provider", Usage: "bound native provider"},
@@ -33,11 +32,11 @@ func newMCPCommand(transport sdk.Transport) *cli.Command {
 			}
 			binding := mcp.Binding{
 				Project: cmd.String("project"), ConversationID: cmd.String("conversation"),
-				LocalTask: cmd.String("local-task"), LocalConversation: cmd.Bool("local-conversation"),
+				Standalone: cmd.Bool("standalone"),
 				Origin: agent.Origin{SessionID: cmd.String("session"), InstanceID: cmd.String("instance"),
 					Provider: cmd.String("provider"), OS: cmd.String("os")},
 			}
-			for _, name := range []string{"project", "conversation", "local-task", "local-conversation", "session", "instance", "provider", "os", "goal"} {
+			for _, name := range []string{"project", "conversation", "session", "instance", "provider", "os", "goal", "standalone"} {
 				binding.Native = binding.Native || cmd.IsSet(name)
 			}
 			if cmd.IsSet("directory") {

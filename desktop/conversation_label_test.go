@@ -12,7 +12,8 @@ func TestConversationLabelShowsMachineAgentProviderAndTime(t *testing.T) {
 	created := time.Date(2026, 11, 25, 21, 4, 0, 0, time.Local)
 	owner := agent.Origin{SessionID: "session-a", Provider: "claude"}
 	c := storage.Conversation{ID: "13599c49-0000", Provider: "claude", Owner: owner, CreatedAt: created.UnixMilli()}
-	name := agent.Name("session-a")
+	name := "Registered reviewer"
+	c.OwnerAttribution = &agent.Attribution{AgentID: "durable-agent", DisplayName: name, Origin: owner}
 
 	if got, want := conversationLabel(c), name+" (Claude) @ Nov 25, 2026 21:04"; got != want {
 		t.Fatalf("unknown host label = %q, want %q", got, want)

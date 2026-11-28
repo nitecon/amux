@@ -106,6 +106,16 @@ func readActionAttribution(ctx context.Context, q queryer, origin agent.Origin) 
 	return attribution, nil
 }
 
+func requireEnrolledTaskExecution(ctx context.Context, q queryer, project string, actor *agent.Origin) error {
+	if actor == nil || auth.EnrolledMachineID(ctx) == "" {
+		return nil
+	}
+	if _, err := readAgentAttribution(ctx, q, project, *actor); err != nil {
+		return err
+	}
+	return validateRegisteredExecution(ctx, q, project, *actor)
+}
+
 func validateRegisteredExecution(ctx context.Context, q queryer, project string, origin agent.Origin) error {
 	var registered bool
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_target_presence

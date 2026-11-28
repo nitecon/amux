@@ -157,7 +157,7 @@ func TestProjectInboxRecipientSnapshotRejectsInstanceAddedBeforeTransaction(t *t
 func assertProjectInboxNoCommandOrAck(t *testing.T, s *Store, conversationID string, messageID int64) {
 	t.Helper()
 	var commands, acknowledgements int
-	if err := s.db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM amux_conversation_commands WHERE conversation_id=?", conversationID).Scan(&commands); err != nil {
+	if err := s.db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id=?", conversationID).Scan(&commands); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM agent_confirmations WHERE message_id=?", messageID).Scan(&acknowledgements); err != nil {

@@ -15,7 +15,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/internal/testfixture"
+	"github.com/nitecon/amux/testfixture"
 	"github.com/nitecon/amux/providers/acp"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/server"

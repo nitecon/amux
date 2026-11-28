@@ -219,7 +219,7 @@ func TestNativeRequesterResultSkipsWhenSubscriptionChangesWhileDrafted(t *testin
 				t.Fatalf("changed requester result should terminate skipped: pending=%t err=%v", pending, err)
 			}
 			assertEqual(t, s.db, "SELECT status FROM amux_native_delivery_receipts WHERE notify_uid='"+emitted.Event.UID+"'", "skipped")
-			assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands WHERE conversation_id='"+conversation.ID+"' AND kind='prompt'", int64(0))
+			assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id='"+conversation.ID+"' AND kind='prompt'", int64(0))
 			assertEqual(t, s.db, "SELECT COUNT(*) FROM router_events WHERE id='agent.notify_result' AND correlation='"+emitted.Event.UID+"'", int64(1))
 		})
 	}

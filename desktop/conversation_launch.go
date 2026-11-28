@@ -1,6 +1,10 @@
 package desktop
 
-import "github.com/nitecon/amux/internal/localconversation"
+import (
+	"fmt"
+
+	"github.com/nitecon/amux/providers"
+)
 
 func conversationLaunchKey(workspace, provider string) string {
 	return workspace + "\x00provider\x00" + provider
@@ -21,4 +25,10 @@ func (b *Browser) saveConversationLaunchPreferences(provider string, prefs Conve
 	}
 }
 
-var providerLaunchCommand = localconversation.LaunchCommand
+func providerLaunchCommand(id string, prefs providers.Preferences) ([]string, error) {
+	provider, ok := providers.Lookup(id)
+	if !ok {
+		return nil, fmt.Errorf("unsupported provider %q", id)
+	}
+	return provider.LaunchCommand(prefs)
+}

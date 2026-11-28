@@ -90,7 +90,7 @@ func TestNativeDeliveryReminderWaitsForDraftThenQueuesOnceDespiteTaskBusy(t *tes
 	if err != nil || !pending {
 		t.Fatalf("drafted notice should remain pending: pending=%t err=%v", pending, err)
 	}
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands WHERE conversation_id='"+conversation.ID+"' AND kind='prompt'", int64(0))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id='"+conversation.ID+"' AND kind='prompt'", int64(0))
 	reportNativeDeliveryAgent(t, s, actor, 2, false)
 	pending, err = s.ReconcileNativeDelivery(ctx, r, event)
 	if err != nil || pending {
@@ -170,7 +170,7 @@ func TestNativeDeliveryValidUnsupportedNotificationSkipsExactlyOnce(t *testing.T
 			assertEqual(t, s.db, "SELECT status FROM amux_native_delivery_receipts WHERE notify_uid='"+emitted.Event.UID+"'", "skipped")
 			assertEqual(t, s.db, "SELECT source FROM router_events WHERE id='agent.notify_result' AND correlation='"+emitted.Event.UID+"'", "plugin:native-delivery")
 			assertEqual(t, s.db, "SELECT COUNT(*) FROM router_events WHERE id='agent.notify_result' AND correlation='"+emitted.Event.UID+"'", int64(1))
-			assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_conversation_commands WHERE kind='prompt'", int64(0))
+			assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands WHERE kind='prompt'", int64(0))
 		})
 	}
 }
@@ -192,8 +192,11 @@ func TestNativeDeliveryStartupContinuityTargetsCurrentExplicitReceiver(t *testin
 	task := ownedInProgressTask(t, s, previous)
 	current := *previous
 	current.InstanceID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
-	c, err := s.CreateConversation(ctx, "tasks", task.ID, &current)
+	c, err := s.CreateConversation(ctx, "tasks", task.ID, previous)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResumeConversation(ctx, "tasks", c.ID, previous.InstanceID, &current); err != nil {
 		t.Fatal(err)
 	}
 	reportNativeDeliveryAgent(t, s, &current, 1, false)
@@ -252,7 +255,7 @@ func TestNativeDeliveryAdoptionReceiptSurvivesOfferInvalidationAndExpiry(t *test
 	if _, err := s.EnqueueConversationCommand(ctx, "tasks", c.ID, promptID, conversation.Command{Kind: "prompt", Text: "atomic initial assignment prompt"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO amux_assignment_runs(run_id,task_id,session_id,conversation_id,prompt_id) VALUES(?,?,?,?,?)`, runID, task.ID, actor.SessionID, c.ID, promptID); err != nil {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO amux_thread_runs(run_id,task_id,session_id,conversation_id,prompt_id) VALUES(?,?,?,?,?)`, runID, task.ID, actor.SessionID, c.ID, promptID); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -271,7 +274,7 @@ func TestNativeDeliveryAdoptionReceiptSurvivesOfferInvalidationAndExpiry(t *test
 	if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET status='done',owner_origin_json=NULL,owner_agent_id=NULL WHERE id=?", task.ID); err != nil {
 		t.Fatal(err)
 	}
-	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_assignment_runs WHERE task_id='"+task.ID+"'", int64(0))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_runs WHERE task_id='"+task.ID+"'", int64(0))
 	pending, err := s.ReconcileNativeDelivery(ctx, r, result.Event)
 	if err != nil || pending {
 		t.Fatalf("captured adoption should ack even after expiry/offer deletion: pending=%t err=%v", pending, err)

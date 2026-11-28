@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/auth/authn"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/gatewayclient"
@@ -126,21 +127,20 @@ func newFleetFixture(t *testing.T, ctx context.Context) fleetFixture {
 	snapshots := make(chan []storage.FleetConversation)
 	failovers := make(chan string, 10)
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/failover") {
+		if strings.HasSuffix(r.URL.Path, "/restart-provider") {
 			// The fixture client is bearer-only; fail over as the owning node.
 			failovers <- r.URL.Path
-			var expect storage.FleetFailoverExpectation
+			var expect storage.FleetProviderExpectation
 			if err := json.NewDecoder(r.Body).Decode(&expect); err != nil || expect.SessionID == "" || expect.InstanceID == "" || expect.NativeSessionID == "" {
 				http.Error(w, "failover without expectation", http.StatusBadRequest)
 				return
 			}
-			next, err := remote.FailoverFleetConversation(r.Context(), "demo", path.Base(path.Dir(r.URL.Path)), principal, false, expect, time.Now())
+			err := remote.RestartFleetProviderThread(r.Context(), "demo", path.Base(path.Dir(r.URL.Path)), principal, expect)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusConflict)
 				return
 			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(next)
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if r.URL.Path != "/v1/fleet/conversations/stream" {
@@ -187,7 +187,14 @@ func newFleetFixture(t *testing.T, ctx context.Context) fleetFixture {
 	}
 	f := fleetFixture{principal: principal, remote: remote, local: local, client: client, snapshots: snapshots, failovers: failovers, directory: directory, pool: pool.ID, spare: slots[1].Owner}
 	f.report(t, ctx, pool.ID+"/0", principal, slots[0].Owner)
-	chat, err := remote.OpenFleetConversation(ctx, "demo", slots[0].Owner.SessionID, time.Now())
+	slot := 1
+	target, err := remote.RegisterTarget(auth.WithEnrolledMachine(ctx, principal), "demo", storage.TargetRegistration{
+		Slot: &slot, Origin: slots[0].Owner, Generation: slots[0].Owner.InstanceID,
+	}, time.Now())
+	if err != nil || target.Agent == nil {
+		t.Fatalf("register fleet agent: %+v %v", target, err)
+	}
+	chat, err := remote.OpenFleetConversation(ctx, "demo", target.Agent.ID, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,225 +202,59 @@ func newFleetFixture(t *testing.T, ctx context.Context) fleetFixture {
 	return f
 }
 
-func TestFleetMissingRolloutDoesNotRestartOnReconcile(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func TestFleetMissingProviderThreadRestartsSameAgent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	fixture := newFleetFixture(t, ctx)
-	remote, local, client, snapshots, directory, chat := fixture.remote, fixture.local, fixture.client, fixture.snapshots, fixture.directory, fixture.chat
-	owner := chat.Owner
-	if err := local.SaveWorkerRun(ctx, storage.WorkerRun{ID: chat.ID, ConversationID: chat.ID, Project: "demo", Server: client.Endpoint(), Directory: directory, Owner: owner}); err != nil {
+	f := newFleetFixture(t, ctx)
+	chat := *f.chat
+	if err := f.local.SaveWorkerRun(ctx, storage.WorkerRun{
+		ID: chat.ID, ConversationID: chat.ID, Project: "demo", Server: f.client.Endpoint(), Directory: f.directory, Owner: chat.Owner,
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := local.QueueWorkerEvent(ctx, chat.ID, conversation.Event{Kind: "session_ready", SessionID: "missing-rollout"}); err != nil {
+	if _, err := f.local.QueueWorkerEvent(ctx, chat.ID, conversation.Event{Kind: "session_ready", SessionID: "missing-rollout"}); err != nil {
 		t.Fatal(err)
 	}
-	starts := make(chan string, 10)
+	started := make(chan storage.WorkerRun, 3)
+	release := make(chan struct{})
+	close(release)
 	open := func(_ context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
-		starts <- run.NativeSessionID
-		return nil, errors.New("provider RPC error -32600: no rollout found for thread id missing-rollout")
-	}
-	changed := make(chan struct{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		runFleetConversations(ctx, local, client, open, nil, nil, func(string, string) string { return directory }, changed, io.Discard)
-	}()
-	defer func() { cancel(); <-done }()
-	select {
-	case snapshots <- []storage.FleetConversation{{Conversation: *chat}}:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	select {
-	case native := <-starts:
-		if native != "missing-rollout" {
-			t.Fatalf("resume lost native session: %q", native)
-		}
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	// Wait for the exit handler to publish the user-visible retry explanation.
-	for {
-		events, err := remote.ConversationEvents(ctx, "demo", chat.ID, 0, 100)
-		if err != nil {
-			t.Fatal(err)
-		}
-		found := false
-		for _, event := range events {
-			found = found || event.Event.Kind == "local_error" && strings.Contains(event.Event.Text, "no rollout found") && strings.Contains(event.Event.Text, "fleet close")
-		}
-		if found {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("missing user-visible failure")
-		case <-time.After(5 * time.Millisecond):
-		}
-	}
-	// The unrecoverable thread asks for failover first; no other agent is live,
-	// so the capped retry remains in force.
-	select {
-	case path := <-fixture.failovers:
-		if !strings.Contains(path, chat.ID) {
-			t.Fatalf("failover requested for %s", path)
-		}
-	default:
-		t.Fatal("missing rollout did not request failover")
-	}
-	for range 20 {
-		select {
-		case changed <- struct{}{}:
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
-	}
-	// Include a repeated desired-state snapshot, as on stream reconnect.
-	select {
-	case snapshots <- []storage.FleetConversation{{Conversation: *chat}}:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	select {
-	case native := <-starts:
-		t.Fatalf("failed rollout restarted during backoff: %q", native)
-	case <-time.After(100 * time.Millisecond):
-	}
-}
-
-func TestFleetMissingRolloutFailoverStartsFreshThread(t *testing.T) {
-	t.Run("moved away and back", func(t *testing.T) { testFleetFailover(t, false) })
-	t.Run("moved to slot on this node", func(t *testing.T) { testFleetFailover(t, true) })
-}
-
-func testFleetFailover(t *testing.T, sameNode bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	fixture := newFleetFixture(t, ctx)
-	chat := *fixture.chat
-	other := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "claude", OS: chat.Owner.OS}
-	if sameNode {
-		fixture.report(t, ctx, fixture.pool+"/1", fixture.principal, fixture.spare)
-	} else {
-		fixture.report(t, ctx, "other/slot", "other-node", other)
-	}
-	// The old journal stays as it was; nothing retires it locally.
-	if err := fixture.local.SaveWorkerRun(ctx, storage.WorkerRun{ID: chat.ID, ConversationID: chat.ID, Project: "demo", Server: fixture.client.Endpoint(), Directory: fixture.directory, Owner: chat.Owner}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.local.QueueWorkerEvent(ctx, chat.ID, conversation.Event{Kind: "session_ready", SessionID: "missing-rollout"}); err != nil {
-		t.Fatal(err)
-	}
-	starts := make(chan storage.WorkerRun, 10)
-	released := make(chan struct{})
-	close(released)
-	open := func(_ context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
-		starts <- run
+		started <- run
 		if run.NativeSessionID == "missing-rollout" {
 			return nil, errors.New("provider RPC error -32600: no rollout found for thread id missing-rollout")
 		}
-		return &blockingCloseSession{done: make(chan struct{}), release: released}, nil
+		return &blockingCloseSession{done: make(chan struct{}), release: release}, nil
 	}
-	changed := make(chan struct{})
-	done := make(chan struct{})
+	complete := make(chan struct{})
 	go func() {
-		defer close(done)
-		runFleetConversations(ctx, fixture.local, fixture.client, open, nil, nil, func(string, string) string { return fixture.directory }, changed, io.Discard)
+		defer close(complete)
+		runFleetConversations(ctx, f.local, f.client, open, nil, func(string, string) string { return f.directory }, nil, io.Discard)
 	}()
-	defer func() { cancel(); <-done }()
-	send := func(chats ...storage.Conversation) {
-		t.Helper()
-		items := make([]storage.FleetConversation, 0, len(chats))
-		for _, chat := range chats {
-			items = append(items, storage.FleetConversation{Conversation: chat})
-		}
-		select {
-		case fixture.snapshots <- items:
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
+	defer func() { cancel(); <-complete }()
+	select {
+	case f.snapshots <- []storage.FleetConversation{{Conversation: chat}}:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
-	waitStart := func() storage.WorkerRun {
+	waitRun := func() storage.WorkerRun {
 		t.Helper()
 		select {
-		case run := <-starts:
+		case run := <-started:
 			return run
 		case <-ctx.Done():
-			t.Fatal("conversation did not reach provider open")
-		}
-		return storage.WorkerRun{}
-	}
-	noStart := func() {
-		t.Helper()
-		select {
-		case run := <-starts:
-			t.Fatalf("unexpected start %+v", run)
-		case <-time.After(100 * time.Millisecond):
+			t.Fatal("fleet provider did not start")
+			return storage.WorkerRun{}
 		}
 	}
-	current := func() storage.Conversation {
-		t.Helper()
-		c, err := fixture.remote.Conversation(ctx, "demo", chat.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return *c
+	if initial := waitRun(); initial.NativeSessionID != "missing-rollout" {
+		t.Fatalf("test did not start previous provider thread: %+v", initial)
 	}
-	send(chat)
-	if run := waitStart(); run.NativeSessionID != "missing-rollout" {
-		t.Fatalf("resume lost native session: %q", run.NativeSessionID)
+	if next := waitRun(); next.NativeSessionID != "" || next.ConversationID != chat.ID || next.Owner.SessionID != chat.Owner.SessionID {
+		t.Fatalf("provider restart changed agent identity: %+v", next)
 	}
-	select {
-	case <-fixture.failovers:
-	case <-ctx.Done():
-		t.Fatal("missing rollout did not request failover")
-	}
-	// Until the gateway's change arrives the snapshot is stale and must not
-	// restart the dead thread.
-	stale := chat
-	stale.NativeSessionID = "missing-rollout"
-	send(stale)
-	for range 5 {
-		select {
-		case changed <- struct{}{}:
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
-	}
-	noStart()
-	events, err := fixture.remote.ConversationEvents(ctx, "demo", chat.ID, 0, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, event := range events {
-		if event.Event.Kind == "local_error" {
-			t.Fatalf("successful failover published an error: %+v", event.Event)
-		}
-	}
-	moved := current()
-	if sameNode {
-		// A failover target on this node starts at once with a fresh thread.
-		if moved.Owner != fixture.spare {
-			t.Fatalf("failover moved chat to %+v", moved.Owner)
-		}
-		send(moved)
-		if run := waitStart(); run.NativeSessionID != "" || run.Owner.SessionID != fixture.spare.SessionID || run.ID == chat.ID {
-			t.Fatalf("same-node target started %+v", run)
-		}
-		return
-	}
-	if moved.Owner != other {
-		t.Fatalf("failover moved chat to %+v", moved.Owner)
-	}
-	send()
-	// The other agent loses its thread too and the gateway hands the chat back.
-	back, err := fixture.remote.FailoverFleetConversation(ctx, "demo", chat.ID, "other-node", false, storage.FleetFailoverExpectation{}, time.Now())
-	if err != nil || back.Owner != chat.Owner || back.NativeSessionID != "" {
-		t.Fatalf("returned %+v, %v", back, err)
-	}
-	send(back.Conversation)
-	if run := waitStart(); run.NativeSessionID != "" || run.Owner.SessionID != chat.Owner.SessionID {
-		t.Fatalf("returned chat started %+v", run)
+	events, err := f.remote.ConversationEvents(ctx, "demo", chat.ID, 0, 100)
+	if err != nil || len(events) == 0 || events[0].Event.SessionID != "missing-rollout" {
+		t.Fatalf("provider restart lost server history: %+v %v", events, err)
 	}
 }
 
@@ -461,7 +302,7 @@ func testFleetRestartDuringStop(t *testing.T, duringStartup bool) {
 	var stderr bytes.Buffer
 	go func() {
 		defer close(done)
-		runFleetConversations(ctx, fixture.local, fixture.client, open, nil, nil, checkout, nil, &stderr)
+		runFleetConversations(ctx, fixture.local, fixture.client, open, nil, checkout, nil, &stderr)
 	}()
 	defer func() {
 		cancel()
