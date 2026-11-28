@@ -343,3 +343,52 @@ func testFleetRestartDuringStop(t *testing.T, duringStartup bool) {
 	release <- struct{}{}
 	waitStart()
 }
+
+func TestFleetResetStartsNextGenerationAfterOldWorkerFails(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	f := newFleetFixture(t, ctx)
+	started := make(chan int64, 2)
+	release := make(chan struct{})
+	open := func(ctx context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
+		started <- run.ThreadGeneration
+		if run.ThreadGeneration == f.chat.Generation {
+			select {
+			case <-release:
+				return nil, &gatewayclient.HTTPError{Status: http.StatusConflict}
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return &blockingCloseSession{done: make(chan struct{}), release: release}, nil
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runFleetConversations(ctx, f.local, f.client, open, nil, func(string, string) string { return f.directory }, nil, io.Discard)
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case f.snapshots <- []storage.FleetConversation{{Conversation: *f.chat}}:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	expectStart := func(generation int64) {
+		t.Helper()
+		select {
+		case got := <-started:
+			if got != generation {
+				t.Fatalf("started generation %d, want %d", got, generation)
+			}
+		case <-ctx.Done():
+			t.Fatalf("generation %d did not start: %v", generation, ctx.Err())
+		}
+	}
+	expectStart(f.chat.Generation)
+	if err := f.remote.ResetFleetConversation(ctx, "demo", f.chat.ID, f.principal, false, f.chat.Generation); err != nil {
+		t.Fatal(err)
+	}
+	// Deliver the fenced provider exit before the host sees the reset snapshot.
+	close(release)
+	expectStart(f.chat.Generation + 1)
+}

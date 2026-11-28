@@ -65,7 +65,12 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 		session    string
 	}
 	active := make(map[string]activeRun)
-	retries := make(map[string]fleetRetry)
+	type runRetry struct {
+		fleetRetry
+		generation int64
+		session    string
+	}
+	retries := make(map[string]runRetry)
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	var available []storage.FleetConversation
@@ -120,12 +125,10 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 			}
 			desired[chat.ID] = true
 			if running, exists := active[chat.ID]; exists {
-				if running.generation != chat.Generation || running.session != chat.Owner.SessionID {
+				if running.generation < chat.Generation ||
+					(running.generation == chat.Generation && running.session != chat.Owner.SessionID) {
 					running.stop()
 				}
-				continue
-			}
-			if time.Now().Before(retries[chat.ID].next) {
 				continue
 			}
 			id, err := store.ConversationWorkerRunID(ctx, client.Endpoint(), chat.ProjectIdent, chat.ID)
@@ -144,6 +147,13 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 			if current.Owner.SessionID != chat.Owner.SessionID {
 				// Moved away; the next snapshot drops it.
 				continue
+			}
+			if retry, exists := retries[chat.ID]; exists {
+				if retry.generation != current.Generation || retry.session != current.Owner.SessionID {
+					delete(retries, chat.ID)
+				} else if time.Now().Before(retry.next) {
+					continue
+				}
 			}
 			fresh := id == ""
 			if !fresh {
@@ -212,9 +222,12 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 			if exit.ctx.Err() != nil {
 				exit.err = nil
 			}
-			active[exit.id].stop()
+			running := active[exit.id]
+			running.stop()
 			delete(active, exit.id)
 			retry := retries[exit.id]
+			retry.generation = running.generation
+			retry.session = running.session
 			retry.finished(exit.started, time.Now(), exit.err)
 			if exit.err == nil {
 				delete(retries, exit.id)
