@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/identity/agent"
@@ -22,7 +23,8 @@ func (a *api) registerConversationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/projects/{ident}/conversations/{conversation}", a.getConversation)
 	mux.HandleFunc("PUT /v1/projects/{ident}/conversations/{conversation}/session", a.bindConversation)
 	mux.HandleFunc("POST /v1/projects/{ident}/conversations/{conversation}/resume", a.resumeConversation)
-	mux.HandleFunc("POST /v1/projects/{ident}/conversations/{conversation}/events", a.appendConversationEvent)
+	mux.HandleFunc("GET /v1/projects/{ident}/conversations/{conversation}/append", a.conversationAppendStream)
+	mux.HandleFunc("POST /v1/projects/{ident}/conversations/{conversation}/reset", a.resetStandaloneConversation)
 	mux.HandleFunc("GET /v1/projects/{ident}/conversations/{conversation}/events", a.conversationEvents)
 	mux.HandleFunc("GET /v1/projects/{ident}/conversations/{conversation}/stream", a.conversationStream)
 }
@@ -135,6 +137,7 @@ func (a *api) bindConversation(w http.ResponseWriter, r *http.Request) {
 	}
 	var req *struct {
 		NativeSessionID string `json:"native_session_id"`
+		Generation      int64  `json:"generation"`
 	}
 	if !readTaskRequest(w, r, &req) {
 		return
@@ -143,7 +146,7 @@ func (a *api) bindConversation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "session binding is required")
 		return
 	}
-	c, err := a.store.BindConversationSessionWithPrincipal(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), req.NativeSessionID, actor, auth.PrincipalID(r.Context()))
+	c, err := a.store.BindThreadSession(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), req.NativeSessionID, req.Generation, actor, auth.PrincipalID(r.Context()))
 	if err != nil {
 		conversationError(w, err)
 		return
@@ -157,6 +160,7 @@ func (a *api) resumeConversation(w http.ResponseWriter, r *http.Request) {
 	}
 	var req *struct {
 		PreviousInstanceID string `json:"previous_instance_id"`
+		Generation         int64  `json:"generation"`
 	}
 	if !readTaskRequest(w, r, &req) {
 		return
@@ -165,68 +169,117 @@ func (a *api) resumeConversation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "previous_instance_id is required")
 		return
 	}
-	c, err := a.store.ResumeConversation(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), req.PreviousInstanceID, actor)
+	c, err := a.store.ResumeThread(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), req.PreviousInstanceID, req.Generation, actor)
 	if err != nil {
 		conversationError(w, err)
 		return
 	}
 	writeJSON(w, c)
 }
-func (a *api) appendConversationEvent(w http.ResponseWriter, r *http.Request) {
+func (a *api) resetStandaloneConversation(w http.ResponseWriter, r *http.Request) {
 	actor, ok := a.conversationActor(w, r)
 	if !ok {
 		return
 	}
 	var req *struct {
-		ID    string             `json:"id"`
-		Event conversation.Event `json:"event"`
+		Generation int64 `json:"generation"`
 	}
-	if !readJSONRequest(w, r, &req, 5<<20) {
+	if !readTaskRequest(w, r, &req) {
 		return
 	}
-	if req == nil {
-		writeError(w, 400, "event is required")
+	if req == nil || req.Generation < 1 {
+		writeError(w, 400, "expected conversation generation is required")
 		return
 	}
-	e, err := a.store.AppendConversationEvent(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), req.ID, req.Event, actor)
+	info, err := a.store.ResetStandaloneThread(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), req.Generation, actor)
 	if err != nil {
 		conversationError(w, err)
 		return
 	}
-	writeJSON(w, e)
+	writeJSON(w, info)
 }
-func replayRange(w http.ResponseWriter, r *http.Request) (int64, int, bool) {
+
+func (a *api) conversationAppendStream(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.conversationActor(w, r)
+	if !ok {
+		return
+	}
+	project, id := r.PathValue("ident"), r.PathValue("conversation")
+	thread, err := a.store.Conversation(r.Context(), project, id)
+	if err != nil {
+		conversationError(w, err)
+		return
+	}
+	if thread.Owner != *actor {
+		conversationError(w, storage.ErrTaskOwnership)
+		return
+	}
+	a.withStream(w, r, 5<<20, func(ctx context.Context, c *websocket.Conn) {
+		for {
+			var request conversation.Append
+			if err := wsjson.Read(ctx, c, &request); err != nil {
+				return
+			}
+			event, err := a.store.AppendThreadEvent(ctx, project, id, request.Generation, request.ID, request.Event, actor)
+			receipt := conversation.AppendReceipt{ID: request.ID, Generation: request.Generation, Status: http.StatusOK}
+			switch {
+			case err == nil:
+				receipt.Sequence = event.Sequence
+			case errors.Is(err, storage.ErrConversationInput):
+				receipt.Status = http.StatusBadRequest
+			case errors.Is(err, storage.ErrTaskOwnership), errors.Is(err, storage.ErrConversationConflict):
+				receipt.Status = http.StatusConflict
+			case errors.Is(err, storage.ErrConversationNotFound):
+				receipt.Status = http.StatusNotFound
+			default:
+				receipt.Status = http.StatusInternalServerError
+			}
+			if err := sendFrame(ctx, c, receipt); err != nil || receipt.Status != http.StatusOK {
+				return
+			}
+		}
+	})
+}
+func replayRange(w http.ResponseWriter, r *http.Request) (int64, int64, int, bool) {
 	values := r.URL.Query()
 	after := int64(0)
+	generation := int64(0)
 	limit := 100
 	for key, entries := range values {
-		if (key != "after" && key != "limit") || len(entries) != 1 {
+		if (key != "after" && key != "limit" && key != "generation") || len(entries) != 1 {
 			writeError(w, 400, "invalid replay query")
-			return 0, 0, false
+			return 0, 0, 0, false
 		}
 		n, err := strconv.ParseInt(entries[0], 10, 64)
 		if err != nil || n < 0 {
 			writeError(w, 400, "invalid replay range")
-			return 0, 0, false
+			return 0, 0, 0, false
 		}
-		if key == "after" {
+		switch key {
+		case "after":
 			after = n
-		} else {
+		case "generation":
+			if n < 1 {
+				writeError(w, 400, "invalid conversation generation")
+				return 0, 0, 0, false
+			}
+			generation = n
+		case "limit":
 			if n < 1 || n > 1000 {
 				writeError(w, 400, "invalid replay limit")
-				return 0, 0, false
+				return 0, 0, 0, false
 			}
 			limit = int(n)
 		}
 	}
-	return after, limit, true
+	return generation, after, limit, true
 }
 func (a *api) conversationEvents(w http.ResponseWriter, r *http.Request) {
-	after, limit, ok := replayRange(w, r)
+	generation, after, limit, ok := replayRange(w, r)
 	if !ok {
 		return
 	}
-	events, err := a.store.ConversationEvents(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), after, limit)
+	events, err := a.store.ConversationEventsAt(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), generation, after, limit)
 	if err != nil {
 		conversationError(w, err)
 		return
@@ -234,13 +287,11 @@ func (a *api) conversationEvents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, events)
 }
 
-// conversationStream is read-only: writes and permission decisions use the
-// authenticated HTTP API. Each event carries a durable per-conversation sequence
-// which the client supplies as ?after=N on reconnect.
+// conversationStream replays committed events for a specific generation.
 func (a *api) conversationStream(w http.ResponseWriter, r *http.Request) {
-	after, afterCommands := int64(0), int64(0)
+	after, afterCommands, generation := int64(0), int64(0), int64(0)
 	for key, entries := range r.URL.Query() {
-		if (key != "after" && key != "after_commands") || len(entries) != 1 {
+		if (key != "after" && key != "after_commands" && key != "generation") || len(entries) != 1 {
 			writeError(w, 400, "invalid conversation cursor")
 			return
 		}
@@ -249,10 +300,13 @@ func (a *api) conversationStream(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "invalid conversation cursor")
 			return
 		}
-		if key == "after" {
+		switch key {
+		case "after":
 			after = n
-		} else {
+		case "after_commands":
 			afterCommands = n
+		case "generation":
+			generation = n
 		}
 	}
 	project, id := r.PathValue("ident"), r.PathValue("conversation")
@@ -261,10 +315,14 @@ func (a *api) conversationStream(w http.ResponseWriter, r *http.Request) {
 		conversationError(w, err)
 		return
 	}
+	if (generation != 0 && generation != bound.Generation) || after > bound.Watermark {
+		conversationError(w, storage.ErrConversationConflict)
+		return
+	}
 	knownOwner := bound.Owner
 	a.withStream(w, r, streamFrameBytes, func(parent context.Context, c *websocket.Conn) {
 		ctx := c.CloseRead(parent)
-		if err := sendFrame(ctx, c, map[string]any{"type": "ready", "version": 1, "conversation_id": id, "after": after, "after_commands": afterCommands, "owner": knownOwner}); err != nil {
+		if err := sendFrame(ctx, c, map[string]any{"type": "ready", "version": 1, "conversation_id": id, "generation": bound.Generation, "after": after, "after_commands": afterCommands, "owner": knownOwner}); err != nil {
 			return
 		}
 		heartbeat := time.NewTicker(20 * time.Second)
@@ -275,13 +333,20 @@ func (a *api) conversationStream(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return
 			}
+			if current.Generation != bound.Generation {
+				_ = sendFrame(ctx, c, map[string]any{"type": "reset", "version": 1, "conversation_id": id, "generation": current.Generation})
+				return
+			}
 			if current.Owner != knownOwner {
 				if err := sendFrame(ctx, c, map[string]any{"type": "owner", "version": 1, "owner": current.Owner}); err != nil {
 					return
 				}
 				knownOwner = current.Owner
 			}
-			events, err := a.store.ConversationEvents(ctx, project, id, after, 100)
+			events, err := a.store.ConversationEventsAt(ctx, project, id, bound.Generation, after, 100)
+			if errors.Is(err, storage.ErrConversationConflict) {
+				continue
+			}
 			if err != nil {
 				return
 			}

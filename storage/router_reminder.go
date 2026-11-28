@@ -37,8 +37,8 @@ func migrateRouterReminders(ctx context.Context, tx *sql.Tx) error {
  task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
  owner_json TEXT NOT NULL, activity_at INTEGER NOT NULL, ping_count INTEGER NOT NULL DEFAULT 0, ping_at INTEGER NOT NULL DEFAULT 0
  );
- CREATE TABLE IF NOT EXISTS task_revoked_conversations (
- conversation_id TEXT PRIMARY KEY REFERENCES amux_conversations(id) ON DELETE CASCADE, revoked_at INTEGER NOT NULL
+ CREATE TABLE IF NOT EXISTS thread_revoked (
+ conversation_id TEXT PRIMARY KEY REFERENCES amux_threads(id) ON DELETE CASCADE, revoked_at INTEGER NOT NULL
  );
  CREATE TABLE IF NOT EXISTS reminder_restarts (
 		source TEXT NOT NULL,

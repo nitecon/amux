@@ -23,14 +23,14 @@ type WorkerAssignment struct {
 }
 
 func migrateAssignmentAdoption(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS amux_assignment_runs(
+	_, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS amux_thread_runs(
  run_id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id),session_id TEXT NOT NULL,
- conversation_id TEXT NOT NULL UNIQUE REFERENCES amux_conversations(id),prompt_id TEXT NOT NULL,
+ conversation_id TEXT NOT NULL UNIQUE REFERENCES amux_threads(id),prompt_id TEXT NOT NULL,
  UNIQUE(task_id,session_id));
  DROP TRIGGER IF EXISTS amux_assignment_run_claim_changed;
  CREATE TRIGGER amux_assignment_run_claim_changed AFTER UPDATE OF status ON tasks
  WHEN NEW.status IS NOT OLD.status AND NEW.status NOT IN ('in_progress','stalled') BEGIN
- DELETE FROM amux_assignment_runs WHERE task_id=NEW.id;
+ DELETE FROM amux_thread_runs WHERE task_id=NEW.id;
  END;
  INSERT OR IGNORE INTO amux_go_migrations(version) VALUES(10);`)
 	return err
@@ -69,6 +69,9 @@ func (s *Store) AdoptWorkerTask(ctx context.Context, project, taskID string, ori
 		return nil, err
 	}
 	defer tx.Rollback()
+	if _, err := readAgentAttribution(ctx, tx, project, *actor); err != nil {
+		return nil, err
+	}
 	var active bool
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM projects WHERE ident=? AND archived_at IS NULL)", project).Scan(&active); err != nil {
 		return nil, err
@@ -124,7 +127,7 @@ func (s *Store) AdoptWorkerTask(ctx context.Context, project, taskID string, ori
 		return nil, fmt.Errorf("%w: select the task's goal before adopting its worker run", ErrTaskConflict)
 	}
 	var runID, conversationID, promptID string
-	err = tx.QueryRowContext(ctx, `SELECT run_id,conversation_id,prompt_id FROM amux_assignment_runs WHERE task_id=? AND session_id=?`, task.ID, actor.SessionID).Scan(&runID, &conversationID, &promptID)
+	err = tx.QueryRowContext(ctx, `SELECT run_id,conversation_id,prompt_id FROM amux_thread_runs WHERE task_id=? AND session_id=?`, task.ID, actor.SessionID).Scan(&runID, &conversationID, &promptID)
 	if err == nil {
 		c, err := readConversation(ctx, tx, project, conversationID)
 		if err != nil {
@@ -134,7 +137,7 @@ func (s *Store) AdoptWorkerTask(ctx context.Context, project, taskID string, ori
 			return nil, ErrTaskOwnership
 		}
 		var bound string
-		if err := tx.QueryRowContext(ctx, "SELECT principal FROM amux_conversations WHERE id=?", conversationID).Scan(&bound); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT principal FROM amux_threads WHERE id=?", conversationID).Scan(&bound); err != nil {
 			return nil, err
 		}
 		if bound != "" && bound != principal {
@@ -148,13 +151,13 @@ func (s *Store) AdoptWorkerTask(ctx context.Context, project, taskID string, ori
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	runID, conversationID, promptID = uuid.NewString(), uuid.NewString(), uuid.NewString()
+	runID, conversationID, promptID = uuid.NewString(), task.ID, uuid.NewString()
 	now := time.Now().UnixMilli()
 	owner, err := json.Marshal(actor)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO amux_conversations(id,project_ident,task_id,provider,owner_json,created_at,principal) VALUES(?,?,?,?,?,?,?)`, conversationID, project, task.ID, actor.Provider, string(owner), now, principal); err != nil {
+	if _, err := openOwnedThread(ctx, tx, project, conversationID, task.ID, *actor, principal); err != nil {
 		return nil, err
 	}
 	input := conversation.Command{Kind: "prompt", Text: AssignmentPrompt(task)}
@@ -168,10 +171,11 @@ func (s *Store) AdoptWorkerTask(ctx context.Context, project, taskID string, ori
 	if len(commandJSON) > 1<<20 {
 		return nil, fmt.Errorf("%w: encoded command exceeds 1 MiB", ErrConversationInput)
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO amux_conversation_commands(conversation_id,id,sequence,kind,request_json,request_id,target_instance_id,state,created_at,updated_at) VALUES(?,?,1,'prompt',?,'',?,'queued',?,?)`, conversationID, promptID, string(commandJSON), actor.InstanceID, now, now); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO amux_thread_commands(conversation_id,id,sequence,kind,request_json,request_id,target_instance_id,state,created_at,updated_at)
+ SELECT ?,?,COALESCE(MAX(sequence),0)+1,'prompt',?,'',?,'queued',?,? FROM amux_thread_commands WHERE conversation_id=?`, conversationID, promptID, string(commandJSON), actor.InstanceID, now, now, conversationID); err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO amux_assignment_runs(run_id,task_id,session_id,conversation_id,prompt_id) VALUES(?,?,?,?,?)`, runID, task.ID, actor.SessionID, conversationID, promptID); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO amux_thread_runs(run_id,task_id,session_id,conversation_id,prompt_id) VALUES(?,?,?,?,?)`, runID, task.ID, actor.SessionID, conversationID, promptID); err != nil {
 		return nil, err
 	}
 	if err = captureNativeDeliveryAdoptionIn(ctx, tx, task, *actor, runID, conversationID, promptID); err != nil {

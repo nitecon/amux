@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/eventbus"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
@@ -237,7 +238,24 @@ func (s *Store) reportPresence(ctx context.Context, report PresenceReport, now t
 	if now.UnixMilli() > effectiveNow {
 		effectiveNow = now.UnixMilli()
 	}
-	for _, agent := range report.Agents {
+	for i := range report.Agents {
+		agent := &report.Agents[i]
+		if auth.EnrolledMachineID(ctx) != "" {
+			identity, err := readAgentAttribution(ctx, tx, agent.ProjectIdent, agent.Origin)
+			if errors.Is(err, ErrTaskOwnership) {
+				return false, ErrPresenceConflict
+			}
+			if err != nil {
+				return false, err
+			}
+			if err := validateRegisteredExecution(ctx, tx, agent.ProjectIdent, agent.Origin); err != nil {
+				if errors.Is(err, ErrTaskOwnership) {
+					return false, ErrPresenceConflict
+				}
+				return false, err
+			}
+			agent.AgentID = &identity.AgentID
+		}
 		project, err := getProject(ctx, tx, agent.ProjectIdent)
 		if err != nil {
 			return false, err

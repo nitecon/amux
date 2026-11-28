@@ -385,7 +385,7 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 		if actor != nil && IsActiveTaskStatus(t.Status) && nextType == "software" &&
 			t.Kind != "delegated" && !hasLabel(t.Labels, "task-review") {
 			var assigned bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_assignment_runs WHERE task_id=?)`, t.ID).Scan(&assigned); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_runs WHERE task_id=?)`, t.ID).Scan(&assigned); err != nil {
 				return nil, err
 			}
 			enabled, err := automaticReviewsEnabled(ctx, tx)

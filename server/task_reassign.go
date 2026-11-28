@@ -37,6 +37,7 @@ func (a *api) assignTask(w http.ResponseWriter, r *http.Request) {
 func (a *api) assignTaskHTTP(w http.ResponseWriter, r *http.Request, actor *agent.Origin) {
 	var request *struct {
 		Target *storage.RegisteredTargetIdentity `json:"target"`
+		Proof *storage.TaskHandoffProof `json:"proof,omitempty"`
 	}
 	if !readTaskRequest(w, r, &request) {
 		return
@@ -47,7 +48,9 @@ func (a *api) assignTaskHTTP(w http.ResponseWriter, r *http.Request, actor *agen
 	}
 	var task *storage.Task
 	var err error
-	if actor != nil {
+	if actor != nil && request.Proof != nil {
+		task, err = a.store.HandoffTask(r.Context(), r.PathValue("ident"), r.PathValue("id"), *actor, *request.Target, *request.Proof, time.Now().UTC())
+	} else if actor != nil {
 		task, err = a.store.ReassignTask(r.Context(), r.PathValue("ident"), r.PathValue("id"), *actor, *request.Target, time.Now().UTC())
 	} else {
 		task, err = a.store.AssignTaskFromUser(r.Context(), r.PathValue("ident"), r.PathValue("id"), *request.Target, time.Now().UTC())

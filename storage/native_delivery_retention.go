@@ -16,7 +16,7 @@ func pruneNativeDeliveryReceiptsIn(ctx context.Context, tx *sql.Tx, cutoff int64
 	_, err = tx.ExecContext(ctx, `DELETE FROM amux_native_delivery_receipts
 		WHERE status IN ('completed','skipped') AND updated_at<?
 		AND NOT EXISTS(SELECT 1 FROM router_events e WHERE e.uid=amux_native_delivery_receipts.notify_uid)
-		AND NOT EXISTS(SELECT 1 FROM amux_conversation_commands c
+		AND NOT EXISTS(SELECT 1 FROM amux_thread_commands c
 			WHERE c.conversation_id=amux_native_delivery_receipts.conversation_id
 			AND c.id=amux_native_delivery_receipts.command_id AND c.state IN ('queued','claimed'))`, cutoff)
 	if err != nil {

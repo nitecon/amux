@@ -10,26 +10,42 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
-func registerAndReportPresence(ctx context.Context, client *gatewayclient.Client, project, directory string, origin agent.Origin, hostname *string, report storage.PresenceReport) error {
-	if err := RegisterTaskTarget(ctx, client, project, directory, origin, hostname); err != nil {
+func registerAndReportPresence(ctx context.Context, client *gatewayclient.Client, project, directory string, origin agent.Origin, hostname *string, slot int, report storage.PresenceReport) error {
+	registered, err := registerTaskTarget(ctx, client, project, directory, origin, hostname, slot)
+	if err != nil {
 		return err
 	}
-	_, err := client.ReportPresence(ctx, report)
+	if registered.Agent != nil {
+		for i := range report.Agents {
+			report.Agents[i].AgentID = &registered.Agent.ID
+		}
+	}
+	_, err = client.ReportPresence(ctx, report)
 	return err
 }
 
 // RegisterTaskTarget refreshes the target directory supported by both gateways.
 func RegisterTaskTarget(ctx context.Context, client *gatewayclient.Client, project, directory string, origin agent.Origin, hostname *string) error {
+	_, err := registerTaskTarget(ctx, client, project, directory, origin, hostname, 0)
+	return err
+}
+
+func registerTaskTarget(ctx context.Context, client *gatewayclient.Client, project, directory string, origin agent.Origin, hostname *string, ordinal int) (storage.RegisteredTarget, error) {
 	identity, err := projectid.Resolve(ctx, directory)
 	if err != nil {
-		return err
+		return storage.RegisteredTarget{}, err
 	}
-	name := agent.DisplayName(origin)
-	_, err = client.RegisterTarget(ctx, project, storage.TargetRegistration{
+	request := storage.TargetRegistration{
 		Origin: origin, Generation: origin.InstanceID,
-		CanonicalRemote: optionalNonEmpty(identity.Upstream), Hostname: hostname, DisplayName: &name,
-	})
-	return err
+		CanonicalRemote: optionalNonEmpty(identity.Upstream), Hostname: hostname,
+	}
+	if client.UsesEnrollment() {
+		request.Slot = &ordinal
+	} else {
+		name := agent.DisplayName(origin)
+		request.DisplayName = &name
+	}
+	return client.RegisterTarget(ctx, project, request)
 }
 
 func optionalNonEmpty(value string) *string {
@@ -61,7 +77,7 @@ func nextRunPresence(ctx context.Context, store *storage.Store, runID, clientRun
 }
 
 func sendRunPresence(ctx context.Context, client *gatewayclient.Client, run storage.WorkerRun, report storage.PresenceReport, hostname *string) error {
-	return registerAndReportPresence(ctx, client, run.Project, run.Directory, run.Owner, hostname, report)
+	return registerAndReportPresence(ctx, client, run.Project, run.Directory, run.Owner, hostname, 0, report)
 }
 
 func omitRunPresence(client *gatewayclient.Client, store *storage.Store, runID, clientRun string) {

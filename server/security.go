@@ -141,6 +141,7 @@ func (a *api) serveSecure(w http.ResponseWriter, r *http.Request, next http.Hand
 		enrollment: a.securityEnrollment, certificate: certificate, NodeID: node.NodeID, role: node.Role,
 	}
 	ctx := auth.WithPrincipal(r.Context(), node.NodeID)
+	ctx = auth.WithEnrolledMachine(ctx, node.NodeID)
 	ctx = context.WithValue(ctx, securePrincipalContextKey{}, principal)
 	next.ServeHTTP(w, r.WithContext(ctx))
 }

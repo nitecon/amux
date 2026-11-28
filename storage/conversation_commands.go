@@ -31,41 +31,22 @@ type ConversationCommand struct {
 }
 
 func migrateConversationCommands(ctx context.Context, tx *sql.Tx) error {
-	var present bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info('amux_conversation_events') WHERE name='instance_id')").Scan(&present); err != nil {
-		return err
-	}
-	if !present {
-		if _, err := tx.ExecContext(ctx, "ALTER TABLE amux_conversation_events ADD COLUMN instance_id TEXT NOT NULL DEFAULT ''"); err != nil {
-			return err
-		}
-	}
-	// principal records the server-authenticated enrolled client that created
-	// the conversation, so session binding and pending follow-up discovery is not decided by caller-supplied headers.
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info('amux_conversations') WHERE name='principal')").Scan(&present); err != nil {
-		return err
-	}
-	if !present {
-		if _, err := tx.ExecContext(ctx, "ALTER TABLE amux_conversations ADD COLUMN principal TEXT NOT NULL DEFAULT ''"); err != nil {
-			return err
-		}
-	}
-	_, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS amux_conversation_commands(
- conversation_id TEXT NOT NULL REFERENCES amux_conversations(id),id TEXT NOT NULL,
+	_, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS amux_thread_commands(
+ conversation_id TEXT NOT NULL REFERENCES amux_threads(id),id TEXT NOT NULL,
  sequence INTEGER NOT NULL,kind TEXT NOT NULL,request_json TEXT NOT NULL,
  permission_event_id TEXT,request_id TEXT NOT NULL,target_instance_id TEXT NOT NULL,
  state TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,
  PRIMARY KEY(conversation_id,id),UNIQUE(conversation_id,sequence));
- CREATE UNIQUE INDEX IF NOT EXISTS amux_conversation_permission_reply ON amux_conversation_commands(conversation_id,permission_event_id) WHERE permission_event_id IS NOT NULL;
- CREATE INDEX IF NOT EXISTS amux_pending_conversation_prompts ON amux_conversation_commands(conversation_id) WHERE kind='prompt' AND state IN ('queued','claimed');
- CREATE TABLE IF NOT EXISTS amux_conversation_command_changes(
+ CREATE UNIQUE INDEX IF NOT EXISTS amux_thread_permission_reply ON amux_thread_commands(conversation_id,permission_event_id) WHERE permission_event_id IS NOT NULL;
+ CREATE INDEX IF NOT EXISTS amux_pending_thread_prompts ON amux_thread_commands(conversation_id) WHERE kind='prompt' AND state IN ('queued','claimed');
+ CREATE TABLE IF NOT EXISTS amux_thread_command_changes(
  revision INTEGER PRIMARY KEY AUTOINCREMENT,conversation_id TEXT NOT NULL,
- command_id TEXT NOT NULL,FOREIGN KEY(conversation_id,command_id) REFERENCES amux_conversation_commands(conversation_id,id));
- CREATE INDEX IF NOT EXISTS amux_command_change_replay ON amux_conversation_command_changes(conversation_id,revision);
- CREATE TRIGGER IF NOT EXISTS amux_command_insert AFTER INSERT ON amux_conversation_commands BEGIN
- INSERT INTO amux_conversation_command_changes(conversation_id,command_id) VALUES(NEW.conversation_id,NEW.id); END;
- CREATE TRIGGER IF NOT EXISTS amux_command_update AFTER UPDATE ON amux_conversation_commands BEGIN
- INSERT INTO amux_conversation_command_changes(conversation_id,command_id) VALUES(NEW.conversation_id,NEW.id); END;
+ command_id TEXT NOT NULL,FOREIGN KEY(conversation_id,command_id) REFERENCES amux_thread_commands(conversation_id,id));
+ CREATE INDEX IF NOT EXISTS amux_thread_command_change_replay ON amux_thread_command_changes(conversation_id,revision);
+ CREATE TRIGGER IF NOT EXISTS amux_thread_command_insert AFTER INSERT ON amux_thread_commands BEGIN
+ INSERT INTO amux_thread_command_changes(conversation_id,command_id) VALUES(NEW.conversation_id,NEW.id); END;
+ CREATE TRIGGER IF NOT EXISTS amux_thread_command_update AFTER UPDATE ON amux_thread_commands BEGIN
+ INSERT INTO amux_thread_command_changes(conversation_id,command_id) VALUES(NEW.conversation_id,NEW.id); END;
  INSERT OR IGNORE INTO amux_go_migrations(version) VALUES(6);`)
 	return err
 }
@@ -86,7 +67,7 @@ func scanConversationCommand(row interface{ Scan(...any) error }, extra ...any) 
 	return &c, nil
 }
 func readConversationCommand(ctx context.Context, q queryer, id, commandID string) (*ConversationCommand, error) {
-	return scanConversationCommand(q.QueryRowContext(ctx, `SELECT id,conversation_id,sequence,request_json,request_id,target_instance_id,state,created_at,updated_at FROM amux_conversation_commands WHERE conversation_id=? AND id=?`, id, commandID))
+	return scanConversationCommand(q.QueryRowContext(ctx, `SELECT id,conversation_id,sequence,request_json,request_id,target_instance_id,state,created_at,updated_at FROM amux_thread_commands WHERE conversation_id=? AND id=?`, id, commandID))
 }
 func validateConversationCommand(input conversation.Command) error {
 	for _, value := range []string{input.Kind, input.Text, input.PermissionEventID, input.OptionID, input.PromptCommandID} {
@@ -176,7 +157,7 @@ func enqueueConversationCommandIn(ctx context.Context, tx *sql.Tx, project, id, 
 	var count int
 	// Prompt backlog must not consume permission/cancellation capacity while
 	// the running prompt is waiting for a decision.
-	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_conversation_commands WHERE conversation_id=? AND state IN ('queued','claimed') AND (kind='prompt')=?", id, input.Kind == "prompt").Scan(&count); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id=? AND state IN ('queued','claimed') AND (kind='prompt')=?", id, input.Kind == "prompt").Scan(&count); err != nil {
 		return nil, err
 	}
 	if count >= 128 {
@@ -200,7 +181,7 @@ func enqueueConversationCommandIn(ctx context.Context, tx *sql.Tx, project, id, 
 		if !offered {
 			return nil, fmt.Errorf("%w: permission option was not offered", ErrConversationInput)
 		}
-		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM amux_conversation_commands WHERE conversation_id=? AND permission_event_id=?)", id, input.PermissionEventID).Scan(&ended); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM amux_thread_commands WHERE conversation_id=? AND permission_event_id=?)", id, input.PermissionEventID).Scan(&ended); err != nil {
 			return nil, err
 		}
 		if ended {
@@ -214,10 +195,10 @@ func enqueueConversationCommandIn(ctx context.Context, tx *sql.Tx, project, id, 
 			return nil, err
 		}
 	}
-	if err = tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(sequence),0)+1 FROM amux_conversation_commands WHERE conversation_id=?", id).Scan(&command.Sequence); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(sequence),0)+1 FROM amux_thread_commands WHERE conversation_id=?", id).Scan(&command.Sequence); err != nil {
 		return nil, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO amux_conversation_commands(conversation_id,id,sequence,kind,request_json,permission_event_id,request_id,target_instance_id,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, commandID, command.Sequence, input.Kind, string(raw), permissionID, command.RequestID, command.TargetInstanceID, command.State, command.CreatedAt, command.UpdatedAt)
+	_, err = tx.ExecContext(ctx, `INSERT INTO amux_thread_commands(conversation_id,id,sequence,kind,request_json,permission_event_id,request_id,target_instance_id,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, commandID, command.Sequence, input.Kind, string(raw), permissionID, command.RequestID, command.TargetInstanceID, command.State, command.CreatedAt, command.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -227,12 +208,12 @@ func enqueueConversationCommandIn(ctx context.Context, tx *sql.Tx, project, id, 
 // Start with the small pending-prompt index, even when the project has many
 // historical conversations. CROSS JOIN keeps SQLite from reversing the lookup.
 const pendingTaskConversationsQuery = `SELECT c.id
-		FROM (SELECT DISTINCT conversation_id FROM amux_conversation_commands
+		FROM (SELECT DISTINCT conversation_id FROM amux_thread_commands
 			WHERE kind='prompt' AND state IN ('queued','claimed')) q
-		CROSS JOIN amux_conversations c
+		CROSS JOIN amux_threads c
 		WHERE c.project_ident=? AND c.task_id IS NOT NULL AND c.native_session_id!=''
 		  AND c.id=q.conversation_id
- AND NOT EXISTS(SELECT 1 FROM task_revoked_conversations r WHERE r.conversation_id=c.id)
+ AND NOT EXISTS(SELECT 1 FROM thread_revoked r WHERE r.conversation_id=c.id)
 		  AND json_extract(c.owner_json,'$.session_id')=?
 		  AND c.provider=? AND json_extract(c.owner_json,'$.os')=? AND c.principal=?
 		ORDER BY c.created_at,c.id`
@@ -269,7 +250,7 @@ func (s *Store) ConversationCommands(ctx context.Context, project, id string, af
 	if _, err := s.Conversation(ctx, project, id); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,conversation_id,sequence,request_json,request_id,target_instance_id,state,created_at,updated_at FROM amux_conversation_commands WHERE conversation_id=? AND sequence>? ORDER BY sequence LIMIT ?`, id, after, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,conversation_id,sequence,request_json,request_id,target_instance_id,state,created_at,updated_at FROM amux_thread_commands WHERE conversation_id=? AND sequence>? ORDER BY sequence LIMIT ?`, id, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +266,7 @@ func (s *Store) ConversationCommandChanges(ctx context.Context, project, id stri
 	if _, err := s.Conversation(ctx, project, id); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT c.id,c.conversation_id,c.sequence,c.request_json,c.request_id,c.target_instance_id,c.state,c.created_at,c.updated_at,h.revision FROM amux_conversation_command_changes h JOIN amux_conversation_commands c ON c.conversation_id=h.conversation_id AND c.id=h.command_id WHERE h.conversation_id=? AND h.revision>? ORDER BY h.revision LIMIT ?`, id, after, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT c.id,c.conversation_id,c.sequence,c.request_json,c.request_id,c.target_instance_id,c.state,c.created_at,c.updated_at,h.revision FROM amux_thread_command_changes h JOIN amux_thread_commands c ON c.conversation_id=h.conversation_id AND c.id=h.command_id WHERE h.conversation_id=? AND h.revision>? ORDER BY h.revision LIMIT ?`, id, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -352,7 +333,7 @@ func (s *Store) transitionConversationCommand(ctx context.Context, project, id, 
 		}
 		if state == "claimed" && command.State == "queued" && command.Command.Kind == "prompt" {
 			var blocked bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_conversation_commands WHERE conversation_id=? AND kind='prompt' AND (state='claimed' OR (state='queued' AND sequence<?)))`, id, command.Sequence).Scan(&blocked); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_commands WHERE conversation_id=? AND kind='prompt' AND (state='claimed' OR (state='queued' AND sequence<?)))`, id, command.Sequence).Scan(&blocked); err != nil {
 				return err
 			}
 			if blocked {
@@ -373,7 +354,7 @@ func (s *Store) transitionConversationCommand(ctx context.Context, project, id, 
 				}
 				command.State = "rejected"
 				command.UpdatedAt = time.Now().UnixMilli()
-				_, err = tx.ExecContext(ctx, "UPDATE amux_conversation_commands SET state='rejected',updated_at=? WHERE conversation_id=? AND id=?", command.UpdatedAt, id, commandID)
+				_, err = tx.ExecContext(ctx, "UPDATE amux_thread_commands SET state='rejected',updated_at=? WHERE conversation_id=? AND id=?", command.UpdatedAt, id, commandID)
 				result = command
 				return err
 			}
@@ -387,7 +368,7 @@ func (s *Store) transitionConversationCommand(ctx context.Context, project, id, 
 		}
 		command.State = state
 		command.UpdatedAt = time.Now().UnixMilli()
-		_, err = tx.ExecContext(ctx, "UPDATE amux_conversation_commands SET state=?,updated_at=? WHERE conversation_id=? AND id=?", state, command.UpdatedAt, id, commandID)
+		_, err = tx.ExecContext(ctx, "UPDATE amux_thread_commands SET state=?,updated_at=? WHERE conversation_id=? AND id=?", state, command.UpdatedAt, id, commandID)
 		result = command
 		return err
 	})
@@ -399,7 +380,7 @@ func (s *Store) transitionConversationCommand(ctx context.Context, project, id, 
 func pendingConversationPermission(ctx context.Context, tx *sql.Tx, c *Conversation, eventID string) (*conversation.Event, error) {
 	var raw, instance string
 	var sequence int64
-	err := tx.QueryRowContext(ctx, "SELECT event_json,instance_id,sequence FROM amux_conversation_events WHERE conversation_id=? AND event_id=?", c.ID, eventID).Scan(&raw, &instance, &sequence)
+	err := tx.QueryRowContext(ctx, "SELECT event_json,instance_id,sequence FROM amux_thread_events WHERE conversation_id=? AND event_id=?", c.ID, eventID).Scan(&raw, &instance, &sequence)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrConversationConflict
 	}
@@ -414,7 +395,7 @@ func pendingConversationPermission(ctx context.Context, tx *sql.Tx, c *Conversat
 		return nil, ErrConversationConflict
 	}
 	var ended bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_conversation_events WHERE conversation_id=? AND sequence>? AND
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_events WHERE conversation_id=? AND sequence>? AND
  (json_extract(event_json,'$.kind')='turn_completed' OR
  (json_extract(event_json,'$.kind') IN ('permission','permission_resolved') AND json_extract(event_json,'$.request_id')=?)))`, c.ID, sequence, event.RequestID).Scan(&ended)
 	if err != nil {

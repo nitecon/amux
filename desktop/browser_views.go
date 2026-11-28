@@ -13,7 +13,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"github.com/nitecon/amux/gatewayclient"
 	"github.com/nitecon/amux/identity/agent"
-	"github.com/nitecon/amux/internal/localconversation"
+	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -58,33 +58,14 @@ func (b *Browser) refreshMainView() {
 	}
 }
 
-var providerConversationLabel = localconversation.ProviderLabel
+func providerConversationLabel(id string) string {
+	if provider, ok := providers.Lookup(id); ok {
+		return provider.Label()
+	}
+	return id
+}
 
 var defaultChatProviders = [...]string{"claude", "codex", "antigravity"}
-
-func (b *Browser) openProviderConversation(provider string) {
-	b.activeConversationProvider = provider
-	b.refreshConversationLaunchControls()
-	if b.selectedProject == "" {
-		return
-	}
-	if b.projectConversationsLoading {
-		b.pendingConversationProvider = provider
-		return
-	}
-	if b.defaultChats == nil {
-		b.pendingConversationProvider = provider
-		b.loadProjectConversations()
-		return
-	}
-	b.pendingConversationProvider = ""
-	if chat, ok := b.defaultChats[provider]; ok {
-		b.openStandaloneConversation(chat)
-		b.resumeDefaultConversation(chat)
-		return
-	}
-	b.startStandaloneConversation(b.selectedProject, b.selection.CheckoutPath, provider)
-}
 
 func (b *Browser) setGatewayReconnecting(reconnecting bool) {
 	if b.navigationReconnecting == reconnecting {
@@ -128,14 +109,12 @@ func (b *Browser) applyHeaderPresence(summary storage.PresenceSummary, err error
 func (b *Browser) loadProjectConversations() {
 	b.projectConversationGeneration++
 	generation, project := b.projectConversationGeneration, b.selectedProject
-	selected := b.selection.ProjectConversation
 	if b.conversationAgents != nil {
 		b.conversationAgents.RemoveAll()
 	}
 	b.loadConversationAgents(project, generation)
 	b.projectConversationItems = nil
 	b.conversationHistory = nil
-	b.defaultChats = nil
 	b.projectConversationsLoading = false
 	b.projectConversationList.Refresh()
 	if project == "" {
@@ -144,49 +123,8 @@ func (b *Browser) loadProjectConversations() {
 	b.projectConversationsLoading = true
 	if !b.launch(func(ctx context.Context) {
 		var items []storage.Conversation
-		var selectedTaskThreads []storage.Conversation
 		var err error
-		if b.localConversationsDirectory != "" {
-			items, err = listMarkdownChats(b.localConversationsDirectory, project)
-			found := false
-			for _, chat := range items {
-				if chat.ID == selected {
-					found = true
-					break
-				}
-			}
-			if err == nil && selected != "" && !found {
-				if chat, readErr := b.client.Conversation(ctx, project, selected); readErr == nil {
-					if chat.FleetHostname != nil {
-						items = append(items, *chat)
-					} else if chat.TaskID != "" {
-						threads, _, _, threadErr := loadConversationWindow(ctx, b.client, project, chat.TaskID, browserConversationPage)
-						if threadErr != nil {
-							var response *gatewayclient.HTTPError
-							if errors.As(threadErr, &response) && response.Status == http.StatusNotFound {
-								threads, threadErr = listLocalTaskThreads(b.localConversationsDirectory, project, chat.TaskID)
-							}
-						}
-						if threadErr == nil && len(threads) > 0 {
-							selectedTaskThreads = threads
-							hasSelected := false
-							for _, thread := range threads {
-								if thread.ID == chat.ID {
-									hasSelected = true
-									break
-								}
-							}
-							if !hasSelected {
-								selectedTaskThreads = append(selectedTaskThreads, *chat)
-							}
-						} else {
-							selectedTaskThreads = []storage.Conversation{*chat}
-						}
-					}
-				}
-			}
-		}
-		for after := ""; b.localConversationsDirectory == ""; {
+		for after := ""; ; {
 			var page []storage.Conversation
 			page, err = b.client.ProjectConversations(ctx, project, after, browserConversationPage)
 			items = append(items, page...)
@@ -206,52 +144,23 @@ func (b *Browser) loadProjectConversations() {
 				if errors.As(err, &response) && response.Status == http.StatusNotFound {
 					message = "This gateway does not expose the Conversations API."
 				}
-				if b.pendingConversationProvider != "" || b.selection.ProjectConversation == "" {
+				if b.selection.ProjectConversation == "" {
 					b.standaloneChatHost.Objects = []fyne.CanvasObject{widget.NewLabel(message)}
 					b.standaloneChatHost.Refresh()
 				} else {
 					b.newConversationStatus.SetText(message)
 				}
-				b.pendingConversationProvider = ""
 				return
 			}
 			sortTaskThreads(items)
 			b.conversationHistory = items
-			b.defaultChats = make(map[string]storage.Conversation)
-			for _, chat := range items {
-				if chat.TaskID != "" || chat.FleetHostname != nil {
-					b.projectConversationItems = append(b.projectConversationItems, chat)
-					continue
-				}
-				current := b.defaultChats[chat.Provider]
-				if current.ID == "" || chat.CreatedAt > current.CreatedAt {
-					b.defaultChats[chat.Provider] = chat
-				}
-			}
+			b.projectConversationItems = items
 			b.projectConversationList.Refresh()
-			if provider := b.pendingConversationProvider; provider != "" {
-				b.openProviderConversation(provider)
-				return
-			}
 			if b.selection.ProjectConversation != "" {
-				opened := false
 				for _, chat := range items {
 					if chat.ID == b.selection.ProjectConversation {
 						b.openStandaloneConversation(chat)
-						if chat.TaskID == "" && chat.FleetHostname == nil {
-							b.resumeDefaultConversation(chat)
-						}
-						opened = true
 						break
-					}
-				}
-				if !opened {
-					for _, chat := range selectedTaskThreads {
-						if chat.ID == b.selection.ProjectConversation {
-							b.taskThreadItems = selectedTaskThreads
-							b.openStandaloneConversation(chat)
-							break
-						}
 					}
 				}
 			}
@@ -275,125 +184,12 @@ func (b *Browser) openStandaloneConversation(chat storage.Conversation) {
 				identity += " · " + *chat.FleetHostname
 			}
 			content = container.NewBorder(widget.NewLabel(identity), nil, nil, nil, content)
-			b.activeConversationProvider = ""
 		} else if chat.TaskID != "" {
 			content = container.NewBorder(b.taskThreadHeader(chat), nil, nil, nil, content)
-			b.activeConversationProvider = ""
-		} else {
-			b.activeConversationProvider = chat.Provider
 		}
 		b.refreshConversationLaunchControls()
 		b.standaloneChatHost.Objects = []fyne.CanvasObject{content}
 		b.standaloneChatHost.Refresh()
-	}
-}
-
-func (b *Browser) startStandaloneConversation(project, directory, provider string) {
-	b.launchStandaloneConversation(project, directory, provider, "")
-}
-
-func (b *Browser) launchStandaloneConversation(project, directory, provider, replace string) {
-	if b.localConversationsDirectory != "" {
-		b.createLocalConversation(project, directory, provider, replace)
-		return
-	}
-	if b.workerPanel == nil {
-		b.newConversationStatus.SetText("A local worker is required to start a default chat.")
-		return
-	}
-	manager, ok := b.workerPanel.manager.(*WorkerManager)
-	if !ok {
-		return
-	}
-	command, commandErr := providerLaunchCommand(provider, b.conversationLaunchPreferences(provider))
-	if commandErr != nil {
-		b.newConversationStatus.SetText(commandErr.Error())
-		return
-	}
-	key := chatKey(project, provider)
-	if b.openingDefaults[key] {
-		return
-	}
-	if b.openingDefaults == nil {
-		b.openingDefaults = make(map[string]bool)
-	}
-	b.openingDefaults[key] = true
-	if b.resumingConversations == nil {
-		b.resumingConversations = make(map[string]context.CancelFunc)
-	}
-	selection := b.conversationSelection
-	b.newConversationStatus.SetText("Starting " + providerConversationLabel(provider) + "…")
-	if !b.launchWithTimeout(0, func(ctx context.Context) {
-		runContext, stop := context.WithCancel(ctx)
-		defer stop()
-		var createdID string
-		err := manager.RunConversationWithCommand(runContext, project, directory, provider, command, func(chat storage.Conversation) {
-			createdID = chat.ID
-			b.dispatch(func() {
-				b.resumingConversations[chatKey(project, chat.ID)] = stop
-				if replace != "" {
-					if stopPrevious := b.resumingConversations[chatKey(project, replace)]; stopPrevious != nil {
-						stopPrevious()
-					}
-				}
-				delete(b.openingDefaults, key)
-				if project != b.selectedProject {
-					return
-				}
-				b.newConversationStatus.SetText("")
-				if b.mainView == "Conversations" && selection == b.conversationSelection {
-					b.openStandaloneConversation(chat)
-				}
-				b.loadProjectConversations()
-			})
-		})
-		b.dispatch(func() {
-			if createdID != "" {
-				delete(b.resumingConversations, chatKey(project, createdID))
-			} else {
-				delete(b.openingDefaults, key)
-			}
-			if err != nil && ctx.Err() == nil && b.selectedProject == project && b.activeConversationProvider == provider &&
-				(createdID == "" || b.selection.ProjectConversation == createdID) {
-				b.newConversationStatus.SetText("Conversation worker stopped: " + err.Error())
-			}
-		})
-	}) {
-		delete(b.openingDefaults, key)
-		b.newConversationStatus.SetText("The workspace is unavailable.")
-	}
-}
-
-func (b *Browser) resumeDefaultConversation(chat storage.Conversation) {
-	if b.localConversationsDirectory != "" || b.workerPanel == nil || b.ctx == nil {
-		return
-	}
-	manager, ok := b.workerPanel.manager.(*WorkerManager)
-	if !ok {
-		return
-	}
-	key := chatKey(chat.ProjectIdent, chat.ID)
-	if b.resumingConversations == nil {
-		b.resumingConversations = make(map[string]context.CancelFunc)
-	}
-	if b.resumingConversations[key] != nil {
-		return
-	}
-	runContext, stop := context.WithCancel(b.ctx)
-	b.resumingConversations[key] = stop
-	if !b.launchWithTimeout(0, func(ctx context.Context) {
-		defer stop()
-		err := manager.ResumeConversation(runContext, chat)
-		b.dispatch(func() {
-			delete(b.resumingConversations, key)
-			if err != nil && !errors.Is(err, storage.ErrConversationConflict) && ctx.Err() == nil &&
-				b.selectedProject == chat.ProjectIdent && b.selection.ProjectConversation == chat.ID {
-				b.newConversationStatus.SetText("Conversation worker stopped: " + err.Error())
-			}
-		})
-	}) {
-		stop()
-		delete(b.resumingConversations, key)
 	}
 }
 

@@ -15,7 +15,7 @@ func (s *Store) UpgradeLoopbackWorkerOrigins(ctx context.Context) error {
 	defer tx.Rollback()
 	for _, statement := range []string{
 		"UPDATE amux_worker_pools SET server=? WHERE server=?",
-		"UPDATE amux_worker_runs SET server=? WHERE server=?",
+		"UPDATE amux_thread_worker_runs SET server=? WHERE server=?",
 		"UPDATE OR IGNORE amux_worker_task_inbox SET server=? WHERE server=?",
 	} {
 		if _, err := tx.ExecContext(ctx, statement, newOrigin, oldOrigin); err != nil {

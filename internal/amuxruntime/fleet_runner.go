@@ -122,8 +122,9 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 				if err != nil {
 					continue
 				}
-				fresh = run.Owner.SessionID != current.Owner.SessionID ||
-					(current.Owner.InstanceID != run.Owner.InstanceID && current.Owner.InstanceID != run.PendingInstanceID)
+				fresh = run.Owner.SessionID != current.Owner.SessionID || run.ThreadGeneration != current.Generation ||
+					(current.Owner.InstanceID != run.Owner.InstanceID && current.Owner.InstanceID != run.PendingInstanceID) ||
+					(current.NativeSessionID == "" && run.NativeSessionID != "")
 			}
 			if fresh {
 				if id == "" {
@@ -134,6 +135,7 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 				if err := store.SaveWorkerRun(ctx, storage.WorkerRun{
 					ID: id, ConversationID: chat.ID, Server: client.Endpoint(), Project: pool.Project,
 					Directory: pool.Directory, Command: pool.Command, Owner: current.Owner,
+					ThreadGeneration: current.Generation, NativeSessionID: current.NativeSessionID,
 				}); err != nil {
 					fmt.Fprintf(stderr, "prepare fleet conversation %s: %v\n", chat.ID, err)
 					continue
@@ -189,26 +191,24 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 				retries[exit.id] = retry
 			}
 			if exit.err != nil && ctx.Err() == nil && missingRollout(exit.err) {
-				// The thread cannot come back; hand the chat to another live agent.
-				// Without one, keep the capped retry so the chat is never abandoned.
-				// The expectation keeps a delayed request from undoing a later move.
+				// Keep the server transcript on this agent when its provider
+				// can no longer resume the previous native thread.
 				failoverCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				run, err := store.WorkerRun(failoverCtx, exit.run)
-				var next *storage.FleetConversation
 				if err == nil {
-					next, err = client.FailoverFleetConversation(failoverCtx, exit.project, exit.id, storage.FleetFailoverExpectation{SessionID: run.Owner.SessionID, InstanceID: run.Owner.InstanceID, NativeSessionID: run.NativeSessionID})
+					err = client.RestartFleetProviderThread(failoverCtx, exit.project, exit.id, storage.FleetProviderExpectation{SessionID: run.Owner.SessionID, InstanceID: run.Owner.InstanceID, NativeSessionID: run.NativeSessionID})
 				}
 				cancel()
 				if err == nil {
-					fmt.Fprintf(stderr, "fleet conversation %s: provider thread missing; moved to %s agent on %s\n", exit.id, next.Provider, next.Hostname)
+					fmt.Fprintf(stderr, "fleet conversation %s: restarting the missing provider thread\n", exit.id)
 					delete(retries, exit.id)
 					reconcile()
 					continue
 				}
-				fmt.Fprintf(stderr, "fleet conversation %s: failover: %v\n", exit.id, err)
+				fmt.Fprintf(stderr, "fleet conversation %s: restart provider: %v\n", exit.id, err)
 			}
 			if exit.err != nil && ctx.Err() == nil {
-				text := fmt.Sprintf("Fleet conversation stopped: %v. Retry in %s. Use amux fleet close --project %s --conversation %s to retire this chat; opening the agent again starts a fresh thread.", exit.err, retry.delay, exit.project, exit.id)
+				text := fmt.Sprintf("Fleet conversation stopped: %v. Retry in %s. Use amux fleet close --project %s --conversation %s to stop this agent chat.", exit.err, retry.delay, exit.project, exit.id)
 				fmt.Fprintf(stderr, "fleet conversation %s: %s\n", exit.id, text)
 				publishCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				run, err := store.WorkerRun(publishCtx, exit.run)

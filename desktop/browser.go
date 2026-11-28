@@ -22,7 +22,6 @@ import (
 	"github.com/nitecon/amux/gatewayclient"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/internal/localconversation"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
 	"github.com/nitecon/amux/worksubmission"
@@ -35,19 +34,18 @@ const (
 
 // BrowserConfig configures the existing-project/task/conversation browser.
 type BrowserConfig struct {
-	ClientConfigPath            string
-	LocalConversationsDirectory string
-	AutoTaskAgents              bool
-	Client                      *gatewayclient.Client
-	Project                     string
-	PreferencesPath             string
-	WorkPreferencesPath         string
-	GatewaySetup                *GatewaySetupConfig
-	AppControls                 fyne.CanvasObject
-	Dispatch                    func(func())
-	WorkerManager               *WorkerManager
-	NewWindow                   func(string) fyne.Window
-	NotifyGlobal                func(string)
+	ClientConfigPath    string
+	AutoTaskAgents      bool
+	Client              *gatewayclient.Client
+	Project             string
+	PreferencesPath     string
+	WorkPreferencesPath string
+	GatewaySetup        *GatewaySetupConfig
+	AppControls         fyne.CanvasObject
+	Dispatch            func(func())
+	WorkerManager       *WorkerManager
+	NewWindow           func(string) fyne.Window
+	NotifyGlobal        func(string)
 }
 
 type Browser struct {
@@ -97,22 +95,13 @@ type Browser struct {
 	taskMeta                                                 *widget.Label
 	conversations                                            *widget.List
 	projectConversationList                                  *widget.List
-	localConversationsDirectory                              string
 	automaticWorkerScopes                                    chan []automaticWorkerScope
-	localChatSessions                                        map[string]*localChat
 	approvalNotices                                          map[approvalKey]approvalNotice
 	approvalRows                                             *fyne.Container
-	pendingConversationProvider                              string
-	activeConversationProvider                               string
-	providerTabs                                             map[string]*widget.Button
 	conversationAgents                                       *fyne.Container
-	conversationOptions                                      []*widget.Button
 	newChatButton                                            *widget.Button
 	conversationHistory                                      []storage.Conversation
 	projectConversationItems                                 []storage.Conversation
-	defaultChats                                             map[string]storage.Conversation
-	resumingConversations                                    map[string]context.CancelFunc
-	openingDefaults                                          map[string]bool
 	conversationSelection                                    uint64
 
 	projectConversationsLoading   bool
@@ -307,7 +296,7 @@ func NewBrowser(config BrowserConfig) (*Browser, error) {
 			return nil, err
 		}
 	}
-	b := &Browser{clientConfigPath: config.ClientConfigPath, client: config.Client, localConversationsDirectory: config.LocalConversationsDirectory, localChatSessions: make(map[string]*localChat), appControls: config.AppControls, projectOverride: strings.TrimSpace(config.Project), prefsPath: config.PreferencesPath, endpoint: config.Client.Endpoint(), dispatch: config.Dispatch, taskWindowFactory: config.NewWindow, prefs: prefs, chats: map[string]*UI{}, chatStarted: map[string]bool{}, browserStatus: widget.NewLabel("Loading projects…")}
+	b := &Browser{clientConfigPath: config.ClientConfigPath, client: config.Client, appControls: config.AppControls, projectOverride: strings.TrimSpace(config.Project), prefsPath: config.PreferencesPath, endpoint: config.Client.Endpoint(), dispatch: config.Dispatch, taskWindowFactory: config.NewWindow, prefs: prefs, chats: map[string]*UI{}, chatStarted: map[string]bool{}, browserStatus: widget.NewLabel("Loading projects…")}
 	b.configureGlobalNotifications(config.NotifyGlobal)
 	b.taskComposer = newTaskComposer(b)
 	b.worktreeStatus = newWorktreeStatusView(func() { b.refreshWorktreeStatus() })
@@ -1009,9 +998,6 @@ func (b *Browser) Start(parent context.Context) {
 			}, providerAvailable)
 		})
 	}
-	if b.clientConfigPath != "" {
-		b.launchWithTimeout(0, b.watchManagedApprovals)
-	}
 	if b.notifyGlobal != nil {
 		b.launchWithTimeout(0, b.watchGlobalNotifications)
 	}
@@ -1465,8 +1451,6 @@ func (b *Browser) selectProject(project string) {
 	b.standaloneChatHost.Refresh()
 	b.newConversationStatus.SetText("")
 	b.conversationSelection++
-	b.activeConversationProvider = ""
-	b.pendingConversationProvider = ""
 	b.refreshConversationLaunchControls()
 	b.refreshMainView()
 	b.selectedProjectFavorite.SetText(b.favoriteText(project))
@@ -1946,13 +1930,8 @@ func (b *Browser) refreshTaskDetail() {
 	b.launch(func(ctx context.Context) {
 		detail, detailErr := b.client.TaskDetail(ctx, project, task)
 		conversations, after, more, convErr := loadConversationWindow(ctx, b.client, project, task, conversationWindow)
-		if detailErr == nil && convErr != nil {
-			var response *gatewayclient.HTTPError
-			if errors.As(convErr, &response) && response.Status == 404 && b.localConversationsDirectory != "" {
-				conversations, detailErr = listLocalTaskThreads(b.localConversationsDirectory, project, task)
-			} else {
-				detailErr = convErr
-			}
+		if detailErr == nil {
+			detailErr = convErr
 		}
 		var children []storage.Task
 		var subtaskErr error
@@ -2232,34 +2211,9 @@ func (b *Browser) chatForConversation(c storage.Conversation) *UI {
 		if b.selectedTaskDetail != nil && b.selectedTaskDetail.Task.ID == c.TaskID && b.selectedTaskDetail.Task.Title != "" {
 			title = b.selectedTaskDetail.Task.Title + " · " + title
 		}
-		var transport conversationClient = b.client
-		readOnly := b.localConversationsDirectory != "" && c.TaskID != "" && c.ID == legacyTaskConversationID(c.TaskID, c.Owner.SessionID)
-		if readOnly {
-			dir, err := taskTranscriptDirectory(b.localConversationsDirectory, c.ProjectIdent, c.TaskID)
-			if err != nil || !canonicalTaskUUID(c.Owner.SessionID) {
-				b.browserStatus.SetText("Task transcript has an invalid task or agent identity.")
-				return nil
-			}
-			transport = localTaskThread{info: c, path: filepath.Join(dir, c.Owner.SessionID+".md")}
-		}
-		fleet := c.FleetHostname != nil
-		if !fleet && b.clientConfigPath != "" && c.TaskID == "" {
-			transport = localconversation.Remote{ConfigPath: b.clientConfigPath}
-		} else if !fleet && b.localConversationsDirectory != "" && c.TaskID == "" {
-			local, err := openMarkdownChat(b.localConversationsDirectory, c, b.watchApprovals(worker.OpenWithToolApprovals(worker.OpenNative, b.workPreferencesPath), &c))
-			if err != nil {
-				b.showLocalChatOpenError("Conversation could not be opened: " + err.Error())
-				return nil
-			}
-			b.localChatSessions[key] = local
-			transport = local
-		}
-		// Local chats and this host's workers share the approval preferences.
 		approvalsPath := ""
-		localChat := !fleet && c.TaskID == "" && (b.clientConfigPath != "" || b.localConversationsDirectory != "")
 		host, hostErr := os.Hostname()
-		localWorker := fleet && hostErr == nil && strings.EqualFold(strings.TrimSpace(host), strings.TrimSpace(*c.FleetHostname))
-		if !readOnly && (localChat || localWorker) {
+		if c.FleetHostname != nil && hostErr == nil && strings.EqualFold(strings.TrimSpace(host), strings.TrimSpace(*c.FleetHostname)) {
 			approvalsPath = b.workPreferencesPath
 		}
 		approvalDirectory := c.WorkingDirectory
@@ -2272,7 +2226,7 @@ func (b *Browser) chatForConversation(c storage.Conversation) *UI {
 			}
 		}
 		var err error
-		child, err = New(Config{Client: transport, Project: c.ProjectIdent, ConversationID: c.ID, TaskTitle: title, Dispatch: b.dispatch, ReadOnly: readOnly, ToolApprovalsPath: approvalsPath, ToolApprovalDirectory: approvalDirectory})
+		child, err = New(Config{Client: b.client, Project: c.ProjectIdent, ConversationID: c.ID, TaskTitle: title, Dispatch: b.dispatch, ToolApprovalsPath: approvalsPath, ToolApprovalDirectory: approvalDirectory})
 		if err != nil {
 			b.browserStatus.SetText("Conversation could not be opened: " + err.Error())
 			return nil

@@ -82,7 +82,7 @@ func (s *Store) projectInboxRecipients(ctx context.Context, now int64) ([]projec
 		WHERE a.report_kind='native' AND a.state!='gone' AND ?-a.seen_at<?
 		AND EXISTS(SELECT 1 FROM messages m WHERE m.project_ident=a.project_ident
 		 AND (m.source='user' OR m.deliver_to_agents=1)
-		 AND EXISTS(SELECT 1 FROM amux_conversations c WHERE c.project_ident=a.project_ident AND c.task_id IS NULL
+		 AND EXISTS(SELECT 1 FROM amux_threads c WHERE c.project_ident=a.project_ident AND c.task_id IS NULL
 		   AND json_extract(c.owner_json,'$.session_id')=a.session_id
 		   AND json_extract(c.owner_json,'$.instance_id')=a.instance_id
 		   AND COALESCE(m.event_at,m.sent_at)>=c.created_at)
@@ -181,7 +181,7 @@ func (s *Store) deliverProjectInboxRecipient(ctx context.Context, r projectInbox
 		return false, err
 	}
 	var queued int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM amux_conversation_commands WHERE conversation_id=? AND state IN('queued','claimed') AND kind='prompt'`, conversationID).Scan(&queued); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id=? AND state IN('queued','claimed') AND kind='prompt'`, conversationID).Scan(&queued); err != nil {
 		return false, err
 	}
 	capacity := 128 - queued
@@ -219,7 +219,7 @@ func (s *Store) deliverProjectInboxRecipient(ctx context.Context, r projectInbox
 }
 
 func uniqueProjectInboxConversation(ctx context.Context, q queryer, r projectInboxRecipient) (string, int64, bool, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id,created_at FROM amux_conversations WHERE project_ident=? AND task_id IS NULL AND
+	rows, err := q.QueryContext(ctx, `SELECT id,created_at FROM amux_threads WHERE project_ident=? AND task_id IS NULL AND
 		json_extract(owner_json,'$.session_id')=? AND json_extract(owner_json,'$.instance_id')=? AND
 		json_extract(owner_json,'$.provider')=? AND json_extract(owner_json,'$.os')=? ORDER BY id LIMIT 2`,
 		r.project, r.session, r.instance, r.provider, r.os)

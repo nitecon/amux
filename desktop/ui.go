@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -240,6 +241,17 @@ func (u *UI) stream(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if errors.Is(err, gatewayclient.ErrConversationReset) {
+			delay = 200 * time.Millisecond
+			continue
+		}
+		var response *gatewayclient.HTTPError
+		if errors.As(err, &response) && response.Status == 409 && cursor.Generation != 0 {
+			if current, lookupErr := u.client.Conversation(ctx, u.project, u.conversationID); lookupErr == nil && current.Generation > cursor.Generation {
+				u.resetTranscript(current.Generation)
+				continue
+			}
+		}
 		if err != nil && !gatewayclient.Retryable(err) {
 			u.setConnection("Connection stopped")
 			u.setStatus("Conversation stream: " + err.Error())
@@ -260,20 +272,13 @@ func (u *UI) stream(ctx context.Context) {
 
 func (u *UI) consume(frame gatewayclient.Frame) error {
 	switch frame.Type {
-	case "local_transcript":
-		u.setConnection("Local task transcript")
-	case "local_connecting":
-		u.setConnection("Connecting to local provider…")
-	case "local_ready":
-		u.setConnection("Local provider connected")
-		u.setStatus("")
-	case "local_failed":
-		u.setConnection("Local provider unavailable")
-		if frame.Event != nil {
-			u.setStatus(frame.Event.Event.Text)
-		}
 	case "ready":
+		u.mu.Lock()
+		u.cursor.Generation = frame.Generation
+		u.mu.Unlock()
 		u.setConnection("Gateway connected")
+	case "reset":
+		u.resetTranscript(frame.Generation)
 	case "owner":
 		u.model.ClearPermissions()
 		u.mu.Lock()
@@ -293,10 +298,6 @@ func (u *UI) consume(frame gatewayclient.Frame) error {
 		}
 		u.mu.Lock()
 		u.cursor.Events = frame.Event.Sequence
-		if frame.Event.Event.Kind == "local_prompt_started" {
-			u.activePrompt = frame.Event.Event.MessageID
-			u.setConnection("Local provider connected")
-		}
 		if frame.Event.Event.Kind == "turn_completed" || frame.Event.Event.Kind == "owner_handoff" {
 			u.activePrompt = ""
 		}
@@ -319,6 +320,19 @@ func (u *UI) consume(frame gatewayclient.Frame) error {
 		u.dispatch(u.updateButtons)
 	}
 	return nil
+}
+
+func (u *UI) resetTranscript(generation int64) {
+	u.model.ResetTranscript()
+	u.mu.Lock()
+	u.cursor = gatewayclient.Cursor{Generation: generation}
+	u.pendingPrompt, u.pendingText, u.activePrompt = "", "", ""
+	u.mu.Unlock()
+	u.dispatch(func() {
+		clear(u.expandedPermissions)
+		u.refresh()
+		u.updateButtons()
+	})
 }
 
 type conversationComposer struct {

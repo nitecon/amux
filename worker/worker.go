@@ -151,6 +151,17 @@ func Run(parent context.Context, config Config) (runErr error) {
 	if err != nil {
 		return err
 	}
+	type preload struct {
+		instructions string
+		watermark    int64
+	}
+	history, err := retryValue(parent, func() (preload, error) {
+		instructions, watermark, err := preloadConversation(parent, config.Client, *r)
+		return preload{instructions, watermark}, err
+	})
+	if err != nil {
+		return err
+	}
 	if config.Observe != nil {
 		defer config.Observe(*r, "", conversation.Event{Kind: "closed"})
 	}
@@ -293,6 +304,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 			if err != nil {
 				return err
 			}
+			current.EventCursor = max(current.EventCursor, history.watermark)
 			return config.Client.Watch(ctx, *current, func(c storage.ConversationCommand) error { return config.Store.ObserveWorkerCommand(ctx, r.ID, c) })
 		})
 	})
@@ -385,7 +397,9 @@ func Run(parent context.Context, config Config) (runErr error) {
 				activeID = c.ID
 				cancelTurn = cancel
 				group.Add(1)
-				go func(id, text string) {
+				firstTurnContext := history.instructions
+				history.instructions = ""
+				go func(id, text, prior string) {
 					defer group.Done()
 					// Record input before invoking the provider; do not rely on a provider
 					// echoing user text in its update stream.
@@ -394,7 +408,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 						err = sink(turnCtx, conversation.Event{Kind: "user_message", SessionID: current.NativeSessionID, MessageID: id, Text: text})
 					}
 					if err == nil {
-						_, err = session.Prompt(turnCtx, text)
+						_, err = session.Prompt(turnCtx, prior+text)
 					}
 					outcome := "done"
 					if err != nil {
@@ -410,7 +424,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 						err = saveErr
 					}
 					turns <- turnResult{id, err}
-				}(c.ID, c.Command.Text)
+				}(c.ID, c.Command.Text, firstTurnContext)
 				continue
 			}
 			outcome := "done"

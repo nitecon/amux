@@ -6,11 +6,14 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/google/uuid"
 	"github.com/nitecon/amux/identity/agent"
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 )
 
 type targetRegistrationBody struct {
+	Slot            *int    `json:"slot,omitempty"`
 	Generation      string  `json:"generation"`
 	CanonicalRemote *string `json:"canonical_remote"`
 	DisplayName     *string `json:"display_name"`
@@ -31,6 +34,7 @@ func (c *Client) RegisterTarget(ctx context.Context, project string, request sto
 	body := targetRegistrationBody{
 		Generation: request.Generation, CanonicalRemote: request.CanonicalRemote,
 		DisplayName: request.DisplayName, Hostname: request.Hostname,
+		Slot: request.Slot,
 	}
 	var registered storage.RegisteredTarget
 	if err := c.do(ctx, http.MethodPost, taskTargetsPath(project), body, origin, &registered); err != nil {
@@ -38,6 +42,14 @@ func (c *Client) RegisterTarget(ctx context.Context, project string, request sto
 	}
 	if registered.Target.Generation == "" || registered.Target.Origin != *origin || registered.SeenAt <= 0 || registered.ExpiresAt <= registered.SeenAt {
 		return storage.RegisteredTarget{}, fmt.Errorf("invalid gateway target registration response")
+	}
+	if request.Slot != nil {
+		identity := registered.Agent
+		if identity == nil || uuid.Validate(identity.ID) != nil || uuid.Validate(identity.MachineID) != nil ||
+			(c.nodeID != "" && identity.MachineID != c.nodeID) || identity.DisplayName == "" ||
+			identity.Project != projectid.NormalizeIdent(project) || identity.Provider != origin.Provider || identity.Slot != *request.Slot {
+			return storage.RegisteredTarget{}, fmt.Errorf("invalid gateway agent identity for requested slot")
+		}
 	}
 	return registered, nil
 }

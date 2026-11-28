@@ -16,7 +16,6 @@ func (b *Browser) openTaskThread(chat storage.Conversation) {
 	if chat.ProjectIdent != b.selectedProject || chat.TaskID == "" {
 		return
 	}
-	b.pendingConversationProvider = ""
 	b.conversationSelection++
 	b.setMainView("Conversations")
 	b.openStandaloneConversation(chat)

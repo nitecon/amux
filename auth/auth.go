@@ -29,3 +29,15 @@ func BrowserUser(ctx context.Context) *user.Account {
 	account, _ := ctx.Value(browserUserKey{}).(*user.Account)
 	return account
 }
+
+type enrolledMachineKey struct{}
+
+// WithEnrolledMachine binds the verified enrollment to the request.
+func WithEnrolledMachine(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, enrolledMachineKey{}, id)
+}
+
+func EnrolledMachineID(ctx context.Context) string {
+	id, _ := ctx.Value(enrolledMachineKey{}).(string)
+	return id
+}

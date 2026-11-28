@@ -48,7 +48,7 @@ func (a *api) enqueueConversationCommand(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, c)
 }
 func (a *api) conversationCommands(w http.ResponseWriter, r *http.Request) {
-	after, limit, ok := replayRange(w, r)
+	_, after, limit, ok := replayRange(w, r)
 	if !ok {
 		return
 	}
@@ -60,7 +60,7 @@ func (a *api) conversationCommands(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, commands)
 }
 func (a *api) conversationCommandChanges(w http.ResponseWriter, r *http.Request) {
-	after, limit, ok := replayRange(w, r)
+	_, after, limit, ok := replayRange(w, r)
 	if !ok {
 		return
 	}

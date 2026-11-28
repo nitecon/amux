@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
 )
 
 type targetRegistrationRequest struct {
+	Slot            *int    `json:"slot,omitempty"`
 	Generation      string  `json:"generation"`
 	CanonicalRemote *string `json:"canonical_remote"`
 	DisplayName     *string `json:"display_name"`
@@ -16,6 +18,7 @@ type targetRegistrationRequest struct {
 }
 
 type targetListEntry struct {
+	Agent       *agent.Registered                `json:"agent,omitempty"`
 	Target      storage.RegisteredTargetIdentity `json:"target"`
 	SeenAt      int64                            `json:"seen_at"`
 	ExpiresAt   int64                            `json:"expires_at"`
@@ -57,6 +60,7 @@ func (a *api) registerTargetRoutes(mux *http.ServeMux) {
 			CanonicalRemote: request.CanonicalRemote,
 			DisplayName:     request.DisplayName,
 			Hostname:        request.Hostname,
+			Slot:            request.Slot,
 		}, time.Now().UTC())
 		if err != nil {
 			targetRegistrationError(w, err)
@@ -73,6 +77,7 @@ func (a *api) registerTargetRoutes(mux *http.ServeMux) {
 		entries := make([]targetListEntry, len(directory.Targets))
 		for i, target := range directory.Targets {
 			entries[i] = targetListEntry{
+				Agent:  target.Agent,
 				Target: target.Target, SeenAt: target.SeenAt, ExpiresAt: target.ExpiresAt,
 				DisplayName: target.DisplayName, Hostname: target.Hostname,
 			}

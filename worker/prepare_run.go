@@ -51,6 +51,12 @@ func PrepareRun(ctx context.Context, store *storage.Store, client *gatewayclient
 		platform = "macos"
 	}
 	owner := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: provider, OS: platform}
+	if client.UsesEnrollment() {
+		_, hostname := agent.MachineMetadata()
+		if err := RegisterTaskTarget(ctx, client, project, absPath, owner, hostname); err != nil {
+			return nil, nil, err
+		}
+	}
 	conversation, err := client.CreateConversationWithGoal(ctx, project, taskID, owner, selectedGoal)
 	if err != nil {
 		return nil, nil, err
@@ -58,6 +64,7 @@ func PrepareRun(ctx context.Context, store *storage.Store, client *gatewayclient
 	run := &storage.WorkerRun{
 		ID: uuid.NewString(), Server: client.Endpoint(), Project: project, ConversationID: conversation.ID,
 		Directory: absPath, Command: append([]string(nil), command...), Owner: owner, Goal: selectedGoal,
+		ThreadGeneration: conversation.Generation, NativeSessionID: conversation.NativeSessionID,
 	}
 	if err = store.SaveWorkerRun(ctx, *run); err != nil {
 		return nil, nil, err

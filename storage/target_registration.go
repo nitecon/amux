@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 )
@@ -23,6 +24,7 @@ var ErrTargetInput = errors.New("invalid target registration")
 // TargetRegistration is an explicit manual routing advertisement. Presence
 // reports do not create or renew this lease.
 type TargetRegistration struct {
+	Slot            *int         `json:"slot,omitempty"`
 	Origin          agent.Origin `json:"origin"`
 	Generation      string       `json:"generation"`
 	CanonicalRemote *string      `json:"canonical_remote,omitempty"`
@@ -32,6 +34,7 @@ type TargetRegistration struct {
 
 // RegisteredTarget is a validated directory entry and its independent lease.
 type RegisteredTarget struct {
+	Agent           *agent.Registered        `json:"agent,omitempty"`
 	Target          RegisteredTargetIdentity `json:"target"`
 	SeenAt          int64                    `json:"seen_at"`
 	ExpiresAt       int64                    `json:"expires_at"`
@@ -187,6 +190,28 @@ func (s *Store) RegisterTarget(ctx context.Context, project string, request Targ
 	if err != nil {
 		return RegisteredTarget{}, err
 	}
+	var identity *agent.Registered
+	if machine := auth.EnrolledMachineID(ctx); machine != "" {
+		if request.Slot == nil || *request.Slot < 0 || *request.Slot > 32 {
+			return RegisteredTarget{}, fmt.Errorf("%w: enrolled targets require a slot ordinal from 0 through 32", ErrTargetInput)
+		}
+		identity, err = resolveAgentSlot(ctx, tx, project, machine, request.Origin, *request.Slot)
+		if err != nil {
+			return RegisteredTarget{}, err
+		}
+		var superseded bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_target_presence
+ WHERE project_ident=? AND session_id=? AND instance_id=? AND advertised=0)`,
+			project, request.Origin.SessionID, request.Origin.InstanceID).Scan(&superseded); err != nil {
+			return RegisteredTarget{}, err
+		}
+		if superseded {
+			return RegisteredTarget{}, ErrTargetBinding
+		}
+		request.DisplayName = &identity.DisplayName
+	} else if request.Slot != nil {
+		return RegisteredTarget{}, fmt.Errorf("%w: durable slots require machine enrollment", ErrTargetInput)
+	}
 	originJSON, err := json.Marshal(request.Origin)
 	if err != nil {
 		return RegisteredTarget{}, err
@@ -212,7 +237,7 @@ func (s *Store) RegisterTarget(ctx context.Context, project string, request Targ
 	}
 	return RegisteredTarget{Target: RegisteredTargetIdentity{Origin: request.Origin, Generation: request.Generation}, SeenAt: seenAt,
 		ExpiresAt: seenAt + targetRegistrationLease, CanonicalRemote: remote,
-		DisplayName: request.DisplayName, Hostname: request.Hostname}, nil
+		DisplayName: request.DisplayName, Hostname: request.Hostname, Agent: identity}, nil
 }
 
 // transferTargetRegistration replaces a known predecessor after an exact
@@ -310,6 +335,12 @@ func readTargetDirectory(ctx context.Context, tx *sql.Tx, project string, now ti
 	}
 	if err := rows.Close(); err != nil {
 		return TargetDirectory{}, err
+	}
+	for i := range targets {
+		targets[i].Agent, err = readRegisteredAgentForSession(ctx, tx, project, targets[i].Target.Origin)
+		if err != nil {
+			return TargetDirectory{}, err
+		}
 	}
 	return TargetDirectory{Targets: targets, CanonicalRemote: p.CanonicalRemote}, nil
 }

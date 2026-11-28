@@ -39,6 +39,7 @@ type WorkerPool struct {
 }
 
 type WorkerPoolSlot struct {
+	Ordinal        int          `json:"ordinal"`
 	ID             string       `json:"id"`
 	PoolID         string       `json:"pool_id"`
 	Owner          agent.Origin `json:"owner"`
@@ -204,10 +205,13 @@ func (s *Store) WorkerPool(ctx context.Context, id string) (*WorkerPool, error) 
 	return readWorkerPool(ctx, s.db, id)
 }
 
+const workerPoolSlotFields = `id,pool_id,owner_json,run_id,report_sequence,last_activity_at,
+ (SELECT COUNT(*) FROM amux_worker_pool_slots preceding WHERE preceding.pool_id=slot.pool_id AND preceding.id<=slot.id)`
+
 func scanWorkerPoolSlot(row interface{ Scan(...any) error }) (*WorkerPoolSlot, error) {
 	var slot WorkerPoolSlot
 	var owner string
-	err := row.Scan(&slot.ID, &slot.PoolID, &owner, &slot.RunID, &slot.ReportSequence, &slot.LastActivityAt)
+	err := row.Scan(&slot.ID, &slot.PoolID, &owner, &slot.RunID, &slot.ReportSequence, &slot.LastActivityAt, &slot.Ordinal)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrWorkerPoolNotFound
 	}
@@ -219,14 +223,14 @@ func scanWorkerPoolSlot(row interface{ Scan(...any) error }) (*WorkerPoolSlot, e
 }
 
 func readWorkerPoolSlot(ctx context.Context, q queryer, poolID, slotID string) (*WorkerPoolSlot, error) {
-	return scanWorkerPoolSlot(q.QueryRowContext(ctx, `SELECT id,pool_id,owner_json,run_id,report_sequence,last_activity_at FROM amux_worker_pool_slots WHERE pool_id=? AND id=?`, poolID, slotID))
+	return scanWorkerPoolSlot(q.QueryRowContext(ctx, "SELECT "+workerPoolSlotFields+" FROM amux_worker_pool_slots slot WHERE pool_id=? AND id=?", poolID, slotID))
 }
 
 func (s *Store) WorkerPoolSlots(ctx context.Context, poolID string) ([]WorkerPoolSlot, error) {
 	if _, err := readWorkerPool(ctx, s.db, poolID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,pool_id,owner_json,run_id,report_sequence,last_activity_at FROM amux_worker_pool_slots WHERE pool_id=? ORDER BY id`, poolID)
+	rows, err := s.db.QueryContext(ctx, "SELECT "+workerPoolSlotFields+" FROM amux_worker_pool_slots slot WHERE pool_id=? ORDER BY id", poolID)
 	if err != nil {
 		return nil, err
 	}

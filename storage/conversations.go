@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/eventbus"
 	"github.com/nitecon/amux/identity/agent"
@@ -39,6 +40,8 @@ type Conversation struct {
 	NativeSessionID string       `json:"native_session_id"`
 	Owner           agent.Origin `json:"owner"`
 	CreatedAt       int64        `json:"created_at"`
+	Generation      int64        `json:"generation"`
+	Watermark       int64        `json:"watermark"`
 }
 type ConversationEvent struct {
 	ID             string             `json:"id"`
@@ -46,31 +49,38 @@ type ConversationEvent struct {
 	Sequence       int64              `json:"sequence"`
 	Event          conversation.Event `json:"event"`
 	CreatedAt      int64              `json:"created_at"`
+	Author         *agent.Attribution `json:"author,omitempty"`
 }
 
 func migrateConversations(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS amux_conversations(
+	_, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS amux_threads(
  id TEXT PRIMARY KEY, project_ident TEXT NOT NULL REFERENCES projects(ident),
-	 task_id TEXT REFERENCES tasks(id), provider TEXT NOT NULL,
+ task_id TEXT UNIQUE REFERENCES tasks(id), provider TEXT NOT NULL,
  native_session_id TEXT NOT NULL DEFAULT '', owner_json TEXT NOT NULL,
- created_at INTEGER NOT NULL);
- CREATE INDEX IF NOT EXISTS amux_conversations_task ON amux_conversations(project_ident,task_id,created_at,id);
- CREATE TABLE IF NOT EXISTS amux_conversation_events(
- conversation_id TEXT NOT NULL REFERENCES amux_conversations(id),
+ created_at INTEGER NOT NULL, principal TEXT NOT NULL DEFAULT '',
+ generation INTEGER NOT NULL DEFAULT 1 CHECK(generation>0),
+ CHECK(task_id IS NULL OR task_id=id));
+ CREATE INDEX IF NOT EXISTS amux_threads_task ON amux_threads(project_ident,task_id,created_at,id);
+ CREATE TABLE IF NOT EXISTS amux_thread_events(
+ conversation_id TEXT NOT NULL REFERENCES amux_threads(id),
  sequence INTEGER NOT NULL, event_id TEXT NOT NULL,event_json TEXT NOT NULL,
- created_at INTEGER NOT NULL,PRIMARY KEY(conversation_id,sequence),
+ created_at INTEGER NOT NULL,instance_id TEXT NOT NULL DEFAULT '',author_json TEXT,PRIMARY KEY(conversation_id,sequence),
  UNIQUE(conversation_id,event_id));
  INSERT OR IGNORE INTO amux_go_migrations(version) VALUES(5);`)
 	return err
 }
+
+const threadColumns = `c.id,c.project_ident,c.task_id,c.provider,c.native_session_id,c.owner_json,c.created_at,c.generation,
+ COALESCE((SELECT MAX(e.sequence) FROM amux_thread_events e WHERE e.conversation_id=c.id),0)`
+
 func readConversation(ctx context.Context, q queryer, project, id string) (*Conversation, error) {
-	return scanConversation(q.QueryRowContext(ctx, `SELECT id,project_ident,task_id,provider,native_session_id,owner_json,created_at FROM amux_conversations WHERE project_ident=? AND id=?`, project, id), false)
+	return scanConversation(q.QueryRowContext(ctx, "SELECT "+threadColumns+" FROM amux_threads c WHERE c.project_ident=? AND c.id=?", project, id), false)
 }
 func scanConversation(row interface{ Scan(...any) error }, withTitle bool, extra ...any) (*Conversation, error) {
 	var c Conversation
 	var owner string
 	var taskID sql.NullString
-	fields := []any{&c.ID, &c.ProjectIdent, &taskID, &c.Provider, &c.NativeSessionID, &owner, &c.CreatedAt}
+	fields := []any{&c.ID, &c.ProjectIdent, &taskID, &c.Provider, &c.NativeSessionID, &owner, &c.CreatedAt, &c.Generation, &c.Watermark}
 	if withTitle {
 		fields = append(fields, &c.TaskTitle, &c.UpdatedAt)
 	}
@@ -95,7 +105,7 @@ func (s *Store) Conversation(ctx context.Context, project, id string) (*Conversa
 		return nil, err
 	}
 	var hostname string
-	err = s.db.QueryRowContext(ctx, "SELECT hostname FROM amux_fleet_conversations WHERE conversation_id=?", id).Scan(&hostname)
+	err = s.db.QueryRowContext(ctx, "SELECT hostname FROM amux_fleet_threads WHERE conversation_id=?", id).Scan(&hostname)
 	if err == nil {
 		info.FleetHostname = &hostname
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -127,11 +137,11 @@ func (s *Store) listConversations(ctx context.Context, project string, taskID *s
 			return nil, ErrTaskNotFound
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,project_ident,task_id,provider,native_session_id,owner_json,created_at,
+	rows, err := s.db.QueryContext(ctx, "SELECT "+threadColumns+`,
  COALESCE((SELECT title FROM tasks t WHERE t.id=c.task_id AND t.project_ident=c.project_ident), ''),
- COALESCE((SELECT created_at FROM amux_conversation_events e WHERE e.conversation_id=c.id ORDER BY sequence DESC LIMIT 1), c.created_at),
+ COALESCE((SELECT created_at FROM amux_thread_events e WHERE e.conversation_id=c.id ORDER BY sequence DESC LIMIT 1), c.created_at),
  COALESCE((SELECT COALESCE(NULLIF(a.hostname,''),NULLIF(s.hostname,'')) FROM amux_presence_agents a LEFT JOIN amux_presence_sources s ON s.source=a.source
-   WHERE a.project_ident=c.project_ident AND a.session_id=json_extract(c.owner_json,'$.session_id') ORDER BY a.seen_at DESC LIMIT 1), '') FROM amux_conversations c WHERE project_ident=? AND id>? AND (? IS NULL OR task_id=?) ORDER BY id LIMIT ?`, project, afterID, taskID, taskID, limit)
+   WHERE a.project_ident=c.project_ident AND a.session_id=json_extract(c.owner_json,'$.session_id') ORDER BY a.seen_at DESC LIMIT 1), '') FROM amux_threads c WHERE project_ident=? AND id>? AND (? IS NULL OR task_id=?) ORDER BY id LIMIT ?`, project, afterID, taskID, taskID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +187,9 @@ func (s *Store) CreateConversationWithPrincipal(ctx context.Context, project, ta
 	}
 	var c *Conversation
 	err = s.taskMutation(ctx, actor, func(tx *sql.Tx, actor *agent.Origin) error {
-		conversationProject := project
+		if _, err := readAgentAttribution(ctx, tx, project, *actor); err != nil {
+			return err
+		}
 		if taskID != "" {
 			task, err := readTask(ctx, tx, project, taskID)
 			if err != nil {
@@ -189,35 +201,30 @@ func (s *Store) CreateConversationWithPrincipal(ctx context.Context, project, ta
 			if task.Goal != nil && !sameOptionalString(task.Goal, selectedGoal) {
 				return fmt.Errorf("%w: select the task's goal before creating its conversation", ErrTaskConflict)
 			}
-			if task.Status == "todo" && !isReviewAssignment(*task) {
+			if task.Status == "todo" {
 				selected := ""
 				if selectedGoal != nil {
 					selected = *selectedGoal
 				}
-				if _, err = transitionActiveTask(ctx, tx, project, taskID, "in_progress", actor, TaskTransitionPolicy{CheckGoal: true, SelectedGoal: selected}); err != nil {
+				task, err = transitionActiveTask(ctx, tx, project, taskID, "in_progress", actor, TaskTransitionPolicy{CheckGoal: true, SelectedGoal: selected})
+				if err != nil {
 					return err
 				}
 			}
-		} else {
-			projectRecord, err := getProject(ctx, tx, project)
-			if err != nil {
-				return err
+			if !IsActiveTaskStatus(task.Status) || task.OwnerOrigin == nil || *task.OwnerOrigin != *actor {
+				return ErrTaskOwnership
 			}
-			if projectRecord == nil {
-				return ErrTaskNotFound
-			}
-			conversationProject = projectRecord.Ident
+			c, err = openOwnedThread(ctx, tx, task.ProjectIdent, task.ID, task.ID, *actor, principal)
+			return err
 		}
-		c = &Conversation{ID: uuid.NewString(), ProjectIdent: conversationProject, TaskID: taskID, Provider: actor.Provider, Owner: *actor, CreatedAt: time.Now().UnixMilli()}
-		owner, err := json.Marshal(actor)
+		identity, err := readRegisteredAgentForSession(ctx, tx, project, *actor)
 		if err != nil {
 			return err
 		}
-		var storedTaskID any
-		if taskID != "" {
-			storedTaskID = taskID
+		if identity == nil {
+			return fmt.Errorf("%w: standalone conversations require a registered agent", ErrTaskOwnership)
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO amux_conversations(id,project_ident,task_id,provider,owner_json,created_at,principal) VALUES(?,?,?,?,?,?,?)`, c.ID, conversationProject, storedTaskID, c.Provider, string(owner), c.CreatedAt, principal)
+		c, err = openOwnedThread(ctx, tx, identity.Project, identity.ID, "", *actor, principal)
 		return err
 	})
 	if err != nil {
@@ -246,6 +253,23 @@ func (s *Store) mutateConversation(ctx context.Context, project, id string, orig
 	if err != nil {
 		return nil, err
 	}
+	if _, err := readAgentAttribution(ctx, tx, project, *actor); err != nil {
+		return nil, err
+	}
+	var principal string
+	if err := tx.QueryRowContext(ctx, "SELECT principal FROM amux_threads WHERE id=?", id).Scan(&principal); err != nil {
+		return nil, err
+	}
+	if principal != "" && principal != auth.PrincipalID(ctx) {
+		return nil, ErrTaskOwnership
+	}
+	revoked, err := conversationRevoked(ctx, tx, id)
+	if err != nil || revoked {
+		if err != nil {
+			return nil, err
+		}
+		return nil, ErrTaskOwnership
+	}
 	if err = change(tx, c, *actor); err != nil {
 		return nil, err
 	}
@@ -263,6 +287,10 @@ func (s *Store) BindConversationSession(ctx context.Context, project, id, native
 // recorded at creation. Binding never records a principal, so a conversation
 // without one (legacy rows) stays withheld from pending discovery.
 func (s *Store) BindConversationSessionWithPrincipal(ctx context.Context, project, id, nativeID string, origin *agent.Origin, principal string) (*Conversation, error) {
+	return s.BindThreadSession(ctx, project, id, nativeID, 1, origin, principal)
+}
+
+func (s *Store) BindThreadSession(ctx context.Context, project, id, nativeID string, generation int64, origin *agent.Origin, principal string) (*Conversation, error) {
 	if nativeID == "" || len(nativeID) > 4096 || !utf8.ValidString(nativeID) || strings.ContainsRune(nativeID, 0) {
 		return nil, fmt.Errorf("%w: native session ID must be a nonempty bounded string", ErrConversationInput)
 	}
@@ -270,17 +298,17 @@ func (s *Store) BindConversationSessionWithPrincipal(ctx context.Context, projec
 		if c.Owner != actor {
 			return ErrTaskOwnership
 		}
-		if c.NativeSessionID != "" && c.NativeSessionID != nativeID {
+		if c.Generation != generation || (c.NativeSessionID != "" && c.NativeSessionID != nativeID) {
 			return ErrConversationConflict
 		}
 		var bound string
-		if err := tx.QueryRowContext(ctx, "SELECT principal FROM amux_conversations WHERE id=?", id).Scan(&bound); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT principal FROM amux_threads WHERE id=?", id).Scan(&bound); err != nil {
 			return err
 		}
 		if bound != "" && bound != principal {
 			return ErrTaskOwnership
 		}
-		_, err := tx.ExecContext(ctx, "UPDATE amux_conversations SET native_session_id=? WHERE id=?", nativeID, id)
+		_, err := tx.ExecContext(ctx, "UPDATE amux_threads SET native_session_id=? WHERE id=?", nativeID, id)
 		if err == nil {
 			c.NativeSessionID = nativeID
 		}
@@ -293,10 +321,10 @@ func (s *Store) BindConversationSessionWithPrincipal(ctx context.Context, projec
 // the conversation. Claimed work has an uncertain execution boundary; never
 // repeat it on the new instance.
 func handoffConversationCommands(ctx context.Context, tx *sql.Tx, id, instance string, now int64) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE amux_conversation_commands SET state='interrupted',updated_at=? WHERE conversation_id=? AND (state='claimed' OR (state='queued' AND kind!='prompt'))`, now, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE amux_thread_commands SET state='interrupted',updated_at=? WHERE conversation_id=? AND (state='claimed' OR (state='queued' AND kind!='prompt'))`, now, id); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE amux_conversation_commands SET target_instance_id=?,updated_at=? WHERE conversation_id=? AND state='queued' AND kind='prompt'`, instance, now, id)
+	_, err := tx.ExecContext(ctx, `UPDATE amux_thread_commands SET target_instance_id=?,updated_at=? WHERE conversation_id=? AND state='queued' AND kind='prompt'`, instance, now, id)
 	return err
 }
 
@@ -320,24 +348,24 @@ func appendOwnerHandoff(ctx context.Context, tx *sql.Tx, id, nativeSessionID str
 		return err
 	}
 	var sequence int64
-	if err = tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(sequence),0)+1 FROM amux_conversation_events WHERE conversation_id=?", id).Scan(&sequence); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(sequence),0)+1 FROM amux_thread_events WHERE conversation_id=?", id).Scan(&sequence); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO amux_conversation_events(conversation_id,sequence,event_id,event_json,created_at,instance_id) VALUES(?,?,?,?,?,?)`, id, sequence, uuid.NewString(), string(raw), now, current.InstanceID)
+	_, err = tx.ExecContext(ctx, `INSERT INTO amux_thread_events(conversation_id,sequence,event_id,event_json,created_at,instance_id) VALUES(?,?,?,?,?,?)`, id, sequence, uuid.NewString(), string(raw), now, current.InstanceID)
 	return err
 }
 
 // ResumeConversation is an explicit compare-and-swap transfer to a new process
 // instance of the same stable agent. A retry by the winning instance is harmless.
 func (s *Store) ResumeConversation(ctx context.Context, project, id, previousInstance string, origin *agent.Origin) (*Conversation, error) {
+	return s.ResumeThread(ctx, project, id, previousInstance, 1, origin)
+}
+
+func (s *Store) ResumeThread(ctx context.Context, project, id, previousInstance string, generation int64, origin *agent.Origin) (*Conversation, error) {
 	taskOwnerChanged := false
 	c, err := s.mutateConversation(ctx, project, id, origin, func(tx *sql.Tx, c *Conversation, actor agent.Origin) error {
-		revoked, err := conversationRevoked(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if revoked {
-			return ErrTaskOwnership
+		if c.Generation != generation {
+			return ErrConversationConflict
 		}
 		if c.Owner.SessionID != actor.SessionID || c.Owner.Provider != actor.Provider || c.Owner.OS != actor.OS {
 			return ErrTaskOwnership
@@ -392,7 +420,7 @@ func (s *Store) ResumeConversation(ctx context.Context, project, id, previousIns
 		}
 		previous := c.Owner
 		owner, _ := json.Marshal(actor)
-		if _, err := tx.ExecContext(ctx, "UPDATE amux_conversations SET owner_json=? WHERE id=?", string(owner), id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE amux_threads SET owner_json=? WHERE id=?", string(owner), id); err != nil {
 			return err
 		}
 		if err := appendOwnerHandoff(ctx, tx, id, c.NativeSessionID, previous, actor, "owner_changed", "", now); err != nil {
@@ -408,9 +436,13 @@ func (s *Store) ResumeConversation(ctx context.Context, project, id, previousIns
 }
 
 func (s *Store) AppendConversationEvent(ctx context.Context, project, id, eventID string, event conversation.Event, origin *agent.Origin) (*ConversationEvent, error) {
+	return s.AppendThreadEvent(ctx, project, id, 1, eventID, event, origin)
+}
+
+func (s *Store) AppendThreadEvent(ctx context.Context, project, id string, generation int64, eventID string, event conversation.Event, origin *agent.Origin) (*ConversationEvent, error) {
 	parsed, err := uuid.Parse(eventID)
-	if err != nil || parsed == uuid.Nil {
-		return nil, fmt.Errorf("%w: event ID must be a nonzero UUID", ErrConversationInput)
+	if err != nil || parsed == uuid.Nil || generation < 1 {
+		return nil, fmt.Errorf("%w: append requires a nonzero event UUID and generation", ErrConversationInput)
 	}
 	eventID = parsed.String()
 	raw, err := encodeConversationEvent(event)
@@ -423,15 +455,24 @@ func (s *Store) AppendConversationEvent(ctx context.Context, project, id, eventI
 		if c.Owner != actor {
 			return ErrTaskOwnership
 		}
-		if c.NativeSessionID == "" || c.NativeSessionID != event.SessionID {
+		if c.Generation != generation || c.NativeSessionID == "" || c.NativeSessionID != event.SessionID {
 			return ErrConversationConflict
 		}
 		var stored string
+		var priorAuthor *string
 		e := ConversationEvent{ID: eventID, ConversationID: id, Event: event}
-		err := tx.QueryRowContext(ctx, "SELECT sequence,event_json,created_at FROM amux_conversation_events WHERE conversation_id=? AND event_id=?", id, eventID).Scan(&e.Sequence, &stored, &e.CreatedAt)
+		err := tx.QueryRowContext(ctx, "SELECT sequence,event_json,created_at,author_json FROM amux_thread_events WHERE conversation_id=? AND event_id=?", id, eventID).Scan(&e.Sequence, &stored, &e.CreatedAt, &priorAuthor)
 		if err == nil {
 			if stored != string(raw) {
 				return ErrConversationConflict
+			}
+			if priorAuthor != nil {
+				if err := json.Unmarshal([]byte(*priorAuthor), &e.Author); err != nil {
+					return err
+				}
+				if e.Author != nil && e.Author.Origin.SessionID != actor.SessionID {
+					return ErrConversationConflict
+				}
 			}
 			result = &e
 			return nil
@@ -439,11 +480,20 @@ func (s *Store) AppendConversationEvent(ctx context.Context, project, id, eventI
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if err = tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(sequence),0)+1 FROM amux_conversation_events WHERE conversation_id=?", id).Scan(&e.Sequence); err != nil {
+		e.Author, err = readAgentAttribution(ctx, tx, project, actor)
+		if err != nil {
 			return err
 		}
+		if e.Author == nil {
+			e.Author = &agent.Attribution{Origin: actor}
+		}
+		author, err := json.Marshal(e.Author)
+		if err != nil {
+			return err
+		}
+		e.Sequence = c.Watermark + 1
 		e.CreatedAt = time.Now().UnixMilli()
-		_, err = tx.ExecContext(ctx, "INSERT INTO amux_conversation_events(conversation_id,sequence,event_id,event_json,created_at,instance_id) VALUES(?,?,?,?,?,?)", id, e.Sequence, eventID, string(raw), e.CreatedAt, actor.InstanceID)
+		_, err = tx.ExecContext(ctx, "INSERT INTO amux_thread_events(conversation_id,sequence,event_id,event_json,created_at,instance_id,author_json) VALUES(?,?,?,?,?,?,?)", id, e.Sequence, eventID, string(raw), e.CreatedAt, actor.InstanceID, string(author))
 		if err == nil && event.Kind != "user_message" && event.Kind != "session_ready" && event.Kind != "closed" {
 			resumed, err = resumeStalledTask(ctx, tx, c.TaskID, &actor)
 		}
@@ -456,13 +506,27 @@ func (s *Store) AppendConversationEvent(ctx context.Context, project, id, eventI
 	return result, err
 }
 func (s *Store) ConversationEvents(ctx context.Context, project, id string, after int64, limit int) ([]ConversationEvent, error) {
+	return s.ConversationEventsAt(ctx, project, id, 0, after, limit)
+}
+
+// ConversationEventsAt rejects pages from a superseded standalone generation.
+func (s *Store) ConversationEventsAt(ctx context.Context, project, id string, generation, after int64, limit int) ([]ConversationEvent, error) {
 	if after < 0 || limit < 1 || limit > 1000 {
 		return nil, fmt.Errorf("%w: invalid conversation replay range", ErrConversationInput)
 	}
-	if _, err := s.Conversation(ctx, project, id); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT sequence,event_id,event_json,created_at FROM amux_conversation_events WHERE conversation_id=? AND sequence>? ORDER BY sequence LIMIT ?", id, after, limit)
+	defer tx.Rollback()
+	c, err := readConversation(ctx, tx, project, id)
+	if err != nil {
+		return nil, err
+	}
+	if (generation != 0 && generation != c.Generation) || after > c.Watermark {
+		return nil, ErrConversationConflict
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT sequence,event_id,event_json,created_at,author_json FROM amux_thread_events WHERE conversation_id=? AND sequence>? ORDER BY sequence LIMIT ?", id, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -472,7 +536,8 @@ func (s *Store) ConversationEvents(ctx context.Context, project, id string, afte
 	for rows.Next() {
 		e := ConversationEvent{ConversationID: id}
 		var raw string
-		if err = rows.Scan(&e.Sequence, &e.ID, &raw, &e.CreatedAt); err != nil {
+		var author *string
+		if err = rows.Scan(&e.Sequence, &e.ID, &raw, &e.CreatedAt, &author); err != nil {
 			return nil, err
 		}
 		// Bound a replay page by bytes as well as count. Resume from the last
@@ -483,6 +548,11 @@ func (s *Store) ConversationEvents(ctx context.Context, project, id string, afte
 		bytes += len(raw)
 		if err = json.Unmarshal([]byte(raw), &e.Event); err != nil {
 			return nil, err
+		}
+		if author != nil {
+			if err := json.Unmarshal([]byte(*author), &e.Author); err != nil {
+				return nil, err
+			}
 		}
 		result = append(result, e)
 	}

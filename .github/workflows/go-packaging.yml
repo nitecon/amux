@@ -129,10 +129,18 @@ jobs:
               --version "$TAG" --output "$directory/amux-${{ matrix.platform }}-$TAG.${{ matrix.archive }}"
           fi
           python scripts/test_release_handoff.py "$directory/amux-${{ matrix.platform }}-$TAG.${{ matrix.archive }}" --source-bin bin
+      - name: Build the one-time conversation importer
+        if: github.ref == 'refs/tags/v0.12.0'
+        shell: bash
+        run: |
+          go build -trimpath -o "dist/amux-migrate-v0.12.0-${{ matrix.platform }}${{ matrix.ext }}" ./tools/migrate-v0.12.0
+          "dist/amux-migrate-v0.12.0-${{ matrix.platform }}${{ matrix.ext }}" -help
       - uses: actions/upload-artifact@v4
         with:
           name: amux-${{ matrix.platform }}-${{ github.sha }}
-          path: dist/amux-${{ matrix.platform }}-*.${{ matrix.archive }}
+          path: |
+            dist/amux-${{ matrix.platform }}-*.${{ matrix.archive }}
+            dist/amux-migrate-v0.12.0-${{ matrix.platform }}${{ matrix.ext }}
           if-no-files-found: error
           retention-days: 14
 
@@ -163,6 +171,11 @@ jobs:
           for asset in "amux-linux-x86_64-$TAG.tar.gz" "amux-windows-x86_64-$TAG.zip" "amux-macos-aarch64-$TAG.zip"; do
             cp "artifacts/amux-"*/"$asset" dist/
           done
+          if [[ "$TAG" == v0.12.0 ]]; then
+            for platform in linux-x86_64 windows-x86_64.exe macos-aarch64; do
+              cp "artifacts/amux-"*/"amux-migrate-v0.12.0-$platform" dist/
+            done
+          fi
           (cd dist && sha256sum amux-* > SHA256SUMS)
           published="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')"
           published_tags=(--match '')

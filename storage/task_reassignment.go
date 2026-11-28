@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/taskplatform"
@@ -86,15 +87,35 @@ func resumeTaskOnUserComment(ctx context.Context, tx *sql.Tx, task *Task) error 
 // ReassignTask atomically transfers an ordinary active task from its exact
 // current owner to a fresh, compatible registered execution.
 func (s *Store) ReassignTask(ctx context.Context, project, id string, actor agent.Origin, target RegisteredTargetIdentity, now time.Time) (*Task, error) {
-	return s.assignTask(ctx, project, id, &actor, target, now, false)
+	if auth.EnrolledMachineID(ctx) != "" {
+		return nil, fmt.Errorf("%w: enrolled reassignment needs confirmed publication", ErrTaskConflict)
+	}
+	return s.assignTask(ctx, project, id, &actor, target, nil, now, false)
+}
+
+func (s *Store) HandoffTask(ctx context.Context, project, id string, actor agent.Origin, target RegisteredTargetIdentity, proof TaskHandoffProof, now time.Time) (*Task, error) {
+	project = projectid.NormalizeIdent(project)
+	if machine := auth.EnrolledMachineID(ctx); machine != "" {
+		identity, err := readRegisteredAgentForSession(ctx, s.db, project, actor)
+		if err != nil {
+			return nil, err
+		}
+		if identity == nil || identity.MachineID != machine {
+			return nil, ErrTaskOwnership
+		}
+	}
+	if receipt, err := taskHandoffResult(ctx, s.db, project, id, proof, actor, target); err != nil || receipt != nil {
+		return receipt, err
+	}
+	return s.assignTask(ctx, project, id, &actor, target, &proof, now, false)
 }
 
 // AssignTaskFromUser assigns an ordinary active task from a human session.
 func (s *Store) AssignTaskFromUser(ctx context.Context, project, id string, target RegisteredTargetIdentity, now time.Time) (*Task, error) {
-	return s.assignTask(ctx, project, id, nil, target, now, true)
+	return s.assignTask(ctx, project, id, nil, target, nil, now, true)
 }
 
-func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent.Origin, target RegisteredTargetIdentity, now time.Time, human bool) (*Task, error) {
+func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent.Origin, target RegisteredTargetIdentity, proof *TaskHandoffProof, now time.Time, human bool) (*Task, error) {
 	project = projectid.NormalizeIdent(project)
 	origin, err := agent.NormalizeOrigin(&target.Origin)
 	if err != nil {
@@ -107,6 +128,13 @@ func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent
 
 	var result *Task
 	err = s.taskMutation(ctx, actor, func(tx *sql.Tx, currentActor *agent.Origin) error {
+		if proof != nil {
+			prior, err := taskHandoffResult(ctx, tx, project, id, *proof, *currentActor, target)
+			if err != nil || prior != nil {
+				result = prior
+				return err
+			}
+		}
 		task, err := readTask(ctx, tx, project, id)
 		if err != nil {
 			return err
@@ -122,6 +150,21 @@ func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent
 		}
 		if !human && (currentActor == nil || task.OwnerOrigin == nil || *task.OwnerOrigin != *currentActor) {
 			return ErrTaskOwnership
+		}
+		if proof != nil {
+			if err := verifyTaskHandoffProof(ctx, tx, task, proof); err != nil {
+				return err
+			}
+			if target.Origin.SessionID == currentActor.SessionID {
+				return fmt.Errorf("%w: handoff requires another agent", ErrTaskConflict)
+			}
+			registered, err := readRegisteredAgentForSession(ctx, tx, project, target.Origin)
+			if err != nil {
+				return err
+			}
+			if auth.EnrolledMachineID(ctx) != "" && registered == nil {
+				return fmt.Errorf("%w: recipient has no enrolled agent identity", ErrTaskConflict)
+			}
 		}
 		requiredOS, err := taskplatform.RequiredOS(task.Labels)
 		if err != nil {
@@ -141,20 +184,7 @@ func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent
 		if err := ensureReviewer(ctx, tx, task, &target.Origin); err != nil {
 			return err
 		}
-		ownerJSON, err := json.Marshal(target.Origin)
-		if err != nil {
-			return err
-		}
-		routingJSON, err := json.Marshal(struct {
-			Mode   string                   `json:"mode"`
-			Target RegisteredTargetIdentity `json:"target"`
-		}{Mode: "session", Target: target})
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status='todo',owner_agent_id=?,owner_origin_json=?,
-			routing_json=?,started_at=NULL,done_at=NULL,updated_at=? WHERE id=? AND project_ident=?`,
-			target.Origin.SessionID, string(ownerJSON), string(routingJSON), now.UnixMilli(), id, task.ProjectIdent); err != nil {
+		if err := commitTaskOwnerTransfer(ctx, tx, task, &target, now.UnixMilli()); err != nil {
 			return err
 		}
 		previous := "unclaimed"
@@ -176,6 +206,9 @@ func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent
 			return err
 		}
 		result, err = readTask(ctx, tx, task.ProjectIdent, id)
+		if err == nil && proof != nil {
+			err = recordTaskHandoff(ctx, tx, result, proof.OperationID, *currentActor, &target, proof, now.UnixMilli())
+		}
 		return err
 	})
 	if err != nil {

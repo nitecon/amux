@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/nitecon/amux/eventbus"
 	"github.com/nitecon/amux/fism"
 	"github.com/nitecon/amux/identity/agent"
@@ -28,12 +29,6 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 		agents, now, err := livePresenceSnapshot(ctx, tx, event.EmittedAt)
 		if err != nil {
 			return err
-		}
-		activity := make(map[[3]string]int64)
-		for _, agent := range agents {
-			if agent.LastActivityAt != nil {
-				activity[[3]string{agent.ProjectIdent, agent.Origin.SessionID, agent.Origin.InstanceID}] = min(now, *agent.LastActivityAt)
-			}
 		}
 		rows, err := tx.QueryContext(ctx, "SELECT "+taskSelect+" FROM tasks t WHERE t.status IN ('in_progress','stalled') OR (t.status='todo' AND (t.owner_origin_json IS NOT NULL OR t.owner_agent_id IS NOT NULL))")
 		if err != nil {
@@ -76,47 +71,68 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 				return err
 			}
 			last := task.UpdatedAt
-			if task.Status != "todo" {
-				last = max(last, activity[[3]string{task.ProjectIdent, owner.SessionID, owner.InstanceID}])
-			}
 			// Server receipt time is authoritative. Only events from this exact
 			// execution count; old conversations and replayed events cannot renew it.
 			var providerAt int64
 			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(e.created_at),0)
-			 FROM amux_conversation_events e JOIN amux_conversations c ON c.id=e.conversation_id
+			 FROM amux_thread_events e JOIN amux_threads c ON c.id=e.conversation_id
 			 WHERE c.project_ident=? AND c.task_id=? AND json_extract(c.owner_json,'$.session_id')=?
 			 AND e.instance_id=? AND json_extract(e.event_json,'$.kind') NOT IN ('user_message','session_ready','closed')`,
 				task.ProjectIdent, task.ID, owner.SessionID, owner.InstanceID).Scan(&providerAt); err != nil {
 				return err
 			}
-			if task.Status != "todo" {
-				last = max(last, providerAt)
-			}
-			last = min(now, last)
-			// An open question means the owner is waiting on the user, not
-			// stalled. Keep the window fresh so an answer starts a new one.
-			if task.WaitingOnUser {
-				last = now
+			var taskActionAt int64
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(created_at),0) FROM task_events
+ WHERE project_ident=? AND json_extract(task_json,'$.id')=? AND json_extract(origin_json,'$.session_id')=?
+ AND json_extract(origin_json,'$.instance_id')=?
+ AND json_extract(origin_json,'$.provider')=? AND json_extract(origin_json,'$.os')=?`,
+				task.ProjectIdent, task.ID, owner.SessionID, owner.InstanceID, owner.Provider, owner.OS).Scan(&taskActionAt); err != nil {
+				return err
 			}
 			var previousOwner string
-			var previousActivity, pingAt int64
+			var previousActivity, pingAt, pausedAt int64
 			var pings int
-			err = tx.QueryRowContext(ctx, "SELECT owner_json,activity_at,ping_count,ping_at FROM task_progress WHERE task_id=?", task.ID).Scan(&previousOwner, &previousActivity, &pings, &pingAt)
+			err = tx.QueryRowContext(ctx, "SELECT owner_json,activity_at,ping_count,ping_at,paused_at FROM task_progress WHERE task_id=?", task.ID).Scan(&previousOwner, &previousActivity, &pings, &pingAt, &pausedAt)
 			if err != nil && err != sql.ErrNoRows {
 				return err
 			}
-			if previousOwner != string(ownerJSON) || last > previousActivity {
-				pings, pingAt = 0, 0
+			if previousOwner == string(ownerJSON) {
+				last = previousActivity
+			} else {
+				pings, pingAt, pausedAt = 0, 0, 0
 			}
-			if now-last < taskQuietMS {
+			if action := min(now, max(providerAt, taskActionAt)); action > last {
+				last, pings, pingAt = action, 0, 0
+			}
+			last = min(now, last)
+			var checkoutBlocked bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM task_checkout_blocks WHERE task_id=? AND owner_json=?)", task.ID, string(ownerJSON)).Scan(&checkoutBlocked); err != nil {
+				return err
+			}
+			waiting := task.WaitingOnUser || checkoutBlocked
+			if waiting && pausedAt == 0 {
+				pausedAt = now
+			} else if !waiting && pausedAt != 0 {
+				delta := max(int64(0), now-pausedAt)
+				last = min(now, last+delta)
+				if pingAt != 0 {
+					pingAt = min(now, pingAt+delta)
+				}
+				pausedAt = 0
+			}
+			if waiting || now-last < taskQuietMS {
 				if task.Status == "stalled" {
 					if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status='in_progress' WHERE id=?", task.ID); err != nil {
 						return err
 					}
 				}
 			} else if pingAt == 0 || now-pingAt >= taskQuietMS {
-				if pings >= 2 {
-					if err := requeueStalledTask(ctx, tx, task, *owner, now); err != nil {
+				if pings >= 3 && now-last >= 4*taskQuietMS {
+					target, err := recoveryTarget(ctx, tx, task, *owner, agents, now)
+					if err != nil {
+						return err
+					}
+					if err := requeueStalledTask(ctx, tx, task, *owner, target, now); err != nil {
 						return err
 					}
 					continue
@@ -131,10 +147,10 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 					return err
 				}
 				heading := "Stalled task: progress requested"
-				instructions := fmt.Sprintf("No agent message or tool activity has been observed for five minutes. Recovery ping %d of 2. Explain why task %s is not completing and continue the work. If you need a user decision, ask with task_ask. Without new activity this task will be reassigned after two pings.", pings+1, task.ID)
+				instructions := fmt.Sprintf("No agent action has been observed for five minutes. Recovery nudge %d of 3. Continue task %s or ask with task_ask if you need a user decision. With no new activity the task will be reassigned after the third nudge.", pings+1, task.ID)
 				if task.Status == "todo" {
 					heading = "Queued task reservation"
-					instructions = fmt.Sprintf("Task %s is reserved to you but has not started. Reservation reminder %d of 2. Claim it when available, or release the reservation if you are busy with other work. An unstarted reservation is released after two reminders so an available agent can take it.", task.ID, pings+1)
+					instructions = fmt.Sprintf("Task %s is reserved to you but has not started. Reservation reminder %d of 3. Claim the task or release the reservation so an available agent can take it.", task.ID, pings+1)
 				}
 				payload, err := json.Marshal(map[string]any{
 					"target": owner.SessionID, "project": task.ProjectIdent, "mode": "assigned", "require_idle": false,
@@ -150,7 +166,7 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 						return err
 					}
 				} else {
-					if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", fmt.Sprintf("Stalled task recovery ping %d of 2: no recent activity. The prior owner has no routable execution identity; restore execution or this task will be requeued for another agent.", pings+1), nil, nil); err != nil {
+					if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", fmt.Sprintf("Stalled task recovery nudge %d of 3. The prior owner has no routable execution identity.", pings+1), nil, nil); err != nil {
 						return err
 					}
 					// The system's own recovery message is not agent progress.
@@ -161,8 +177,8 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 				pings++
 				pingAt = now
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO task_progress(task_id,owner_json,activity_at,ping_count,ping_at) VALUES(?,?,?,?,?)
-			 ON CONFLICT(task_id) DO UPDATE SET owner_json=excluded.owner_json,activity_at=excluded.activity_at,ping_count=excluded.ping_count,ping_at=excluded.ping_at`, task.ID, string(ownerJSON), last, pings, pingAt); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO task_progress(task_id,owner_json,activity_at,ping_count,ping_at,paused_at) VALUES(?,?,?,?,?,?)
+			 ON CONFLICT(task_id) DO UPDATE SET owner_json=excluded.owner_json,activity_at=excluded.activity_at,ping_count=excluded.ping_count,ping_at=excluded.ping_at,paused_at=excluded.paused_at`, task.ID, string(ownerJSON), last, pings, pingAt, pausedAt); err != nil {
 				return err
 			}
 		}
@@ -175,21 +191,13 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 	return err
 }
 
-func requeueStalledTask(ctx context.Context, tx *sql.Tx, task *Task, owner agent.Origin, now int64) error {
-	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO task_revoked_conversations(conversation_id,revoked_at)
-	 SELECT id,? FROM amux_conversations WHERE task_id=? AND json_extract(owner_json,'$.session_id')=?
-	 AND json_extract(owner_json,'$.instance_id')=?`, now, task.ID, owner.SessionID, owner.InstanceID); err != nil {
+func requeueStalledTask(ctx context.Context, tx *sql.Tx, task *Task, owner agent.Origin, target *RegisteredTargetIdentity, now int64) error {
+	if err := commitTaskOwnerTransfer(ctx, tx, task, target, now); err != nil {
 		return err
 	}
-	// Changing lifecycle invalidates assignment/adoption mappings. Native pools
-	// observe the revoked claim and stop/join the old run before freeing its slot.
-	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status='todo',owner_agent_id=NULL,owner_origin_json=NULL,
-	 routing_json='{"mode":"auto"}',started_at=NULL,updated_at=? WHERE id=?`, now, task.ID); err != nil {
-		return err
-	}
-	reason := "Task stalled without new agent activity after two recovery pings. Requeued for another agent; inspect prior progress before continuing."
-	if task.Status == "todo" {
-		reason = "Unstarted task reservation released after two reminders. Any eligible idle agent, including the previous reserver, can take this queued task."
+	reason := "No agent action followed three recovery nudges. The previous execution is fenced. This task is waiting for another eligible worker."
+	if target != nil {
+		reason = fmt.Sprintf("No agent action followed three recovery nudges. The task was reassigned to session %s. Continue from published work.", target.Origin.SessionID)
 	}
 	if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", reason, nil, nil); err != nil {
 		return err
@@ -206,13 +214,20 @@ func requeueStalledTask(ctx context.Context, tx *sql.Tx, task *Task, owner agent
 			return err
 		}
 	}
-	_, err := tx.ExecContext(ctx, "DELETE FROM task_progress WHERE task_id=?", task.ID)
-	return err
+	if _, err := tx.ExecContext(ctx, "DELETE FROM task_progress WHERE task_id=?", task.ID); err != nil {
+		return err
+	}
+	current, err := readTask(ctx, tx, task.ProjectIdent, task.ID)
+	if err != nil {
+		return err
+	}
+	operation := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("reclaim:%s:%s:%d", task.ID, owner.InstanceID, task.UpdatedAt))).String()
+	return recordTaskHandoff(ctx, tx, current, operation, owner, target, nil, now)
 }
 
 func conversationRevoked(ctx context.Context, q queryer, id string) (bool, error) {
 	var revoked bool
-	err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM task_revoked_conversations WHERE conversation_id=?)", id).Scan(&revoked)
+	err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM thread_revoked WHERE conversation_id=?)", id).Scan(&revoked)
 	return revoked, err
 }
 

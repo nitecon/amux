@@ -109,7 +109,7 @@ func captureNativeDeliveryAdoptionIn(ctx context.Context, tx *sql.Tx, task *Task
 		}
 	}
 	var promptExists int
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_assignment_runs r JOIN amux_conversation_commands c
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_runs r JOIN amux_thread_commands c
 	 ON c.conversation_id=r.conversation_id AND c.id=r.prompt_id WHERE r.run_id=? AND r.task_id=?
 	 AND r.session_id=? AND r.conversation_id=? AND r.prompt_id=? AND c.sequence=1 AND c.kind='prompt')`, runID, task.ID, owner.SessionID, conversationID, promptID).Scan(&promptExists); err != nil {
 		return err
@@ -243,8 +243,8 @@ func validateNativeAdoptionProof(ctx context.Context, q queryer, i nativeNoticeI
 		return false, nil
 	}
 	var found int
-	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_conversations c JOIN tasks t ON t.id=c.task_id
-	 JOIN amux_conversation_commands p ON p.conversation_id=c.id WHERE c.id=? AND c.project_ident=? AND c.task_id=?
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_threads c JOIN tasks t ON t.id=c.task_id
+	 JOIN amux_thread_commands p ON p.conversation_id=c.id WHERE c.id=? AND c.project_ident=? AND c.task_id=?
 	 AND t.project_ident=? AND json_extract(c.owner_json,'$.session_id')=?
 	 AND json_extract(c.owner_json,'$.provider')=? AND json_extract(c.owner_json,'$.os')=?
 	 AND p.id=? AND p.sequence=1 AND p.kind='prompt')`, i.conversationID, i.project, i.taskID, i.project,
@@ -415,7 +415,7 @@ func (s *Store) ReconcileNativeDelivery(ctx context.Context, registry *fism.Regi
 	}
 	if notice.RequireIdle {
 		var draft, prompts int
-		if err := tx.QueryRowContext(ctx, `SELECT p.draft,(SELECT COUNT(*) FROM amux_conversation_commands c
+		if err := tx.QueryRowContext(ctx, `SELECT p.draft,(SELECT COUNT(*) FROM amux_thread_commands c
 		 WHERE c.conversation_id=? AND c.kind='prompt' AND c.state IN('queued','claimed'))
 		 FROM amux_presence_agents p WHERE p.project_ident=? AND p.instance_id=? AND p.session_id=? AND p.source=? AND p.report_kind='native'`, conversationID, identity.project, identity.receiver.InstanceID, identity.receiver.SessionID, identity.source).Scan(&draft, &prompts); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -749,7 +749,7 @@ func nativeNoticeConversation(ctx context.Context, tx *sql.Tx, i nativeNoticeIde
 	if i.receiver.InstanceID == "" {
 		return "", false, nil
 	}
-	base := `SELECT id FROM amux_conversations WHERE project_ident=? AND json_extract(owner_json,'$.session_id')=?
+	base := `SELECT id FROM amux_threads WHERE project_ident=? AND json_extract(owner_json,'$.session_id')=?
 	 AND json_extract(owner_json,'$.instance_id')=? AND json_extract(owner_json,'$.provider')=? AND json_extract(owner_json,'$.os')=?`
 	args := []any{i.project, i.receiver.SessionID, i.receiver.InstanceID, i.receiver.Provider, i.receiver.OS}
 	if n.TaskID != "" {

@@ -169,8 +169,8 @@ func (s *Store) ReconcileRouterAssignmentFeedback(ctx context.Context, event fis
 			return err
 		}
 		var adopted bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_assignment_runs WHERE task_id=?) OR
-		 EXISTS(SELECT 1 FROM amux_conversations WHERE task_id=?)`, taskID, taskID).Scan(&adopted); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_runs WHERE task_id=?) OR
+		 EXISTS(SELECT 1 FROM amux_threads WHERE task_id=?)`, taskID, taskID).Scan(&adopted); err != nil {
 			return err
 		}
 		if adopted {

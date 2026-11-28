@@ -9,12 +9,12 @@ import (
 const workerPresenceMigration = 33
 
 func migrateWorkerPresence(ctx context.Context, tx *sql.Tx) error {
-	hasColumn, err := sqliteTableHasColumn(ctx, tx, "amux_worker_runs", "presence_sequence")
+	hasColumn, err := sqliteTableHasColumn(ctx, tx, "amux_thread_worker_runs", "presence_sequence")
 	if err != nil {
 		return fmt.Errorf("inspect worker presence sequence: %w", err)
 	}
 	if !hasColumn {
-		if _, err := tx.ExecContext(ctx, "ALTER TABLE amux_worker_runs ADD COLUMN presence_sequence INTEGER NOT NULL DEFAULT 0"); err != nil {
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE amux_thread_worker_runs ADD COLUMN presence_sequence INTEGER NOT NULL DEFAULT 0"); err != nil {
 			return fmt.Errorf("add worker presence sequence: %w", err)
 		}
 	}
@@ -40,7 +40,7 @@ func (s *Store) NextWorkerRunReport(ctx context.Context, id string) (*WorkerRun,
 		return nil, fmt.Errorf("worker presence sequence exhausted")
 	}
 	r.PresenceSequence++
-	if _, err = tx.ExecContext(ctx, "UPDATE amux_worker_runs SET presence_sequence=? WHERE id=?", r.PresenceSequence, id); err != nil {
+	if _, err = tx.ExecContext(ctx, "UPDATE amux_thread_worker_runs SET presence_sequence=? WHERE id=?", r.PresenceSequence, id); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {

@@ -50,6 +50,9 @@ type Client struct {
 	nodeID    string
 }
 
+// UsesEnrollment reports whether this client authenticates as an enrolled machine.
+func (c *Client) UsesEnrollment() bool { return c.key == "" }
+
 func New(endpoint, key string, httpClient *http.Client) (*Client, error) {
 	return newClient(endpoint, key, httpClient, false)
 }
@@ -220,17 +223,27 @@ func (c *Client) PendingTaskConversations(ctx context.Context, project string, o
 	return ids, err
 }
 func (c *Client) Resume(ctx context.Context, r storage.WorkerRun, origin agent.Origin) error {
-	return c.do(ctx, "POST", conversationPath(r.Project, r.ConversationID)+"/resume", map[string]string{"previous_instance_id": r.Owner.InstanceID}, &origin, nil)
+	return c.do(ctx, "POST", conversationPath(r.Project, r.ConversationID)+"/resume", map[string]any{"previous_instance_id": r.Owner.InstanceID, "generation": r.ThreadGeneration}, &origin, nil)
 }
 func (c *Client) Publish(ctx context.Context, r storage.WorkerRun, e storage.WorkerOutboxEntry) (int64, error) {
 	path := conversationPath(r.Project, r.ConversationID)
 	switch e.Kind {
 	case "bind":
-		return 0, c.do(ctx, "PUT", path+"/session", e.Payload, &r.Owner, nil)
+		var bind struct {
+			NativeSessionID string `json:"native_session_id"`
+			Generation      int64  `json:"generation"`
+		}
+		if err := json.Unmarshal(e.Payload, &bind); err != nil {
+			return 0, err
+		}
+		bind.Generation = r.ThreadGeneration
+		return 0, c.do(ctx, "PUT", path+"/session", bind, &r.Owner, nil)
 	case "event":
-		var result storage.ConversationEvent
-		err := c.do(ctx, "POST", path+"/events", map[string]any{"id": e.ID, "event": e.Payload}, &r.Owner, &result)
-		return result.Sequence, err
+		var event conversation.Event
+		if err := json.Unmarshal(e.Payload, &event); err != nil {
+			return 0, err
+		}
+		return c.AppendConversation(ctx, r.Project, r.ConversationID, r.Owner, conversation.Append{ID: e.ID, Generation: r.ThreadGeneration, Event: event})
 	case "result":
 		var result struct {
 			CommandID string `json:"command_id"`
@@ -254,11 +267,12 @@ func (c *Client) Enqueue(ctx context.Context, project, id, commandID string, inp
 }
 
 // Cursor independently tracks durable transcript sequence and command revisions.
-type Cursor struct{ Events, Commands int64 }
+type Cursor struct{ Events, Commands, Generation int64 }
 type Frame struct {
 	Type           string                       `json:"type"`
 	Version        int                          `json:"version"`
 	ConversationID string                       `json:"conversation_id"`
+	Generation     int64                        `json:"generation"`
 	Owner          *agent.Origin                `json:"owner"`
 	Event          *storage.ConversationEvent   `json:"event"`
 	Command        *storage.ConversationCommand `json:"command"`
@@ -268,7 +282,7 @@ type Frame struct {
 // commits its projection/cursor before returning; a failed callback does not
 // acknowledge a frame. Reconnect with the last successfully committed cursors.
 func (c *Client) Stream(ctx context.Context, project, id string, cursor Cursor, consume func(Frame) error) error {
-	if cursor.Events < 0 || cursor.Commands < 0 || consume == nil {
+	if cursor.Events < 0 || cursor.Commands < 0 || cursor.Generation < 0 || consume == nil {
 		return fmt.Errorf("invalid conversation subscription")
 	}
 	u, _ := url.Parse(c.base + conversationPath(project, id) + "/stream")
@@ -278,6 +292,11 @@ func (c *Client) Stream(ctx context.Context, project, id string, cursor Cursor, 
 		u.Scheme = "ws"
 	}
 	u.RawQuery = url.Values{"after": {fmt.Sprint(cursor.Events)}, "after_commands": {fmt.Sprint(cursor.Commands)}}.Encode()
+	if cursor.Generation != 0 {
+		query := u.Query()
+		query.Set("generation", fmt.Sprint(cursor.Generation))
+		u.RawQuery = query.Encode()
+	}
 	conn, response, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{HTTPClient: c.http, HTTPHeader: c.headers(nil)})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -307,10 +326,12 @@ func (c *Client) Stream(ctx context.Context, project, id string, cursor Cursor, 
 		}
 		next := cursor
 		if !ready {
-			if frame.Type != "ready" || frame.ConversationID != id || frame.Owner == nil {
+			if frame.Type != "ready" || frame.ConversationID != id || frame.Owner == nil || frame.Generation < 1 ||
+				(cursor.Generation != 0 && frame.Generation != cursor.Generation) {
 				return fmt.Errorf("gateway did not confirm conversation")
 			}
 			ready = true
+			next.Generation = frame.Generation
 		} else {
 			switch frame.Type {
 			case "owner":
@@ -327,6 +348,14 @@ func (c *Client) Stream(ctx context.Context, project, id string, cursor Cursor, 
 					return fmt.Errorf("invalid gateway command cursor")
 				}
 				next.Commands = frame.Command.Revision
+			case "reset":
+				if frame.Generation <= cursor.Generation {
+					return fmt.Errorf("gateway sent an invalid conversation reset")
+				}
+				if err := consume(frame); err != nil {
+					return err
+				}
+				return ErrConversationReset
 			default:
 				return fmt.Errorf("unknown gateway conversation frame")
 			}
@@ -344,12 +373,14 @@ func (c *Client) Watch(ctx context.Context, r storage.WorkerRun, observe func(st
 	if observe == nil {
 		return fmt.Errorf("worker command observer is required")
 	}
-	return c.Stream(ctx, r.Project, r.ConversationID, Cursor{Events: r.EventCursor, Commands: r.CommandCursor}, func(frame Frame) error {
+	return c.Stream(ctx, r.Project, r.ConversationID, Cursor{Events: r.EventCursor, Commands: r.CommandCursor, Generation: r.ThreadGeneration}, func(frame Frame) error {
 		switch frame.Type {
 		case "ready", "owner":
 			if frame.Owner == nil || *frame.Owner != r.Owner {
 				return &HTTPError{Status: 409}
 			}
+		case "reset":
+			return &HTTPError{Status: 409}
 		case "command":
 			return observe(*frame.Command)
 		}

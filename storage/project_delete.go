@@ -59,12 +59,12 @@ func (s *Store) DeleteProject(ctx context.Context, ident, confirmation string) (
 			created_via_workflow_run_id IN (SELECT w.workflow_run_id FROM workflow_runs w JOIN artifacts a USING(artifact_id) WHERE a.project_ident=?1)`,
 		`DELETE FROM artifacts WHERE project_ident=?1`,
 		`DELETE FROM task_delegations WHERE source_project_ident=?1 OR target_project_ident=?1`,
-		`DELETE FROM amux_assignment_runs WHERE task_id IN (SELECT id FROM tasks WHERE project_ident=?1)
-			OR conversation_id IN (SELECT id FROM amux_conversations WHERE project_ident=?1)`,
-		`DELETE FROM amux_conversation_command_changes WHERE conversation_id IN (SELECT id FROM amux_conversations WHERE project_ident=?1)`,
-		`DELETE FROM amux_conversation_commands WHERE conversation_id IN (SELECT id FROM amux_conversations WHERE project_ident=?1)`,
-		`DELETE FROM amux_conversation_events WHERE conversation_id IN (SELECT id FROM amux_conversations WHERE project_ident=?1)`,
-		`DELETE FROM amux_conversations WHERE project_ident=?1`,
+		`DELETE FROM amux_thread_runs WHERE task_id IN (SELECT id FROM tasks WHERE project_ident=?1)
+			OR conversation_id IN (SELECT id FROM amux_threads WHERE project_ident=?1)`,
+		`DELETE FROM amux_thread_command_changes WHERE conversation_id IN (SELECT id FROM amux_threads WHERE project_ident=?1)`,
+		`DELETE FROM amux_thread_commands WHERE conversation_id IN (SELECT id FROM amux_threads WHERE project_ident=?1)`,
+		`DELETE FROM amux_thread_events WHERE conversation_id IN (SELECT id FROM amux_threads WHERE project_ident=?1)`,
+		`DELETE FROM amux_threads WHERE project_ident=?1`,
 		`DELETE FROM reminder_nudges WHERE task_id IN (SELECT id FROM tasks WHERE project_ident=?1)`,
 		`DELETE FROM router_events WHERE json_valid(payload) AND
 			(json_extract(payload,'$.project')=?1 OR json_extract(payload,'$.project_ident')=?1 OR

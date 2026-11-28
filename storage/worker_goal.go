@@ -8,7 +8,7 @@ import (
 // migrateWorkerGoals adds the optional, immutable goal scope to saved pools
 // and their recovery runs. Existing rows remain unscoped (NULL).
 func migrateWorkerGoals(ctx context.Context, tx *sql.Tx) error {
-	for _, table := range []string{"amux_worker_pools", "amux_worker_runs"} {
+	for _, table := range []string{"amux_worker_pools", "amux_thread_worker_runs"} {
 		found, err := sqliteTableHasColumn(ctx, tx, table, "goal")
 		if err != nil {
 			return err

@@ -112,3 +112,20 @@ func MachineMetadata() (string, *string) {
 	}
 	return machineOS, hostname
 }
+
+// Registered identifies one durable worker slot issued by the gateway.
+type Registered struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name"`
+	MachineID   string `json:"machine_id"`
+	Project     string `json:"project"`
+	Provider    string `json:"provider"`
+	Slot        int    `json:"slot"`
+}
+
+// Attribution snapshots a durable author's identity and exact execution.
+type Attribution struct {
+	AgentID     string `json:"agent_id"`
+	DisplayName string `json:"display_name"`
+	Origin      Origin `json:"origin"`
+}

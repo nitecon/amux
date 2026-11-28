@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/taskplatform"
@@ -483,6 +484,9 @@ func (a *api) commentTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind := "user"
+	if origin != nil && auth.EnrolledMachineID(r.Context()) != "" {
+		kind = "agent"
+	}
 	if id := strings.TrimSpace(r.Header.Get("X-Agent-Id")); id != "" && id != "_default" {
 		kind = "agent"
 	}
@@ -491,6 +495,10 @@ func (a *api) commentTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if kind != "agent" && kind != "user" {
 		writeError(w, 400, "author_type must be agent or user")
+		return
+	}
+	if auth.EnrolledMachineID(r.Context()) != "" && ((origin == nil && kind == "agent") || (origin != nil && kind == "user")) {
+		writeError(w, http.StatusBadRequest, "comment author type does not match the caller")
 		return
 	}
 	var comment *storage.TaskComment

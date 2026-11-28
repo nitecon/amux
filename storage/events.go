@@ -15,17 +15,18 @@ import (
 )
 
 type TaskEvent struct {
-	ID              int64           `json:"id"`
-	Kind            string          `json:"kind"`
-	ProjectIdent    string          `json:"project_ident"`
-	CanonicalRemote *string         `json:"canonical_remote"`
-	Origin          *agent.Origin   `json:"origin"`
-	Task            json.RawMessage `json:"task"`
-	Comment         json.RawMessage `json:"comment"`
-	Delegation      json.RawMessage `json:"delegation"`
-	CreatedAt       int64           `json:"created_at"`
-	Truncated       bool            `json:"truncated"`
-	Deliveries      []EventDelivery `json:"deliveries"`
+	Attribution     *agent.Attribution `json:"attribution,omitempty"`
+	ID              int64              `json:"id"`
+	Kind            string             `json:"kind"`
+	ProjectIdent    string             `json:"project_ident"`
+	CanonicalRemote *string            `json:"canonical_remote"`
+	Origin          *agent.Origin      `json:"origin"`
+	Task            json.RawMessage    `json:"task"`
+	Comment         json.RawMessage    `json:"comment"`
+	Delegation      json.RawMessage    `json:"delegation"`
+	CreatedAt       int64              `json:"created_at"`
+	Truncated       bool               `json:"truncated"`
+	Deliveries      []EventDelivery    `json:"deliveries"`
 }
 
 type EventDelivery struct {
@@ -63,12 +64,15 @@ func migrateTaskEvents(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	var present bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info('task_events') WHERE name='origin_json')").Scan(&present); err != nil {
+	columns, err := retentionTableColumns(ctx, tx, "task_events")
+	if err != nil {
 		return err
 	}
-	if !present {
-		if _, err := tx.ExecContext(ctx, "ALTER TABLE task_events ADD COLUMN origin_json TEXT"); err != nil {
+	for _, column := range []string{"origin_json", "attribution_json"} {
+		if columns[column] {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE task_events ADD COLUMN "+column+" TEXT"); err != nil {
 			return err
 		}
 	}
@@ -143,7 +147,7 @@ func readTaskEvents(ctx context.Context, q queryer, query EventQuery, limit int)
 	if project != nil && *project == "" {
 		project = nil
 	}
-	rows, err := q.QueryContext(ctx, `SELECT id,kind,project_ident,canonical_remote,task_json,comment_json,created_at,origin_json FROM task_events
+	rows, err := q.QueryContext(ctx, `SELECT id,kind,project_ident,canonical_remote,task_json,comment_json,created_at,origin_json,attribution_json FROM task_events
  WHERE (?1 IS NULL OR id>?1) AND (?2 IS NULL OR project_ident=?2) AND (?3 IS NULL OR json_extract(task_json,'$.id')=?3)
  ORDER BY CASE WHEN ?1 IS NOT NULL THEN id END ASC,id DESC LIMIT ?4`, query.After, project, query.TaskID, limit)
 	if err != nil {
@@ -153,10 +157,16 @@ func readTaskEvents(ctx context.Context, q queryer, query EventQuery, limit int)
 	for rows.Next() {
 		e := TaskEvent{Deliveries: []EventDelivery{}}
 		var task string
-		var comment, origin *string
-		if err := rows.Scan(&e.ID, &e.Kind, &e.ProjectIdent, &e.CanonicalRemote, &task, &comment, &e.CreatedAt, &origin); err != nil {
+		var comment, origin, attribution *string
+		if err := rows.Scan(&e.ID, &e.Kind, &e.ProjectIdent, &e.CanonicalRemote, &task, &comment, &e.CreatedAt, &origin, &attribution); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if attribution != nil {
+			if err := json.Unmarshal([]byte(*attribution), &e.Attribution); err != nil {
+				rows.Close()
+				return nil, err
+			}
 		}
 		if !json.Valid([]byte(task)) {
 			rows.Close()

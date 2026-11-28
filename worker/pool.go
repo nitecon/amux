@@ -123,7 +123,7 @@ func poolPresence(ctx context.Context, config PoolConfig, pool storage.WorkerPoo
 		report.ClientRun = &config.ClientRun
 	}
 	return retry(ctx, func() error {
-		return registerAndReportPresence(ctx, config.Client, pool.Project, pool.Directory, current.Owner, hostname, report)
+		return registerAndReportPresence(ctx, config.Client, pool.Project, pool.Directory, current.Owner, hostname, current.Ordinal, report)
 	})
 }
 
@@ -370,7 +370,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				}
 				continue
 			}
-			run := storage.WorkerRun{ID: assignment.RunID, Server: config.Client.Endpoint(), Project: pool.Project, ConversationID: assignment.Conversation.ID, Directory: pool.Directory, Command: append([]string(nil), pool.Command...), Owner: assignment.Conversation.Owner, Goal: pool.Goal}
+			run := storage.WorkerRun{ID: assignment.RunID, Server: config.Client.Endpoint(), Project: pool.Project, ConversationID: assignment.Conversation.ID, Directory: pool.Directory, Command: append([]string(nil), pool.Command...), Owner: assignment.Conversation.Owner, Goal: pool.Goal, ThreadGeneration: assignment.Conversation.Generation, NativeSessionID: assignment.Conversation.NativeSessionID}
 			if err = config.Store.AttachWorkerPoolRun(ctx, pool.ID, slot.ID, run); err != nil {
 				return err
 			}

@@ -33,6 +33,7 @@ func migrateTasks(ctx context.Context, tx *sql.Tx) error {
 		{"tasks", "owner_origin_json", "TEXT"}, {"tasks", "goal", "TEXT"}, {"tasks", "routing_json", `TEXT NOT NULL DEFAULT '{"mode":"auto"}'`},
 		{"tasks", "requester_json", "TEXT"}, {"tasks", "review_action", "TEXT"}, {"tasks", "task_type", "TEXT NOT NULL DEFAULT 'software' CHECK(task_type IN ('general','software'))"},
 		{"tasks", "changeset_json", "TEXT"}, {"task_comments", "origin_json", "TEXT"}, {"task_comments", "hostname", "TEXT"},
+		{"task_comments", "attribution_json", "TEXT"},
 	} {
 		var present bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)", column.table, column.name).Scan(&present); err != nil {
@@ -102,6 +103,6 @@ func commentSnapshotSQL(alias string) string {
 	for _, field := range fields {
 		pairs = append(pairs, "'"+field+"',"+alias+"."+field)
 	}
-	pairs = append(pairs, "'origin',json("+alias+".origin_json)")
+	pairs = append(pairs, "'origin',json("+alias+".origin_json)", "'attribution',json("+alias+".attribution_json)")
 	return "json_object(" + strings.Join(pairs, ",") + ")"
 }

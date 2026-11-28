@@ -108,10 +108,6 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("upgrade presence authority: %w", err)
 	}
-	if err := migrateLegacyConversationTaskOptional(ctx, db); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("upgrade optional conversation task binding: %w", err)
-	}
 	s := &Store{db: db, eventChanges: make(chan struct{}), conversationChanges: make(chan struct{}), workerTaskChanges: make(chan struct{}), bus: eventbus.New()}
 	if err := s.migrate(ctx); err != nil {
 		db.Close()
@@ -245,7 +241,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := migrateConversations(ctx, tx); err != nil {
 		return err
 	}
-	if err := recordConversationTaskOptionalMigration(ctx, tx); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO amux_go_migrations(version) VALUES(?)", conversationTaskOptionalMigration); err != nil {
 		return err
 	}
 	if err := migrateFleetConversations(ctx, tx); err != nil {
@@ -303,6 +299,12 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	if err := migratePresenceRouting(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateTaskHandoff(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateAgentIdentity(ctx, tx); err != nil {
 		return err
 	}
 	if err := migrateTargetRegistration(ctx, tx); err != nil {

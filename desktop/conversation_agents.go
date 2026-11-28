@@ -66,7 +66,7 @@ func (b *Browser) loadConversationAgents(project string, generation uint64) {
 			}
 			heading := ""
 			for _, agent := range agents {
-				if agent.State == "gone" {
+				if agent.State == "gone" || agent.AgentID == nil {
 					continue
 				}
 				group := agent.Origin.OS
@@ -79,14 +79,7 @@ func (b *Browser) loadConversationAgents(project string, generation uint64) {
 					heading = group
 				}
 				label := agentid.DisplayName(agent.Origin) + " · " + providerConversationLabel(agent.Origin.Provider)
-				if local {
-					button := widget.NewButton(label, func() {
-						b.conversationSelection++
-						b.openProviderConversation(agent.Origin.Provider)
-					})
-					button.Alignment = widget.ButtonAlignLeading
-					b.conversationAgents.Add(button)
-				} else {
+				{
 					button := widget.NewButton(label, func() { b.openFleetAgentConversation(agent) })
 					button.Alignment = widget.ButtonAlignLeading
 					if agent.Hostname == nil {
@@ -107,14 +100,14 @@ func (b *Browser) loadConversationAgents(project string, generation uint64) {
 
 func (b *Browser) openFleetAgentConversation(agent storage.AgentPresence) {
 	project := b.selectedProject
-	if project == "" || agent.ProjectIdent != project {
+	if project == "" || agent.ProjectIdent != project || agent.AgentID == nil {
 		return
 	}
 	b.conversationSelection++
 	selection := b.conversationSelection
 	b.newConversationStatus.SetText("Opening remote conversation…")
 	b.launch(func(ctx context.Context) {
-		chat, err := b.client.OpenFleetConversation(ctx, project, agent.Origin.SessionID)
+		chat, err := b.client.OpenFleetConversation(ctx, project, *agent.AgentID)
 		b.dispatch(func() {
 			if b.closing || b.selectedProject != project || b.mainView != "Conversations" || b.conversationSelection != selection {
 				return

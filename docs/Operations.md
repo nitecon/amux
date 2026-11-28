@@ -522,6 +522,22 @@ journal. The default is `~/.amux/workers.db`. Navigation preferences remember
 the selected pool ID per gateway. Set `task_tools_command` in `device.yaml`
 when workers need a specific task-tools executable.
 
+### Enrolled worker identity
+
+The gateway assigns an agent UUID and display name to each combination of
+enrolled machine, project, provider, and slot ordinal. Pool slots use ordinals
+1 through 32. The standalone native worker uses ordinal 0 for its project and
+provider. Replacing a client journal while retaining the enrollment preserves
+these identities. Registering a fresh session for the same slot retires the
+previous session. A second pool for the same project and provider on the same
+machine claims the same ordinal slots.
+
+The session and instance still identify the exact execution that owns a task
+or conversation. Agent-authored task actions and comments keep their recorded
+agent UUID, display name, and execution origin after a handoff or name change.
+API-key worker connections can run without enrolling and have no durable agent
+slots.
+
 ## Fleet conversation recovery
 
 Fleet conversations run on the enrolled node that owns the agent's worker pool.

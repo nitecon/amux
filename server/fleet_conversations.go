@@ -12,44 +12,55 @@ import (
 )
 
 func (a *api) registerFleetConversationRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/projects/{ident}/fleet-agents/{session}/conversation", a.openFleetConversation)
+	mux.HandleFunc("POST /v1/projects/{ident}/fleet-agents/{agent}/conversation", a.openFleetConversation)
 	mux.HandleFunc("GET /v1/fleet/conversations/stream", a.fleetConversationStream)
 	mux.HandleFunc("DELETE /v1/projects/{ident}/fleet-conversations/{conversation}", a.closeFleetConversation)
-	mux.HandleFunc("POST /v1/projects/{ident}/fleet-conversations/{conversation}/failover", a.failoverFleetConversation)
+	mux.HandleFunc("POST /v1/projects/{ident}/fleet-conversations/{conversation}/restart-provider", a.restartFleetProviderThread)
+	mux.HandleFunc("POST /v1/projects/{ident}/fleet-conversations/{conversation}/reset", a.resetFleetConversation)
 }
 
-func (a *api) failoverFleetConversation(w http.ResponseWriter, r *http.Request) {
+func (a *api) restartFleetProviderThread(w http.ResponseWriter, r *http.Request) {
 	peer := authenticatedSecurePrincipal(r.Context())
 	if peer == nil {
 		writeError(w, http.StatusForbidden, "fleet chat requires an enrolled client")
 		return
 	}
-	var expect storage.FleetFailoverExpectation
-	// A supplied body is a fence and must be complete; only a bodyless request
-	// is an unconditional handoff.
-	if r.ContentLength != 0 {
-		if !readJSONRequest(w, r, &expect, 4<<10) {
-			return
-		}
-		if expect.SessionID == "" || expect.InstanceID == "" || expect.NativeSessionID == "" {
-			writeError(w, http.StatusBadRequest, "session_id, instance_id and native_session_id are required when a body is sent")
-			return
-		}
-	}
-	info, err := a.store.FailoverFleetConversation(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), peer.NodeID, peer.role == "administrator", expect, time.Now().UTC())
-	if errors.Is(err, storage.ErrTaskOwnership) {
-		writeError(w, http.StatusForbidden, "conversation belongs to a different enrolled client")
+	var expect storage.FleetProviderExpectation
+	if !readJSONRequest(w, r, &expect, 4<<10) {
 		return
 	}
-	if errors.Is(err, storage.ErrFleetAgentUnavailable) {
-		writeError(w, http.StatusConflict, "no other agent is available for this conversation")
+	if expect.SessionID == "" || expect.InstanceID == "" || expect.NativeSessionID == "" {
+		writeError(w, http.StatusBadRequest, "the exact native thread and execution are required")
 		return
 	}
-	if err != nil {
+	if err := a.store.RestartFleetProviderThread(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), peer.NodeID, expect); err != nil {
 		conversationError(w, err)
 		return
 	}
-	writeJSON(w, info)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *api) resetFleetConversation(w http.ResponseWriter, r *http.Request) {
+	peer := authenticatedSecurePrincipal(r.Context())
+	if peer == nil {
+		writeError(w, http.StatusForbidden, "fleet chat requires an enrolled client")
+		return
+	}
+	var request struct {
+		Generation int64 `json:"generation"`
+	}
+	if !readJSONRequest(w, r, &request, 4<<10) {
+		return
+	}
+	if request.Generation < 1 {
+		writeError(w, http.StatusBadRequest, "conversation generation is required")
+		return
+	}
+	if err := a.store.ResetFleetConversation(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), peer.NodeID, peer.role == "administrator", request.Generation); err != nil {
+		conversationError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *api) closeFleetConversation(w http.ResponseWriter, r *http.Request) {
@@ -75,7 +86,7 @@ func (a *api) openFleetConversation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "fleet chat requires an enrolled client")
 		return
 	}
-	info, err := a.store.OpenFleetConversation(r.Context(), r.PathValue("ident"), r.PathValue("session"), time.Now().UTC())
+	info, err := a.store.OpenFleetConversation(r.Context(), r.PathValue("ident"), r.PathValue("agent"), time.Now().UTC())
 	if errors.Is(err, storage.ErrFleetAgentUnavailable) {
 		writeError(w, http.StatusConflict, err.Error())
 		return

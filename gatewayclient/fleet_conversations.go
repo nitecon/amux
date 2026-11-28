@@ -17,27 +17,23 @@ func (c *Client) CloseFleetConversation(ctx context.Context, project, id string)
 	return c.do(ctx, http.MethodDelete, path, nil, nil, nil)
 }
 
-// FailoverFleetConversation asks the gateway to move a chat whose provider
-// thread is gone to another live agent, provided expect still describes it.
-func (c *Client) FailoverFleetConversation(ctx context.Context, project, id string, expect storage.FleetFailoverExpectation) (*storage.FleetConversation, error) {
-	var info storage.FleetConversation
-	path := "/v1/projects/" + url.PathEscape(project) + "/fleet-conversations/" + url.PathEscape(id) + "/failover"
-	if err := c.do(ctx, http.MethodPost, path, expect, nil, &info); err != nil {
-		return nil, err
-	}
-	if info.ID != id || info.ProjectIdent != project {
-		return nil, fmt.Errorf("gateway returned a different fleet conversation")
-	}
-	return &info, nil
+func (c *Client) RestartFleetProviderThread(ctx context.Context, project, id string, expect storage.FleetProviderExpectation) error {
+	path := "/v1/projects/" + url.PathEscape(project) + "/fleet-conversations/" + url.PathEscape(id) + "/restart-provider"
+	return c.do(ctx, http.MethodPost, path, expect, nil, nil)
 }
 
-func (c *Client) OpenFleetConversation(ctx context.Context, project, session string) (*storage.FleetConversation, error) {
+func (c *Client) ResetFleetConversation(ctx context.Context, project, id string, generation int64) error {
+	path := "/v1/projects/" + url.PathEscape(project) + "/fleet-conversations/" + url.PathEscape(id) + "/reset"
+	return c.do(ctx, http.MethodPost, path, map[string]int64{"generation": generation}, nil, nil)
+}
+
+func (c *Client) OpenFleetConversation(ctx context.Context, project, agentID string) (*storage.FleetConversation, error) {
 	var info storage.FleetConversation
-	path := "/v1/projects/" + url.PathEscape(project) + "/fleet-agents/" + url.PathEscape(session) + "/conversation"
+	path := "/v1/projects/" + url.PathEscape(project) + "/fleet-agents/" + url.PathEscape(agentID) + "/conversation"
 	if err := c.do(ctx, http.MethodPost, path, nil, nil, &info); err != nil {
 		return nil, err
 	}
-	if info.ID == "" || info.ProjectIdent != project || info.Owner.SessionID != session || info.TaskID != "" {
+	if info.ID != agentID || info.ProjectIdent != project || info.TaskID != "" {
 		return nil, fmt.Errorf("gateway returned a different fleet conversation")
 	}
 	return &info, nil

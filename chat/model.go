@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -36,6 +37,7 @@ type Item struct {
 	ToolCallID string
 	Expanded   bool
 	Details    json.RawMessage
+	Author     *agent.Attribution
 }
 
 type Permission struct {
@@ -78,7 +80,7 @@ func (m *Model) Apply(e storage.ConversationEvent) error {
 	if e.ConversationID == "" || e.Event.SessionID == "" {
 		return fmt.Errorf("conversation event has no conversation or native session identity")
 	}
-	if (m.conversationID != "" && e.ConversationID != m.conversationID) || (m.sessionID != "" && e.Event.SessionID != m.sessionID) {
+	if m.conversationID != "" && e.ConversationID != m.conversationID {
 		return ErrConflict
 	}
 	if e.Sequence <= m.sequence {
@@ -108,6 +110,19 @@ func (m *Model) Apply(e storage.ConversationEvent) error {
 	m.byID[e.ID] = e.Sequence
 	m.sequence = e.Sequence
 	return nil
+}
+
+func (m *Model) ResetTranscript() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sequence, m.conversationID, m.sessionID = 0, "", ""
+	m.items, m.permissions = nil, nil
+	m.hasAnonymous = false
+	clear(m.bySequence)
+	clear(m.byID)
+	clear(m.itemByID)
+	clear(m.expanded)
+	clear(m.pendingUser)
 }
 
 func (m *Model) Snapshot() Snapshot {
@@ -180,6 +195,17 @@ func (m *Model) ClearPermissions() {
 }
 
 func (m *Model) reduce(e storage.ConversationEvent) error {
+	if m.sessionID != "" && m.sessionID != e.Event.SessionID {
+		if e.Event.MessageID != "" {
+			e.Event.MessageID = e.Event.SessionID + "\x00" + e.Event.MessageID
+		}
+		if e.Event.ToolCallID != "" {
+			e.Event.ToolCallID = e.Event.SessionID + "\x00" + e.Event.ToolCallID
+		}
+		if e.Event.RequestID != "" {
+			e.Event.RequestID = e.Event.SessionID + "\x00" + e.Event.RequestID
+		}
+	}
 	ev := e.Event
 	if ev.Kind == "permission" {
 		if ev.RequestID == "" {
@@ -247,13 +273,14 @@ func (m *Model) reduceMessage(e storage.ConversationEvent) error {
 	// same user prompt under a native ID. Consume only an unmatched worker echo,
 	// so identical prompts in later turns remain distinct transcript items.
 	if !found && ev.Kind == "user_snapshot" {
-		pending := m.pendingUser[ev.Text]
+		pendingKey := ev.SessionID + "\x00" + ev.Text
+		pending := m.pendingUser[pendingKey]
 		if len(pending) > 0 {
 			index, found = pending[0], true
 			if len(pending) == 1 {
-				delete(m.pendingUser, ev.Text)
+				delete(m.pendingUser, pendingKey)
 			} else {
-				m.pendingUser[ev.Text] = pending[1:]
+				m.pendingUser[pendingKey] = pending[1:]
 			}
 		}
 	}
@@ -268,7 +295,8 @@ func (m *Model) reduceMessage(e storage.ConversationEvent) error {
 			m.itemByID[key] = index
 		}
 		if ev.Kind == "user_message" {
-			m.pendingUser[ev.Text] = append(m.pendingUser[ev.Text], index)
+			pendingKey := ev.SessionID + "\x00" + ev.Text
+			m.pendingUser[pendingKey] = append(m.pendingUser[pendingKey], index)
 		}
 	}
 	if anonymousKey := anonymousDeltaKey(ev); anonymousKey != "" {
@@ -277,6 +305,9 @@ func (m *Model) reduceMessage(e storage.ConversationEvent) error {
 		m.anonymousIdx = index
 	}
 	item := &m.items[index]
+	if item.Author == nil {
+		item.Author = e.Author
+	}
 	if item.Kind != "tool" {
 		item.Kind = kind
 	}
@@ -316,11 +347,15 @@ func (m *Model) reduceTool(e storage.ConversationEvent) error {
 		m.items = append(m.items, Item{ID: ev.ToolCallID, Kind: "tool", ToolCallID: ev.ToolCallID})
 	}
 	item := &m.items[index]
+	if item.Author == nil {
+		item.Author = e.Author
+	}
 	if ev.Title != "" {
 		item.Title = ev.Title
 	}
 	if ev.Kind == "tool_call" {
-		if command := toolCommand(ev.Data, ev.ToolCallID); command != "" {
+		nativeID := strings.TrimPrefix(ev.ToolCallID, ev.SessionID+"\x00")
+		if command := toolCommand(ev.Data, nativeID); command != "" {
 			item.Command = command
 		}
 	}
@@ -384,11 +419,11 @@ func anonymousDeltaKey(event conversation.Event) string {
 	}
 	switch event.Kind {
 	case "text_delta":
-		return "assistant:message"
+		return event.SessionID + ":assistant:message"
 	case "user_delta":
-		return "user:message"
+		return event.SessionID + ":user:message"
 	case "reasoning_delta":
-		return "assistant:reasoning"
+		return event.SessionID + ":assistant:reasoning"
 	default:
 		return ""
 	}
