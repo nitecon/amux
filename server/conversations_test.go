@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
@@ -211,5 +212,67 @@ func TestConversationStreamReplaysReconnectsAndDrains(t *testing.T) {
 	}
 	if _, _, err := resumed.Read(ctx); err == nil {
 		t.Fatal("conversation stream survived server shutdown")
+	}
+}
+
+func TestConversationStreamFencesResetButPreservesReconnectGeneration(t *testing.T) {
+	store, handler := taskAPI(t)
+	actor := apiActor()
+	owner := auth.WithEnrolledMachine(auth.WithPrincipal(t.Context(), "test-agent-host"), "test-agent-host")
+	slot := 1
+	identity, err := store.RegisterTarget(owner, "tasks", storage.TargetRegistration{
+		Origin: *actor, Generation: actor.InstanceID, Slot: &slot,
+	}, time.Now())
+	if err != nil || identity.Agent == nil {
+		t.Fatalf("register agent: %+v %v", identity, err)
+	}
+	thread, err := store.CreateConversationWithPrincipal(owner, "tasks", "", actor, nil, "test-agent-host")
+	if err != nil || thread.ID != identity.Agent.ID {
+		t.Fatalf("open agent thread: %+v %v", thread, err)
+	}
+	if _, err := store.BindThreadSession(owner, "tasks", thread.ID, "native", 1, actor, "test-agent-host"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendThreadEvent(owner, "tasks", thread.ID, 1, uuid.NewString(), conversation.Event{
+		Kind: "text_delta", SessionID: "native", Text: "committed before reconnect",
+	}, actor); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	streamURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/projects/tasks/conversations/" + thread.ID + "/stream"
+	dial := func(query string) (*websocket.Conn, *http.Response, error) {
+		return websocket.Dial(ctx, streamURL+query, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer task-key"}}})
+	}
+	old, _, err := dial("?generation=1&after=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.CloseNow()
+	ready := readStream(t, old)
+	if string(ready["type"]) != `"ready"` || string(ready["generation"]) != "1" {
+		t.Fatalf("reconnect changed generation: %v", ready)
+	}
+	reset, err := store.ResetStandaloneThread(owner, "tasks", thread.ID, 1, actor)
+	if err != nil || reset.Watermark != 0 || reset.Generation != 2 {
+		t.Fatalf("reset: %+v %v", reset, err)
+	}
+	frame := readStream(t, old)
+	if string(frame["type"]) != `"reset"` || string(frame["generation"]) != "2" {
+		t.Fatalf("old stream saw no reset: %v", frame)
+	}
+	if _, response, err := dial("?generation=1&after=1"); err == nil || response == nil || response.StatusCode != 409 {
+		t.Fatalf("old cursor was accepted: %v %v", response, err)
+	}
+	fresh, _, err := dial("?generation=2&after=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.CloseNow()
+	ready = readStream(t, fresh)
+	if string(ready["generation"]) != "2" {
+		t.Fatalf("new session was not ready: %v", ready)
 	}
 }

@@ -39,6 +39,9 @@ func (s *Store) ClaimConversationTask(ctx context.Context, project, id string, a
 		if err != nil {
 			return err
 		}
+		if result.OwnerOrigin == nil || *result.OwnerOrigin != *owner {
+			return ErrTaskOwnership
+		}
 		_, err = openOwnedThread(ctx, tx, project, id, id, *owner, principal)
 		return err
 	})

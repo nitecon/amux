@@ -129,3 +129,42 @@ func TestUserReviewCommentRequeuesForLivePreviousAgent(t *testing.T) {
 		})
 	}
 }
+
+func TestOperatorSelectingCurrentExecutionPreservesActiveTask(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now()
+	s, task, actor, _ := reassignmentFixture(t, nil, now)
+	target, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: actor, Generation: actor.InstanceID}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := s.CreateConversation(ctx, "tasks", task.ID, &actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BindThreadSession(ctx, "tasks", task.ID, "working", thread.Generation, &actor, ""); err != nil {
+		t.Fatal(err)
+	}
+	var revision int64
+	for i := 0; i < 2; i++ {
+		assigned, err := s.AssignTaskFromUser(ctx, "tasks", task.ID, target.Target, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var routing TaskRouting
+		if err := json.Unmarshal(assigned.Routing, &routing); err != nil {
+			t.Fatal(err)
+		}
+		if assigned.Status != "in_progress" || assigned.OwnerOrigin == nil || *assigned.OwnerOrigin != actor || routing.Target == nil || *routing.Target != target.Target {
+			t.Fatalf("incorrect assignment: %+v", assigned)
+		}
+		if i > 0 && assigned.Revision != revision {
+			t.Fatalf("repeating selection changed revision from %d to %d", revision, assigned.Revision)
+		}
+		revision = assigned.Revision
+	}
+	current, err := s.Conversation(ctx, "tasks", task.ID)
+	if err != nil || current.NativeSessionID != "working" || current.Generation != thread.Generation {
+		t.Fatalf("provider session changed: %+v %v", current, err)
+	}
+}
