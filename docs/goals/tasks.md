@@ -67,12 +67,12 @@ credentials. Amux provides the distinct agent UUID, which a project may use to
 bind an agent to a credential. A handoff carries task context and never
 transfers credentials.
 
-## Existing foundations
+## Pre-upgrade foundations
 
-Most of this goal extends code that already exists. Each milestone names the
-parts it builds on.
+This inventory describes the starting point before Release A. Paths and table
+names in this section identify migration sources and earlier implementations.
 
-| Area | What exists today | Change needed |
+| Area | Pre-upgrade implementation | Change needed |
 | --- | --- | --- |
 | Server transcript | `amux_conversations` and `amux_conversation_events` in [conversations.go](../../storage/conversations.go) store events with a per-conversation sequence and a unique event ID. A conversation has its own ID and an optional task ID, and a task can have several conversations, one per owner execution. | Key the task conversation by the task UUID and make the owner a changeable field. The storage and deduplication are already in place. |
 | Agent's own conversation | `amux_fleet_conversations` in [fleet_conversations.go](../../storage/fleet_conversations.go) holds one conversation per project and worker session, with the hostname. | Key it by the server-issued agent UUID. |
@@ -100,6 +100,14 @@ before running the importer against those fixtures. Then wire explicit
 transfer in milestone 6, timed recovery in milestone 7, and rehearse both
 cutover paths in milestone 8. Each milestone's completion criteria apply to
 the normal client and server entry points.
+
+Use these gates when running the plan:
+
+| Gate | Evidence required to proceed |
+| --- | --- |
+| Release A deployment | Package the same commit for Linux, macOS, and Windows. Deploy the matching gateway and clients, then verify a task checkout, submission, merge evaluation, and cleanup on that deployment. Follow the [worktree rollout](../../deploy/README.md#release-a-task-worktrees). |
+| Release B cutover rehearsal | Quiesce writers and take a matched backup of the Release A database and device transcript sources. Exercise both choices on separate copies. For import, initialize the Release B schema, resolve identity mappings, dry-run the version-specific importer, then apply and verify before admitting clients. For skipped import, verify an unfinished task opens with an empty transcript. Restore the Release A backup and binaries and verify they work together. |
+| Release B promotion | Record the candidate commit, platform checks, staging host roles, and results of both cross-host scenarios in milestone 8. Publish packages using the [release procedure](../updates.md#release-packages). Record the deployed gateway and client versions and post-deployment observations separately from package publication. |
 
 ## Implementation contracts
 
