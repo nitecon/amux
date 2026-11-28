@@ -1,0 +1,127 @@
+package storage
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestManagedCompletionWaitsForRemoteResultAndIndependentEvaluation(t *testing.T) {
+	for _, reviewEnabled := range []bool{true, false} {
+		name := "done request"
+		if reviewEnabled {
+			name = "review approval"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			s := taskStore(t)
+			if err := s.SetPluginEnabled(ctx, "review", reviewEnabled); err != nil {
+				t.Fatal(err)
+			}
+			author := taskActor()
+			reviewer := *author
+			reviewer.SessionID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+			reviewer.Provider = "claude"
+			task := makeTask(t, s, author)
+			if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", author); err != nil {
+				t.Fatal(err)
+			}
+			binding := TaskCheckoutBinding{Repository: "example.com/project", Remote: "origin", Branch: "amux/" + task.ID, Prefix: "amux/", DefaultBranch: "main", Published: true}
+			if _, err := s.db.ExecContext(ctx, "UPDATE projects SET canonical_remote=? WHERE ident='tasks'", binding.Repository); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.BindTaskCheckout(ctx, "tasks", task.ID, binding, author); err != nil {
+				t.Fatal(err)
+			}
+			sha := strings.Repeat("a", 40)
+			comment, err := s.AddTaskComment(ctx, "tasks", task.ID, author.SessionID, "agent", "Work submitted: "+sha+"\n\nFiles:\n- main.go", nil, author)
+			if err != nil {
+				t.Fatal(err)
+			}
+			submitted, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{
+				Status: "user_review", ReviewAction: ptr("Review the work"), Changeset: json.RawMessage(`["main.go"]`), SubmissionCommentID: comment.ID,
+				Submission: &TaskSubmission{Commit: sha, Remote: "origin", Branch: binding.Branch, Target: "main"},
+			}, author)
+			if err != nil || submitted.Submission == nil || submitted.Submission.Commit != sha {
+				t.Fatalf("submitted: %+v %v", submitted, err)
+			}
+			done := TaskWorkflowUpdate{Status: "done", Policy: TaskTransitionPolicy{HumanRequest: true}}
+			if reviewEnabled {
+				reviews, err := s.TaskReviewChildren(ctx, "tasks", task.ID)
+				if err != nil || len(reviews) != 1 || reviews[0].CheckoutCommit != sha || reviews[0].CheckoutBaseBranch != binding.Branch {
+					t.Fatalf("pinned review: %+v %v", reviews, err)
+				}
+				if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, done, nil); !errors.Is(err, ErrTaskConflict) {
+					t.Fatalf("ordinary Done bypassed review: %v", err)
+				}
+				if _, err := s.TransitionTask(ctx, "tasks", reviews[0].ID, "in_progress", &reviewer); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.FinishSubmissionReview(ctx, "tasks", reviews[0].ID, "approved", "Checked the submitted commit.", nil, &reviewer); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, done, nil); err != nil {
+				t.Fatal(err)
+			}
+			pending, err := s.Task(ctx, "tasks", task.ID)
+			if err != nil || !pending.Task.MergePending || pending.Task.Status != "todo" {
+				t.Fatalf("pending merge: %+v %v", pending, err)
+			}
+			if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", author); err != nil {
+				t.Fatal(err)
+			}
+			merge := TaskWorkflowUpdate{MergeResult: &TaskMergeResult{SubmissionCommit: sha, MergedCommit: strings.Repeat("b", 40)}}
+			if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER test_fail_evaluation BEFORE INSERT ON task_checkout_commits
+ WHEN NEW.commit_sha != '`+sha+`' BEGIN SELECT RAISE(ABORT,'simulated database write failure'); END`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, merge, author); err == nil {
+				t.Fatal("failed evaluation write unexpectedly settled the merge")
+			}
+			stillPending, err := s.Task(ctx, "tasks", task.ID)
+			if err != nil || !stillPending.Task.MergePending || stillPending.Task.Status != "in_progress" {
+				t.Fatalf("integration was not left retryable: %+v %v", stillPending, err)
+			}
+			if _, err := s.db.ExecContext(ctx, "DROP TRIGGER test_fail_evaluation"); err != nil {
+				t.Fatal(err)
+			}
+			parked, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, merge, author)
+			if err != nil || parked.Status != "user_review" || parked.MergePending {
+				t.Fatalf("integration did not settle: %+v %v", parked, err)
+			}
+			parked, err = s.UpdateTaskWorkflow(ctx, "tasks", task.ID, done, nil)
+			if err != nil || parked.Status != "user_review" {
+				t.Fatalf("ordinary Done bypassed evaluation: %+v %v", parked, err)
+			}
+			reviews, err := s.TaskReviewChildren(ctx, "tasks", task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var evaluation *Task
+			for _, review := range reviews {
+				if review.IntegrationEvaluation {
+					evaluation = &review
+				}
+			}
+			if evaluation == nil || evaluation.CheckoutCommit != merge.MergeResult.MergedCommit || evaluation.CheckoutBaseBranch != "main" {
+				t.Fatalf("expected an evaluation pinned to the merge: %+v", reviews)
+			}
+			if _, err := s.TransitionTask(ctx, "tasks", evaluation.ID, "in_progress", author); !errors.Is(err, ErrTaskConflict) {
+				t.Fatalf("the source contributor could claim independent evaluation: %v", err)
+			}
+			evaluator := reviewer
+			evaluator.SessionID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+			if _, err := s.TransitionTask(ctx, "tasks", evaluation.ID, "in_progress", &evaluator); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.FinishSubmissionReview(ctx, "tasks", evaluation.ID, "approved", "Verified the combined result.", nil, &evaluator); err != nil {
+				t.Fatal(err)
+			}
+			finished, err := s.Task(ctx, "tasks", task.ID)
+			if err != nil || finished.Task.Status != "done" {
+				t.Fatalf("task did not finish after independent evaluation: %+v %v", finished, err)
+			}
+		})
+	}
+}

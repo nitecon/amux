@@ -53,7 +53,13 @@ func TestSubmitWorkMCPPathsMatchSourceListContract(t *testing.T) {
 	}
 	if schema.Properties["paths"].Type != "array" || schema.Properties["paths"].Items.Type != "string" ||
 		schema.Properties["paths"].Description != "Changed files to submit (modified, added or deleted), relative to the project or absolute" ||
-		!reflect.DeepEqual(schema.Required, []string{"task_id", "message", "paths"}) || schema.Properties["resume_commit"].Type != "string" {
+		!reflect.DeepEqual(schema.Required, []string{"task_id"}) || schema.Properties["resume_commit"].Type != "string" ||
+		schema.Properties["integrate"].Type != "boolean" {
 		t.Fatalf("submit_work schema differs from source contract: %s", tool.InputSchema)
+	}
+	integration := json.RawMessage(`{"task_id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","integrate":true}`)
+	result, err := callSubmitWorkMCP(context.Background(), nil, "demo", "conversation", "", agent.Origin{}, nil, "", integration)
+	if err != nil || !result.IsError || !strings.Contains(result.Content[0].Text, "absolute checkout") {
+		t.Fatalf("integration did not accept its minimal request: %+v %v", result, err)
 	}
 }

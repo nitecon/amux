@@ -21,15 +21,17 @@ type clientConnection struct {
 }
 
 type clientDevice struct {
-	HostedGateway     *HostedGateway    `yaml:"hosted_gateway,omitempty"`
-	WorkerJournal     string            `yaml:"worker_journal,omitempty"`
-	TaskToolsCommand  string            `yaml:"task_tools_command,omitempty"`
-	WorkPreferences   string            `yaml:"work_preferences,omitempty"`
-	ProjectsDirectory string            `yaml:"projects_directory,omitempty"`
-	Projects          map[string]string `yaml:"projects,omitempty"`
-	ExcludedProjects  map[string]bool   `yaml:"excluded_projects,omitempty"`
-	ProjectURLs       []string          `yaml:"project_urls,omitempty"`
-	Providers         *[]string         `yaml:"providers,omitempty"`
+	HostedGateway      *HostedGateway    `yaml:"hosted_gateway,omitempty"`
+	WorkerJournal      string            `yaml:"worker_journal,omitempty"`
+	TaskToolsCommand   string            `yaml:"task_tools_command,omitempty"`
+	WorkPreferences    string            `yaml:"work_preferences,omitempty"`
+	ProjectsDirectory  string            `yaml:"projects_directory,omitempty"`
+	WorktreesDirectory string            `yaml:"worktrees_directory,omitempty"`
+	MaxRepositoryBytes int64             `yaml:"max_repository_bytes,omitempty"`
+	Projects           map[string]string `yaml:"projects,omitempty"`
+	ExcludedProjects   map[string]bool   `yaml:"excluded_projects,omitempty"`
+	ProjectURLs        []string          `yaml:"project_urls,omitempty"`
+	Providers          *[]string         `yaml:"providers,omitempty"`
 }
 
 func readClientFile(path string, target any) error {
@@ -71,6 +73,7 @@ func readClientFiles(path string) (Client, error) {
 		GatewayEndpoint: connection.GatewayEndpoint, EnrolledProfile: connection.EnrolledProfile, APIKeyEnv: connection.APIKeyEnv,
 		HostedGateway: device.HostedGateway, WorkerJournal: device.WorkerJournal, TaskToolsCommand: device.TaskToolsCommand,
 		WorkPreferences: device.WorkPreferences, ProjectsDirectory: device.ProjectsDirectory,
+		WorktreesDirectory: device.WorktreesDirectory, MaxRepositoryBytes: device.MaxRepositoryBytes,
 		Projects: device.Projects, ExcludedProjects: device.ExcludedProjects, ProjectURLs: device.ProjectURLs,
 	}
 	if device.Providers != nil {
@@ -84,6 +87,7 @@ func splitClient(settings Client) (clientConnection, clientDevice) {
 	deviceSettings := clientDevice{
 		HostedGateway: settings.HostedGateway, WorkerJournal: settings.WorkerJournal, TaskToolsCommand: settings.TaskToolsCommand,
 		WorkPreferences: settings.WorkPreferences, ProjectsDirectory: settings.ProjectsDirectory,
+		WorktreesDirectory: settings.WorktreesDirectory, MaxRepositoryBytes: settings.MaxRepositoryBytes,
 		Projects: settings.Projects, ExcludedProjects: settings.ExcludedProjects, ProjectURLs: settings.ProjectURLs,
 	}
 	if settings.Providers != nil {

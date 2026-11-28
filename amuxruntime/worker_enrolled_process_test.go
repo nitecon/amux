@@ -160,6 +160,22 @@ func TestHeadlessClientAcceptsAssignmentFromAnotherEnrolledPeer(t *testing.T) {
 	if output, err := exec.CommandContext(ctx, "git", "-C", checkout, "remote", "add", "origin", "https://"+canonical+".git").CombinedOutput(); err != nil {
 		t.Fatalf("set checkout origin: %v: %s", err, output)
 	}
+	// Exercise branch publication without relying on an external Git service.
+	remote := t.TempDir()
+	for _, args := range [][]string{
+		{"-C", remote, "init", "--bare", "--initial-branch=main"},
+		{"-C", checkout, "symbolic-ref", "HEAD", "refs/heads/main"},
+		{"-C", checkout, "config", "url." + filepath.ToSlash(remote) + ".insteadOf", "https://" + canonical + ".git"},
+		{"-C", checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "Initial project"},
+		{"-C", checkout, "push", "origin", "main"},
+	} {
+		if output, err := exec.CommandContext(ctx, "git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("prepare Git fixture: %v: %s", err, output)
+		}
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	state := filepath.Join(t.TempDir(), "worker.sqlite")
 	agent, err := json.Marshal([]string{os.Args[0], "-test.run=^TestNativeACPHelper$"})
 	if err != nil {

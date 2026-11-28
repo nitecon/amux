@@ -18,6 +18,7 @@ import (
 // provider runtime. The caller holds the host profile lock for RunPool's life.
 type PoolConfig struct {
 	Observe           EventObserver
+	Maintenance       Maintenance
 	Archive           EventArchive
 	Drain             <-chan struct{}
 	StreamAssignments bool
@@ -138,6 +139,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 	activeTask := ""
 	var followUpDone chan error
 	var followUpCancel context.CancelFunc
+	checkoutWaiting := false
 	defer func() {
 		if activeCancel != nil {
 			activeCancel()
@@ -305,7 +307,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				activeCancel = stop
 				activeDone = make(chan error, 1)
 				go func() {
-					activeDone <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Archive: config.Archive, Observe: config.Observe})
+					activeDone <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Archive: config.Archive, Observe: config.Observe, Maintenance: config.Maintenance})
 				}()
 				continue
 			}
@@ -328,11 +330,11 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 					followUpDone = make(chan error, 1)
 					done := followUpDone
 					go func() {
-						done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Archive: config.Archive, Observe: config.Observe, followUp: true})
+						done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Archive: config.Archive, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true})
 					}()
 					continue
 				}
-				if config.StreamAssignments {
+				if config.StreamAssignments && !checkoutWaiting {
 					continue
 				}
 			}
@@ -346,6 +348,13 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 					continue
 				}
 			}
+			reserved, err := reserveLargeCheckout(ctx, config.Client, pool.Project, pool.Directory, pending.TaskID, slot.Owner)
+			if err != nil {
+				checkoutWaiting = true
+				log.Debug().Str("project", pool.Project).Err(err).Msg("worker assignment is waiting for an available checkout")
+				continue
+			}
+			checkoutWaiting = false
 			adopt := func() (*storage.WorkerAssignment, error) {
 				return config.Client.AdoptWorkerTask(ctx, pool.Project, pending.TaskID, slot.Owner, pool.Goal)
 			}
@@ -356,12 +365,18 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				assignment, err = adopt()
 			}
 			if err != nil {
+				if reserved != nil {
+					_ = reserved.Close()
+				}
 				if gatewayclient.Retryable(err) {
 					continue
 				}
 				return err
 			}
 			if assignment == nil {
+				if reserved != nil {
+					_ = reserved.Close()
+				}
 				if pending.TaskID != "" {
 					if err := config.Store.ForgetWorkerTask(ctx, pool.Server, pool.Project, pending); err != nil {
 						return err
@@ -372,15 +387,24 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			}
 			run := storage.WorkerRun{ID: assignment.RunID, Server: config.Client.Endpoint(), Project: pool.Project, ConversationID: assignment.Conversation.ID, Directory: pool.Directory, Command: append([]string(nil), pool.Command...), Owner: assignment.Conversation.Owner, Goal: pool.Goal}
 			if err = config.Store.AttachWorkerPoolRun(ctx, pool.ID, slot.ID, run); err != nil {
+				if reserved != nil {
+					_ = reserved.Close()
+				}
 				return err
 			}
 			if pending.TaskID != "" {
 				if err := config.Store.ForgetWorkerTask(ctx, pool.Server, pool.Project, pending); err != nil {
+					if reserved != nil {
+						_ = reserved.Close()
+					}
 					return err
 				}
 			}
 			slot.RunID = run.ID
 			if err = poolPresence(ctx, config, pool, slot, true); err != nil {
+				if reserved != nil {
+					_ = reserved.Close()
+				}
 				return err
 			}
 			activeTask = assignment.Task.ID
@@ -388,7 +412,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			activeCancel = stop
 			activeDone = make(chan error, 1)
 			go func() {
-				activeDone <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Archive: config.Archive, Observe: config.Observe})
+				activeDone <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Archive: config.Archive, Observe: config.Observe, Maintenance: config.Maintenance, checkoutReserved: reserved})
 			}()
 		}
 	}

@@ -53,6 +53,45 @@ Existing enrollments can reconnect using their saved credentials. To roll back
 after the gateway has opened the database, restore the pre-upgrade backup
 before starting the old binary.
 
+### Release A task worktrees
+
+Follow the upgrade steps above and restart the gateway before the desktop and
+headless clients. Release A uses the existing conversation records and requires
+no transcript migration. Confirm that a worker opens a test task in a managed
+worktree, that `git status -sb` shows its task branch tracking origin, and that
+the task stays pending until its integrated result passes independent evaluation.
+
+The default size limit is 500,000,000 bytes (500 MB). It counts the shared Git
+directory and stored Git LFS data, including external LFS storage. Files in the
+working checkout, such as ignored build output, are excluded. A device can set
+the limit and an absolute worktree root in `~/.amux/device.yaml`.
+
+```yaml
+max_repository_bytes: 500000000
+worktrees_directory: '/srv/amux/worktrees'
+```
+
+Omit `worktrees_directory` to use `<projects_directory>/.amux/worktrees` when
+available, then `~/.amux/worktrees`. Each checkout is
+`<root>/<project>/<task-uuid>`. The default task branch is `amux/<task-uuid>`.
+Set a short absolute `worktrees_directory` if Git on Windows cannot create the
+full path under the normal root.
+
+When a host measures a repository above its configured limit, the gateway
+records that size class for the project. Other hosts use the default branch
+even if their local clones have less Git data. A new task waits until an
+eligible worker can reserve a clean existing checkout of the default branch.
+One worker writes in each shared checkout at a time. Tasks with an existing
+task branch surface a checkout question and retain their branch and local
+changes for resolution.
+
+To roll back Release A, stop the gateway and all clients, restore the
+pre-upgrade server and client-state backups, and reinstall the prior matching
+builds. Keep every Git checkout and remote task branch created after the backup.
+Those branches and worktrees may hold work from the rollout, while the restored
+database reflects task and conversation state at backup time. Inspect both
+before reopening affected tasks.
+
 
 ## Docker
 

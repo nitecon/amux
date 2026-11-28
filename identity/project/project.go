@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nitecon/amux/internal/hidewindow"
+	"github.com/nitecon/amux/hidewindow"
 )
 
 // Identity contains the durable checkout identity shared by clients and workers.

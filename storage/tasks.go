@@ -70,6 +70,12 @@ type Task struct {
 	OwnerAgentID            *string         `json:"owner_agent_id"`
 	OwnerOrigin             *agent.Origin   `json:"owner_origin"`
 	CompletionOwner         *agent.Origin   `json:"completion_owner"`
+	Submission              *TaskSubmission `json:"submission,omitempty"`
+	MergePending            bool            `json:"merge_pending,omitempty"`
+	MergedCommit            string          `json:"merged_commit,omitempty"`
+	CheckoutCommit          string          `json:"checkout_commit,omitempty"`
+	CheckoutBaseBranch      string          `json:"checkout_base_branch,omitempty"`
+	IntegrationEvaluation   bool            `json:"integration_evaluation,omitempty"`
 	Reporter                string          `json:"reporter"`
 	CreatedAt               int64           `json:"created_at"`
 	UpdatedAt               int64           `json:"updated_at"`
@@ -180,12 +186,18 @@ const taskSelect = `t.id,t.project_ident,t.title,t.description,t.details,t.statu
  (SELECT json_object('id',p.id,'project_ident',p.project_ident,'title',p.title) FROM task_subtasks s JOIN tasks p ON p.id=s.parent_id WHERE s.child_id=t.id),t.review_action,t.task_type,t.changeset_json,
  (SELECT origin_json FROM task_completion_owners WHERE task_id=t.id),
  (t.kind='delegated' AND EXISTS(SELECT 1 FROM task_delegations d JOIN tasks target ON target.id=d.target_task_id AND target.project_ident=d.target_project_ident WHERE d.source_project_ident=t.project_ident AND d.source_task_id=t.id AND target.status='done')),
- (t.status NOT IN ('done','cancelled') AND EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=t.id AND q.answered_at IS NULL))`
+ (t.status NOT IN ('done','cancelled') AND EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=t.id AND q.answered_at IS NULL)),
+ (SELECT submission_json FROM task_integrations WHERE task_id=t.id),
+ COALESCE((SELECT pending FROM task_integrations WHERE task_id=t.id),0),
+ COALESCE((SELECT merged_commit FROM task_integrations WHERE task_id=t.id),''),
+ COALESCE((SELECT commit_sha FROM task_checkout_commits WHERE task_id=t.id),''),
+ COALESCE((SELECT branch FROM task_checkout_commits WHERE task_id=t.id),''),
+ EXISTS(SELECT 1 FROM task_integrations WHERE evaluation_id=t.id)`
 
 func scanTask(row scanner) (*Task, error) {
 	var t Task
-	var labels, origin, routing, requester, parent, changeset, completion *string
-	err := row.Scan(&t.ID, &t.ProjectIdent, &t.Title, &t.Description, &t.Details, &t.Status, &t.Rank, &labels, &t.Hostname, &t.OwnerAgentID, &t.Reporter, &t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &t.DoneAt, &t.Kind, &t.DelegatedToProjectIdent, &t.DelegatedToTaskID, &origin, &t.Goal, &routing, &requester, &parent, &t.ReviewAction, &t.TaskType, &changeset, &completion, &t.DelegationReady, &t.WaitingOnUser)
+	var labels, origin, routing, requester, parent, changeset, completion, submission *string
+	err := row.Scan(&t.ID, &t.ProjectIdent, &t.Title, &t.Description, &t.Details, &t.Status, &t.Rank, &labels, &t.Hostname, &t.OwnerAgentID, &t.Reporter, &t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &t.DoneAt, &t.Kind, &t.DelegatedToProjectIdent, &t.DelegatedToTaskID, &origin, &t.Goal, &routing, &requester, &parent, &t.ReviewAction, &t.TaskType, &changeset, &completion, &t.DelegationReady, &t.WaitingOnUser, &submission, &t.MergePending, &t.MergedCommit, &t.CheckoutCommit, &t.CheckoutBaseBranch, &t.IntegrationEvaluation)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -204,7 +216,7 @@ func scanTask(row scanner) (*Task, error) {
 	for _, field := range []struct {
 		raw   *string
 		value any
-	}{{origin, &t.OwnerOrigin}, {parent, &t.Parent}, {completion, &t.CompletionOwner}, {changeset, &t.Changeset}} {
+	}{{origin, &t.OwnerOrigin}, {parent, &t.Parent}, {completion, &t.CompletionOwner}, {changeset, &t.Changeset}, {submission, &t.Submission}} {
 		if field.raw != nil {
 			if err := json.Unmarshal([]byte(*field.raw), field.value); err != nil {
 				return nil, err
@@ -375,6 +387,7 @@ func hasLabel(labels []string, needle string) bool {
 // parking, dispatch and delegated transitions require their full workflows.
 type TaskTransitionPolicy struct {
 	submissionReviewVerdict bool
+	integrationEvaluated    bool
 	HumanRequest            bool
 	RequireChangeset        bool
 	ConfirmedNoChanges      bool

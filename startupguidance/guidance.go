@@ -1,7 +1,12 @@
 // Package startupguidance builds the source-compatible physical startup context.
 package startupguidance
 
-import "path/filepath"
+import (
+	"context"
+	"path/filepath"
+
+	projectid "github.com/nitecon/amux/identity/project"
+)
 
 const (
 	SessionGuidance = "[Amux session guidance] Use the configured amux MCP server for task tracking. Use task_get to read the assignment, task_comment to report progress, and task_agents and task_reassign for a handoff. Associate substantive untracked work with a fitting task. Read task details/comments and platform requirements, then claim before starting; respect another execution's ownership. Read the proposed parent before creating scoped subtasks. Root exceptions use --root-reason user-directed or principle with a specification recording the explicit request or concrete core-principle finding, evidence and acceptance criteria; otherwise ask the user to create the root. Reviews and cross-project handoffs require fitting parents. Keep cross-project implementation in a delegated task under the source parent. Finish code with amux submit-work, listing every changed file; never commit or push task work directly or add attribution lines. When you need a user decision to continue, ask with task_ask (not only a comment or conversation reply) and wait for the answer on the task. Read normal task text; do not parse it with --json or scripts. Do not use native todo/plan tools; subagent and background tools remain available."
@@ -11,6 +16,24 @@ const (
 
 func Context(codeTools, memoryTools bool, memories string) string {
 	return contextWithHints(SessionGuidance, codeTools, memoryTools, memories)
+}
+
+// ContextForCheckout adds checkout-specific instructions for a marked
+// Amux-managed task worktree.
+func ContextForCheckout(project string, codeTools, memoryTools bool, memories string) string {
+	return contextWithHints(SessionGuidance, codeTools, memoryTools, memories) + CheckoutInstruction(project)
+}
+
+// CheckoutInstruction returns guidance only for a recognized managed task worktree.
+func CheckoutInstruction(project string) string {
+	if managedTaskWorktree(project) {
+		return "\nYou are already in this task’s worktree. Work in this checkout and use its existing task branch. Do not create another worktree."
+	}
+	return ""
+}
+
+func managedTaskWorktree(project string) bool {
+	return projectid.IsManagedWorktree(context.Background(), filepath.Clean(project))
 }
 
 func LocalConversationContext(codeTools, memoryTools bool, memories string) string {

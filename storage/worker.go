@@ -23,6 +23,7 @@ type WorkerRun struct {
 	Project           string       `json:"project"`
 	ConversationID    string       `json:"conversation_id"`
 	LocalTaskID       string       `json:"-"` // Task ID for a gateway without server-side conversations.
+	LargeRepository   bool         `json:"-"` // True for an execution on the shared default-branch checkout.
 	Directory         string       `json:"directory"`
 	Command           []string     `json:"command,omitempty"`
 	Owner             agent.Origin `json:"owner"`

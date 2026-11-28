@@ -5,7 +5,7 @@ package desktopapp
 import (
 	"os/exec"
 
-	"github.com/nitecon/amux/internal/hidewindow"
+	"github.com/nitecon/amux/hidewindow"
 )
 
 func hideClientWindow(command *exec.Cmd) {

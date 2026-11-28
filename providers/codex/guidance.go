@@ -21,7 +21,7 @@ func DeveloperInstructions(project string) string {
 	_, codeTools := bundledtools.Path("", os.Getenv("AMUX_BUNDLED_DIR"), "agent-tools")
 	_, memoryTools := bundledtools.Path("", os.Getenv("AMUX_BUNDLED_DIR"), "memory")
 	memories := bundledtools.DurableMemories(project, query)
-	return startupguidance.Context(codeTools, memoryTools, memories)
+	return startupguidance.ContextForCheckout(project, codeTools, memoryTools, memories)
 }
 
 func codexConfigHasDeveloperInstructions(project string) bool {

@@ -130,7 +130,7 @@ func runTestsWithMCPBinary(m *testing.M) int {
 	}
 	defer os.RemoveAll(directory)
 	binary := filepath.Join(directory, "amux.exe")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, "../../cmd")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, "../cmd")
 	build.Stdout, build.Stderr = os.Stderr, os.Stderr
 	if err := build.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "build MCP test binary:", err)

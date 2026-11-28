@@ -18,7 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/desktop"
-	"github.com/nitecon/amux/internal/clientcontrol"
+	"github.com/nitecon/amux/clientcontrol"
 	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/update"
 )

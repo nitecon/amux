@@ -4,7 +4,7 @@ import (
 	"context"
 	"os"
 
-	"github.com/nitecon/amux/internal/desktopapp"
+	"github.com/nitecon/amux/desktopapp"
 	"github.com/urfave/cli/v3"
 )
 

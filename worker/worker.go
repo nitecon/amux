@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -27,14 +28,20 @@ type EventArchive func(context.Context, storage.WorkerRun) (conversation.Sink, e
 // EventObserver receives journal events after the gateway acknowledges them.
 type EventObserver func(storage.WorkerRun, string, conversation.Event)
 
+// Maintenance runs after provider shutdown so a finished agent cannot race
+// checkout cleanup. It is also invoked by host startup reconciliation.
+type Maintenance func(context.Context, storage.WorkerRun) error
+
 type Config struct {
 	Observe           EventObserver
+	Maintenance       Maintenance
 	Archive           EventArchive
 	Store             *storage.Store
 	Client            *gatewayclient.Client
 	RunID             string
 	Open              Open
 	followUp          bool
+	checkoutReserved  *os.File
 	AdvertisePresence bool
 }
 
@@ -118,6 +125,9 @@ func retry(ctx context.Context, operation func() error) error {
 	}
 }
 func Run(parent context.Context, config Config) (runErr error) {
+	if config.checkoutReserved != nil {
+		defer config.checkoutReserved.Close()
+	}
 	if config.Store == nil || config.Client == nil || config.RunID == "" {
 		return fmt.Errorf("worker requires local journal, gateway and run ID")
 	}
@@ -151,8 +161,19 @@ func Run(parent context.Context, config Config) (runErr error) {
 	if err != nil {
 		return err
 	}
+	var checkoutLease *os.File
+	defer func() {
+		if checkoutLease != nil {
+			_ = checkoutLease.Close()
+		}
+	}()
 	if config.Observe != nil {
 		defer config.Observe(*r, "", conversation.Event{Kind: "closed"})
+	}
+	if config.Maintenance != nil {
+		maintenanceCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 15*time.Second)
+		_ = config.Maintenance(maintenanceCtx, *r)
+		cancel()
 	}
 	clientRun := ""
 	if config.AdvertisePresence {
@@ -168,6 +189,11 @@ func Run(parent context.Context, config Config) (runErr error) {
 			session.Close()
 		}
 		group.Wait()
+		if config.Maintenance != nil {
+			maintenanceCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 15*time.Second)
+			_ = config.Maintenance(maintenanceCtx, *r)
+			cancel()
+		}
 		if config.followUp && parent.Err() == nil {
 			// Publish the final result while this engine still owns the journal.
 			if err := retry(parent, func() error { return flush(parent, config.Store, config.Client, r.ID, config.Observe) }); err != nil {
@@ -186,6 +212,13 @@ func Run(parent context.Context, config Config) (runErr error) {
 		if reportErr = retry(parent, func() error { return sendRunPresence(parent, config.Client, current, report, hostname) }); reportErr != nil {
 			return reportErr
 		}
+	}
+	checkoutLease, err = taskCheckout(parent, config.Client, r, config.checkoutReserved)
+	if err != nil {
+		if parent.Err() != nil {
+			return nil
+		}
+		return err
 	}
 	failures := make(chan error, 3)
 	launch := func(fn func() error) {

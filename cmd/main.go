@@ -10,7 +10,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/internal/amuxruntime"
+	"github.com/nitecon/amux/amuxruntime"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/server"
 	"github.com/rs/zerolog"

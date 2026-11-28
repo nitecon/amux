@@ -78,6 +78,8 @@ func runTaskSubmitWork(ctx context.Context, client *gatewayclient.Client, projec
 	directory := new(string)
 	flags.Flags = append(flags.Flags, &cli.StringFlag{Name: "directory", Value: "", Usage: "explicit checkout directory to submit from (required)", Destination: directory})
 	resume := new(string)
+	integrate := new(bool)
+	flags.Flags = append(flags.Flags, &cli.BoolFlag{Name: "integrate", Usage: "publish approved integration for the task UUID", Destination: integrate})
 	flags.Flags = append(flags.Flags, &cli.StringFlag{Name: "resume-commit", Value: "", Usage: "publish this existing task commit without committing files again", Destination: resume})
 	pathsFile := new(string)
 	flags.Flags = append(flags.Flags, &cli.StringFlag{Name: "paths-file", Value: "", Usage: "JSON array of exact changed paths, for lists too large for command-line arguments", Destination: pathsFile})
@@ -85,8 +87,8 @@ func runTaskSubmitWork(ctx context.Context, client *gatewayclient.Client, projec
 	if err != nil {
 		return err
 	}
-	if len(pos) < 2 || *directory == "" {
-		return fmt.Errorf("usage: tasks submit-work --directory CHECKOUT [--resume-commit SHA] [--paths-file JSON] TASK_UUID MESSAGE [PATHS...]")
+	if (*integrate && len(pos) != 1) || (!*integrate && len(pos) < 2) || *directory == "" {
+		return fmt.Errorf("usage: tasks submit-work --directory CHECKOUT [--resume-commit SHA] [--paths-file JSON] TASK_UUID MESSAGE [PATHS...] (or --integrate TASK_UUID)")
 	}
 	if origin == nil {
 		return fmt.Errorf("tasks submit-work requires a complete native agent origin")
@@ -94,10 +96,14 @@ func runTaskSubmitWork(ctx context.Context, client *gatewayclient.Client, projec
 	if err := worksubmission.ValidateRoot(*directory); err != nil {
 		return err
 	}
-	receipt, err := worksubmission.SubmitTask(ctx, client, worksubmission.Input{
-		Project: project, Root: *directory, TaskID: pos[0], Message: pos[1], Paths: pos[2:], PathsFile: *pathsFile,
-		ResumeCommit: *resume, Origin: origin, Goal: goal,
-	}, preferencesPath)
+	input := worksubmission.Input{
+		Project: project, Root: *directory, TaskID: pos[0], PathsFile: *pathsFile,
+		ResumeCommit: *resume, Integrate: *integrate, Origin: origin, Goal: goal,
+	}
+	if !*integrate {
+		input.Message, input.Paths = pos[1], pos[2:]
+	}
+	receipt, err := worksubmission.SubmitTask(ctx, client, input, preferencesPath)
 	if err != nil {
 		return err
 	}
@@ -127,13 +133,15 @@ func runSubmitWorkAlias(ctx context.Context, args []string, stdout, stderr io.Wr
 	directory := new(string)
 	flags.Flags = append(flags.Flags, &cli.StringFlag{Name: "directory", Value: "", Usage: "explicit checkout directory to submit from (required)", Destination: directory})
 	resume := new(string)
+	integrate := new(bool)
+	flags.Flags = append(flags.Flags, &cli.BoolFlag{Name: "integrate", Usage: "publish approved integration for the task UUID", Destination: integrate})
 	flags.Flags = append(flags.Flags, &cli.StringFlag{Name: "resume-commit", Value: "", Usage: "publish this existing task commit without committing files again", Destination: resume})
 	pathsFile := new(string)
 	flags.Flags = append(flags.Flags, &cli.StringFlag{Name: "paths-file", Value: "", Usage: "JSON array of exact changed paths, for lists too large for command-line arguments", Destination: pathsFile})
 	preferencesOverride := new(string)
 	flags.Flags = append(flags.Flags, &cli.StringFlag{Name: "work-preferences", Value: "", Usage: "work preference JSON path (default: user config directory)", Destination: preferencesOverride})
 	if hasTaskHelp(args) {
-		_, _ = fmt.Fprintln(stderr, "usage: amux submit-work (--server URL | --enrolled-profile PATH) --project IDENT --directory CHECKOUT --session UUID --instance UUID --provider NAME --os OS [--paths-file JSON] [--resume-commit SHA] TASK_UUID MESSAGE [PATHS...]")
+		_, _ = fmt.Fprintln(stderr, "usage: amux submit-work (--server URL | --enrolled-profile PATH) --project IDENT --directory CHECKOUT --session UUID --instance UUID --provider NAME --os OS [--paths-file JSON] [--resume-commit SHA] TASK_UUID MESSAGE [PATHS...] (or --integrate TASK_UUID)")
 		return nil
 	}
 	pos, err := parseOperation(ctx, flags, args)
@@ -150,8 +158,8 @@ func runSubmitWorkAlias(ctx context.Context, args []string, stdout, stderr io.Wr
 	if !providedOrigin || *session == "" || *instance == "" || *provider == "" || *hostOS == "" {
 		return fmt.Errorf("submit-work requires --session, --instance, --provider, and --os")
 	}
-	if len(pos) < 2 || *directory == "" {
-		return fmt.Errorf("usage: amux submit-work --server URL --project IDENT --directory CHECKOUT --session UUID --instance UUID --provider NAME --os OS TASK_UUID MESSAGE [PATHS...]")
+	if (*integrate && len(pos) != 1) || (!*integrate && len(pos) < 2) || *directory == "" {
+		return fmt.Errorf("usage: amux submit-work --server URL --project IDENT --directory CHECKOUT --session UUID --instance UUID --provider NAME --os OS TASK_UUID MESSAGE [PATHS...] (or --integrate TASK_UUID)")
 	}
 	if err := worksubmission.ValidateRoot(*directory); err != nil {
 		return err
@@ -176,10 +184,14 @@ func runSubmitWorkAlias(ctx context.Context, args []string, stdout, stderr io.Wr
 	if flags.IsSet("goal") {
 		selectedGoal = goalFlag
 	}
-	receipt, err := worksubmission.SubmitTask(ctx, client, worksubmission.Input{
-		Project: *project, Root: *directory, TaskID: pos[0], Message: pos[1], Paths: pos[2:], PathsFile: *pathsFile,
-		ResumeCommit: *resume, Origin: origin, Goal: selectedGoal,
-	}, preferencesPath)
+	input := worksubmission.Input{
+		Project: *project, Root: *directory, TaskID: pos[0], PathsFile: *pathsFile,
+		ResumeCommit: *resume, Integrate: *integrate, Origin: origin, Goal: selectedGoal,
+	}
+	if !*integrate {
+		input.Message, input.Paths = pos[1], pos[2:]
+	}
+	receipt, err := worksubmission.SubmitTask(ctx, client, input, preferencesPath)
 	if err != nil {
 		return err
 	}

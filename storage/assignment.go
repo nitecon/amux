@@ -366,6 +366,9 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	if !taskplatform.Matches(task.Labels, candidate.origin.OS) {
 		return false, nil
 	}
+	if task.IntegrationEvaluation && hasLabel(task.Labels, "review-exclude:"+candidate.origin.SessionID) {
+		return false, nil
+	}
 	if task.OwnerOrigin != nil && (task.OwnerOrigin.SessionID != candidate.origin.SessionID || task.OwnerOrigin.InstanceID != candidate.origin.InstanceID) {
 		return false, nil
 	}
@@ -375,7 +378,21 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 		return false, err
 	}
 	if reworkSession.Valid && reworkSession.String != candidate.origin.SessionID {
-		return false, nil
+		if !task.MergePending {
+			return false, nil
+		}
+		peers, err := assignmentReadyCandidates(ctx, q, time.Now().UnixMilli())
+		if err != nil {
+			return false, err
+		}
+		for _, peer := range peers {
+			if peer.origin.SessionID == reworkSession.String {
+				eligible, err := assignmentEligible(ctx, q, task, peer)
+				if err != nil || eligible {
+					return false, err
+				}
+			}
+		}
 	}
 	var released bool
 	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM assignment_releases WHERE task_id=? AND session_id=? AND instance_id=?) OR EXISTS(SELECT 1 FROM task_recovery_sessions WHERE task_id=? AND session_id=?)", task.ID, candidate.origin.SessionID, candidate.origin.InstanceID, task.ID, candidate.origin.SessionID).Scan(&released); err != nil {

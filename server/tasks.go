@@ -130,6 +130,8 @@ func (a *api) registerTaskRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/projects/{ident}/tasks/{id}", a.getTask)
 	mux.HandleFunc("PATCH /v1/projects/{ident}/tasks/{id}", a.transitionTask)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/reorder", a.reorderTasks)
+	mux.HandleFunc("GET /v1/projects/{ident}/tasks/{id}/checkout-binding", a.taskCheckoutBinding)
+	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/checkout-binding", a.taskCheckoutBinding)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/reassign", a.reassignTask)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/assign", a.assignTask)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/comments", a.commentTask)

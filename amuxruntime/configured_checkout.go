@@ -8,7 +8,7 @@ import (
 
 	"github.com/nitecon/amux/gatewayclient"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/internal/clientcontrol"
+	"github.com/nitecon/amux/clientcontrol"
 )
 
 func configuredCheckoutHandler(client *gatewayclient.Client, reloads chan<- clientReload, stopped <-chan struct{}, projectsDirectory func() string) http.HandlerFunc {

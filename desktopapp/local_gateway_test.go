@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/gatewayclient"
-	"github.com/nitecon/amux/internal/gatewayprocess"
+	"github.com/nitecon/amux/gatewayprocess"
 	"github.com/nitecon/amux/storage"
 )
 

@@ -9,8 +9,9 @@ import (
 // ProjectOverview is the native browser's current remote inventory.
 type ProjectOverview struct {
 	Project
-	Agents       int64  `json:"agents"`
-	PendingTasks *int64 `json:"pending_tasks,omitempty"`
+	Agents          int64  `json:"agents"`
+	PendingTasks    *int64 `json:"pending_tasks,omitempty"`
+	LargeRepository bool   `json:"large_repository,omitempty"`
 }
 
 func (s *Store) ProjectOverviews(ctx context.Context, now time.Time) ([]ProjectOverview, error) {
@@ -55,7 +56,14 @@ func (s *Store) ProjectOverviews(ctx context.Context, now time.Time) ([]ProjectO
 	for _, project := range projects {
 		if project.ArchivedAt == nil {
 			count := pending[project.Ident]
-			result = append(result, ProjectOverview{Project: project, Agents: int64(len(sessions[project.Ident])), PendingTasks: &count})
+			overview := ProjectOverview{Project: project, Agents: int64(len(sessions[project.Ident])), PendingTasks: &count}
+			if repository := canonicalProjectRepository(&project); repository != "" {
+				overview.LargeRepository, err = isLargeProjectRepository(ctx, tx, project.Ident, repository)
+				if err != nil {
+					return nil, err
+				}
+			}
+			result = append(result, overview)
 		}
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Ident < result[j].Ident })

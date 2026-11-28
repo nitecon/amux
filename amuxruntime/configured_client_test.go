@@ -22,7 +22,7 @@ import (
 	"github.com/nitecon/amux/gatewayclient"
 	agentid "github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/internal/clientcontrol"
+	"github.com/nitecon/amux/clientcontrol"
 	"github.com/nitecon/amux/internal/localconversation"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
@@ -121,11 +121,15 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 	const project = "checkout-reload"
 	profile := t.TempDir()
 	remote := "https://github.com/nitecon/checkout-reload"
+	canonical, err := projectid.CanonicalRemote(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
 	db, err := storage.Open(ctx, filepath.Join(profile, "application.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.InsertProject(ctx, storage.Project{Ident: project, ChannelName: project, Kind: "repo", CanonicalRemote: &remote}); err != nil {
+	if err := db.InsertProject(ctx, storage.Project{Ident: project, ChannelName: project, Kind: "repo", CanonicalRemote: &canonical}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -154,6 +158,21 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 	projectsRoot := t.TempDir()
 	first := makeConfiguredCheckout(t, projectsRoot, "a-old", remote)
 	second := makeConfiguredCheckout(t, projectsRoot, "z-new", remote)
+	origin := t.TempDir()
+	for _, args := range [][]string{
+		{"-C", origin, "init", "--bare", "--initial-branch=main"},
+		{"-C", first, "config", "url." + filepath.ToSlash(origin) + ".insteadOf", remote},
+		{"-C", second, "config", "url." + filepath.ToSlash(origin) + ".insteadOf", remote},
+		{"-C", first, "symbolic-ref", "HEAD", "refs/heads/main"},
+		{"-C", first, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "Initial project"},
+		{"-C", first, "push", "origin", "main"},
+		{"-C", second, "fetch", "origin", "main"},
+		{"-C", second, "checkout", "-B", "main", "origin/main"},
+	} {
+		if output, err := exec.CommandContext(ctx, "git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("prepare checkout fixture: %v: %s", err, output)
+		}
+	}
 	journal := filepath.Join(t.TempDir(), "workers.db")
 	agent, err := json.Marshal([]string{os.Args[0], "-test.run=^TestNativeACPHelper$"})
 	if err != nil {
@@ -225,7 +244,7 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 			t.Fatal(err)
 		}
 		waitFor("task did not enter expected checkout "+dir, func() bool {
-			_, err := os.Stat(filepath.Join(dir, "prompts"))
+			_, err := os.Stat(filepath.Join(projectsRoot, ".amux", "worktrees", project, task.ID, "prompts"))
 			return err == nil
 		})
 		var thread string
@@ -324,7 +343,7 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 		}
 		waitFor("task did not finish in "+directory, func() bool {
 			header, events, err := localconversation.Read(filepath.Join(transcript, owner.SessionID+".md"), true)
-			if err != nil || header.Directory != directory {
+			if err != nil || header.Directory != filepath.Join(projectsRoot, ".amux", "worktrees", project, task) {
 				return false
 			}
 			for _, event := range events {
@@ -380,9 +399,6 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 		return true
 	})
 	setExcluded(false)
-	if err := os.Remove(filepath.Join(second, "prompts")); err != nil {
-		t.Fatal(err)
-	}
 	resumedTask, resumedThread := beginTask("Task runs again after allowing execution", owners[1], second)
 	finishTask(resumedTask, resumedThread, second, owners[1])
 	settings.ProjectsDirectory = ""

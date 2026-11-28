@@ -5,7 +5,7 @@ import (
 	"os/exec"
 	"unsafe"
 
-	"github.com/nitecon/amux/internal/hidewindow"
+	"github.com/nitecon/amux/hidewindow"
 	"golang.org/x/sys/windows"
 )
 

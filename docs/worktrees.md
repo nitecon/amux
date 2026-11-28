@@ -1,8 +1,17 @@
 # Task worktrees
 
-Status: design proposal. Nothing here is implemented. The items under
-[Validate before building](#validate-before-building) and
-[Open questions](#open-questions) must be settled first.
+Status: Release A implementation in progress. Task worktree provisioning,
+managed-worktree startup guidance, and a cleanup runner are implemented. The
+configured client reconciles on startup and every five minutes, and worker runs
+also reconcile before and after execution. At twice the configured local pool
+slots, it removes unused clean worktrees whose exact HEAD is still reachable
+from the live remote branch, and asks the current task owner about retained
+candidates. Completion cleanup also retires a task branch after the source task
+is done, its merged commit is verified on the live target, and its descendants
+are closed; deletion is guarded against a moved remote tip. This document records the target contract for Release A of the
+[task continuity milestones](goals/tasks.md#milestones). The code this builds
+on is listed under [existing foundations](goals/tasks.md#existing-foundations).
+The [agreed decisions](#agreed-decisions) summarize the worktree contract.
 
 ## Goal
 
@@ -11,7 +20,9 @@ continue on another machine, or in the same folder on one machine, without
 depending on what a previous agent left on disk.
 
 - Task `abc-123` is worked on branch `amux/abc-123` in worktree `abc-123`.
-- The author and the reviewer use the same task folder, one after the other.
+- A subtask has its own branch and worktree, created from its parent task's
+  branch.
+- A review has its own worktree, created from the submitted commit.
 - If the folder is missing (another machine, or it was cleaned up), amux checks
   it out again from the pushed branch.
 
@@ -25,6 +36,25 @@ existing work-submission branch prefix (`amux/` by default). This is the name
 pull-request mode already pushes to; see
 [Submitting work](gateway-cli.md#submitting-work).
 
+The [task continuity target](goals/tasks.md#target-state) pairs that branch
+with the task's primary conversation using the same UUID. Same-project
+delegation keeps the branch when ownership moves to another machine or OS.
+The sender confirms that its changes are committed and pushed, and tooling
+verifies the remote branch commit before transferring ownership. The receiving
+agent opens its own worktree for that commit on the existing branch.
+Record the repository identity, remote, branch, and prefix when the branch is
+first published. Confirm that the receiving checkout belongs to the same
+repository and can fetch the recorded commit.
+
+A subtask's branch starts from its parent task's branch, so the subtasks
+converge on the parent's code. A subtask can pull later commits from the
+parent branch.
+
+A review is its own task. Its branch and worktree start from the submitted
+commit of the task under review, so the reviewer checks committed work only.
+When the author pushes changes in response to the review, the review branch
+fast-forwards to the new submitted commit.
+
 ## Worktree location
 
 amux uses the first available root:
@@ -32,36 +62,52 @@ amux uses the first available root:
 1. `<projects_directory>/.amux/worktrees`, when the client has a projects
    directory configured.
 2. `~/.amux/worktrees`.
-3. The system temporary directory.
 
 The worktree is `<root>/<project>/<task UUID>`. Checkout discovery reads only
 the direct children of the projects directory, so these folders are not listed
 as project checkouts.
 
-A temporary directory can be cleared by the system at any time. Only unpushed
-work is lost when that happens; see [Pushed work only](#pushed-work-only).
+Report checkout as blocked if a durable root cannot be used. Preserve paths
+with unpublished changes across application restarts.
 
 ## Size limit
 
 Worktrees are used only when the repository is at most 500 MB. The limit is
 configurable.
 
-A larger repository keeps today's behaviour: agents share the existing
-checkout, one writer at a time, with the current submission modes. No task
-branch or worktree is created.
+Measure the bare Git data. For a normal checkout, use the repository's `.git`
+directory. For a linked worktree, resolve the shared Git directory. Include
+stored Git LFS data, including an external LFS storage directory when configured,
+and count it once. Builds and ignored files in the working checkout are outside
+this measurement.
+
+A larger repository stays on its default branch on every machine. It has no
+task branches. No agent may create a worktree, a branch, or a pull request
+there. Agents commit and push to the default branch from the existing project
+checkout. Leave the task queued until an eligible agent has an available
+existing checkout on the default branch. Keep one writer at a time in a shared
+checkout. On assignment, tell the agent to use the existing checkout and stay
+on the default branch. Waiting for an eligible checkout does not count as agent
+inactivity.
 
 ## Ensuring a worktree
 
-amux runs this before it starts any agent on a task, whether author or
-reviewer:
+Amux runs these checks before starting an author or reviewer on a task that
+uses a worktree. Large repositories use the assigned existing checkout.
 
 1. **The folder exists.** Fetch the task branch and fast-forward. If the folder
    has uncommitted changes or has diverged from the remote branch, stop and
-   report on the task. Never reset.
+   report on the task. Never reset. The exception is a folder left by an
+   execution that was fenced by forced reassignment: after verifying the old
+   worker has stopped and the checkout lock is held, its unpublished changes
+   are discarded and the folder is brought to the published branch.
 2. **The folder is missing and the branch is on the remote.** Fetch the branch
    and add the worktree from it.
-3. **Neither exists.** Create the branch from the default branch, add the
-   worktree, and push the branch with its upstream set.
+3. **Neither exists on first checkout.** Create the branch, add the worktree,
+   and push the branch with its upstream set. A top-level task starts from the
+   default branch, a subtask from its parent task's branch, and a review from
+   the submitted commit. For a previously published task, report a missing
+   branch or commit as blocked.
 
 amux then starts the agent with the worktree as its checkout.
 
@@ -71,53 +117,88 @@ Only pushed commits reach another machine. Handoff therefore means pushed:
 
 - `amux submit-work` in a task worktree commits the listed paths and pushes to
   the task branch.
-- A reviewer reviews the pushed tip of the task branch. On one machine the
-  reviewer also sees any uncommitted files in the shared folder; those are not
-  part of the submission.
+- A reviewer reviews the recorded submitted commit in the review's own
+  worktree. Uncommitted changes in the author's worktree are never part of the
+  review.
 - Ignored and untracked files, including build output, do not travel. A fresh
   worktree needs its own build.
+- Forced reassignment discards the failed execution's unpublished work. The
+  successor starts from the last published commit. See
+  [delegation and recovery](goals/tasks.md#delegation-and-recovery).
 
-Two agents writing in the same task folder at the same time have the same
-problems as a shared checkout today. Author then reviewer is the supported
-sequence.
+One agent writes in a task folder at a time. The author, each subtask, and the
+reviewer each work in their own worktree.
 
 ## Merge on completion
 
-amux merges the task branch into the default branch when the task becomes
-done, so the merge is recorded on the task that produced it.
+Amux starts the merge when completion is requested. It records the verified
+merge before marking the task done.
 
 With submission review enabled, that point is the reviewer's approval: today an
 `approved` verdict moves the source task to done, and `changes_requested`
 returns it to the queue for its author. Without review, it is the ordinary Done
 transition.
 
-The merge runs in the task worktree and does not touch the main checkout:
+The last agent to commit and push the task changes owns the merge and runs it
+in the task worktree. The merge is assigned work. If that agent is unavailable
+or inactive, the usual [nudge path](goals/tasks.md#delegation-and-recovery)
+applies and the merge is delegated to another eligible agent. A subtask merges
+into its parent task's branch. A top-level task merges into the default branch.
+A large repository has no task branch to merge: its commits are already on the
+default branch, and completion verifies the pushed commit. If branch protection
+prevents a direct push, ask a task question and keep the task blocked.
 
-1. Fetch the default branch and merge it into the task branch.
-2. Push the result to the default branch as a fast-forward, without force. If
-   the default branch moved in the meantime, repeat from step 1.
-3. Record the merged commit SHA on the task and mark it done.
+1. Fetch and integrate the latest target branch (parent for a subtask, default
+   for a top-level task). Evaluate the combined result,
+   resolve conflicts, and confirm the task changes still work with upstream.
+2. Push the result without force, or use the required pull-request flow. If the
+   target branch moves, integrate the new upstream before pushing again.
+3. Record the merged commit SHA. Assign a separate evaluation of the merged
+   result to an independent agent. That agent checks that the combined result
+   serves both sets of work and fixes, commits, and pushes any failure under
+   its current task. Keep the task pending until the merge and evaluation pass.
 
-If the merge conflicts, amux aborts it, comments on the task, and returns the
-task to its author. The task is not done until its work is on the default
-branch.
+A changed default branch does not reopen review of the existing submission.
+The independent evaluation checks the integrated result. Approval remains tied
+to the submitted task commit. Ask a task question if a checkout, conflict, or
+required check blocks progress.
 
-Git and the task store cannot commit together. If the push succeeds and
-recording fails, amux retries the recording; a task branch that is already an
-ancestor of the default branch counts as merged.
+Git and SQLite commit separately. If the push succeeds and recording fails,
+reconcile from the observed remote commit before retrying the state write.
 
 ## Cleanup
 
-Today amux has no registry linking worktrees to tasks. Reassignment stops the
-old native worker but leaves any worktree an agent created, and its creator
-stays responsible for it. Naming the worktree and branch by task UUID provides
-that link for worktrees amux creates; worktrees an agent creates on its own
-remain the agent's to clean up.
+Amux marks worktrees it creates and names their paths and branches from the
+task UUID. Reassignment stops the old native worker but currently does not
+remove its worktree. Worktrees created outside Amux remain outside the managed
+cleanup scope.
 
-amux removes a task worktree and deletes its branch after a successful merge.
-A worktree with everything pushed can also be removed earlier, because the next
-agent's ensure step recreates it. A worktree with uncommitted or unpushed work
-is kept and reported.
+When a task and all its subtasks close, Amux removes their worktrees, including
+review worktrees, on every machine that has the project. A reconciliation loop
+repeats the check, so a machine that was offline at close is cleaned up later.
+Remove a worktree only when it is no longer in use. Check that it
+has no uncommitted changes and that its commits are recoverable from a remote
+branch or the merged result. Retire the task branch only after a successful
+merge. Keep and report any worktree that still contains local-only work.
+
+An agent-run maintenance hook counts Amux-managed worktrees on the machine
+against the number of configured local agent slots, including idle slots. At
+two or more worktrees per slot, clean up unused worktrees whose changes are
+committed and recoverable remotely. For worktrees that need a decision, ask a
+cleanup question identifying their tasks, paths, and unpublished changes. With
+zero configured slots, completion cleanup still applies.
+
+Use the same local checkout lock for startup and cleanup. Immediately before
+removal, recheck the task's completion conditions, execution leases, Git
+status, and recoverability of the exact commit. Keep unfamiliar worktrees,
+untracked user files, and in-progress Git operations for review. Deduplicate
+cleanup questions for an unchanged candidate set. The maintenance hook
+removes local worktrees only. Remote branch retirement follows verified merge
+and must check that the branch tip has not changed.
+
+When launching an agent in a task worktree, include this instruction in its
+startup guidance: “You are already in this task’s worktree. Work in this
+checkout and use its existing task branch. Do not create another worktree.”
 
 ## Validate before building
 
@@ -127,19 +208,40 @@ is kept and reported.
   register, claim, submit, and complete a task.
 - **Branch upstream.** Confirm that commit-and-push mode pushes to the task
   branch from a worktree without changes.
+- **Protected default branches.** Verify how the pull-request flow reports
+  completion and identifies the merged submission. Keep the task pending until
+  the merge is verified.
+- **Windows path length.** Test the full UUID path under the configured root.
+  If it cannot be created, surface a checkout block and allow a shorter durable
+  root. Preserve the task and branch UUID.
 
-## Open questions
+## Agreed decisions
 
-- **Protected default branches.** A direct push to the default branch fails
-  where the host requires pull requests. Decide whether those projects stay on
-  pull-request mode without amux merging.
-- **Merged content differs from reviewed content** when the default branch
-  moved after review. This proposal accepts a merge without conflicts. Decide
-  whether such a merge needs another check first.
-- **What the size limit measures.** The cost of a worktree is its checked-out
-  files, not the shared object store. Proposed: the size of the tracked files
-  on the default branch.
-- **Which machine merges.** The gateway has no checkout. Proposed: the client
-  of the agent whose action completed the task.
-- **Windows path length.** A full task UUID under a deep root can exceed the
-  default path limit for repositories with long paths.
+- **Size and scheduling.** The default limit is 500 MB and can be configured.
+  Measure the bare or shared Git directory including Git LFS. Exclude builds
+  and ignored checkout files. Above the limit, Amux disables worktrees and
+  leaves the task queued until an eligible agent has an available checkout on
+  the default branch. No agent creates a worktree, branch, or pull request in
+  that repository. Waiting for a checkout does not count toward inactivity
+  reassignment.
+- **Branch origins.** A top-level task branches from the default branch. A
+  subtask branches from its parent task's branch. A review gets its own
+  worktree at the submitted commit and fast-forwards when the author pushes
+  changes.
+- **Handoff and cleanup.** Same-project delegation requires a verified published
+  commit. Forced reassignment discards unpublished work, and the successor
+  starts from the last published commit. The successor preloads the existing
+  server conversation before execution. When a task and its subtasks close,
+  Amux removes their worktrees on every machine with the project, and a
+  reconciliation loop catches any that were missed. The maintenance hook
+  evaluates cleanup at twice the configured local slot count.
+
+- **Merge ownership and evaluation.** The last agent to commit and push
+  integrates upstream and verifies its changes. An independent agent evaluates
+  the merged result and fixes, commits, and pushes failures under its current
+  task. A newer default branch does not trigger another review of existing code.
+  If the merge owner is unavailable, the merge follows the same nudge and
+  delegation path as any other work.
+- **Blocked checkout.** The assigned agent asks a task question if it cannot
+  continue. The task, branch, and conversation retain their existing identities
+  and project binding.
