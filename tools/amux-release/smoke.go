@@ -79,7 +79,7 @@ func smoke(target string, p platform, directory, archivePath, revision string) e
 	if err = writeFiles(baselineDir, previous); err != nil {
 		return err
 	}
-	if err = smokeExecutables(baselineDir, p, baseline.GoOS == "", true); err != nil {
+	if err = smokeExecutables(baselineDir, p, baseline.GoOS == "", true, ""); err != nil {
 		return err
 	}
 	file, err := os.Open(archivePath)
@@ -110,10 +110,10 @@ func smoke(target string, p platform, directory, archivePath, revision string) e
 		return err
 	}
 	fmt.Printf("Verified baseline %s (%s) and package %s (%s)\n", baseline.Version, baseline.Revision, b.Version, b.Revision)
-	return smokeExecutables(directory, p, false, false)
+	return smokeExecutables(directory, p, false, false, b.Version)
 }
 
-func smokeExecutables(dir string, p platform, rust, baseline bool) error {
+func smokeExecutables(dir string, p platform, rust, baseline bool, version string) error {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return err
@@ -155,6 +155,15 @@ func smokeExecutables(dir string, p platform, rust, baseline bool) error {
 		cmd.Env = append(os.Environ(), "AGENT_TOOLS_NO_UPDATE=1")
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("%s smoke failed: %s (%v)", name, output, err)
+		}
+	}
+	if version != "" {
+		want := "amux version " + version
+		for _, name := range names[:2] {
+			output, err := exec.Command(filepath.Join(dir, name), "--version").CombinedOutput()
+			if err != nil || strings.TrimSpace(string(output)) != want {
+				return fmt.Errorf("%s --version did not match BUILD.json version %s: %q (%v)", name, version, output, err)
+			}
 		}
 	}
 	return nil

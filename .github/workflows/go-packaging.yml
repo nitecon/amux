@@ -77,17 +77,28 @@ jobs:
       - name: Check concurrent checkout and workflow operations
         if: runner.os == 'Linux'
         run: go test -race -timeout 20m ./identity/project ./worksubmission ./worker ./storage
-      - name: Prepare build directory
+      - name: Resolve package version and prepare build directory
         shell: bash
-        run: mkdir -p bin
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*')"
+          fi
+          go run ./tools/amux-release check-tag "$tag"
+          printf 'RELEASE_TAG=%s\n' "$tag" >> "$GITHUB_ENV"
+          mkdir -p bin
       - name: Build Amux
-        run: go build -tags desktop -trimpath -o "bin/amux${{ matrix.ext }}" ./cmd
+        shell: bash
+        run: go build -tags desktop -trimpath -ldflags "-X main.version=${RELEASE_TAG#v}" -o "bin/amux${{ matrix.ext }}" ./cmd
       - name: Preserve desktop launcher
         if: runner.os != 'Windows'
         run: cp bin/amux bin/amux-desktop
       - name: Build Windows desktop
         if: runner.os == 'Windows'
-        run: go build -tags desktop -trimpath -ldflags "-H=windowsgui" -o bin/amux-desktop.exe ./cmd
+        shell: bash
+        run: go build -tags desktop -trimpath -ldflags "-H=windowsgui -X main.version=${RELEASE_TAG#v}" -o bin/amux-desktop.exe ./cmd
       - name: Desktop CLI argument smoke
         shell: bash
         run: |
@@ -95,7 +106,6 @@ jobs:
           # not open the GUI or prove that a graphical session can render it.
           bin/amux-desktop${{ matrix.ext }} --help
       - name: Assemble and smoke test portable install
-        id: package
         shell: bash
         env:
           AMUX_RELEASE_GITHUB_TOKEN: ${{ github.token }}
@@ -106,32 +116,27 @@ jobs:
           cp "target/bundled/agent-tools${{ matrix.ext }}" "target/bundled/memory${{ matrix.ext }}" dist/install/
           cp LICENSE dist/install/
           cp assets/models.json dist/install/models.json
+          version_args=(--version "$RELEASE_TAG")
           if [ "$GITHUB_REF_TYPE" = tag ]; then
-            tag="$GITHUB_REF_NAME"
-            package_id="$tag"
-            version_args=(--version "$tag")
+            package_id="$RELEASE_TAG"
           else
-            tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*')"
             package_id="$GITHUB_SHA"
-            version_args=(--version "$tag" --candidate-only)
+            version_args+=(--candidate-only)
           fi
           package_name="amux-${{ matrix.platform }}-$package_id.${{ matrix.archive }}"
           go run ./tools/amux-release package --bundle dist/install --target "${{ matrix.target }}" --revision "$GITHUB_SHA" --output "dist/$package_name" "${version_args[@]}"
           go run ./tools/amux-release smoke --bundle "dist/$package_name" --target "${{ matrix.target }}" --revision "$GITHUB_SHA" --output dist/installed
-          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
       - name: Verify upgrade with the shipped updater
         shell: bash
-        env:
-          TAG: ${{ steps.package.outputs.tag }}
         run: |
           set -euo pipefail
           directory=dist
           if [ "$GITHUB_REF_TYPE" != tag ]; then
             directory=dist/handoff
             go run ./tools/amux-release package --bundle dist/install --target "${{ matrix.target }}" --revision "$GITHUB_SHA" \
-              --version "$TAG" --output "$directory/amux-${{ matrix.platform }}-$TAG.${{ matrix.archive }}"
+              --version "$RELEASE_TAG" --output "$directory/amux-${{ matrix.platform }}-$RELEASE_TAG.${{ matrix.archive }}"
           fi
-          python scripts/test_release_handoff.py "$directory/amux-${{ matrix.platform }}-$TAG.${{ matrix.archive }}" --source-bin bin
+          python scripts/test_release_handoff.py "$directory/amux-${{ matrix.platform }}-$RELEASE_TAG.${{ matrix.archive }}" --source-bin bin
       - name: Build the one-time conversation importer
         if: github.ref_type != 'tag' || github.ref == 'refs/tags/v0.12.0'
         shell: bash
