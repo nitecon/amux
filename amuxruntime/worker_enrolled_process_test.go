@@ -130,6 +130,11 @@ func TestHeadlessClientAcceptsAssignmentFromAnotherEnrolledPeer(t *testing.T) {
 		store.Close()
 		t.Fatal(err)
 	}
+	// Make the operator assign first while keeping automatic routing active during adoption.
+	if err := store.SetPluginEnabled(ctx, "assignment", false); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -202,13 +207,17 @@ func TestHeadlessClientAcceptsAssignmentFromAnotherEnrolledPeer(t *testing.T) {
 	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan error, 1)
+	var workerLogs bytes.Buffer
 	go func() {
-		workerDone <- runHeadlessClient(workerCtx, []string{"--state", state, "--enrolled-profile", workerProfile}, io.Discard, io.Discard)
+		workerDone <- runHeadlessClient(workerCtx, []string{"--state", state, "--enrolled-profile", workerProfile}, io.Discard, &workerLogs)
 	}()
 	defer func() {
 		stopWorker()
 		if err := <-workerDone; err != nil {
 			t.Errorf("headless client: %v", err)
+		}
+		if t.Failed() && workerLogs.Len() > 0 {
+			t.Logf("headless worker diagnostics:\n%s", workerLogs.String())
 		}
 	}()
 	tick := time.NewTicker(25 * time.Millisecond)
@@ -230,6 +239,9 @@ func TestHeadlessClientAcceptsAssignmentFromAnotherEnrolledPeer(t *testing.T) {
 		}
 	}
 	if _, err := operator.AssignTask(ctx, project, task.ID, target); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := operator.SetPluginEnabled(ctx, "assignment", true); err != nil {
 		t.Fatal(err)
 	}
 	for {

@@ -111,7 +111,7 @@ func captureNativeDeliveryAdoptionIn(ctx context.Context, tx *sql.Tx, task *Task
 	var promptExists int
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_runs r JOIN amux_thread_commands c
 	 ON c.conversation_id=r.conversation_id AND c.id=r.prompt_id WHERE r.run_id=? AND r.task_id=?
-	 AND r.session_id=? AND r.conversation_id=? AND r.prompt_id=? AND c.sequence=1 AND c.kind='prompt')`, runID, task.ID, owner.SessionID, conversationID, promptID).Scan(&promptExists); err != nil {
+	 AND r.session_id=? AND r.conversation_id=? AND r.prompt_id=? AND c.kind='prompt')`, runID, task.ID, owner.SessionID, conversationID, promptID).Scan(&promptExists); err != nil {
 		return err
 	}
 	if promptExists == 0 {
@@ -247,7 +247,7 @@ func validateNativeAdoptionProof(ctx context.Context, q queryer, i nativeNoticeI
 	 JOIN amux_thread_commands p ON p.conversation_id=c.id WHERE c.id=? AND c.project_ident=? AND c.task_id=?
 	 AND t.project_ident=? AND json_extract(c.owner_json,'$.session_id')=?
 	 AND json_extract(c.owner_json,'$.provider')=? AND json_extract(c.owner_json,'$.os')=?
-	 AND p.id=? AND p.sequence=1 AND p.kind='prompt')`, i.conversationID, i.project, i.taskID, i.project,
+	 AND p.id=? AND p.kind='prompt')`, i.conversationID, i.project, i.taskID, i.project,
 		i.receiver.SessionID, i.receiver.Provider, i.receiver.OS, i.promptID).Scan(&found)
 	return found != 0, err
 }

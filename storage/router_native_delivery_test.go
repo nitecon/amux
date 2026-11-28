@@ -251,7 +251,10 @@ func TestNativeDeliveryAdoptionReceiptSurvivesOfferInvalidationAndExpiry(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	promptID, runID := uuid.NewString(), uuid.NewString()
+	earlierID, promptID, runID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	if _, err := s.EnqueueConversationCommand(ctx, "tasks", c.ID, earlierID, conversation.Command{Kind: "prompt", Text: "prompt accepted before adoption"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.EnqueueConversationCommand(ctx, "tasks", c.ID, promptID, conversation.Command{Kind: "prompt", Text: "atomic initial assignment prompt"}); err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +283,7 @@ func TestNativeDeliveryAdoptionReceiptSurvivesOfferInvalidationAndExpiry(t *test
 		t.Fatalf("captured adoption should ack even after expiry/offer deletion: pending=%t err=%v", pending, err)
 	}
 	commands, err := s.ConversationCommands(ctx, "tasks", c.ID, 0, 10)
-	if err != nil || len(commands) != 1 || commands[0].ID != promptID {
+	if err != nil || len(commands) != 2 || commands[0].ID != earlierID || commands[1].ID != promptID {
 		t.Fatalf("adoption must not enqueue a second prompt: %+v err=%v", commands, err)
 	}
 	assertEqual(t, s.db, "SELECT status FROM amux_native_delivery_receipts WHERE notify_uid='"+uid+"'", "completed")
