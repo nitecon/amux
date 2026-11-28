@@ -209,7 +209,12 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 
 	clientCtx, stopClient := context.WithCancel(ctx)
 	done := make(chan error, 1)
-	go func() { done <- runHeadlessClient(clientCtx, nil, io.Discard, io.Discard) }()
+	hostLog, err := os.Create(filepath.Join(t.TempDir(), "host.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hostLog.Close()
+	go func() { done <- runHeadlessClient(clientCtx, nil, io.Discard, hostLog) }()
 	defer func() {
 		stopClient()
 		if err := <-done; err != nil {
@@ -417,35 +422,61 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 		}
 		return chat != nil
 	})
-	const prompt = "Read the fixture checkout"
-	if err := operator.Enqueue(ctx, project, chat.ID, uuid.NewString(), conversation.Command{Kind: "prompt", Text: prompt}); err != nil {
-		t.Fatal(err)
-	}
-	streamCtx, stopStream := context.WithTimeout(ctx, 8*time.Second)
-	defer stopStream()
-	finished := errors.New("fleet turn completed")
-	receivedInput, receivedOutput := false, false
-	err = operator.Stream(streamCtx, project, chat.ID, gatewayclient.Cursor{}, func(frame gatewayclient.Frame) error {
-		if frame.Event == nil {
+	runFleetTurn := func(prompt string, cursor gatewayclient.Cursor) gatewayclient.Cursor {
+		t.Helper()
+		commandID := uuid.NewString()
+		if err := operator.Enqueue(ctx, project, chat.ID, commandID, conversation.Command{Kind: "prompt", Text: prompt}); err != nil {
+			t.Fatal(err)
+		}
+		streamCtx, stopStream := context.WithTimeout(ctx, 8*time.Second)
+		defer stopStream()
+		finished := errors.New("fleet turn completed")
+		receivedInput, receivedOutput := false, false
+		var latestCommand *storage.ConversationCommand
+		err := operator.Stream(streamCtx, project, chat.ID, cursor, func(frame gatewayclient.Frame) error {
+			if frame.Event == nil {
+				if frame.Command != nil {
+					cursor.Commands = frame.Command.Revision
+					if frame.Command.ID == commandID {
+						latestCommand = frame.Command
+					}
+				}
+				if frame.Type == "ready" {
+					cursor.Generation = frame.Generation
+				}
+				return nil
+			}
+			cursor.Events = frame.Event.Sequence
+			switch frame.Event.Event.Kind {
+			case "user_message":
+				receivedInput = frame.Event.Event.Text == prompt
+			case "text_delta":
+				receivedOutput = frame.Event.Event.Text == "Inspecting headless task" &&
+					frame.Event.Author != nil && frame.Event.Author.AgentID == agentID
+			case "permission":
+				return operator.Enqueue(streamCtx, project, chat.ID, uuid.NewString(), conversation.Command{
+					Kind: "permission", PermissionEventID: frame.Event.ID, OptionID: "reject",
+				})
+			case "turn_completed":
+				return finished
+			}
 			return nil
+		})
+		if !errors.Is(err, finished) || !receivedInput || !receivedOutput {
+			log, _ := os.ReadFile(hostLog.Name())
+			thread, lookupErr := operator.Conversation(ctx, project, chat.ID)
+			var slots []storage.WorkerPoolSlot
+			if store, err := storage.Open(ctx, journal); err == nil {
+				slots, _ = store.WorkerPoolSlots(ctx, poolIDs[0])
+				store.Close()
+			}
+			t.Fatalf("fleet turn %q got input %v, output %v, err %v, cursor %+v, latest command %+v, thread %+v (%v), local slots %+v\nhost log:\n%s",
+				prompt, receivedInput, receivedOutput, err, cursor, latestCommand, thread, lookupErr, slots, log)
 		}
-		switch frame.Event.Event.Kind {
-		case "user_message":
-			receivedInput = frame.Event.Event.Text == prompt
-		case "text_delta":
-			receivedOutput = frame.Event.Event.Text == "Inspecting headless task"
-		case "permission":
-			return operator.Enqueue(streamCtx, project, chat.ID, uuid.NewString(), conversation.Command{
-				Kind: "permission", PermissionEventID: frame.Event.ID, OptionID: "reject",
-			})
-		case "turn_completed":
-			return finished
-		}
-		return nil
-	})
-	if !errors.Is(err, finished) || !receivedInput || !receivedOutput {
-		t.Fatalf("fleet turn got input %v, output %v, err %v", receivedInput, receivedOutput, err)
+		return cursor
 	}
+	cursor := runFleetTurn("Read the fixture checkout", gatewayclient.Cursor{})
+	cursor = runFleetTurn("Continue after reconnect", cursor)
 	if _, err := os.Stat(filepath.Join(markers, filepath.Base(first), "prompts")); err != nil {
 		t.Fatalf("fleet conversation did not run on the host checkout %q: %v", first, err)
 	}
@@ -453,6 +484,75 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 	if err != nil || reopened.ID != chat.ID || reopened.Watermark == 0 || reopened.Generation != chat.Generation {
 		t.Fatalf("default fleet conversation changed: %+v, %v", reopened, err)
 	}
+	host, err := gatewayclient.NewEnrolledFromManifest("https://"+address, workerProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.ResetFleetConversation(ctx, project, chat.ID, cursor.Generation); err != nil {
+		t.Fatal(err)
+	}
+	reset, err := operator.OpenFleetConversation(ctx, project, agentID)
+	if err != nil || reset.ID != chat.ID || reset.Generation != cursor.Generation+1 ||
+		reset.Owner.InstanceID == reopened.Owner.InstanceID || reset.Owner.SessionID != reopened.Owner.SessionID {
+		t.Fatalf("reset did not rotate execution and generation: %+v, %v", reset, err)
+	}
+	wantHTTP := func(err error, status int) {
+		t.Helper()
+		var response *gatewayclient.HTTPError
+		if !errors.As(err, &response) || response.Status != status {
+			t.Fatalf("expected HTTP %d, got %v", status, err)
+		}
+	}
+	_, err = operator.ConversationEventsAt(ctx, project, chat.ID, cursor.Generation, cursor.Events, 20)
+	wantHTTP(err, http.StatusConflict)
+	startupEvents, err := operator.ConversationEventsAt(ctx, project, chat.ID, reset.Generation, 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range startupEvents {
+		if event.Event.Kind == "user_message" || event.Event.Kind == "text_delta" {
+			t.Fatalf("reset retained previous conversation output: %+v", event)
+		}
+	}
+	runFleetTurn("Run in the new generation", gatewayclient.Cursor{Generation: reset.Generation})
+	active, err := operator.Conversation(ctx, project, chat.ID)
+	if err != nil || active.NativeSessionID == "" || active.Generation != reset.Generation || active.Owner.SessionID != reset.Owner.SessionID || active.Owner.InstanceID == reopened.Owner.InstanceID {
+		t.Fatalf("rotated worker did not establish its native session: %+v, %v", active, err)
+	}
+	event := conversation.Event{Kind: "text_delta", SessionID: active.NativeSessionID, Text: "stale output"}
+	_, err = host.AppendConversation(ctx, project, chat.ID, reopened.Owner, conversation.Append{ID: uuid.NewString(), Generation: active.Generation, Event: event})
+	wantHTTP(err, http.StatusConflict)
+	_, err = host.AppendConversation(ctx, project, chat.ID, active.Owner, conversation.Append{ID: uuid.NewString(), Generation: cursor.Generation, Event: event})
+	wantHTTP(err, http.StatusConflict)
+	slot := findTarget(active.Owner)
+	if slot == nil || slot.Target.Origin.InstanceID == active.Owner.InstanceID {
+		t.Fatalf("standalone provider replaced the pool's advertised slot: %+v", slot)
+	}
+	waitFor("idle pool slot stopped sending heartbeats after the reset", func() bool {
+		current := findTarget(active.Owner)
+		return current != nil && current.Target == slot.Target && current.SeenAt > slot.SeenAt
+	})
+	commentTask, err := operator.CreateTask(ctx, project, gatewayclient.TaskCreateInput{Title: "Comment from standalone conversation"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	comment, err := json.Marshal(map[string]string{"id": commentTask.ID, "body": "comment from rotated standalone execution"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := host.CallTaskTool(ctx, project, chat.ID, active.Owner, "task_comment", comment)
+	if err != nil || result.IsError {
+		t.Fatalf("rotated worker could not use its fenced task tools: %+v, %v", result, err)
+	}
+	var receipt storage.TaskComment
+	if len(result.Content) != 1 || json.Unmarshal([]byte(result.Content[0].Text), &receipt) != nil ||
+		receipt.Attribution == nil || receipt.Attribution.AgentID != agentID || receipt.Attribution.Origin != active.Owner {
+		t.Fatalf("standalone comment lost its durable attribution: %+v", result)
+	}
+	_, err = host.CallTaskTool(ctx, project, chat.ID, reopened.Owner, "task_comment", comment)
+	wantHTTP(err, http.StatusConflict)
+	_, err = host.TaskComment(ctx, project, commentTask.ID, "unfenced standalone execution", &active.Owner)
+	wantHTTP(err, http.StatusConflict)
 	if _, err := os.Stat(filepath.Join(home, ".amux", "conversations")); !os.IsNotExist(err) {
 		t.Fatalf("configured client wrote local transcripts: %v", err)
 	}

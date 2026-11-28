@@ -147,14 +147,17 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 	}
 	var currentWorkspace atomic.Value
 	fleetChanged := make(chan struct{}, 1)
-	publishWorkspace := func(settings config.Client) {
-		currentWorkspace.Store(workspaceSnapshot{clientcontrol.Workspace{
-			ProjectsDirectory: settings.ProjectsDirectory, Projects: bindings, ExcludedProjects: settings.ExcludedProjects,
-		}, settings.Providers})
+	wakeFleet := func() {
 		select {
 		case fleetChanged <- struct{}{}:
 		default:
 		}
+	}
+	publishWorkspace := func(settings config.Client) {
+		currentWorkspace.Store(workspaceSnapshot{clientcontrol.Workspace{
+			ProjectsDirectory: settings.ProjectsDirectory, Projects: bindings, ExcludedProjects: settings.ExcludedProjects,
+		}, settings.Providers})
+		wakeFleet()
 	}
 	publishWorkspace(settings)
 	if settings.EnrolledProfile != "" {
@@ -295,7 +298,11 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 				run := &configuredPoolRun{directory: directory, drain: make(chan struct{})}
 				active[key] = run
 				go func() {
-					err := worker.RunPool(ctx, worker.PoolConfig{Store: store, Client: client, PoolID: pool.ID, Open: open, Maintenance: WorktreeMaintenance(store, client), Drain: run.drain, StreamAssignments: true})
+					err := worker.RunPool(ctx, worker.PoolConfig{
+						Store: store, Client: client, PoolID: pool.ID, Open: open,
+						Maintenance: WorktreeMaintenance(store, client), Drain: run.drain,
+						StreamAssignments: true, PresenceChanged: wakeFleet,
+					})
 					exits <- configuredPoolExit{key, err}
 				}()
 			}

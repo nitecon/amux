@@ -100,7 +100,7 @@ func readActionAttribution(ctx context.Context, q queryer, origin agent.Origin) 
 	if err != nil || machine == "" {
 		return attribution, err
 	}
-	if err := validateRegisteredExecution(ctx, q, identity.Project, origin); err != nil {
+	if err := validateActionExecution(ctx, q, identity.Project, origin); err != nil {
 		return nil, err
 	}
 	return attribution, nil
@@ -113,7 +113,36 @@ func requireEnrolledTaskExecution(ctx context.Context, q queryer, project string
 	if _, err := readAgentAttribution(ctx, q, project, *actor); err != nil {
 		return err
 	}
-	return validateRegisteredExecution(ctx, q, project, *actor)
+	return validateActionExecution(ctx, q, project, *actor)
+}
+
+func validateActionExecution(ctx context.Context, q queryer, project string, origin agent.Origin) error {
+	err := validateRegisteredExecution(ctx, q, project, origin)
+	fence, fenced := ctx.Value(conversationFenceKey{}).(conversationFence)
+	if !errors.Is(err, ErrTaskOwnership) || !fenced || fence.project != project {
+		return err
+	}
+	// A fleet chat's provider can rotate independently of the enrolled slot
+	// that advertises assignment presence. Only the exact owner of this fenced
+	// chat can act through it; the provider instance is not an assignment target.
+	var owned bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM amux_fleet_threads f
+ JOIN amux_threads t ON t.id=f.conversation_id
+ JOIN task_target_presence p ON p.project_ident=f.project_ident AND p.session_id=f.session_id AND p.advertised=1
+ WHERE f.project_ident=? AND f.conversation_id=? AND f.principal=? AND f.session_id=?
+ AND json_extract(t.owner_json,'$.session_id')=f.session_id
+ AND json_extract(t.owner_json,'$.instance_id')=?
+ AND json_extract(t.owner_json,'$.provider')=? AND json_extract(t.owner_json,'$.os')=?
+ AND NOT EXISTS(SELECT 1 FROM thread_revoked r WHERE r.conversation_id=t.id))`,
+		project, fence.conversation, auth.EnrolledMachineID(ctx), origin.SessionID,
+		origin.InstanceID, origin.Provider, origin.OS).Scan(&owned); err != nil {
+		return err
+	}
+	if !owned {
+		return ErrTaskOwnership
+	}
+	return nil
 }
 
 func validateRegisteredExecution(ctx context.Context, q queryer, project string, origin agent.Origin) error {

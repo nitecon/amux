@@ -27,6 +27,8 @@ type PoolConfig struct {
 	Open              Open
 	PollInterval      time.Duration
 	HeartbeatInterval time.Duration
+	// PresenceChanged wakes local fleet chat allocation after a slot report is accepted.
+	PresenceChanged func()
 	// ClientRun identifies this worker engine lifetime across transport retries.
 	ClientRun string
 }
@@ -122,9 +124,13 @@ func poolPresence(ctx context.Context, config PoolConfig, pool storage.WorkerPoo
 	if config.ClientRun != "" {
 		report.ClientRun = &config.ClientRun
 	}
-	return retry(ctx, func() error {
+	err = retry(ctx, func() error {
 		return registerAndReportPresence(ctx, config.Client, pool.Project, pool.Directory, current.Owner, hostname, current.Ordinal, report)
 	})
+	if err == nil && config.PresenceChanged != nil {
+		config.PresenceChanged()
+	}
+	return err
 }
 
 func poolMachineMetadata() (string, *string) {
