@@ -451,7 +451,7 @@ func writeTaskHelp(w io.Writer, operation string) error {
 		"user-review":       "usage: amux tasks [common options] user-review TASK_UUID ACTION [--changeset JSON] (alias: review)",
 		"review":            "usage: amux tasks [common options] user-review TASK_UUID ACTION [--changeset JSON]",
 		"done":              "usage: amux tasks [common options] done TASK_UUID [--changeset JSON]",
-		"submit-work":       "usage: amux tasks [common options] submit-work --directory CHECKOUT [--resume-commit SHA] [--paths-file JSON] TASK_UUID MESSAGE [PATHS...]",
+		"submit-work":       "usage: amux tasks [common options] submit-work --directory CHECKOUT [--resume-commit SHA] [--paths-file JSON] TASK_UUID MESSAGE [PATHS...] (or --integrate TASK_UUID)",
 		"release":           "usage: amux tasks [common options] release TASK_UUID [--changeset JSON]",
 		"confirm-mutation":  "usage: amux tasks [common options] confirm-mutation TASK_UUID",
 		"set-changeset":     "usage: amux tasks [common options] set-changeset TASK_UUID JSON_NULL_OR_ARRAY",

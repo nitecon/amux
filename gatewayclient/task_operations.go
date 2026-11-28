@@ -180,7 +180,8 @@ func (c *Client) TaskUpdate(ctx context.Context, project, id string, input stora
 	if err == nil {
 		var task *storage.Task
 		task, err = taskAcknowledgement(result, project, id)
-		if err == nil && input.Status != "" && task.Status != input.Status {
+		if err == nil && input.Status != "" && task.Status != input.Status &&
+			!(input.Status == "done" && task.Submission != nil && (task.MergePending || task.Status == "user_review")) {
 			err = fmt.Errorf("gateway did not acknowledge the requested task status")
 		}
 		if err == nil && input.Status == "in_progress" && origin != nil && (task.OwnerOrigin == nil || *task.OwnerOrigin != *origin) {

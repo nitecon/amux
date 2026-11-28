@@ -346,6 +346,9 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := migrateProjectMessages(ctx, tx); err != nil {
 		return err
 	}
+	if err := migrateTaskCheckoutBindings(ctx, tx); err != nil {
+		return err
+	}
 	if err := migrateMachineCheckouts(ctx, tx); err != nil {
 		return err
 	}

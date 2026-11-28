@@ -11,7 +11,7 @@ import (
 
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/gatewayclient"
-	"github.com/nitecon/amux/internal/clientcontrol"
+	"github.com/nitecon/amux/clientcontrol"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"

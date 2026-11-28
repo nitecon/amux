@@ -17,7 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/nitecon/amux/internal/hidewindow"
+	"github.com/nitecon/amux/hidewindow"
 )
 
 type Mode string
@@ -37,6 +37,7 @@ func DefaultPreferences() Preferences { return Preferences{Mode: CommitAndPush, 
 type Request struct {
 	Root, TaskID, Message string
 	Paths                 []string
+	NoRebase              bool
 }
 type Outcome struct {
 	Reference string
@@ -53,7 +54,7 @@ func (o Outcome) Comment() string {
 	return b.String()
 }
 
-type PullRequest struct{ Root, Head, Base, Title, Body string }
+type PullRequest struct{ Root, Repository, Head, Base, Title, Body string }
 type OpenPullRequest func(context.Context, PullRequest) (string, error)
 
 var transportEnv = map[string]bool{"GIT_SSH": true, "GIT_SSH_COMMAND": true, "GIT_SSH_VARIANT": true, "GIT_ASKPASS": true}
@@ -104,7 +105,7 @@ func Submit(ctx context.Context, req Request, prefs Preferences, open OpenPullRe
 		if commit == "" {
 			return nil, errors.New("git commit succeeded but its full commit ID was not reported; the commit was left local and was not published")
 		}
-		ref, e := repo.publish(ctx, up, commit, taskID, files)
+		ref, e := repo.publishSubmission(ctx, up, commit, taskID, files, req.NoRebase)
 		if e != nil {
 			return nil, e
 		}
@@ -206,7 +207,7 @@ func Resume(ctx context.Context, req Request, prefs Preferences, commit string, 
 		return nil, errors.New("resume would publish other local history; reconcile the commit parent with upstream first")
 	}
 	if prefs.Mode == CommitAndPush {
-		ref, e := repo.publish(ctx, up, commit, taskID, files)
+		ref, e := repo.publishSubmission(ctx, up, commit, taskID, files, req.NoRebase)
 		if e != nil {
 			return nil, e
 		}
@@ -232,7 +233,11 @@ func Resume(ctx context.Context, req Request, prefs Preferences, commit string, 
 }
 
 func OpenGitHubPullRequest(ctx context.Context, p PullRequest) (string, error) {
-	cmd := exec.CommandContext(ctx, "gh", "pr", "create", "--head="+p.Head, "--base="+p.Base, "--title="+p.Title, "--body="+p.Body)
+	args := []string{"pr", "create", "--head=" + p.Head, "--base=" + p.Base, "--title=" + p.Title, "--body=" + p.Body}
+	if p.Repository != "" {
+		args = append(args, "--repo="+p.Repository)
+	}
+	cmd := exec.CommandContext(ctx, "gh", args...)
 	hidewindow.Apply(cmd)
 	cmd.Dir = p.Root
 	cmd.Env = cleanEnv()
@@ -567,6 +572,16 @@ func (r *repo) upstream(ctx context.Context) (upstream, error) {
 func (r *repo) isAncestor(ctx context.Context, a, b string) bool {
 	_, e := r.git(ctx, "merge-base", "--is-ancestor", a, b)
 	return e == nil
+}
+
+func (r *repo) publishSubmission(ctx context.Context, u upstream, commit, taskID string, files []string, noRebase bool) (string, error) {
+	if !noRebase {
+		return r.publish(ctx, u, commit, taskID, files)
+	}
+	if _, err := r.git(ctx, "push", "--", u.remote, commit+":"+u.merge); err != nil {
+		return "", fmt.Errorf("commit %s is kept locally and was not pushed: %w", commit, err)
+	}
+	return commit, nil
 }
 
 func (r *repo) publish(ctx context.Context, u upstream, commit, taskID string, files []string) (string, error) {

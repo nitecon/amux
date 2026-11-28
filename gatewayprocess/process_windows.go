@@ -5,7 +5,7 @@ package gatewayprocess
 import (
 	"os/exec"
 
-	"github.com/nitecon/amux/internal/hidewindow"
+	"github.com/nitecon/amux/hidewindow"
 )
 
 func prepareProcess(command *exec.Cmd) {

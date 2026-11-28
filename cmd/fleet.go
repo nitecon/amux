@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/internal/amuxruntime"
+	"github.com/nitecon/amux/amuxruntime"
 	"github.com/urfave/cli/v3"
 )
 

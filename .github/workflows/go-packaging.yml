@@ -74,6 +74,9 @@ jobs:
       - name: Test Go packages
         # Windows Git subprocess fixtures can exceed the default package timeout.
         run: go test -timeout 20m ./...
+      - name: Check concurrent checkout and workflow operations
+        if: runner.os == 'Linux'
+        run: go test -race -timeout 20m ./identity/project ./worksubmission ./worker ./storage
       - name: Prepare build directory
         shell: bash
         run: mkdir -p bin

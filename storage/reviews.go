@@ -61,7 +61,8 @@ func enqueueReviewStages(ctx context.Context, tx *sql.Tx, source *Task, cycle in
  SELECT EXISTS(SELECT 1 FROM ancestors a JOIN tasks t ON t.id=a.id WHERE EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(t.labels) THEN t.labels ELSE '[]' END) l WHERE l.value IN('task-review','documentation-review','documentation')) OR EXISTS(SELECT 1 FROM task_reviews r WHERE r.review_task_id=a.id))`, source.ID).Scan(&followup); err != nil {
 		return nil, err
 	}
-	if followup || (source.Kind == "delegated" && source.DelegatedToTaskID != nil) {
+	integration := len(stages) == 1 && stages[0] == "integration"
+	if !integration && (followup || (source.Kind == "delegated" && source.DelegatedToTaskID != nil)) {
 		return result, nil
 	}
 	var preferred *string
@@ -117,6 +118,10 @@ func enqueueReviewStages(ctx context.Context, tx *sql.Tx, source *Task, cycle in
 		}
 		if stage == "submission" {
 			spec = submissionReviewSpecification
+		}
+		if stage == "integration" {
+			prefix = "Evaluate integration"
+			spec = fmt.Sprintf("Independently evaluate the merged task {source_task_id} ({source_title}). Your checkout starts at the recorded merged commit. Verify the combined result still satisfies the task and preserves upstream behavior. If you find a failure, fix it under this task, publish the changed files with submit_work, then run submit_work with integrate=true to verify and publish the correction into %s. If the target has advanced, first merge its latest tip into your correction in this checkout and verify again. Use task_finish_review with approved only after validation passes. Ask a task question if blocked.", source.Submission.Target)
 		}
 		var existing string
 		err := tx.QueryRowContext(ctx, "SELECT review_task_id FROM task_reviews WHERE source_task_id=? AND source_done_at=? AND stage=?", source.ID, cycle, stage).Scan(&existing)

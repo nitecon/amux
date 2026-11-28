@@ -62,11 +62,36 @@ func (s *Store) FinishSubmissionReview(ctx context.Context, project, id, outcome
 		if err != nil {
 			return err
 		}
+		evaluation := false
+		if source == nil {
+			source, err = integrationEvaluationSource(ctx, tx, project, id)
+			if err != nil {
+				return err
+			}
+			evaluation = source != nil
+		}
 		if source == nil {
 			return fmt.Errorf("%w: review is not the current software submission review", ErrTaskConflict)
 		}
 		if source.Status != "user_review" || source.CompletionOwner == nil {
 			return fmt.Errorf("%w: source is no longer awaiting code review", ErrTaskConflict)
+		}
+		if evaluation {
+			preference, err := reviewRank(ctx, tx, review, *actor)
+			if err != nil {
+				return err
+			}
+			if preference.Contributor {
+				return fmt.Errorf("%w: the merged result requires an independent evaluator", ErrTaskConflict)
+			}
+			if outcome != "approved" {
+				return fmt.Errorf("%w: fix and publish evaluation failures before recording approval", ErrTaskConflict)
+			}
+			if review.MergePending {
+				return fmt.Errorf("%w: publish the evaluation correction into the target branch before approval", ErrTaskConflict)
+			}
+		} else if source.Submission != nil && review.CheckoutCommit != source.Submission.Commit {
+			return fmt.Errorf("%w: this review is not bound to the current submitted commit", ErrTaskConflict)
 		}
 		for _, taskID := range []string{source.ID, review.ID} {
 			if _, err := insertTaskComment(ctx, tx, taskID, actor.SessionID, "agent", summary, nil, actor); err != nil {
@@ -89,7 +114,9 @@ func (s *Store) FinishSubmissionReview(ctx context.Context, project, id, outcome
 		}
 		switch outcome {
 		case "approved":
-			_, err = applyTaskWorkflow(ctx, tx, source, TaskWorkflowUpdate{Status: "done"}, nil, s.routerReviews.Load())
+			_, err = applyTaskWorkflow(ctx, tx, source, TaskWorkflowUpdate{
+				Status: "done", Policy: TaskTransitionPolicy{integrationEvaluated: evaluation},
+			}, nil, s.routerReviews.Load())
 			return err
 		case "changes_requested":
 			if _, err := tx.ExecContext(ctx, `UPDATE task_reviews SET stage='changes_requested'

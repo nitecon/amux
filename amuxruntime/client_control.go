@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/internal/clientcontrol"
+	"github.com/nitecon/amux/clientcontrol"
 )
 
 type clientReload struct {

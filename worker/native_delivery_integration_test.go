@@ -51,6 +51,7 @@ func TestNativeDeliveryUsesOneAdoptionPromptAndDeliversReminderAfterTurn(t *test
 		}
 	}()
 	opened := make(chan storage.WorkerRun, 1)
+	maintained := make(chan storage.WorkerRun, 2)
 	sessions := make(chan *poolFixtureSession, 1)
 	release := make(chan struct{})
 	open := func(openCtx context.Context, run storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
@@ -65,7 +66,8 @@ func TestNativeDeliveryUsesOneAdoptionPromptAndDeliversReminderAfterTurn(t *test
 	poolCtx, stopPool := context.WithCancel(ctx)
 	poolDone := make(chan error, 1)
 	go func() {
-		poolDone <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+		poolDone <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond,
+			Maintenance: func(_ context.Context, run storage.WorkerRun) error { maintained <- run; return nil }})
 	}()
 	defer func() {
 		stopPool()
@@ -115,6 +117,14 @@ func TestNativeDeliveryUsesOneAdoptionPromptAndDeliversReminderAfterTurn(t *test
 	case run = <-opened:
 	case <-ctx.Done():
 		t.Fatal("native assignment was not opened")
+	}
+	select {
+	case maintainedRun := <-maintained:
+		if maintainedRun.ID != run.ID {
+			t.Fatalf("maintenance run=%s, opened run=%s", maintainedRun.ID, run.ID)
+		}
+	case <-ctx.Done():
+		t.Fatal("pool assignment did not invoke worktree maintenance")
 	}
 	session := <-sessions
 	select {

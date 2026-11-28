@@ -104,6 +104,7 @@ func NewHandlerWithConfig(store *storage.Store, apiKey string, config HandlerCon
 	mux.HandleFunc("POST /v1/projects", api.registerProject)
 	mux.HandleFunc("DELETE /v1/projects/{ident}", api.deleteProject)
 	mux.HandleFunc("GET /v1/projects", api.projectInventory)
+	mux.HandleFunc("PUT /v1/projects/{ident}/large-repository", api.observeLargeRepository)
 	mux.HandleFunc("GET /v1/navigation/stream", api.navigationStream)
 	api.registerTaskRoutes(mux)
 	api.registerExecutionHistoryRoutes(mux)

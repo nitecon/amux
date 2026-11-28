@@ -101,6 +101,12 @@ the source-compatible generic selected-task edit path; the dedicated paired
 contract update remains a separate CLI/MCP operation. Credential-bound
 dispatch/session handoffs remain pending.
 
+The [same-project delegation target](goals/tasks.md#delegation-and-recovery)
+transfers ownership of the existing task and primary conversation. It preserves the task branch where
+worktrees are enabled and the published default-branch commit in large repositories.
+For example, a Linux worker can hand the same task to a Windows worker for
+testing. The tracker and target behavior above applies to cross-project work.
+
 Use `--notify-results` on `tasks create` or `tasks delegate` to subscribe the
 calling execution to results. `tasks watch TASK_ID` sets that subscription;
 `tasks watch TASK_ID --clear` removes it. The caller must have a current registered
@@ -447,6 +453,23 @@ file-change confirmation workflow. Tool mutations recheck
 the current conversation instance inside the SQLite transaction. Credentials
 remain in the inherited environment; the helper launch arguments contain the
 credential variable name. `--no-task-tools` disables registration for one launch.
+
+Managed submissions record an exact published commit. Review approval, or a
+Done request when automatic review is disabled, queues integration for the
+last contributor when available. The integration assignment publishes with
+`amux submit-work --integrate TASK_UUID` or MCP `submit_work` with
+`integrate: true`. A stale target requires a new fetch and verification. A
+successful push followed by a gateway write failure can be reconciled by
+retrying the same command. Pull request mode uses GitHub for managed
+integration, and a remotely rejected direct push can fall back to a pull
+request. Large repositories always publish directly to the default branch.
+
+The source stays in User Review after integration until an independent agent
+approves the published result. If the evaluator finds a failure, they submit
+and integrate the correction under the evaluation task before approving it.
+The source moves to Done after approval. See
+[Integrating an approved submission](gateway-cli.md#integrating-an-approved-submission).
+
 The transport supports the MCP lifecycle through revision `2025-11-25`; newer
 protocol revisions and broader native approval policy parity remain incomplete.
 Codex MCP registration defaults Amux tools to `approve` and disables Codex's
@@ -539,6 +562,12 @@ API-key worker connections can run without enrolling and have no durable agent
 slots.
 
 ## Fleet conversation recovery
+
+The current recovery behavior is described below. The
+[task continuity plan](goals/tasks.md#delegation-and-recovery) nudges
+task-backed work after 5, 10, and 15 minutes of inactivity and hands it off at
+20 minutes. It shares that ownership transition with explicit same-project
+delegation.
 
 Fleet conversations run on the enrolled node that owns the agent's worker pool.
 The companion applies backoff after failed worker runs. For successive failures

@@ -130,9 +130,9 @@ newly released workflow without a replacement.
 ## File changes and task transitions
 
 `amux tasks done ID` can also finish a User review task when its question is
-resolved or superseded, regardless of its previous owner. Record the evidence in
-a comment first. Agents cannot return parked work to the queue; normal mutation
-confirmation still applies.
+resolved or superseded. Record the evidence in a comment first. For a managed
+Git submission with automatic review disabled, Done queues integration. With
+automatic review enabled, the submission reviewer's approval queues it.
 
 For delegated work, completing the destination task requests inspection of the
 sender's tracker. An available sender-project agent receives an inspection
@@ -199,13 +199,12 @@ Confirmed paths accumulate on the task: each array adds its paths without
 duplicates, and a later null keeps files confirmed by an earlier release, park
 or cancellation.
 
-A completed main task with confirmed file changes queues one code review and
-one documentation review under the original task when automatic reviews are
-enabled. A task whose confirmations were all null queues neither. Generated
-review/documentation tasks and their workflow descendants never start another
-review workflow, even if they report file changes. The original stays done; completion replay cannot duplicate
-reviews. The legacy classification column remains for database compatibility;
-it is derived from transition evidence, not an agent-selected task type.
+A managed submission goes through integration and independent evaluation before
+the original task is marked done. When automatic reviews are enabled, completion
+reuses the submission review as the code review and can queue a documentation
+review. For ordinary tasks without a managed Git submission, the existing
+completion review behavior applies. A task whose confirmations were all null
+queues neither review.
 
 API: PATCH a task with `status` and `changeset`; cancellation uses its existing
 POST endpoint plus `changeset`. File lists are non-empty string arrays, limited
@@ -354,8 +353,7 @@ The older selected-task reminder path is described in
 
 ## Submitting work
 
-Agents finish code work with one call that does not depend on how the project
-publishes changes:
+Agents submit code work from the checkout assigned to the task.
 
 ```sh
 amux submit-work <owned-task-id> 'Fix the parser' src/parser.rs 'docs/new file.md'
@@ -363,8 +361,8 @@ amux submit-work <owned-task-id> 'Fix the parser' src/parser.rs 'docs/new file.m
 
 For large exact lists, put a JSON array of paths in a file and use
 `amux submit-work --paths-file selected.json <owned-task-id> 'Move assets'`.
-Use either positional paths or `--paths-file`. MCP keeps the same `paths` array
-interface and transfers it to the CLI through a temporary file automatically.
+Use either positional paths or `--paths-file`. MCP accepts the same `paths`
+array.
 Git staging and exact-file commits use NUL-delimited pathspec files, avoiding
 Windows command-line limits while retaining one commit for the complete list.
 
@@ -376,7 +374,20 @@ deleted. It removes attribution lines such as `Co-Authored-By` and appends an
 `AmuxID: <task-id>` trailer. Git runs with the project's hooks and identity,
 never with `--author`, `--no-verify` or a force push.
 
-Settings → Workspaces & Terminals → Work submission selects the mode:
+In a managed worktree, submit-work commits the listed paths and publishes the
+commit to the bound task branch. If the branch moved ahead, reconcile the
+checkout before publishing. For a large repository, submit-work uses the
+existing checkout and publishes directly to the default branch. A rejected
+default-branch push leaves the commit local and records a task question.
+
+For a managed worktree, Settings → Workspaces & Terminals → Work submission
+sets how the approved task branch integrates. **Commit and push** tries a
+regular push to the target and uses a GitHub pull request if the remote rejects
+that push. **Pull request** opens or reuses a GitHub pull request directly. The
+gateway waits for a verifiable merged commit on the target in either mode.
+
+In a checkout that has no managed task binding, the same settings select the
+existing submission modes.
 
 - **Commit and push** (default): `git add` and `git commit --only` the listed
   paths, so other agents' staged changes in the shared checkout stay staged,
@@ -406,10 +417,32 @@ drafts and saved stashes are preserved. Resume follows the current submission
 mode and ordinary non-force upstream checks, refuses additional unpublished
 parent history, and returns the commit if it was already published.
 
-The result, a commit SHA or pull request URL plus the file list, is posted as a
-task comment. Submission does not mark the task done. Agents started with amux
-MCP tools also run Claude Code with its commit and pull request attribution
-turned off.
+The result and file list are posted as a task comment. A managed submission
+records the exact commit and starts automatic code review when enabled.
+
+### Integrating an approved submission
+
+After approval or Done, the last contributor gets the merge assignment when
+available. Fetch the current target, merge it into the approved submission if
+needed, and verify the combined result in the task worktree. The target is the
+default branch for a top-level task and the parent task branch for a subtask.
+Then use the integration flag in the same task checkout.
+
+```sh
+amux submit-work --integrate <owned-task-id>
+```
+
+With MCP, call `submit_work` with `task_id` and `integrate: true`. A protected
+target can require a pull request to be merged before retrying this command.
+After a successful Git push and failed gateway write, rerun the same command to
+verify the remote outcome and record it.
+
+The gateway assigns an independent evaluation at the published merge commit.
+If the evaluator finds a failure, they submit the correction under the
+evaluation task, then run the integration command with that task's ID to
+publish the correction to the target. The evaluator records an `approved`
+verdict with `task_finish_review` after the combined result passes. The source
+task moves to Done after that verdict.
 
 ## Work reports
 

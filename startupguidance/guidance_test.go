@@ -2,6 +2,7 @@ package startupguidance
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -12,5 +13,11 @@ func TestMemoryQueryUsesProjectBasename(t *testing.T) {
 	}
 	if _, ok := MemoryQuery(string(filepath.Separator)); ok {
 		t.Fatal("filesystem root produced a project memory query")
+	}
+}
+
+func TestCheckoutInstructionOmitsOrdinaryCheckout(t *testing.T) {
+	if text := CheckoutInstruction(t.TempDir()); strings.Contains(text, "another worktree") {
+		t.Fatalf("ordinary directory received managed-worktree guidance: %q", text)
 	}
 }

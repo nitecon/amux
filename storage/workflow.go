@@ -31,6 +31,8 @@ type TaskWorkflowUpdate struct {
 	ReviewAction        *string              `json:"review_action,omitempty"`
 	Changeset           json.RawMessage      `json:"changeset,omitempty"`
 	SubmissionCommentID string               `json:"submission_comment_id,omitempty"`
+	Submission          *TaskSubmission      `json:"submission,omitempty"`
+	MergeResult         *TaskMergeResult     `json:"merge_result,omitempty"`
 	ConfirmationToken   *string              `json:"confirmation_token,omitempty"`
 	Policy              TaskTransitionPolicy `json:"-"`
 }
@@ -154,6 +156,16 @@ func (s *Store) UpdateTaskWorkflow(ctx context.Context, project, id string, upda
 		if err := ordinaryWorkflowTask(ctx, tx, t); err != nil {
 			return err
 		}
+		if update.MergeResult != nil {
+			if update.Status != "" || update.Submission != nil || update.SubmissionCommentID != "" || metadataPresent(update.TaskMetadataUpdate) || update.ReviewAction != nil || update.Changeset != nil || update.ConfirmationToken != nil {
+				return fmt.Errorf("%w: record merge results as a separate operation", ErrTaskConflict)
+			}
+			if update.Policy.CheckGoal && t.Goal != nil && strings.TrimSpace(update.Policy.SelectedGoal) != *t.Goal {
+				return fmt.Errorf("%w: selected goal does not match the task", ErrTaskConflict)
+			}
+			result, err = settleTaskMerge(ctx, tx, t, update.MergeResult, actor, s.routerReviews.Load())
+			return err
+		}
 		if update.ConfirmationToken != nil {
 			pending, err := pendingTaskConfirmation(ctx, tx, t, actor)
 			if err != nil {
@@ -242,6 +254,9 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 		return nil, fmt.Errorf("%w: cancelled tasks are terminal", ErrTaskConflict)
 	}
 	if status == "user_review" && (requestedStatus == "user_review" || update.ReviewAction != nil) {
+		if t.MergePending {
+			return nil, fmt.Errorf("%w: record the verified integration before moving to user review", ErrTaskConflict)
+		}
 		if update.ReviewAction == nil || len(strings.TrimSpace(*update.ReviewAction)) == 0 || len(strings.TrimSpace(*update.ReviewAction)) > 4096 {
 			return nil, fmt.Errorf("%w: user review requires a specific review_action (1 to 4096 bytes)", ErrTaskConflict)
 		}
@@ -281,7 +296,7 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 	confirming := requestedStatus != "" && update.Status != "in_progress" && (t.Status != update.Status || (update.Status == "todo" && t.OwnerOrigin != nil))
 	nextType := t.TaskType
 	if update.SubmissionCommentID != "" {
-		if requestedStatus != "user_review" || !IsActiveTaskStatus(t.Status) || actor == nil ||
+		if (requestedStatus != "user_review" && !(t.IntegrationEvaluation && requestedStatus == "")) || !IsActiveTaskStatus(t.Status) || actor == nil ||
 			t.OwnerOrigin == nil || *t.OwnerOrigin != *actor {
 			return nil, fmt.Errorf("%w: a submission comment requires an owned task entering user review", ErrTaskConflict)
 		}
@@ -301,6 +316,9 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 		if !hasLabel(t.Labels, "task-review") {
 			nextType = "software"
 		}
+	}
+	if err := recordTaskSubmission(ctx, tx, t, update); err != nil {
+		return nil, err
 	}
 	if confirming && update.Changeset != nil {
 		paths, err := ValidateChangeset(update.Changeset)
@@ -342,6 +360,14 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 	switch requestedStatus {
 	case "todo", "in_progress":
 		if t.Status == "user_review" {
+			if t.Submission != nil {
+				if t.MergedCommit != "" {
+					return nil, fmt.Errorf("%w: this task is awaiting evaluation of the published merge", ErrTaskConflict)
+				}
+				if err := discardTaskSubmission(ctx, tx, t); err != nil {
+					return nil, err
+				}
+			}
 			if !human || update.Status != "todo" {
 				return nil, fmt.Errorf("%w: tasks in user review require a user decision", ErrTaskConflict)
 			}
@@ -363,6 +389,11 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 			if !human {
 				return nil, ErrTaskUnsupported
 			}
+			if t.Submission != nil {
+				if err := discardTaskSubmission(ctx, tx, t); err != nil {
+					return nil, err
+				}
+			}
 			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status='todo',done_at=NULL,review_action=NULL,updated_at=? WHERE id=?", now, t.ID); err != nil {
 				return nil, err
 			}
@@ -382,6 +413,23 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 			return nil, err
 		}
 	case "done":
+		if t.Status != "done" && !update.Policy.integrationEvaluated && !update.Policy.submissionReviewVerdict {
+			if t.Submission != nil {
+				if actor != nil && IsActiveTaskStatus(t.Status) && (t.OwnerOrigin == nil || *t.OwnerOrigin != *actor) {
+					return nil, ErrTaskOwnership
+				}
+				return requestTaskMerge(ctx, tx, t)
+			}
+			if nextType == "software" && !hasLabel(t.Labels, "task-review") {
+				binding, err := readTaskCheckoutBinding(ctx, tx, t.ProjectIdent, t.ID)
+				if err != nil {
+					return nil, err
+				}
+				if binding != nil {
+					return nil, fmt.Errorf("%w: publish the managed software changes with submit_work before completing the task", ErrTaskConflict)
+				}
+			}
+		}
 		if actor != nil && IsActiveTaskStatus(t.Status) && nextType == "software" &&
 			t.Kind != "delegated" && !hasLabel(t.Labels, "task-review") {
 			var assigned bool
@@ -397,6 +445,13 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 			}
 		}
 		if hasLabel(t.Labels, "task-review") && !update.Policy.submissionReviewVerdict {
+			evaluation, err := integrationEvaluationSource(ctx, tx, t.ProjectIdent, t.ID)
+			if err != nil {
+				return nil, err
+			}
+			if evaluation != nil {
+				return nil, fmt.Errorf("%w: finish the independent evaluation using task_finish_review", ErrTaskConflict)
+			}
 			source, err := currentSubmissionReviewSource(ctx, tx, t.ProjectIdent, t.ID)
 			if err != nil {
 				return nil, err
@@ -456,14 +511,22 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 	if err != nil {
 		return nil, err
 	}
-	if update.SubmissionCommentID != "" {
+	if update.SubmissionCommentID != "" && !t.IntegrationEvaluation {
 		enabled, err := automaticReviewsEnabled(ctx, tx)
 		if err != nil {
 			return nil, err
 		}
 		if enabled {
-			if _, err := enqueueReviewStages(ctx, tx, result, result.UpdatedAt, []string{"submission"}); err != nil {
+			reviews, err := enqueueReviewStages(ctx, tx, result, result.UpdatedAt, []string{"submission"})
+			if err != nil {
 				return nil, err
+			}
+			if result.Submission != nil {
+				for _, review := range reviews {
+					if err := pinTaskCheckout(ctx, tx, review.ID, result.Submission.Commit, result.Submission.Branch); err != nil {
+						return nil, err
+					}
+				}
 			}
 		}
 	}

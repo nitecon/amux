@@ -1,0 +1,257 @@
+package worksubmission
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/nitecon/amux/gatewayclient"
+	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/storage"
+)
+
+var fullCommitID = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+func boundCheckout(ctx context.Context, root string, binding *storage.TaskCheckoutBinding) (*repo, error) {
+	identity, err := projectid.ResolveCheckout(ctx, root)
+	if err != nil || identity.Upstream != binding.Repository || filepath.Clean(identity.Directory) != filepath.Clean(root) {
+		return nil, errors.New("checkout root does not match the bound task repository")
+	}
+	repository := &repo{root: root}
+	if binding.Remote != "origin" {
+		return nil, errors.New("managed task checkouts use origin")
+	}
+	if err := projectid.ValidatePushRepository(ctx, root, binding.Repository); err != nil {
+		return nil, err
+	}
+	branch, err := repository.git(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil || branch != binding.Branch {
+		return nil, fmt.Errorf("checkout must be on the bound branch %s", binding.Branch)
+	}
+	upstream, err := repository.upstream(ctx)
+	if err != nil || upstream.remote != binding.Remote || upstream.branch() != binding.Branch {
+		return nil, fmt.Errorf("upstream must match the bound remote branch %s/%s", binding.Remote, binding.Branch)
+	}
+	return repository, nil
+}
+
+// VerifyTaskReview checks that the local checkout still represents the
+// published commit the gateway assigned to this review.
+func VerifyTaskReview(ctx context.Context, client *gatewayclient.Client, project, id, root string) error {
+	task, err := client.Task(ctx, project, id)
+	if err != nil || task.CheckoutCommit == "" {
+		return err
+	}
+	binding, err := client.TaskCheckoutBinding(ctx, project, id)
+	if err != nil {
+		return err
+	}
+	if binding == nil {
+		return errors.New("review must run in its bound checkout")
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	lock, err := projectid.LockCheckoutMutation(root)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	repository, err := boundCheckout(ctx, root, binding)
+	if err != nil {
+		return err
+	}
+	status, err := repository.git(ctx, "status", "--porcelain=v1", "--untracked-files=all")
+	if err != nil {
+		return err
+	}
+	if status != "" {
+		return errors.New("publish or resolve checkout changes before finishing review")
+	}
+	head, err := repository.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return err
+	}
+	exact := !binding.LargeRepository && !task.IntegrationEvaluation
+	if (exact && head != task.CheckoutCommit) || (!exact && !repository.isAncestor(ctx, task.CheckoutCommit, head)) {
+		return fmt.Errorf("review checkout must contain published commit %s", task.CheckoutCommit)
+	}
+	if task.MergedCommit != "" {
+		return repository.verifyPublished(ctx, binding.Remote, task.CheckoutBaseBranch, task.MergedCommit, false)
+	}
+	return repository.verifyPublished(ctx, binding.Remote, task.CheckoutBaseBranch, task.CheckoutCommit, exact)
+}
+
+// Fetch the advertised branch and keep its exact object ID local so ancestry
+// checks cannot accidentally use stale tracking references.
+func (r *repo) fetchBranch(ctx context.Context, remote, branch string) (string, error) {
+	ref := "refs/heads/" + branch
+	if _, err := r.git(ctx, "check-ref-format", ref); err != nil {
+		return "", fmt.Errorf("invalid integration branch %q", branch)
+	}
+	if _, err := r.git(ctx, "fetch", "--no-tags", "--", remote, ref); err != nil {
+		return "", fmt.Errorf("fetch published branch %s: %w", branch, err)
+	}
+	fetched, err := r.git(ctx, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+	if err != nil {
+		return "", err
+	}
+	advertised, err := r.git(ctx, "ls-remote", "--exit-code", "--refs", "--", remote, ref)
+	if err != nil {
+		return "", fmt.Errorf("verify published branch %s: %w", branch, err)
+	}
+	commit, name, ok := strings.Cut(advertised, "\t")
+	if !ok || name != ref || commit != fetched || !fullCommitID.MatchString(commit) {
+		return "", fmt.Errorf("remote branch %s changed during verification; fetch again", branch)
+	}
+	return commit, nil
+}
+
+func (r *repo) verifyPublished(ctx context.Context, remote, branch, commit string, exact bool) error {
+	tip, err := r.fetchBranch(ctx, remote, branch)
+	if err != nil {
+		return err
+	}
+	if tip != commit && (exact || !r.isAncestor(ctx, commit, tip)) {
+		return fmt.Errorf("published branch %s no longer matches commit %s", branch, commit)
+	}
+	return nil
+}
+
+func submissionTarget(ctx context.Context, client *gatewayclient.Client, task storage.Task, binding *storage.TaskCheckoutBinding) (string, error) {
+	if task.IntegrationEvaluation {
+		return task.CheckoutBaseBranch, nil
+	}
+	if task.Parent == nil || binding.LargeRepository || task.CheckoutCommit != "" {
+		return binding.DefaultBranch, nil
+	}
+	parent, err := client.TaskCheckoutBinding(ctx, task.ProjectIdent, task.Parent.ID)
+	if err != nil {
+		return "", err
+	}
+	if parent == nil || !parent.Published || parent.Repository != binding.Repository || parent.Remote != binding.Remote {
+		return "", errors.New("parent task branch is unavailable")
+	}
+	return parent.Branch, nil
+}
+
+func integrateTask(ctx context.Context, client *gatewayclient.Client, input Input, task storage.Task, binding *storage.TaskCheckoutBinding, repository *repo, preferPR bool) (Receipt, error) {
+	var receipt Receipt
+	submission := task.Submission
+	if !task.MergePending || submission == nil {
+		return receipt, errors.New("the task has no approved merge pending")
+	}
+	commit, err := repository.publishBoundIntegration(ctx, binding, *submission, preferPR)
+	if err != nil {
+		if !errors.Is(err, errIntegrationTargetMoved) && !task.WaitingOnUser && ctx.Err() == nil {
+			question := fmt.Sprintf("Integration into %s is blocked. How should this task proceed? %v", submission.Target, err)
+			if _, askErr := client.AskTaskQuestion(ctx, input.Project, task.ID, question, nil, input.Origin); askErr != nil {
+				return receipt, errors.Join(err, fmt.Errorf("record blocked task question: %w", askErr))
+			}
+		}
+		return receipt, err
+	}
+	receipt = Receipt{TaskID: task.ID, Reference: commit}
+	_, err = client.TaskUpdate(ctx, input.Project, task.ID, storage.TaskWorkflowUpdate{
+		MergeResult: &storage.TaskMergeResult{SubmissionCommit: submission.Commit, MergedCommit: commit},
+	}, input.Origin, input.Goal)
+	if err != nil {
+		return receipt, fmt.Errorf("merge %s is published, but recording it failed; retry integration to reconcile the remote: %w", commit, err)
+	}
+	return receipt, nil
+}
+
+func (r *repo) publishBoundIntegration(ctx context.Context, binding *storage.TaskCheckoutBinding, submission storage.TaskSubmission, preferPR bool) (string, error) {
+	if submission.Target == binding.DefaultBranch {
+		actual, err := projectid.RemoteDefaultBranch(ctx, r.root)
+		if err != nil {
+			return "", err
+		}
+		if actual != binding.DefaultBranch {
+			return "", fmt.Errorf("the repository default branch changed from %s to %s", binding.DefaultBranch, actual)
+		}
+	}
+	return r.publishIntegration(ctx, binding.Repository, submission, preferPR)
+}
+
+var errIntegrationTargetMoved = errors.New("integration target moved")
+
+func (r *repo) publishIntegration(ctx context.Context, repository string, submission storage.TaskSubmission, preferPR bool) (string, error) {
+	status, err := r.git(ctx, "status", "--porcelain=v1", "--untracked-files=all")
+	if err != nil {
+		return "", err
+	}
+	if status != "" {
+		return "", errors.New("integration checkout has uncommitted changes")
+	}
+	target, err := r.fetchBranch(ctx, submission.Remote, submission.Target)
+	if err != nil {
+		return "", err
+	}
+	if submission.Large {
+		if !r.isAncestor(ctx, submission.Commit, target) {
+			return "", fmt.Errorf("default branch no longer contains submitted commit %s", submission.Commit)
+		}
+		return target, nil
+	}
+	if err := r.verifyPublished(ctx, submission.Remote, submission.Branch, submission.Commit, true); err != nil {
+		// Hosting can delete the source branch when a pull request merges.
+		if merged, inspectErr := r.integratePullRequest(ctx, repository, submission, false); inspectErr == nil && merged != "" {
+			return merged, nil
+		}
+		return "", err
+	}
+	head, err := r.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return "", err
+	}
+	if r.isAncestor(ctx, submission.Commit, target) {
+		// A previous push may have succeeded before the task state was recorded.
+		if head != submission.Commit && r.isAncestor(ctx, head, target) &&
+			projectid.VerifyIntegrationHead(ctx, r.root, submission.Commit, target, head) == nil {
+			return head, nil
+		}
+		return target, nil
+	}
+	if err := projectid.VerifyIntegrationHead(ctx, r.root, submission.Commit, target, head); err != nil {
+		return "", err
+	}
+	if !r.isAncestor(ctx, target, head) {
+		// A pull request may have landed via squash since the previous attempt.
+		if merged, err := r.integratePullRequest(ctx, repository, submission, false); err == nil && merged != "" {
+			return merged, nil
+		}
+		return "", fmt.Errorf("%w: merge the current %s tip %s into the approved submission and verify again", errIntegrationTargetMoved, submission.Target, target)
+	}
+	if preferPR {
+		return r.integratePullRequest(ctx, repository, submission, true)
+	}
+	output, err := r.pushIntegrationRef(ctx, submission, head)
+	if err != nil {
+		if latest, fetchErr := r.fetchBranch(ctx, submission.Remote, submission.Target); fetchErr == nil && latest != target {
+			return "", fmt.Errorf("%w: merge the latest target and verify again", errIntegrationTargetMoved)
+		}
+		if strings.Contains(output, "[remote rejected]") {
+			return r.integratePullRequest(ctx, repository, submission, true)
+		}
+		return "", err
+	}
+	if err := r.verifyPublished(ctx, submission.Remote, submission.Target, head, false); err != nil {
+		return "", err
+	}
+	return head, nil
+}
+
+func (r *repo) pushIntegrationRef(ctx context.Context, submission storage.TaskSubmission, head string) (string, error) {
+	cmd := r.command(ctx, "push", "--porcelain", "--", submission.Remote, head+":refs/heads/"+submission.Target)
+	var output strings.Builder
+	cmd.Stdout = &output
+	if err := cmd.Run(); err != nil {
+		return output.String(), fmt.Errorf("publish integration to %s without force: %w", submission.Target, err)
+	}
+	return output.String(), nil
+}

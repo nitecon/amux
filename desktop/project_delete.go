@@ -7,7 +7,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
-	"github.com/nitecon/amux/internal/clientcontrol"
+	"github.com/nitecon/amux/clientcontrol"
 )
 
 func (b *Browser) confirmDeleteProject(project string) {

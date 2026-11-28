@@ -15,7 +15,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/internal/clientcontrol"
+	"github.com/nitecon/amux/clientcontrol"
 	"github.com/nitecon/amux/storage"
 )
 

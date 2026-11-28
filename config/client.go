@@ -22,18 +22,20 @@ type HostedGateway struct {
 }
 
 type Client struct {
-	HostedGateway     *HostedGateway    `yaml:"hosted_gateway,omitempty"`
-	WorkerJournal     string            `yaml:"worker_journal,omitempty"`
-	EnrolledProfile   string            `yaml:"enrolled_profile,omitempty"`
-	GatewayEndpoint   string            `yaml:"gateway_endpoint,omitempty"`
-	APIKeyEnv         string            `yaml:"api_key_env,omitempty"`
-	TaskToolsCommand  string            `yaml:"task_tools_command,omitempty"`
-	WorkPreferences   string            `yaml:"work_preferences,omitempty"`
-	ProjectsDirectory string            `yaml:"projects_directory,omitempty"`
-	Projects          map[string]string `yaml:"projects,omitempty"`
-	ExcludedProjects  map[string]bool   `yaml:"excluded_projects,omitempty"`
-	ProjectURLs       []string          `yaml:"project_urls"`
-	Providers         []string          `yaml:"providers,omitempty"`
+	HostedGateway      *HostedGateway    `yaml:"hosted_gateway,omitempty"`
+	WorkerJournal      string            `yaml:"worker_journal,omitempty"`
+	EnrolledProfile    string            `yaml:"enrolled_profile,omitempty"`
+	GatewayEndpoint    string            `yaml:"gateway_endpoint,omitempty"`
+	APIKeyEnv          string            `yaml:"api_key_env,omitempty"`
+	TaskToolsCommand   string            `yaml:"task_tools_command,omitempty"`
+	WorkPreferences    string            `yaml:"work_preferences,omitempty"`
+	ProjectsDirectory  string            `yaml:"projects_directory,omitempty"`
+	WorktreesDirectory string            `yaml:"worktrees_directory,omitempty"`
+	MaxRepositoryBytes int64             `yaml:"max_repository_bytes,omitempty"`
+	Projects           map[string]string `yaml:"projects,omitempty"`
+	ExcludedProjects   map[string]bool   `yaml:"excluded_projects,omitempty"`
+	ProjectURLs        []string          `yaml:"project_urls"`
+	Providers          []string          `yaml:"providers,omitempty"`
 }
 
 func DefaultClientPath() (string, error) {
@@ -94,6 +96,12 @@ func (config Client) Validate() error {
 	}
 	if config.ProjectsDirectory != "" && !filepath.IsAbs(config.ProjectsDirectory) {
 		return errors.New("projects_directory must be an absolute path")
+	}
+	if config.WorktreesDirectory != "" && !filepath.IsAbs(config.WorktreesDirectory) {
+		return errors.New("worktrees_directory must be an absolute path")
+	}
+	if config.MaxRepositoryBytes < 0 {
+		return errors.New("max_repository_bytes cannot be negative")
 	}
 	for id, directory := range config.Projects {
 		if strings.TrimSpace(id) != id || id == "" {

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nitecon/amux/internal/amuxruntime"
-	"github.com/nitecon/amux/internal/gatewayprocess"
+	"github.com/nitecon/amux/amuxruntime"
+	"github.com/nitecon/amux/gatewayprocess"
 )
 
 func amuxCLIPath() (string, error) {

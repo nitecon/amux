@@ -125,6 +125,11 @@ headless, and stdio MCP use `~/.amux/config.yaml` for gateway connectivity.
 Keep checkout and worker settings in `~/.amux/device.yaml`. The client
 registers the stdio MCP server for each managed agent, scoped to its session.
 
+Workers on repository-backed tasks use a managed checkout for each task.
+Repositories over the configured Git data limit share the existing
+default-branch checkout. See the [Release A rollout and checkout
+settings](deploy/README.md#release-a-task-worktrees).
+
 To run the server itself without a desktop, see the
 [deployment guide](deploy/README.md) for systemd, Docker, and TLS setup.
 

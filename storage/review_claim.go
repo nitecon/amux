@@ -81,6 +81,9 @@ func ensureReviewer(ctx context.Context, tx *sql.Tx, task *Task, origin *agent.O
 	if err != nil {
 		return err
 	}
+	if task.IntegrationEvaluation && selected.Contributor {
+		return fmt.Errorf("%w: the merged result requires an independent evaluator", ErrTaskConflict)
+	}
 	var observed int64
 	if err := tx.QueryRowContext(ctx, "SELECT observed_at FROM amux_presence_clock WHERE id=1").Scan(&observed); err != nil {
 		return err

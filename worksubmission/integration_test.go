@@ -1,0 +1,295 @@
+package worksubmission
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http/cgi"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/nitecon/amux/gatewayclient"
+	"github.com/nitecon/amux/identity/agent"
+	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/server"
+	"github.com/nitecon/amux/storage"
+)
+
+func integrationFixture(t *testing.T) (fixture, *repo, storage.TaskSubmission) {
+	t.Helper()
+	f := newFixture(t)
+	branch := "amux/" + taskID()
+	f.git(t, f.root, "checkout", "-b", branch)
+	write(t, filepath.Join(f.root, "task.txt"), "task\n")
+	f.git(t, f.root, "add", "task.txt")
+	f.git(t, f.root, "commit", "-m", "Task work")
+	f.git(t, f.root, "push", "-u", "origin", branch)
+	return f, &repo{root: f.root}, storage.TaskSubmission{Commit: f.head(t), Remote: "origin", Branch: branch, Target: "main"}
+}
+
+func TestIntegrationUsesTheCurrentTargetAndReconcilesPublishedResult(t *testing.T) {
+	f, repository, submission := integrationFixture(t)
+	ctx := t.Context()
+	f.git(t, f.root, "checkout", "main")
+	write(t, filepath.Join(f.root, "upstream.txt"), "upstream\n")
+	f.git(t, f.root, "add", "upstream.txt")
+	f.git(t, f.root, "commit", "-m", "Upstream work")
+	target := f.head(t)
+	f.git(t, f.root, "push")
+	f.git(t, f.root, "checkout", submission.Branch)
+	if _, err := repository.publishIntegration(ctx, "example.invalid/team/project", submission, false); !errors.Is(err, errIntegrationTargetMoved) {
+		t.Fatalf("expected a recoverable stale target: %v", err)
+	}
+	if actual := f.remoteHead(t); actual != target {
+		t.Fatalf("advanced upstream was overwritten: %s != %s", actual, target)
+	}
+	f.git(t, f.root, "merge", "--no-edit", "origin/main")
+	head := f.head(t)
+	commit, err := repository.publishIntegration(ctx, "example.invalid/team/project", submission, false)
+	if err != nil || commit != head || f.remoteHead(t) != head {
+		t.Fatalf("published integration %s, expected %s: %v", commit, head, err)
+	}
+	// Retrying after Git succeeded and the workflow could not record the
+	// outcome verifies and returns the same commit without another push.
+	commit, err = repository.publishIntegration(ctx, "example.invalid/team/project", submission, false)
+	if err != nil || commit != head {
+		t.Fatalf("reconciled commit %s, expected %s: %v", commit, head, err)
+	}
+}
+
+func TestIntegrationRejectsMissingOrMovedSubmissionAndDirtyCheckout(t *testing.T) {
+	for _, obstruction := range []string{"missing", "moved", "dirty", "divergent"} {
+		t.Run(obstruction, func(t *testing.T) {
+			f, repository, submission := integrationFixture(t)
+			before := f.remoteHead(t)
+			switch obstruction {
+			case "missing":
+				f.git(t, f.root, "push", "origin", "--delete", submission.Branch)
+			case "moved":
+				f.git(t, f.root, "commit", "--allow-empty", "-m", "Newer task work")
+				f.git(t, f.root, "push")
+			case "dirty":
+				write(t, filepath.Join(f.root, "uncommitted.txt"), "unpublished\n")
+			case "divergent":
+				f.git(t, f.root, "commit", "--allow-empty", "-m", "Unpublished local work")
+			}
+			if _, err := repository.publishIntegration(t.Context(), "example.invalid/team/project", submission, false); err == nil {
+				t.Fatalf("published despite %s checkout", obstruction)
+			}
+			if actual := f.remoteHead(t); actual != before {
+				t.Fatalf("target changed despite %s checkout: %s != %s", obstruction, actual, before)
+			}
+		})
+	}
+}
+
+func TestProtectedIntegrationUsesPullRequestAndVerifiesSquash(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture shell commands require a POSIX shell")
+	}
+	f, repository, submission := integrationFixture(t)
+	ctx := t.Context()
+	before := f.remoteHead(t)
+	hook := filepath.Join(f.remote, "hooks", "update")
+	write(t, hook, "#!/bin/sh\n[ \"$1\" != refs/heads/main ]\n")
+	if err := os.Chmod(hook, 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := t.TempDir()
+	t.Setenv("PATH", path+string(os.PathListSeparator)+os.Getenv("PATH"))
+	prData := filepath.Join(path, "requests.json")
+	t.Setenv("AMUX_TEST_PR_DATA", prData)
+	write(t, prData, "[]")
+	gh := filepath.Join(path, "gh")
+	write(t, gh, "#!/bin/sh\ncase \"$2\" in\nlist) cat \"$AMUX_TEST_PR_DATA\";;\ncreate) printf 'https://example.invalid/team/project/pull/42\\n';;\n*) exit 1;;\nesac\n")
+	if err := os.Chmod(gh, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.publishIntegration(ctx, "example.invalid/team/project", submission, false); err == nil || !strings.Contains(err.Error(), "pull/42 is waiting") {
+		t.Fatalf("expected a pending pull request for the protected target: %v", err)
+	}
+	if f.remoteHead(t) != before {
+		t.Fatal("protected target moved before pull request merge")
+	}
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	f.git(t, f.root, "checkout", "main")
+	f.git(t, f.root, "merge", "--squash", submission.Branch)
+	f.git(t, f.root, "commit", "-m", "Squash PR 42")
+	squashed := f.head(t)
+	f.git(t, f.root, "push")
+	f.git(t, f.root, "checkout", submission.Branch)
+	receipt, err := json.Marshal([]map[string]any{{
+		"url": "https://example.invalid/team/project/pull/42", "state": "MERGED",
+		"headRefOid": submission.Commit, "mergeCommit": map[string]string{"oid": squashed},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, prData, string(receipt))
+	result, err := repository.publishIntegration(ctx, "example.invalid/team/project", submission, false)
+	if err != nil || result != squashed {
+		t.Fatalf("verified PR result = %q, expected squash %q: %v", result, squashed, err)
+	}
+}
+
+func TestLargeIntegrationVerifiesDefaultWithoutPullRequest(t *testing.T) {
+	f := newFixture(t)
+	repository := &repo{root: f.root}
+	commit := f.remoteHead(t)
+	submission := storage.TaskSubmission{Commit: commit, Remote: "origin", Branch: "main", Target: "main", Large: true}
+	result, err := repository.publishIntegration(t.Context(), "example.invalid/team/project", submission, true)
+	if err != nil || result != commit {
+		t.Fatalf("verified published default = %q, expected %q: %v", result, commit, err)
+	}
+	submission.Commit = strings.Repeat("b", 40)
+	if _, err := repository.publishIntegration(t.Context(), "example.invalid/team/project", submission, true); err == nil {
+		t.Fatal("accepted an unpublished default-branch commit")
+	}
+}
+
+func TestGatewayIntegrationRecoversAfterPublishedMergeAndSQLiteFailure(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	f.git(t, f.remote, "config", "http.receivepack", "true")
+	binary, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitServer := httptest.NewServer(&cgi.Handler{Path: binary, Args: []string{"http-backend"},
+		Env: []string{"GIT_PROJECT_ROOT=" + filepath.Dir(f.remote), "GIT_HTTP_EXPORT_ALL=1"}})
+	t.Cleanup(gitServer.Close)
+	remote := gitServer.URL + "/" + filepath.Base(f.remote)
+	f.git(t, f.root, "remote", "set-url", "origin", remote)
+	repository, err := projectid.CanonicalRemote(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "gateway.db")
+	store, err := storage.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.InsertProject(ctx, storage.Project{Ident: "demo", ChannelName: "demo", Kind: "repo", CanonicalRemote: &repository}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetPluginEnabled(ctx, "review", false); err != nil {
+		t.Fatal(err)
+	}
+	author := agent.Origin{SessionID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", InstanceID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", Provider: "codex", OS: "linux"}
+	task, err := store.InsertTask(ctx, storage.TaskInsert{Project: "demo", Title: "Test integration", Reporter: "test"}, &author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.TransitionTask(ctx, "demo", task.ID, "in_progress", &author); err != nil {
+		t.Fatal(err)
+	}
+	branch := "amux/" + task.ID
+	f.git(t, f.root, "checkout", "-b", branch)
+	f.git(t, f.root, "push", "-u", "origin", branch)
+	if _, err := store.BindTaskCheckout(ctx, "demo", task.ID, storage.TaskCheckoutBinding{
+		Repository: repository, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true,
+	}, &author); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := server.NewHandler(store, "integration-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway := httptest.NewServer(handler)
+	t.Cleanup(gateway.Close)
+	client, err := gatewayclient.New(gateway.URL, "integration-test-key", gateway.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.root, "task.txt"), "change\n")
+	submitted, err := SubmitTask(ctx, client, Input{Project: "demo", TaskID: task.ID, Root: f.root, Message: "Submit task changes", Paths: []string{"task.txt"}, Origin: &author}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.TaskUpdate(ctx, "demo", task.ID, storage.TaskWorkflowUpdate{Status: "done"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.TransitionTask(ctx, "demo", task.ID, "in_progress", &author); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.ExecContext(ctx, `CREATE TRIGGER fail_settlement BEFORE UPDATE OF merged_commit ON task_integrations
+ BEGIN SELECT RAISE(ABORT,'simulated settlement failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	integrate := Input{Project: "demo", TaskID: task.ID, Root: f.root, Integrate: true, Origin: &author}
+	receipt, err := SubmitTask(ctx, client, integrate, "")
+	if err == nil || receipt.Reference != submitted.Reference || f.remoteHead(t) != submitted.Reference {
+		t.Fatalf("expected only Git to commit: submitted %+v, integrated %+v, error %v", submitted, receipt, err)
+	}
+	pending, err := client.Task(ctx, "demo", task.ID)
+	if err != nil || !pending.MergePending || pending.MergedCommit != "" {
+		t.Fatalf("SQLite did not leave a retryable merge: %+v %v", pending, err)
+	}
+	if _, err := db.ExecContext(ctx, "DROP TRIGGER fail_settlement"); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err = SubmitTask(ctx, client, integrate, "")
+	if err != nil || receipt.Reference != submitted.Reference {
+		t.Fatalf("remote reconciliation did not settle: %+v %v", receipt, err)
+	}
+	parked, err := client.Task(ctx, "demo", task.ID)
+	if err != nil || parked.Status != "user_review" || parked.MergePending || parked.MergedCommit != submitted.Reference {
+		t.Fatalf("expected a published merge awaiting evaluation: %+v %v", parked, err)
+	}
+	reviews, err := store.TaskReviewChildren(ctx, "demo", task.ID)
+	if err != nil || len(reviews) != 1 || !reviews[0].IntegrationEvaluation {
+		t.Fatalf("expected a single independent evaluation: %+v %v", reviews, err)
+	}
+	evaluation := reviews[0]
+	evaluator := agent.Origin{SessionID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", InstanceID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", Provider: "claude", OS: "linux"}
+	if _, err := store.TransitionTask(ctx, "demo", evaluation.ID, "in_progress", &evaluator); err != nil {
+		t.Fatal(err)
+	}
+	evaluationBranch := "amux/" + evaluation.ID
+	f.git(t, f.root, "checkout", "-b", evaluationBranch, evaluation.CheckoutCommit)
+	f.git(t, f.root, "push", "-u", "origin", evaluationBranch)
+	if _, err := store.BindTaskCheckout(ctx, "demo", evaluation.ID, storage.TaskCheckoutBinding{
+		Repository: repository, Remote: "origin", Branch: evaluationBranch, Prefix: "amux/", DefaultBranch: "main", Published: true,
+	}, &evaluator); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.root, "task.txt"), "verified correction\n")
+	correction, err := SubmitTask(ctx, client, Input{
+		Project: "demo", TaskID: evaluation.ID, Root: f.root, Message: "Correct integrated work", Paths: []string{"task.txt"}, Origin: &evaluator,
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.FinishSubmissionReview(ctx, "demo", evaluation.ID, "approved", "The correction was verified.", nil, &evaluator); !errors.Is(err, storage.ErrTaskConflict) {
+		t.Fatalf("evaluation accepted a correction before target publication: %v", err)
+	}
+	if _, err := SubmitTask(ctx, client, Input{Project: "demo", TaskID: evaluation.ID, Root: f.root, Integrate: true, Origin: &evaluator}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if f.remoteHead(t) != correction.Reference {
+		t.Fatal("the independent evaluator's correction was not published to the target")
+	}
+	if err := VerifyTaskReview(ctx, client, "demo", evaluation.ID, f.root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.FinishSubmissionReview(ctx, "demo", evaluation.ID, "approved", "The published correction was verified.", nil, &evaluator); err != nil {
+		t.Fatal(err)
+	}
+	complete, err := client.Task(ctx, "demo", task.ID)
+	if err != nil || complete.Status != "done" {
+		t.Fatalf("expected correction and evaluation to complete the source task: %+v %v", complete, err)
+	}
+}

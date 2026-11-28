@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/gatewayclient"
@@ -25,6 +26,7 @@ type Input struct {
 	Paths                                          []string
 	PathsFile                                      string
 	ResumeCommit                                   string
+	Integrate                                      bool
 	Origin                                         *agent.Origin
 	Goal                                           *string
 }
@@ -57,13 +59,14 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 	if err != nil {
 		return receipt, fmt.Errorf("verify checkout project: %w", err)
 	}
-	projectFound := false
+	projectFound, projectLarge := false, false
 	for _, candidate := range projectList {
 		if projectid.NormalizeIdent(candidate.Project.Ident) != projectid.NormalizeIdent(input.Project) || candidate.Project.ArchivedAt != nil {
 			continue
 		}
 		if CheckoutMatchesProject(candidate, identity) {
 			projectFound = true
+			projectLarge = candidate.LargeRepository
 		}
 		break
 	}
@@ -97,12 +100,43 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 	if !submissionGoalMatches(selectedGoal, task.Goal) {
 		return receipt, fmt.Errorf("work was not submitted: selected task goal does not match the task")
 	}
+	binding, err := client.TaskCheckoutBinding(ctx, input.Project, taskID)
+	if err != nil {
+		return receipt, fmt.Errorf("read task checkout binding: %w", err)
+	}
+	var repository *repo
+	if binding != nil {
+		if !binding.Published {
+			return receipt, errors.New("task checkout has not been published")
+		}
+		if projectLarge && !binding.LargeRepository {
+			return receipt, errors.New("project now requires work on the default branch; ask a task question to resolve the existing task branch")
+		}
+		lock, err := projectid.LockCheckoutMutation(root)
+		if err != nil {
+			return receipt, err
+		}
+		defer lock.Close()
+		repository, err = boundCheckout(ctx, root, binding)
+		if err != nil {
+			return receipt, err
+		}
+	}
 	preferences := DefaultPreferences()
 	if preferencesPath != "" {
 		preferences, err = LoadPreferences(preferencesPath)
 		if err != nil {
 			return receipt, err
 		}
+	}
+	if input.Integrate {
+		if repository == nil || len(input.Paths) != 0 || input.PathsFile != "" || input.ResumeCommit != "" || input.Message != "" {
+			return receipt, errors.New("integration requires a bound task checkout and no commit arguments")
+		}
+		return integrateTask(ctx, client, input, task, binding, repository, preferences.Mode == PullRequestMode)
+	}
+	if task.MergePending {
+		return receipt, errors.New("this task has an approved submission; publish integration with --integrate")
 	}
 	paths := append([]string(nil), input.Paths...)
 	if input.PathsFile != "" {
@@ -117,7 +151,27 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 	if len(paths) == 0 {
 		return receipt, fmt.Errorf("list at least one changed path to submit")
 	}
-	request := Request{Root: root, TaskID: taskID, Message: input.Message, Paths: paths}
+	var submission *storage.TaskSubmission
+	if repository != nil {
+		target, err := submissionTarget(ctx, client, task, binding)
+		if err != nil {
+			return receipt, err
+		}
+		if input.ResumeCommit == "" {
+			head, err := repository.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+			if err != nil {
+				return receipt, err
+			}
+			if err := repository.verifyPublished(ctx, binding.Remote, binding.Branch, head, true); err != nil {
+				return receipt, err
+			}
+		}
+		// A managed task already has its published branch. PR policy is
+		// applied at integration; large checkouts always use the default.
+		preferences.Mode = CommitAndPush
+		submission = &storage.TaskSubmission{Remote: binding.Remote, Branch: binding.Branch, Target: target, Large: binding.LargeRepository}
+	}
+	request := Request{Root: root, TaskID: taskID, Message: input.Message, Paths: paths, NoRebase: binding != nil}
 	var outcome *Outcome
 	if input.ResumeCommit != "" {
 		outcome, err = Resume(ctx, request, preferences, input.ResumeCommit, OpenGitHubPullRequest)
@@ -125,7 +179,19 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 		outcome, err = Submit(ctx, request, preferences, OpenGitHubPullRequest)
 	}
 	if err != nil {
+		if binding != nil && binding.LargeRepository && strings.Contains(err.Error(), "kept locally and was not pushed") && !task.WaitingOnUser {
+			question := fmt.Sprintf("Publication to default branch %s failed. How should this task proceed? %v", binding.Branch, err)
+			if _, askErr := client.AskTaskQuestion(ctx, input.Project, taskID, question, nil, input.Origin); askErr != nil {
+				err = errors.Join(err, askErr)
+			}
+		}
 		return receipt, err
+	}
+	if submission != nil {
+		if err := repository.verifyPublished(ctx, submission.Remote, submission.Branch, outcome.Reference, !submission.Large); err != nil {
+			return receipt, err
+		}
+		submission.Commit = outcome.Reference
 	}
 	receipt = Receipt{TaskID: taskID, Reference: outcome.Reference, Files: outcome.Files}
 	comment := submissionComment(outcome)
@@ -167,7 +233,10 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 	action := "Review the submitted work at " + outcome.Reference + " and accept it if complete."
 	expectedStatus := "in_progress"
 	update := storage.TaskWorkflowUpdate{
-		Status: "user_review", ExpectedStatus: &expectedStatus, ReviewAction: &action, SubmissionCommentID: receipt.CommentID,
+		Status: "user_review", ExpectedStatus: &expectedStatus, ReviewAction: &action, SubmissionCommentID: receipt.CommentID, Submission: submission,
+	}
+	if task.IntegrationEvaluation {
+		update.Status, update.ReviewAction = "", nil
 	}
 	changeset, err := json.Marshal(outcome.Files)
 	if err != nil {

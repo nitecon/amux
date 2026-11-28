@@ -9,13 +9,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/gatewayclient"
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
+	"github.com/nitecon/amux/worktreecleanup"
 	"github.com/urfave/cli/v3"
 )
 
@@ -152,7 +156,8 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer, get
 		}
 		open = worker.OpenWithNativeTools(worker.NativeToolsConfig{Executable: executable, Server: client.Endpoint(), APIKeyEnv: *keyEnv, EnrolledProfile: *enrolledProfile})
 	}
-	err = worker.Run(ctx, worker.Config{Store: local, Client: client, RunID: saved.ID, Open: open, AdvertisePresence: true})
+	err = worker.Run(ctx, worker.Config{Store: local, Client: client, RunID: saved.ID, Open: open, AdvertisePresence: true,
+		Maintenance: WorktreeMaintenance(local, client)})
 	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return nil
 	}
@@ -166,5 +171,110 @@ func RunSavedWorker(ctx context.Context, store *storage.Store, client *gatewaycl
 	}
 	open := worker.OpenWithNativeTools(worker.NativeToolsConfig{Executable: executable, Server: client.Endpoint(),
 		EnrolledProfile: profile, APIKeyEnv: keyEnv, WorkPreferencesPath: preferences})
-	return worker.Run(ctx, worker.Config{Store: store, Client: client, RunID: runID, Open: open, AdvertisePresence: true})
+	return worker.Run(ctx, worker.Config{Store: store, Client: client, RunID: runID, Open: open, AdvertisePresence: true,
+		Maintenance: WorktreeMaintenance(store, client)})
+}
+
+// WorktreeMaintenance reconciles all configured worktree roots on this host.
+func WorktreeMaintenance(store *storage.Store, client *gatewayclient.Client) worker.Maintenance {
+	return func(ctx context.Context, run storage.WorkerRun) error {
+		return ReconcileWorktrees(ctx, store, client, run)
+	}
+}
+
+// ReconcileWorktrees is shared by worker hooks and the configured-client timer.
+func ReconcileWorktrees(ctx context.Context, store *storage.Store, client *gatewayclient.Client, run storage.WorkerRun) error {
+	settings := config.Get()
+	root, err := projectid.WorktreeRoot(settings.ProjectsDirectory, settings.WorktreesDirectory)
+	if err != nil {
+		return err
+	}
+	roots := []string{root}
+	if settings.WorktreesDirectory == "" && settings.ProjectsDirectory != "" {
+		fallback, fallbackErr := projectid.WorktreeRoot("", "")
+		if fallbackErr != nil {
+			return fallbackErr
+		}
+		roots = append(roots, fallback)
+	}
+	managedCount := 0
+	for _, candidateRoot := range roots {
+		for project := range settings.Projects {
+			entries, readErr := os.ReadDir(filepath.Join(candidateRoot, project))
+			if os.IsNotExist(readErr) {
+				continue
+			}
+			if readErr != nil {
+				return readErr
+			}
+			for _, entry := range entries {
+				if entry.IsDir() && projectid.IsManagedWorktree(ctx, filepath.Join(candidateRoot, project, entry.Name())) {
+					managedCount++
+				}
+			}
+		}
+	}
+	slots := 0
+	pools, poolErr := store.WorkerPools(ctx, client.Endpoint())
+	if poolErr != nil {
+		return poolErr
+	}
+	for _, pool := range pools {
+		configuredDirectory, configured := settings.Projects[pool.Project]
+		if !configured || settings.ExcludedProjects[pool.Project] || filepath.Clean(configuredDirectory) != filepath.Clean(pool.Directory) {
+			continue
+		}
+		providerConfigured := false
+		for _, provider := range settings.Providers {
+			if provider == pool.Provider {
+				providerConfigured = true
+				break
+			}
+		}
+		if providerConfigured {
+			slots += pool.SlotCount
+		}
+	}
+	var errs []error
+	for _, candidateRoot := range roots {
+		for project, checkout := range settings.Projects {
+			current := run
+			if project != run.Project {
+				current = storage.WorkerRun{}
+			}
+			runner := worktreecleanup.Runner{Client: client, Root: candidateRoot, Project: project,
+				Checkout: checkout, Slots: slots, ManagedCount: managedCount, Run: current, RetireBranches: run.ID == ""}
+			if err := runner.Reconcile(ctx); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func startWorktreeReconciliation(ctx context.Context, store *storage.Store, client *gatewayclient.Client) func() {
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		reconcile := func() {
+			workCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			_ = ReconcileWorktrees(workCtx, store, client, storage.WorkerRun{})
+			cancel()
+		}
+		reconcile()
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-stop:
+				return
+			case <-ticker.C:
+				reconcile()
+			}
+		}
+	}()
+	return func() { close(stop); <-done }
 }

@@ -16,12 +16,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/clientcontrol"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/gatewayclient"
+	"github.com/nitecon/amux/gatewayprocess"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/internal/clientcontrol"
-	"github.com/nitecon/amux/internal/gatewayprocess"
 	"github.com/nitecon/amux/internal/localconversation"
 	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
@@ -98,6 +98,8 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 		return err
 	}
 	defer store.Close()
+	stopWorktreeReconciliation := startWorktreeReconciliation(ctx, store, client)
+	defer stopWorktreeReconciliation()
 	if settings.HostedGateway != nil && client.Endpoint() == config.LocalGatewayEndpoint {
 		if err := store.UpgradeLoopbackWorkerOrigins(ctx); err != nil {
 			return fmt.Errorf("upgrade local gateway worker journal: %w", err)
@@ -330,7 +332,7 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 				go func() {
 					var err error
 					if native {
-						err = worker.RunPool(ctx, worker.PoolConfig{Store: store, Client: client, PoolID: pool.ID, Open: open, Archive: archive, Observe: observe, Drain: run.drain, StreamAssignments: true})
+						err = worker.RunPool(ctx, worker.PoolConfig{Store: store, Client: client, PoolID: pool.ID, Open: open, Archive: archive, Observe: observe, Maintenance: WorktreeMaintenance(store, client), Drain: run.drain, StreamAssignments: true})
 					} else {
 						err = legacyWorker.Run(ctx, *pool, run.drain, rustPresence)
 					}

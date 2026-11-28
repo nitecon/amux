@@ -101,7 +101,8 @@ func newSubmissionEndToEnd(t *testing.T, wrap func(http.Handler) http.Handler) s
 	}
 	api := handler
 	handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/projects/demo/tasks/") && r.URL.Query().Get("comments") != "0" {
+		taskID, taskPath := strings.CutPrefix(r.URL.Path, "/v1/projects/demo/tasks/")
+		if r.Method == http.MethodGet && taskPath && !strings.Contains(taskID, "/") && r.URL.Query().Get("comments") != "0" {
 			t.Errorf("ownership preflight loaded comment history: %s", r.URL.RequestURI())
 		}
 		api.ServeHTTP(w, r)

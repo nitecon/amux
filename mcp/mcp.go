@@ -198,6 +198,16 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, project, conver
 				if localTask != "" || localConversation || name != tool.Name {
 					continue
 				}
+				if name == "task_finish_review" {
+					var verdict struct {
+						ID string `json:"id"`
+					}
+					if json.Unmarshal(args, &verdict) == nil && verdict.ID != "" {
+						if err := worksubmission.VerifyTaskReview(callCtx, client, project, verdict.ID, directory); err != nil {
+							return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
+						}
+					}
+				}
 				if name == "task_delegate" {
 					if err := client.RequireTaskHierarchy(callCtx); err != nil {
 						return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
@@ -236,7 +246,7 @@ func nativeMCPStartupInstructions(ctx context.Context, runner bundledToolRunner,
 	}
 	memories := bundledtools.DurableMemoriesContext(ctx, runner.workingDirectory(), query)
 	if localConversation {
-		return startupguidance.LocalConversationContext(codeTools, memoryTools, memories)
+		return startupguidance.LocalConversationContext(codeTools, memoryTools, memories) + startupguidance.CheckoutInstruction(runner.workingDirectory())
 	}
-	return startupguidance.Context(codeTools, memoryTools, memories)
+	return startupguidance.ContextForCheckout(runner.workingDirectory(), codeTools, memoryTools, memories)
 }

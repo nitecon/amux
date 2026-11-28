@@ -53,34 +53,40 @@ type TaskParent struct {
 }
 type Task struct {
 	Handoff                 *TaskHandoffReceipt `json:"handoff,omitempty"`
-	Changeset               []string        `json:"changeset"`
-	TaskType                string          `json:"-"`
-	Parent                  *TaskParent     `json:"parent"`
-	Routing                 json.RawMessage `json:"routing"`
-	Requester               json.RawMessage `json:"requester"`
-	ID                      string          `json:"id"`
-	ProjectIdent            string          `json:"project_ident"`
-	Title                   string          `json:"title"`
-	Goal                    *string         `json:"goal"`
-	Description             *string         `json:"description"`
-	ReviewAction            *string         `json:"review_action"`
-	Details                 *string         `json:"details"`
-	Status                  string          `json:"status"`
-	Rank                    int64           `json:"rank"`
-	Labels                  []string        `json:"labels"`
-	Hostname                *string         `json:"hostname"`
-	OwnerAgentID            *string         `json:"owner_agent_id"`
-	OwnerOrigin             *agent.Origin   `json:"owner_origin"`
-	CompletionOwner         *agent.Origin   `json:"completion_owner"`
-	Reporter                string          `json:"reporter"`
-	CreatedAt               int64           `json:"created_at"`
-	UpdatedAt               int64           `json:"updated_at"`
-	StartedAt               *int64          `json:"started_at"`
-	DoneAt                  *int64          `json:"done_at"`
-	Kind                    string          `json:"kind"`
-	DelegatedToProjectIdent *string         `json:"delegated_to_project_ident"`
-	DelegatedToTaskID       *string         `json:"delegated_to_task_id"`
-	DelegationReady         bool            `json:"delegation_ready"`
+	Changeset               []string            `json:"changeset"`
+	TaskType                string              `json:"-"`
+	Parent                  *TaskParent         `json:"parent"`
+	Routing                 json.RawMessage     `json:"routing"`
+	Requester               json.RawMessage     `json:"requester"`
+	ID                      string              `json:"id"`
+	ProjectIdent            string              `json:"project_ident"`
+	Title                   string              `json:"title"`
+	Goal                    *string             `json:"goal"`
+	Description             *string             `json:"description"`
+	ReviewAction            *string             `json:"review_action"`
+	Details                 *string             `json:"details"`
+	Status                  string              `json:"status"`
+	Rank                    int64               `json:"rank"`
+	Labels                  []string            `json:"labels"`
+	Hostname                *string             `json:"hostname"`
+	OwnerAgentID            *string             `json:"owner_agent_id"`
+	OwnerOrigin             *agent.Origin       `json:"owner_origin"`
+	CompletionOwner         *agent.Origin       `json:"completion_owner"`
+	Submission              *TaskSubmission     `json:"submission,omitempty"`
+	MergePending            bool                `json:"merge_pending,omitempty"`
+	MergedCommit            string              `json:"merged_commit,omitempty"`
+	CheckoutCommit          string              `json:"checkout_commit,omitempty"`
+	CheckoutBaseBranch      string              `json:"checkout_base_branch,omitempty"`
+	IntegrationEvaluation   bool                `json:"integration_evaluation,omitempty"`
+	Reporter                string              `json:"reporter"`
+	CreatedAt               int64               `json:"created_at"`
+	UpdatedAt               int64               `json:"updated_at"`
+	StartedAt               *int64              `json:"started_at"`
+	DoneAt                  *int64              `json:"done_at"`
+	Kind                    string              `json:"kind"`
+	DelegatedToProjectIdent *string             `json:"delegated_to_project_ident"`
+	DelegatedToTaskID       *string             `json:"delegated_to_task_id"`
+	DelegationReady         bool                `json:"delegation_ready"`
 	// WaitingOnUser reports an unanswered task_ask question; ownership is unchanged.
 	WaitingOnUser bool `json:"waiting_on_user"`
 }
@@ -189,12 +195,18 @@ const taskSelect = `t.id,t.project_ident,t.title,t.description,t.details,t.statu
  (t.status NOT IN ('done','cancelled') AND EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=t.id AND q.answered_at IS NULL)),
  (SELECT json_object('operation_id',h.operation_id,'previous',json(h.previous_json),'published_commit',h.published_commit,
  'instructions',h.instructions,'forced',json(CASE WHEN h.forced=1 THEN 'true' ELSE 'false' END))
- FROM task_handoffs h WHERE h.task_id=t.id ORDER BY h.created_at DESC,h.rowid DESC LIMIT 1)`
+ FROM task_handoffs h WHERE h.task_id=t.id ORDER BY h.created_at DESC,h.rowid DESC LIMIT 1),
+ (SELECT submission_json FROM task_integrations WHERE task_id=t.id),
+ COALESCE((SELECT pending FROM task_integrations WHERE task_id=t.id),0),
+ COALESCE((SELECT merged_commit FROM task_integrations WHERE task_id=t.id),''),
+ COALESCE((SELECT commit_sha FROM task_checkout_commits WHERE task_id=t.id),''),
+ COALESCE((SELECT branch FROM task_checkout_commits WHERE task_id=t.id),''),
+ EXISTS(SELECT 1 FROM task_integrations WHERE evaluation_id=t.id)`
 
 func scanTask(row scanner) (*Task, error) {
 	var t Task
-	var labels, origin, routing, requester, parent, changeset, completion, handoff *string
-	err := row.Scan(&t.ID, &t.ProjectIdent, &t.Title, &t.Description, &t.Details, &t.Status, &t.Rank, &labels, &t.Hostname, &t.OwnerAgentID, &t.Reporter, &t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &t.DoneAt, &t.Kind, &t.DelegatedToProjectIdent, &t.DelegatedToTaskID, &origin, &t.Goal, &routing, &requester, &parent, &t.ReviewAction, &t.TaskType, &changeset, &completion, &t.DelegationReady, &t.WaitingOnUser, &handoff)
+	var labels, origin, routing, requester, parent, changeset, completion, handoff, submission *string
+	err := row.Scan(&t.ID, &t.ProjectIdent, &t.Title, &t.Description, &t.Details, &t.Status, &t.Rank, &labels, &t.Hostname, &t.OwnerAgentID, &t.Reporter, &t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &t.DoneAt, &t.Kind, &t.DelegatedToProjectIdent, &t.DelegatedToTaskID, &origin, &t.Goal, &routing, &requester, &parent, &t.ReviewAction, &t.TaskType, &changeset, &completion, &t.DelegationReady, &t.WaitingOnUser, &handoff, &submission, &t.MergePending, &t.MergedCommit, &t.CheckoutCommit, &t.CheckoutBaseBranch, &t.IntegrationEvaluation)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -213,7 +225,7 @@ func scanTask(row scanner) (*Task, error) {
 	for _, field := range []struct {
 		raw   *string
 		value any
-	}{{origin, &t.OwnerOrigin}, {parent, &t.Parent}, {completion, &t.CompletionOwner}, {changeset, &t.Changeset}, {handoff, &t.Handoff}} {
+	}{{origin, &t.OwnerOrigin}, {parent, &t.Parent}, {completion, &t.CompletionOwner}, {changeset, &t.Changeset}, {handoff, &t.Handoff}, {submission, &t.Submission}} {
 		if field.raw != nil {
 			if err := json.Unmarshal([]byte(*field.raw), field.value); err != nil {
 				return nil, err
@@ -366,6 +378,7 @@ func hasLabel(labels []string, needle string) bool {
 // parking, dispatch and delegated transitions require their full workflows.
 type TaskTransitionPolicy struct {
 	submissionReviewVerdict bool
+	integrationEvaluated    bool
 	HumanRequest            bool
 	RequireChangeset        bool
 	ConfirmedNoChanges      bool

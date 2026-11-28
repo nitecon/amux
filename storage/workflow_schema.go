@@ -9,6 +9,8 @@ import (
 func migrateTaskWorkflow(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS task_confirmations(task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,token TEXT NOT NULL,origin_json TEXT NOT NULL,snapshot_json TEXT NOT NULL,request_json TEXT NOT NULL,mutated INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS task_reviews(source_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,source_done_at INTEGER NOT NULL,review_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,stage TEXT NOT NULL DEFAULT 'code',PRIMARY KEY(source_task_id,source_done_at,stage));
+ CREATE TABLE IF NOT EXISTS task_integrations(task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, submission_json TEXT NOT NULL, pending INTEGER NOT NULL DEFAULT 0, merged_commit TEXT, evaluation_id TEXT REFERENCES tasks(id));
+ CREATE TABLE IF NOT EXISTS task_checkout_commits(task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, commit_sha TEXT NOT NULL, branch TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS task_review_outbox(source_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,source_done_at INTEGER NOT NULL,last_error TEXT NOT NULL DEFAULT '',attempts INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(source_task_id,source_done_at));`); err != nil {
 		return err
 	}
