@@ -74,7 +74,7 @@ func TestCutoverDryRunRollbackVerificationAndRestart(t *testing.T) {
 			t.Fatalf("%s: count %d, want %d: %v", table, n, want, err)
 		}
 	}
-	if err = run(ctx, path, "", []string{root}, false, io.Discard); err != nil {
+	if err = run(ctx, path, "", "", []string{root}, false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	counts("amux_conversations", 2)
@@ -82,7 +82,7 @@ func TestCutoverDryRunRollbackVerificationAndRestart(t *testing.T) {
 	if _, err = db.Exec(`CREATE TRIGGER fail_verification AFTER INSERT ON amux_thread_events BEGIN UPDATE amux_thread_events SET event_json='{}' WHERE conversation_id=NEW.conversation_id AND sequence=NEW.sequence; END`); err != nil {
 		t.Fatal(err)
 	}
-	if err = run(ctx, path, "", []string{root}, true, io.Discard); err == nil {
+	if err = run(ctx, path, "", "", []string{root}, true, io.Discard); err == nil {
 		t.Fatal("corrupt destination passed verification")
 	}
 	counts("amux_conversations", 2)
@@ -93,7 +93,7 @@ func TestCutoverDryRunRollbackVerificationAndRestart(t *testing.T) {
 	if _, err = db.Exec("DROP TRIGGER fail_verification"); err != nil {
 		t.Fatal(err)
 	}
-	if err = run(ctx, path, "", []string{root}, true, io.Discard); err != nil {
+	if err = run(ctx, path, "", "", []string{root}, true, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	counts("amux_conversations", 0)
@@ -113,7 +113,7 @@ func TestCutoverDryRunRollbackVerificationAndRestart(t *testing.T) {
 		}
 	}
 	rows.Close()
-	if err = run(ctx, path, "", []string{root}, true, io.Discard); err != nil {
+	if err = run(ctx, path, "", "", []string{root}, true, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	counts("amux_thread_events", 4)
@@ -165,5 +165,64 @@ CREATE TABLE amux_agent_sessions(project_ident TEXT,session_id TEXT,agent_id TEX
 	mappings[other.ID] = standaloneMapping{AgentID: id}
 	if _, err = planImport(ctx, tx, threads, mappings); err == nil {
 		t.Fatal("distinct standalone conversations merged")
+	}
+}
+
+func TestWorkerArchiveMatchesAcrossGatewayHandoff(t *testing.T) {
+	id := uuid.NewString()
+	source := legacyThread{ID: id, Task: uuid.NewString(), Provider: "codex", Project: "project"}
+	local := source
+	event := func(kind string, sequence int64) legacyEvent {
+		raw, err := json.Marshal(map[string]string{"kind": kind})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return legacyEvent{ID: uuid.NewString(), Thread: id, Sequence: sequence, Event: raw}
+	}
+	source.Events = []legacyEvent{event("text", 1), event("owner_handoff", 2), event("turn_completed", 3)}
+	local.Events = []legacyEvent{event("text", 1), event("turn_completed", 2), event("closed", 3)}
+	got, err := combineMirror(source, local)
+	if err != nil || len(got.Events) != 4 {
+		t.Fatalf("mirror import: %+v %v", got.Events, err)
+	}
+	for i, want := range []string{source.Events[0].ID, source.Events[1].ID, source.Events[2].ID, local.Events[2].ID} {
+		if got.Events[i].ID != want || got.Events[i].Sequence != int64(i+1) {
+			t.Fatalf("entry %d: %+v", i, got.Events[i])
+		}
+	}
+	local.Events[1] = event("tool_call", 2)
+	if _, err = combineMirror(source, local); err == nil {
+		t.Fatal("divergent worker archive accepted")
+	}
+}
+
+func TestWorkerJournalMustDrainBeforeImport(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "worker journal.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE amux_worker_outbox(id INTEGER); INSERT INTO amux_worker_outbox VALUES(1)"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := checkWorkerJournals(ctx, []string{path}, io.Discard); err == nil {
+			t.Fatal("accepted a journal with undelivered work")
+		}
+	}
+	if _, err := db.Exec("DELETE FROM amux_worker_outbox"); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkWorkerJournals(ctx, []string{path}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing.db")
+	if err := checkWorkerJournals(ctx, []string{path, missing}, io.Discard); err == nil {
+		t.Fatal("accepted an unreadable journal")
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("missing journal was created: %v", err)
 	}
 }

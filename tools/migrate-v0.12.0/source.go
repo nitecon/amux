@@ -113,23 +113,39 @@ func combineMirror(server, local legacyThread) (legacyThread, error) {
 	if server.ID != local.ID || server.Task != local.Task || server.Project != local.Project || server.Provider != local.Provider {
 		return server, errors.New("archive identity differs from server thread")
 	}
-	for i, event := range local.Events {
-		if i >= len(server.Events) {
+	cursor := 0
+	for _, event := range local.Events {
+		// Gateways generated ownership events themselves; worker archives only
+		// contain events produced by their provider session.
+		for cursor < len(server.Events) {
+			var metadata struct{ Kind string }
+			if err := json.Unmarshal(server.Events[cursor].Event, &metadata); err != nil {
+				return server, err
+			}
+			if metadata.Kind != "owner_handoff" {
+				break
+			}
+			cursor++
+		}
+		if cursor == len(server.Events) {
+			event.Sequence = int64(cursor + 1)
 			if err := server.add(event); err != nil {
 				return server, err
 			}
+			cursor++
 			continue
 		}
 		var a, b bytes.Buffer
-		if err := json.Compact(&a, server.Events[i].Event); err != nil {
+		if err := json.Compact(&a, server.Events[cursor].Event); err != nil {
 			return server, err
 		}
 		if err := json.Compact(&b, event.Event); err != nil {
 			return server, err
 		}
 		if !bytes.Equal(a.Bytes(), b.Bytes()) {
-			return server, fmt.Errorf("archive and server thread %s diverge at sequence %d", server.ID, i+1)
+			return server, fmt.Errorf("archive and server thread %s diverge at local sequence %d (gateway sequence %d)", server.ID, event.Sequence, cursor+1)
 		}
+		cursor++
 	}
 	return server, nil
 }

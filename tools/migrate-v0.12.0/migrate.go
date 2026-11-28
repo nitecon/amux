@@ -93,7 +93,7 @@ func planImport(ctx context.Context, tx *sql.Tx, threads map[string]*legacyThrea
 	return list, nil
 }
 
-func importDestination(ctx context.Context, tx *sql.Tx, d destination) error {
+func importDestination(ctx context.Context, tx *sql.Tx, d destination, authorMap map[string]map[string]string) error {
 	// Old worker credentials and provider sessions cannot acquire this thread
 	// by replaying an old request. Only a new assignment binds its execution.
 	var count int
@@ -118,8 +118,26 @@ func importDestination(ctx context.Context, tx *sql.Tx, d destination) error {
 	if err != nil {
 		return err
 	}
+	if d.Task == "" {
+		source := d.Sources[0]
+		var hostname string
+		legacyFleet, err := hasTable(ctx, tx, "amux_fleet_conversations")
+		if err != nil {
+			return err
+		}
+		if legacyFleet {
+			err = tx.QueryRowContext(ctx, "SELECT hostname FROM amux_fleet_conversations WHERE conversation_id=? AND project_ident=?", source.ID, d.Project).Scan(&hostname)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO amux_fleet_threads(conversation_id,project_ident,session_id,principal,hostname) VALUES(?,?,?,?,?)", d.ID, d.Project, source.Owner.SessionID, d.Principal, hostname)
+		if err != nil {
+			return fmt.Errorf("index imported standalone conversation %s: %w", d.ID, err)
+		}
+	}
 	for _, source := range d.Sources {
-		if err := assignHistoricalAuthors(ctx, tx, source); err != nil {
+		if err := assignHistoricalAuthors(ctx, tx, source, authorMap[d.Project]); err != nil {
 			return err
 		}
 	}
@@ -163,7 +181,7 @@ func importDestination(ctx context.Context, tx *sql.Tx, d destination) error {
 	return rows.Err()
 }
 
-func assignHistoricalAuthors(ctx context.Context, tx *sql.Tx, t *legacyThread) error {
+func assignHistoricalAuthors(ctx context.Context, tx *sql.Tx, t *legacyThread, mapping map[string]string) error {
 	owner := t.Owner
 	authors := map[agent.Origin]string{}
 	for i := len(t.Events) - 1; i >= 0; i-- {
@@ -206,6 +224,19 @@ func assignHistoricalAuthors(ctx context.Context, tx *sql.Tx, t *legacyThread) e
 			err := tx.QueryRowContext(ctx, "SELECT agent_id FROM amux_agent_sessions WHERE project_ident=? AND session_id=?", t.Project, current.SessionID).Scan(&author.AgentID)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
+			}
+			if id, supplied := mapping[current.SessionID]; supplied {
+				if !validID(id) || (author.AgentID != "" && id != author.AgentID) {
+					return fmt.Errorf("historical session %s conflicts with its registered identity", current.SessionID)
+				}
+				var matches bool
+				if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM amux_agents WHERE id=? AND project_ident=? AND provider=?)", id, t.Project, current.Provider).Scan(&matches); err != nil {
+					return err
+				}
+				if !matches {
+					return fmt.Errorf("historical session %s needs a registered agent in project %s for provider %s", current.SessionID, t.Project, current.Provider)
+				}
+				author.AgentID = id
 			}
 		}
 		raw, err := json.Marshal(author)

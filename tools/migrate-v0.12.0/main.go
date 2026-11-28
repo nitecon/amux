@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -34,11 +35,13 @@ func (r *archiveRoots) Set(s string) error {
 }
 
 func main() {
-	var roots archiveRoots
-	var database, mapping string
+	var roots, journals archiveRoots
+	var database, mapping, authorMap string
 	var apply bool
 	flag.StringVar(&database, "database", "", "Gateway SQLite file with the Release B schema initialized")
 	flag.StringVar(&mapping, "standalone-map", "", "JSON object keyed by legacy standalone conversation UUID")
+	flag.StringVar(&authorMap, "author-map", "", "JSON object keyed by project and legacy session UUID, containing durable agent UUIDs")
+	flag.Var(&journals, "worker-journal", "Quiesced Release A worker database to check for pending delivery (repeat per device)")
 	flag.Var(&roots, "archive-root", "Collected device transcript directory (repeat for each root)")
 	flag.BoolVar(&apply, "apply", false, "Commit verified history and delete superseded source records and collected files")
 	flag.Parse()
@@ -46,19 +49,24 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	err := run(context.Background(), database, mapping, roots, apply, os.Stdout)
+	ctx := context.Background()
+	if err := checkWorkerJournals(ctx, journals, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	err := run(ctx, database, mapping, authorMap, roots, apply, os.Stdout)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, database, mapping string, roots []string, apply bool, out io.Writer) error {
+func run(ctx context.Context, database, mapping, authorMap string, roots []string, apply bool, out io.Writer) error {
 	path, err := filepath.Abs(database)
 	if err != nil {
 		return err
 	}
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	u := sqliteFileURL(path)
 	values := url.Values{"mode": {"rw"}, "_pragma": {"foreign_keys(1)", "busy_timeout(5000)"}, "_txlock": {"immediate"}}
 	u.RawQuery = values.Encode()
 	db, err := sql.Open("sqlite", u.String())
@@ -102,6 +110,16 @@ func run(ctx context.Context, database, mapping string, roots []string, apply bo
 			return err
 		}
 	}
+	authors := map[string]map[string]string{}
+	if authorMap != "" {
+		data, err := os.ReadFile(authorMap)
+		if err != nil {
+			return err
+		}
+		if err = json.Unmarshal(data, &authors); err != nil {
+			return err
+		}
+	}
 	threads, archives, err := legacyInventory(ctx, tx, roots)
 	if err != nil {
 		return err
@@ -115,7 +133,7 @@ func run(ctx context.Context, database, mapping string, roots []string, apply bo
 	}
 	total := 0
 	for _, d := range destinations {
-		if err := importDestination(ctx, tx, d); err != nil {
+		if err := importDestination(ctx, tx, d, authors); err != nil {
 			return err
 		}
 		for _, source := range d.Sources {
@@ -214,4 +232,39 @@ func finishArchiveCleanup(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	return nil
+}
+
+func sqliteFileURL(path string) url.URL {
+	filePath := filepath.ToSlash(path)
+	if !strings.HasPrefix(filePath, "/") {
+		filePath = "/" + filePath
+	}
+	return url.URL{Scheme: "file", Path: filePath}
+}
+
+// Check device copies before opening the gateway for migration. Leave every
+// outbox row intact so its originating Release A worker can deliver it.
+func checkWorkerJournals(ctx context.Context, paths []string, out io.Writer) error {
+	var issues []error
+	for _, path := range paths {
+		u := sqliteFileURL(path)
+		u.RawQuery = "mode=ro"
+		db, err := sql.Open("sqlite", u.String())
+		if err != nil {
+			issues = append(issues, fmt.Errorf("%s: %w", path, err))
+			continue
+		}
+		var pending int
+		err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_worker_outbox").Scan(&pending)
+		db.Close()
+		if err != nil {
+			issues = append(issues, fmt.Errorf("inspect Release A worker journal %s: %w", path, err))
+			continue
+		}
+		fmt.Fprintf(out, "Worker journal %s: %d pending entries.\n", path, pending)
+		if pending > 0 {
+			issues = append(issues, fmt.Errorf("%s contains undelivered work: retain this journal and drain it with the matched Release A gateway and worker before import", path))
+		}
+	}
+	return errors.Join(issues...)
 }
