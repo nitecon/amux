@@ -73,6 +73,16 @@ func TestEnrolledAgentIdentityAndAttributionSurviveJournalReplacement(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	delegated, err := store.DelegateTask(enrolled, TaskDelegationInput{SourceProject: "team", TargetProject: "other", Title: "Run on a different project", ParentID: &task.ID}, &first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delegated.TargetTask.ProjectIdent != "other" || delegated.TargetTask.ID == task.ID || delegated.TargetTask.ID == delegated.SourceTask.ID || delegated.TargetTask.OwnerOrigin != nil {
+		t.Fatalf("invalid cross-project target: %+v", delegated.TargetTask)
+	}
+	if _, err := store.DelegateTask(enrolled, TaskDelegationInput{SourceProject: "other", TargetProject: "team", Title: "foreign source", ParentID: &foreignTask.ID}, &first); !errors.Is(err, ErrTaskOwnership) {
+		t.Fatalf("agent delegated from a foreign source: %v", err)
+	}
 	comment, err := store.AddTaskComment(enrolled, "team", task.ID, "forged author", "agent", "preserve authorship", nil, &first)
 	if err != nil || comment.Attribution == nil || comment.Attribution.AgentID != one.Agent.ID || comment.Author != one.Agent.DisplayName || comment.Attribution.Origin != first {
 		t.Fatalf("initial attribution: %+v, %v", comment, err)

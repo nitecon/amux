@@ -164,6 +164,9 @@ func (s *Store) DelegateTask(ctx context.Context, input TaskDelegationInput, ori
 	}
 	var result *TaskDelegationResult
 	err = s.taskMutation(ctx, actor, func(tx *sql.Tx, current *agent.Origin) error {
+		if err := requireEnrolledTaskExecution(ctx, tx, input.SourceProject, current); err != nil {
+			return err
+		}
 		sourceProject, err := getProject(ctx, tx, input.SourceProject)
 		if err != nil {
 			return err
@@ -272,6 +275,9 @@ func (s *Store) DelegateTask(ctx context.Context, input TaskDelegationInput, ori
 func (s *Store) UpdateTaskDelegationContract(ctx context.Context, sourceProject, sourceTaskID string, update TaskDelegationUpdate, origin *agent.Origin) (*TaskDelegationResult, error) {
 	var result *TaskDelegationResult
 	err := s.taskMutation(ctx, origin, func(tx *sql.Tx, actor *agent.Origin) error {
+		if err := requireEnrolledTaskExecution(ctx, tx, projectid.NormalizeIdent(sourceProject), actor); err != nil {
+			return err
+		}
 		delegation, err := delegationBySource(ctx, tx, sourceProject, sourceTaskID)
 		if err != nil {
 			return err
