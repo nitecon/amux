@@ -111,6 +111,16 @@ func sealMacApp(files map[string][]byte, target string, p platform, tag, revisio
 	if err := writeFiles(binDir, executables); err != nil {
 		return err
 	}
+	info, err := os.ReadFile("packaging/macos/Info.plist")
+	if err != nil {
+		return err
+	}
+	info = bytes.ReplaceAll(info, []byte("__VERSION__"), []byte(strings.TrimPrefix(tag, "v")))
+	if err := os.WriteFile(filepath.Join(root, macApp, "Contents", "Info.plist"), info, 0644); err != nil {
+		return err
+	}
+	// Declare amux-desktop as the main executable before signing amux.
+	// Without Info.plist, codesign treats amux as the main by basename.
 	// The app signature seals the desktop and its resources. Sign the
 	// remaining executables first so BUILD.json records their final bytes.
 	for _, name := range []string{binaries[0], binaries[2], binaries[3]} {
@@ -131,14 +141,6 @@ func sealMacApp(files map[string][]byte, target string, p platform, tag, revisio
 	}); err != nil {
 		return err
 	}
-	info, err := os.ReadFile("packaging/macos/Info.plist")
-	if err != nil {
-		return err
-	}
-	info = bytes.ReplaceAll(info, []byte("__VERSION__"), []byte(strings.TrimPrefix(tag, "v")))
-	if err := os.WriteFile(filepath.Join(root, macApp, "Contents", "Info.plist"), info, 0644); err != nil {
-		return err
-	}
 	if err := makeMacIcon(root, resDir); err != nil {
 		return err
 	}
@@ -146,7 +148,7 @@ func sealMacApp(files map[string][]byte, target string, p platform, tag, revisio
 	if err := runTool("/usr/bin/codesign", "--force", "--sign", "-", app); err != nil {
 		return err
 	}
-	if err := verifyMacSignature(app); err != nil {
+	if err := verifyMacSignature(app, true); err != nil {
 		return err
 	}
 	members := make(map[string][]byte)
@@ -194,8 +196,12 @@ func makeMacIcon(root, resources string) error {
 	return runTool("/usr/bin/iconutil", "-c", "icns", iconset, "-o", filepath.Join(resources, "amux.icns"))
 }
 
-func verifyMacSignature(app string) error {
-	return runTool("/usr/bin/codesign", "--verify", "--strict", app)
+func verifyMacSignature(app string, deep bool) error {
+	args := []string{"--verify", "--strict"}
+	if deep {
+		args = append(args, "--deep")
+	}
+	return runTool("/usr/bin/codesign", append(args, app)...)
 }
 
 func saveArchive(output string, files map[string][]byte, binaries []string, zipped bool) error {

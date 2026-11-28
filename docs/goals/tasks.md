@@ -107,6 +107,14 @@ client and server entry points. Deployment readiness means the matching
 server/client build has also passed a staging upgrade and recovery rehearsal;
 production deployment remains a separate operator action.
 
+Use these gates when running the plan:
+
+| Gate | Evidence required to proceed |
+| --- | --- |
+| Release A deployment | Package the same commit for Linux, macOS, and Windows. Deploy the matching gateway and clients, then verify a task checkout, submission, merge evaluation, and cleanup on that deployment. Follow the [worktree rollout](../../deploy/README.md#release-a-task-worktrees). |
+| Release B cutover rehearsal | Quiesce writers and take a matched backup of the Release A database and device transcript sources. Exercise both choices on separate copies. For import, initialize the Release B schema, resolve identity mappings, dry-run the version-specific importer, then apply and verify before admitting clients. For skipped import, verify an unfinished task opens with an empty transcript. Restore the Release A backup and binaries and verify they work together. |
+| Release B promotion | Record the candidate commit, platform checks, staging host roles, and results of both cross-host scenarios in milestone 8. Publish packages using the [release procedure](../updates.md#release-packages). Record the deployed gateway and client versions and post-deployment observations separately from package publication. |
+
 ## Implementation contracts
 
 - Use the enrolled node identity, project, provider, and slot as the server's
