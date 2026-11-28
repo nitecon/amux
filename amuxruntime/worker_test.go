@@ -33,6 +33,17 @@ func TestNativeACPHelper(t *testing.T) {
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	encoder := json.NewEncoder(os.Stdout)
+	markerDir := "."
+	if root := os.Getenv("AMUX_GO_ACP_MARKER_ROOT"); root != "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			os.Exit(15)
+		}
+		markerDir = filepath.Join(root, filepath.Base(cwd))
+		if err := os.MkdirAll(markerDir, 0700); err != nil {
+			os.Exit(16)
+		}
+	}
 	var promptID json.RawMessage
 	for scanner.Scan() {
 		var req struct {
@@ -64,19 +75,11 @@ func TestNativeACPHelper(t *testing.T) {
 			if p.ID != "native-headless" {
 				os.Exit(12)
 			}
-			os.WriteFile("resumed", []byte(p.ID), 0600)
+			os.WriteFile(filepath.Join(markerDir, "resumed"), []byte(p.ID), 0600)
 			respond(map[string]any{})
 		case "session/prompt":
 			promptID = req.ID
-			marker := "prompts"
-			if directory := os.Getenv("AMUX_TEST_ACP_MARKERS"); directory != "" {
-				cwd, err := os.Getwd()
-				if err != nil {
-					os.Exit(13)
-				}
-				marker = filepath.Join(directory, filepath.Base(cwd)+".prompts")
-			}
-			file, err := os.OpenFile(marker, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+			file, err := os.OpenFile(filepath.Join(markerDir, "prompts"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 			if err != nil {
 				os.Exit(13)
 			}
@@ -98,9 +101,7 @@ func TestNativeACPHelper(t *testing.T) {
 			encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": promptID, "result": map[string]any{"stopReason": "end_turn"}})
 		}
 	}
-	if os.Getenv("AMUX_TEST_ACP_MARKERS") == "" {
-		os.WriteFile("closed", []byte("EOF"), 0600)
-	}
+	os.WriteFile(filepath.Join(markerDir, "closed"), []byte("EOF"), 0600)
 	os.Exit(0)
 }
 

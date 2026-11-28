@@ -113,8 +113,6 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 		t.Setenv("HOME", home)
 	}
 	t.Setenv("AMUX_GO_ACP_TEST", "1")
-	markers := t.TempDir()
-	t.Setenv("AMUX_TEST_ACP_MARKERS", markers)
 	// Allow time for multiple worker restarts and presence updates on Windows CI.
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -158,6 +156,9 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 	projectsRoot := t.TempDir()
 	first := makeConfiguredCheckout(t, projectsRoot, "a-old", remote)
 	second := makeConfiguredCheckout(t, projectsRoot, "z-new", remote)
+	// Test-process synchronization must not add user files to a task worktree.
+	markers := t.TempDir()
+	t.Setenv("AMUX_GO_ACP_MARKER_ROOT", markers)
 	origin := t.TempDir()
 	for _, args := range [][]string{
 		{"-C", origin, "init", "--bare", "--initial-branch=main"},
@@ -244,7 +245,7 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 			t.Fatal(err)
 		}
 		waitFor("task did not enter expected checkout "+dir, func() bool {
-			_, err := os.Stat(filepath.Join(markers, task.ID+".prompts"))
+			_, err := os.Stat(filepath.Join(markers, task.ID, "prompts"))
 			return err == nil
 		})
 		var thread string
@@ -445,7 +446,7 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 	if !errors.Is(err, finished) || !receivedInput || !receivedOutput {
 		t.Fatalf("fleet turn got input %v, output %v, err %v", receivedInput, receivedOutput, err)
 	}
-	if _, err := os.Stat(filepath.Join(markers, filepath.Base(first)+".prompts")); err != nil {
+	if _, err := os.Stat(filepath.Join(markers, filepath.Base(first), "prompts")); err != nil {
 		t.Fatalf("fleet conversation did not run on the host checkout %q: %v", first, err)
 	}
 	reopened, err := operator.OpenFleetConversation(ctx, project, agentID)
