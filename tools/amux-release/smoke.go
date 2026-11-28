@@ -119,7 +119,9 @@ func smokeExecutables(dir string, p platform, rust, baseline bool) error {
 		return err
 	}
 	if p.os == "darwin" {
-		if err := verifyMacSignature(filepath.Join(dir, macApp)); err != nil {
+		// Older releases used shallow verification. New packages must pass
+		// recursive verification before distribution.
+		if err := verifyMacSignature(filepath.Join(dir, macApp), !baseline); err != nil {
 			return err
 		}
 		dir = filepath.Join(dir, macExecutables)
