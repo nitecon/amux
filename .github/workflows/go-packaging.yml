@@ -32,7 +32,7 @@ jobs:
             archive: zip
             ext: ''
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CGO_ENABLED: '1'
       AMUX_BUNDLED_DIR: ${{ github.workspace }}/target/bundled
@@ -76,7 +76,8 @@ jobs:
         run: go test -timeout 20m ./...
       - name: Check concurrent checkout and workflow operations
         if: runner.os == 'Linux'
-        run: go test -race -timeout 20m ./identity/project ./worksubmission ./worker ./storage
+        # The serial SQLite storage suite can exceed 20 minutes under race instrumentation.
+        run: go test -race -timeout 30m ./identity/project ./worksubmission ./worker ./storage
       - name: Resolve package version and prepare build directory
         shell: bash
         run: |
