@@ -419,6 +419,83 @@ func TestRequesterResultIsRevalidatedBeforeNativePromptDelivery(t *testing.T) {
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM router_events WHERE id='agent.notify_result' AND correlation='"+notice.UID+"'", int64(1))
 }
 
+func TestRequesterCompletionWithoutOwnedThreadSkipsPromptButRemainsInTaskStream(t *testing.T) {
+	ctx := context.Background()
+	s, ctx, requester, executor, _ := requesterContractSetup(t)
+	const generation = "11111111-1111-4111-8111-111111111111"
+	requesterTarget := registerRequesterContractTarget(t, s, requester, generation, time.Now())
+	task, err := s.InsertTask(ctx, TaskInsert{Project: "tasks", Title: "Requested completion", Reporter: "fixture", Requester: &requesterTarget.Target}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", &executor); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{Status: "done", Changeset: json.RawMessage(`null`)}, &executor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportNativeDeliveryAgentGeneration(t, s, &requester, 1, false, generation)
+	taskJSON, err := json.Marshal(completed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerJSON, err := json.Marshal(executor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause := notifierCause(t, s, "task.completed", notifierPayload(string(taskJSON), string(ownerJSON)))
+	if err := s.ReconcileRouterNotifiers(ctx, notifierRegistry(t), cause); err != nil {
+		t.Fatal(err)
+	}
+	var noticeUID string
+	if err := s.db.QueryRowContext(ctx, `SELECT uid FROM router_events WHERE id='agent.notify' AND json_extract(payload,'$.target')=? ORDER BY seq DESC LIMIT 1`, requester.SessionID).Scan(&noticeUID); err != nil {
+		t.Fatal(err)
+	}
+	notice, err := readRouterEventByUID(ctx, s.db, noticeUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := nativeDeliveryRegistry(t)
+	if pending, err := s.ReconcileNativeDelivery(ctx, registry, notice); err != nil || !pending {
+		t.Fatalf("requester result should remain retryable before expiry: pending=%t err=%v", pending, err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE amux_native_delivery_receipts SET expires_at=0 WHERE notify_uid=?", noticeUID); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := s.ReconcileNativeDelivery(ctx, registry, notice); err != nil || pending {
+		t.Fatalf("expired requester result with no authorized task thread should settle: pending=%t err=%v", pending, err)
+	}
+	assertEqual(t, s.db, "SELECT status FROM amux_native_delivery_receipts WHERE notify_uid='"+noticeUID+"'", "skipped")
+	assertEqual(t, s.db, "SELECT json_extract(payload,'$.reason') FROM router_events WHERE id='agent.notify_result' AND correlation='"+noticeUID+"'", "no-authorized-task-conversation")
+	current, err := s.Task(ctx, "tasks", task.ID)
+	if err != nil || current == nil || current.Task.Status != "done" || !jsonEqualRequester(current.Task.Requester, requesterTarget.Target) {
+		t.Fatalf("requester task result was not retained: %+v err=%v", current, err)
+	}
+	if _, err := s.DrainRouterTaskOutbox(ctx, routerTaskRegistry(t, true), 200); err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.TaskEvents(ctx, EventQuery{TaskID: &task.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	visibleCompletion := false
+	for _, event := range events {
+		if event.Kind != "task_completed" {
+			continue
+		}
+		var snapshot Task
+		if err := json.Unmarshal(event.Task, &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		visibleCompletion = snapshot.Status == "done" && jsonEqualRequester(snapshot.Requester, requesterTarget.Target)
+	}
+	if !visibleCompletion {
+		t.Fatal("authenticated task stream lost the completed requester result")
+	}
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands WHERE kind='prompt'", int64(0))
+}
+
 func jsonEqualRequester(raw json.RawMessage, want RegisteredTargetIdentity) bool {
 	var actual RegisteredTargetIdentity
 	return json.Unmarshal(raw, &actual) == nil && actual == want

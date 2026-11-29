@@ -327,7 +327,13 @@ func (s *Store) ReconcileNativeDelivery(ctx context.Context, registry *fism.Regi
 		return false, nil
 	}
 	if now >= identity.expiresAt {
-		if err := completeNativeNotice(ctx, tx, registry, event, identity, "skipped", "expired", now); err != nil {
+		reason := "expired"
+		if _, ready, err := nativeNoticeConversation(ctx, tx, identity, notice); err != nil {
+			return false, err
+		} else if !ready {
+			reason = "no-authorized-task-conversation"
+		}
+		if err := completeNativeNotice(ctx, tx, registry, event, identity, "skipped", reason, now); err != nil {
 			return false, err
 		}
 		if err := tx.Commit(); err != nil {
@@ -746,25 +752,13 @@ func stringPointer(v string) *string {
 }
 
 func nativeNoticeConversation(ctx context.Context, tx *sql.Tx, i nativeNoticeIdentity, n nativeNotice) (string, bool, error) {
-	if i.receiver.InstanceID == "" {
+	if i.receiver.InstanceID == "" || n.TaskID == "" {
 		return "", false, nil
 	}
-	base := `SELECT id FROM amux_threads WHERE project_ident=? AND json_extract(owner_json,'$.session_id')=?
-	 AND json_extract(owner_json,'$.instance_id')=? AND json_extract(owner_json,'$.provider')=? AND json_extract(owner_json,'$.os')=?`
-	args := []any{i.project, i.receiver.SessionID, i.receiver.InstanceID, i.receiver.Provider, i.receiver.OS}
-	if n.TaskID != "" {
-		ids, err := conversationIDs(ctx, tx, base+` AND task_id=? ORDER BY id LIMIT 2`, append(args, n.TaskID)...)
-		if err != nil {
-			return "", false, err
-		}
-		if len(ids) == 1 {
-			return ids[0], true, nil
-		}
-		if len(ids) > 1 {
-			return "", false, nil
-		}
-	}
-	ids, err := conversationIDs(ctx, tx, base+` ORDER BY id LIMIT 2`, args...)
+	query := `SELECT t.id FROM amux_threads t WHERE t.project_ident=? AND json_extract(t.owner_json,'$.session_id')=?
+	 AND json_extract(t.owner_json,'$.instance_id')=? AND json_extract(t.owner_json,'$.provider')=? AND json_extract(t.owner_json,'$.os')=? AND t.task_id=?
+	 AND NOT EXISTS(SELECT 1 FROM thread_revoked r WHERE r.conversation_id=t.id) ORDER BY t.id LIMIT 2`
+	ids, err := conversationIDs(ctx, tx, query, i.project, i.receiver.SessionID, i.receiver.InstanceID, i.receiver.Provider, i.receiver.OS, n.TaskID)
 	if err != nil {
 		return "", false, err
 	}

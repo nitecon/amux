@@ -46,6 +46,21 @@ func TestDelegationReadinessGatesEveryNativeClaimAndPromptsForInspection(t *test
 	if err != nil || source == nil || !source.Task.DelegationReady || source.Task.OwnerOrigin != nil {
 		t.Fatalf("target completion did not release and ready source tracker: %+v %v", source, err)
 	}
+	events, err := s.TaskEvents(ctx, EventQuery{TaskID: &source.Task.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	visibleReadyResult := false
+	for _, event := range events {
+		var snapshot Task
+		if err := json.Unmarshal(event.Task, &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		visibleReadyResult = visibleReadyResult || snapshot.Kind == "delegated" && snapshot.DelegationReady
+	}
+	if !visibleReadyResult {
+		t.Fatal("task stream did not retain delegated target completion readiness")
+	}
 	listed, err := s.Tasks(ctx, input.SourceProject, []string{"todo"}, true)
 	listedReady := false
 	for _, candidate := range listed {

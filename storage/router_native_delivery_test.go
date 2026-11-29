@@ -123,6 +123,66 @@ func TestNativeDeliveryReminderWaitsForDraftThenQueuesOnceDespiteTaskBusy(t *tes
 
 }
 
+func TestNativeDeliveryDoesNotRouteTaskNoticeToUnrelatedConversation(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	actor := taskActor()
+	verificationTask := ownedInProgressTask(t, s, actor)
+	verificationConversation, err := s.CreateConversation(ctx, "tasks", verificationTask.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportNativeDeliveryAgent(t, s, actor, 1, false)
+
+	otherTask := *verificationTask
+	otherTask.ID = uuid.NewString()
+	otherTask.Title = "Unrelated task"
+	r := nativeDeliveryRegistry(t)
+	event := emitNativeNotice(t, s, r, &otherTask, "plugin:reminder", "recipient", false)
+	pending, err := s.ReconcileNativeDelivery(ctx, r, event)
+	if err != nil || !pending {
+		t.Fatalf("notice without its task conversation should remain pending: pending=%t err=%v", pending, err)
+	}
+	commands, err := s.ConversationCommands(ctx, "tasks", verificationConversation.ID, 0, 10)
+	if err != nil || len(commands) != 0 {
+		t.Fatalf("unrelated verification conversation received notice: commands=%+v err=%v", commands, err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE amux_native_delivery_receipts SET expires_at=0 WHERE notify_uid=?", event.UID); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = s.ReconcileNativeDelivery(ctx, r, event)
+	if err != nil || pending {
+		t.Fatalf("expired undeliverable notice should settle: pending=%t err=%v", pending, err)
+	}
+	assertEqual(t, s.db, "SELECT status FROM amux_native_delivery_receipts WHERE notify_uid='"+event.UID+"'", "skipped")
+	assertEqual(t, s.db, "SELECT json_extract(payload,'$.reason') FROM router_events WHERE id='agent.notify_result' AND correlation='"+event.UID+"'", "no-authorized-task-conversation")
+}
+
+func TestNativeDeliveryDoesNotTargetRevokedTaskConversation(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	actor := taskActor()
+	task := ownedInProgressTask(t, s, actor)
+	thread, err := s.CreateConversation(ctx, "tasks", task.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "INSERT INTO thread_revoked(conversation_id,revoked_at) VALUES(?,?)", thread.ID, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	reportNativeDeliveryAgent(t, s, actor, 1, false)
+	r := nativeDeliveryRegistry(t)
+	event := emitNativeNotice(t, s, r, task, "plugin:reminder", "recipient", false)
+	pending, err := s.ReconcileNativeDelivery(ctx, r, event)
+	if err != nil || !pending {
+		t.Fatalf("notice for a revoked task thread should remain undelivered: pending=%t err=%v", pending, err)
+	}
+	commands, err := s.ConversationCommands(ctx, "tasks", thread.ID, 0, 10)
+	if err != nil || len(commands) != 0 {
+		t.Fatalf("revoked task thread received notice: commands=%+v err=%v", commands, err)
+	}
+}
+
 func TestNativeDeliveryAssignmentWithoutOfferSkipsInsteadOfRetargeting(t *testing.T) {
 	ctx := context.Background()
 	s := taskStore(t)

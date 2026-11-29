@@ -127,13 +127,23 @@ same complete worker-journal inventory when you rerun the command with
 run reports zero source conversations. The import verifies the destination
 rows and commits them with a receipt before removing superseded legacy
 conversation rows and the verified archive files. If validation fails, the
-database transaction rolls back and sources remain. After apply, check the committed
-receipt, destination counts, and attribution. Retain the pre-upgrade server
-backup and original archive backups for rollback. Do not start clients or
+database transaction rolls back and sources remain. After apply, check the
+committed receipt, destination counts, and attribution. Retain the pre-upgrade
+server backup and original archive backups for rollback. Do not start clients or
 report cutover complete until the receipt and imported history have been
 verified. A clean install has no legacy sources to import and starts with an
 empty transcript. Do not run `--apply` until the backup, mappings, and dry-run
 counts have been reviewed.
+
+If Release B clients have already written events before legacy import is
+complete, stop all writers and preserve both histories. Make a consistent
+backup of the current Release B database with SQLite's backup API so committed
+WAL content is included, then run the dry run against an offline copy. Check
+pending commands and active conversation bindings at every destination, even
+when that destination has no events yet. Stop if sources overlap existing
+Release B history or the destination is ambiguous; retain both backups and
+resolve the overlap before applying. Do not replace the current Release B
+database with an older backup without preserving its newer events.
 
 A localhost rehearsal verifies the profile, schema, and importer path. Before
 a multi-host rollout, validate certificate enrollment and slot registration
