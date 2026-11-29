@@ -226,6 +226,12 @@ logs reviewed had no delivery or generation-fence error. The queue was
 still active at the last sample. Other devices' archives and journals were
 outside the Defcon2 audit.
 
+On 2026-11-29, after three delivery nudges, the Defcon2 audit task was
+force-requeued with operation `8cb6810a-3f3d-5efa-83f4-c9a76ba2e2e5`.
+The task returned to `todo` with no owner; the canonical thread retained its
+UUID, generation 1, and watermark 1082. No successor is recorded yet, and
+rejection of a new append from the former owner has not been verified.
+
 The separate macOS inventory found 151 unique archive UUIDs across five
 projects. It covered 145 task-bound archives mapped to 125 distinct task
 destinations, plus six standalone archives with 524 records. All six had
@@ -259,8 +265,11 @@ All three standalone archives record the original project and provider (two
 Codex and one Antigravity). All three lack populated owner session, instance,
 provider, and OS fields and have no slot or durable identity fields. The audit
 observed the native session field in the header schema. Its value was outside
-the audit scope. Exact linkage to a current enrolled identity remains
-unverified for all three. The archive audit did not query the worker journal.
+the audit scope. A read-only follow-up decoded the three standalone
+conversation UUIDs from their first archive records and looked up those
+exact IDs for `amux` in the known legacy worker-runs table of the current
+Windows journal. It found zero matching rows. Exact linkage to a current
+enrolled identity remains unverified for all three.
 A separate live sample found no Release A outbox entries and 194 Release B
 outbox entries in the current Windows journal. Historical Windows journal
 backup locations remain unverified.
