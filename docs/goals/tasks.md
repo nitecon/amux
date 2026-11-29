@@ -152,10 +152,9 @@ Use these gates when running the plan:
   `ba8bb86a99dd522de2baefbc84eb7540096ca003`, fixture and Linux nonce
   sequences 479 and 482 were preserved with new Windows attribution, and the
   same task/thread UUID continued at generation 1 with a fresh execution and
-  native binding. The matched Release A-to-B staging backup/restore rehearsal,
-  broader multi-device rehearsal coverage, and post-deployment checks remain
-  unverified or pending.
-
+  native binding. The offline import and rollback rehearsals above verified
+  fixture recovery. Production import and the associated post-deployment
+  checks remain pending.
 - Release B `v0.12.1` is tagged at `8104166` and includes native
   notification isolation. The staged voluntary handoff is in `v0.12.2`,
   tagged at `76d4893`. An isolated v0.12.2 startup advanced schema 48 to 49,
@@ -171,6 +170,21 @@ Use these gates when running the plan:
   verified two distinct sources, two destinations, and three events.
   SQLite `quick_check` passed, and retry detected the committed import
   receipt. This rehearsal used only fixture data.
+- GitHub Actions completed packaging for Linux, macOS, and Windows at
+  `76d4893`. GitHub published v0.12.2 as the latest stable release. An
+  independent check matched all three published archives to the published
+  `SHA256SUMS`. The published macOS and Windows archives also matched the
+  CI artifacts byte for byte. [CI run](https://github.com/nitecon/amux/actions/runs/46216298485) ·
+  [Published assets](https://github.com/nitecon/amux/releases/tag/v0.12.2).
+- A matched v0.12.2 rehearsal used the tagged Linux CI package for the
+  gateway and worker in Docker, a separately enrolled macOS observer, and
+  loopback mTLS. The observer fixture reconnected over WebSocket at
+  sequence 4 and received the next turn through sequence 7. Both turns
+  retained Linux worker attribution on the same agent and conversation
+  UUID at generation 1. The packaged macOS CLI export grew from four to
+  seven records and preserved the original four byte for byte. The
+  rehearsal used a scripted provider. Production v0.12.2 deployment and
+  transcript migration remain pending.
 
 ### Production migration inventory
 
