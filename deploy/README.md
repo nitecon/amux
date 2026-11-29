@@ -157,6 +157,16 @@ journal backup before restarting its previous client. Keep undelivered worker
 journal entries and offline client archives until the chosen cutover or rollback
 has verified them.
 
+### Upgrade from v0.12.0 or v0.12.1 to v0.12.2
+
+Stop the gateway and clients. Take consistent SQLite backups of the current
+gateway database and every worker journal with SQLite’s backup API so the
+snapshots include committed WAL data. Upgrade the gateway and clients to
+v0.12.2 together. The first startup advances the database schema from 48 to
+49. To roll back, stop all writers and restore the matched pre-upgrade
+gateway and journal snapshots before starting the older binaries. Preserve
+a separate backup of any work recorded since the snapshots.
+
 ### Recover a pending Release A command result
 
 1. Stop the gateway and all clients. Keep immutable, consistent backups of the

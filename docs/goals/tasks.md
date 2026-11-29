@@ -157,8 +157,20 @@ Use these gates when running the plan:
   unverified or pending.
 
 - Release B `v0.12.1` is tagged at `8104166` and includes native
-  notification isolation. The staged voluntary handoff described below is a
-  later candidate change. It is absent from the released `v0.12.1` build.
+  notification isolation. The staged voluntary handoff is in `v0.12.2`,
+  tagged at `76d4893`. An isolated v0.12.2 startup advanced schema 48 to 49,
+  retained three transcript events and the existing import receipt for two
+  sources, two destinations, and three events, and passed SQLite
+  `quick_check`. The packaged v0.12.0 binary refused schema 49. Restoring the
+  matched schema 48 snapshot let it start with the original counts.
+- The v0.12.2 macOS CI package passed deep, strict signature verification
+  and reported version 0.12.2. On a second offline fixture, that package
+  upgraded the database from schema 48 to 49. The released v0.12.0 importer
+  then completed dry run and apply on schema 49 with one fixture archive
+  and a worker journal checked to have no pending entries. The import
+  verified two distinct sources, two destinations, and three events.
+  SQLite `quick_check` passed, and retry detected the committed import
+  receipt. This rehearsal used only fixture data.
 
 ### Production migration inventory
 
@@ -192,11 +204,16 @@ outside the Defcon2 audit.
 
 The separate macOS inventory found 151 unique archive UUIDs across five
 projects. It covered 145 task-bound archives mapped to 125 distinct task
-destinations, plus six standalone archives. Four standalone headers omit
-owner OS, and all six omit the slot. Two share the `amux` project and
-Antigravity provider. Each needs a separately verified destination because
-the importer rejects two standalone sources mapped to one agent. The macOS
-and Defcon2 source inventories have not been deduplicated.
+destinations, plus six standalone archives with 524 records. All six had
+distinct native session IDs and no shared event IDs. The two `amux`
+Antigravity archives hold distinct histories. Their relationship to any
+durable agent or generation remains unverified. Four standalone headers
+lack the legacy execution origin. Two matched their conversation UUID,
+project, provider, and legacy session to local worker journal entries, but
+the archive and saved run instance IDs differ. Neither session matched a
+live enrolled target, and the local legacy gateway contained no matching
+conversation. No durable destination is proven for any of the six. The
+macOS and Defcon2 source inventories have not been deduplicated.
 
 A copy of the macOS Release A worker journal held one pending command
 result. The importer refused the dry run with that entry present. Defcon2
@@ -302,7 +319,7 @@ and the location of historical Windows journal backups remain unverified.
   when it can and must ask a task question when missing work, access, or a
   checkout conflict blocks progress.
 
-### Staged voluntary handoff (candidate after v0.12.1)
+### Staged voluntary handoff in v0.12.2
 
 The sender previews the target and published commit, then confirms from the
 managed task execution through MCP or from the sender’s checkout and local
@@ -446,7 +463,7 @@ unified conversation, handoff, and the migration.
    conversation ownership and handoff outcome atomically in SQLite. Keep
    retry scheduling in Go. Fence stale writes,
    preserve queued work, and reconcile commands already claimed by the old
-   execution. For explicit delegation in the staged candidate, accept the
+   execution. For staged voluntary delegation, accept the
    sender’s confirmation into the local journal and finish the current turn
    before revalidating the remote commit and transferring ownership. Keep the
    cross-project tracker and target flow intact.

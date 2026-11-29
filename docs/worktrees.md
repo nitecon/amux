@@ -43,7 +43,7 @@ delegation keeps the branch when ownership moves to another machine or OS.
 The sender confirms that its changes are committed and pushed, and tooling
 verifies the remote branch commit before transferring ownership. The receiving
 agent opens its own worktree for that commit on the existing branch. In the
-[staged handoff candidate](goals/tasks.md#staged-voluntary-handoff-candidate-after-v0121),
+[staged handoff in v0.12.2](goals/tasks.md#staged-voluntary-handoff-in-v0122),
 confirmation saves the request locally. The worker checks the clean checkout
 and remote branch again after draining the current turn, before transferring
 ownership. Forced handoff uses published Git without waiting on the sender.
