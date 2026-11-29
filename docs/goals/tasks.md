@@ -142,9 +142,9 @@ Use these gates when running the plan:
   post-rollback fixture databases both pass SQLite `quick_check`, each retain
   2 legacy conversations, and neither contains a v0.12 receipt. Native macOS
   and Linux update logs verify restoration of the original v0.11.0 packages.
-- Stable Release B `v0.12.0` is tagged at `b90ba32`; the operator confirmed
-  the fleet upgrade is complete. A read-only Defcon 2 audit observed the
-  running Linux binary hash `b8d311ada6580fbcfb234ac76a57a659a01c12dfe9119fc6082d0fd68a93ca73`
+- Stable Release B `v0.12.0` was tagged at `b90ba32` and deployed across
+  the fleet at the time of the operator’s confirmation. A read-only Defcon 2
+  audit observed the running Linux binary hash `b8d311ada6580fbcfb234ac76a57a659a01c12dfe9119fc6082d0fd68a93ca73`
   with manifest revision `b90ba32`, but found no importer receipt tables in
   the deployed `application.sqlite`; the production import receipt remains
   unverified despite the operator-confirmed rollout. A live Windows handoff
@@ -183,8 +183,7 @@ Use these gates when running the plan:
   retained Linux worker attribution on the same agent and conversation
   UUID at generation 1. The packaged macOS CLI export grew from four to
   seven records and preserved the original four byte for byte. The
-  rehearsal used a scripted provider. Production v0.12.2 deployment and
-  transcript migration remain pending.
+  rehearsal used a scripted provider.
 - In isolated Linux AMD64 Docker, the published v0.12.0 `amux update`
   discovered and installed the published v0.12.2 release from GitHub. The
   installed files matched the release archive, and all four executables
@@ -195,6 +194,12 @@ Use these gates when running the plan:
   upgrade, and after rollback. The worker outbox remained empty. The
   v0.12.0 gateway refused schema 49, then started with the v0.12.0 client
   after restoring the matched binaries and both schema 48 SQLite backups.
+
+### Current production rollout
+
+The operator confirmed that the entire fleet upgraded to v0.12.2. Defcon2
+returned to the project directory, where its follow-up audit is queued.
+Legacy transcript migration remains unverified.
 
 ### Production migration inventory
 
@@ -603,8 +608,8 @@ unified conversation, handoff, and the migration.
   server format once, merging each task's old conversations into its single
   task conversation, then deletes the superseded records after verification.
   General deployments may use the product's clean-install path when no legacy
-  data exists. The current fleet rollout imports every existing installation
-  before clients resume. Legacy links are outside the new contract.
+  data exists. The fleet cutover requires importing every existing installation’s
+  legacy history. Legacy links are outside the new contract.
 - **Immutable bindings.** Tasks stay in their original projects. Conversations
   stay bound to their task or agent UUID and original project. Cross-project
   delegation creates a new target task UUID. A new session in an agent's own
