@@ -185,6 +185,16 @@ Use these gates when running the plan:
   seven records and preserved the original four byte for byte. The
   rehearsal used a scripted provider. Production v0.12.2 deployment and
   transcript migration remain pending.
+- In isolated Linux AMD64 Docker, the published v0.12.0 `amux update`
+  discovered and installed the published v0.12.2 release from GitHub. The
+  installed files matched the release archive, and all four executables
+  reported their expected versions. The gateway and headless client upgraded
+  both SQLite databases from schema 48 to 49. Both passed `quick_check`.
+  The three transcript events and the import receipt for two sources, two
+  destinations, and three events had the same digest before upgrade, after
+  upgrade, and after rollback. The worker outbox remained empty. The
+  v0.12.0 gateway refused schema 49, then started with the v0.12.0 client
+  after restoring the matched binaries and both schema 48 SQLite backups.
 
 ### Production migration inventory
 
@@ -236,11 +246,24 @@ conversation in the live database and two historical backups. The command
 was absent from the new handoff conversation. The original macOS journal
 and its pending result were retained for reconciliation.
 
-The separate Defcon1 Windows inventory found 113 Markdown archives (110
-task-bound and 3 flat files). Archive markers indicate an estimated 84,156
-events. The current Windows journal held no Release A outbox entries and
-194 Release B outbox entries at the live sample. Exact archive validation
-and the location of historical Windows journal backups remain unverified.
+The separate Defcon1 Windows audit found 113 valid, unique Markdown archives
+in the `amux` project. A read-only parser checked record framing, decoded
+identities, and contiguous sequences. All paths matched their decoded project
+and task layout. The audit found no invalid or unreadable archives, duplicate
+conversation IDs, or repeated event IDs within an archive. It counted 84,156
+events, with 72,517 across 110 task-bound
+archives and 11,639 across three standalone archives. Event ID uniqueness
+checks followed the importer's per-file validation scope.
+
+All three standalone archives record the original project and provider (two
+Codex and one Antigravity). All three lack populated owner session, instance,
+provider, and OS fields and have no slot or durable identity fields. The audit
+observed the native session field in the header schema. Its value was outside
+the audit scope. Exact linkage to a current enrolled identity remains
+unverified for all three. The archive audit did not query the worker journal.
+A separate live sample found no Release A outbox entries and 194 Release B
+outbox entries in the current Windows journal. Historical Windows journal
+backup locations remain unverified.
 
 ## Implementation contracts
 
