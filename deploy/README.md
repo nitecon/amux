@@ -157,6 +157,49 @@ journal backup before restarting its previous client. Keep undelivered worker
 journal entries and offline client archives until the chosen cutover or rollback
 has verified them.
 
+### Recover a pending Release A command result
+
+1. Stop the gateway and all clients. Keep immutable, consistent backups of the
+   latest gateway database, the matching Release A gateway profile, the
+   originating worker journal, and archives. Work on copies. Record only the
+   pending result’s project, legacy conversation UUID, command UUID, outcome,
+   outbox sequence, and execution origin. Do not log the command request.
+2. In the gateway copies, join `amux_conversation_commands` to
+   `amux_conversations` by conversation UUID. Check the project and exact
+   command UUID and kind. Compare the conversation’s `owner_json` with the journal
+   run’s `owner_json` by session, instance, provider, and OS. The command’s
+   `target_instance_id` must also match the journal instance. Where the
+   conversation records an enrolled principal, verify the original client
+   still owns that principal. A cached
+   worker command state alone cannot prove gateway acknowledgment.
+3. If the gateway command is still `claimed` and the binding matches, run the
+   matching Release A gateway on an isolated copy with no other writers or
+   providers. From the original enrolled client, use the saved execution
+   identity to replay only the recorded result to
+   `POST /v1/projects/<project>/conversations/<legacy-uuid>/commands/<command-uuid>/result`
+   with `{"state":"<recorded outcome>"}`. Do not replay the original
+   prompt. Verify the successful response and
+   committed row have that exact outcome and target instance. A repeat must
+   return the same terminal result. If the gateway already holds the matching
+   terminal result, verify it without replay. If a row is missing, fenced, or
+   has a different terminal outcome, retain the pending journal and stop.
+4. If Release B already has newer history, use a copy of its latest stopped
+   database as the import candidate. Do not restore the Release A database
+   over it. In one transaction, reconcile only the exact legacy command row
+   from the verified receipt, conditional on the original project,
+   conversation, command, owner, target instance, and observed `claimed`
+   state still matching. Set only the verified terminal state and receipt
+   timestamp. Keep the legacy command-change trigger enabled.
+   Require exactly one updated row, or an already verified identical terminal
+   row. Stop on conflicts and verify Release B tables are unchanged.
+5. Acknowledge the matching result in the copied journal only after the import
+   candidate holds the verified terminal state. Acknowledge in outbox order,
+   advance that run’s outbox cursor to the result sequence, and leave its event
+   cursor unchanged. Keep the original journal and gateway receipt separately.
+   Run the published importer in dry-run mode with the recovered journal and
+   the full inventory. The importer preserves queued or claimed legacy
+   commands as transcript events; it does not import terminal command rows.
+
 ### Release A task worktrees
 
 Follow the upgrade steps above and restart the gateway before the desktop and

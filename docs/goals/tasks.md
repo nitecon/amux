@@ -136,12 +136,66 @@ Use these gates when running the plan:
   second response from the scripted provider. The export grew from six to
   eleven records and preserved the original six byte-for-byte.
 - Tagged Release A `v0.11.0` packages passed macOS and Windows verification.
-  A spot check of the
-  `v0.12.0` importer passed dry run, apply, and retry on a disposable database
-  and archive.
-- The real Linux-to-Windows staging scenario, matched Release A-to-B staging
-  upgrade and recovery, rollout, and post-deployment checks remain pending.
-  These local/package results do not satisfy those deployment gates.
+  The `v0.12.0` importer passed dry run, apply, and retry on a disposable
+  database and archive. A retained post-verification profile copy contains
+  the receipt for 2 sources, 2 destinations, and 3 events. Matched pre-B and
+  post-rollback fixture databases both pass SQLite `quick_check`, each retain
+  2 legacy conversations, and neither contains a v0.12 receipt. Native macOS
+  and Linux update logs verify restoration of the original v0.11.0 packages.
+- Stable Release B `v0.12.0` is tagged at `b90ba32`; the operator confirmed
+  the fleet upgrade is complete. A read-only Defcon 2 audit observed the
+  running Linux binary hash `b8d311ada6580fbcfb234ac76a57a659a01c12dfe9119fc6082d0fd68a93ca73`
+  with manifest revision `b90ba32`, but found no importer receipt tables in
+  the deployed `application.sqlite`; the production import receipt remains
+  unverified despite the operator-confirmed rollout. A live Windows handoff
+  is independently verified at sequence 1519: the clean checkout matched
+  `ba8bb86a99dd522de2baefbc84eb7540096ca003`, fixture and Linux nonce
+  sequences 479 and 482 were preserved with new Windows attribution, and the
+  same task/thread UUID continued at generation 1 with a fresh execution and
+  native binding. The matched Release A-to-B staging backup/restore rehearsal,
+  broader multi-device rehearsal coverage, and post-deployment checks remain
+  unverified or pending.
+
+### Production migration inventory
+
+The read-only Defcon2 audit covered the entire authoritative gateway database
+and the identifiable Defcon2 archives and journals. The running Release B
+gateway had no `v012_import_complete` or `v012_import_files` table. It retained
+448 legacy conversations (443 task-bound and 5 standalone), 275,811 legacy
+events, and 236 unsettled legacy commands.
+
+The 443 legacy task conversations mapped to 320 distinct task UUIDs. None
+already had a canonical thread in the snapshot. One of the five legacy
+standalone conversations resolved to an enrolled agent and had no canonical
+thread. Four SQLite standalone conversations and three Defcon2 archive-only
+standalone conversations still need verified mappings. Both active Release B
+threads were disjoint from the resolved legacy destinations. Their combined
+event count rose from 1,771 to 2,041 during the audit, and one had a pending
+command.
+
+Defcon2's local archive inventory found 121 Markdown files. Twelve task
+archives held 16,856 more entries than the corresponding legacy SQLite logs.
+These counts do not establish whether the archives match the gateway sequence.
+The active Defcon2 Release A journal had no pending entries. Two historical
+backup journals held 3 and 8 entries, whose later delivery was not verified.
+The live Release B outbox grew from 1,604 to 1,685 events for one run during
+the sample. A follow-up is checking whether that backlog drains and whether
+the saved execution still matches the canonical owner. Other devices'
+archives and journals were outside the Defcon2 audit.
+
+The separate macOS inventory found 151 unique archive UUIDs across five
+projects. It covered 145 task-bound archives mapped to 125 distinct task
+destinations, plus six standalone archives. Four standalone headers omit
+owner OS, and all six omit the slot. Two share the `amux` project and
+Antigravity provider. Each needs a separately verified destination because
+the importer rejects two standalone sources mapped to one agent. The macOS
+and Defcon2 source inventories have not been deduplicated.
+
+The separate Defcon1 Windows inventory found 113 Markdown archives (110
+task-bound and 3 flat files). Archive markers indicate an estimated 84,156
+events. The current Windows journal held no Release A outbox entries and
+194 Release B outbox entries at the live sample. Exact archive validation
+and the location of historical Windows journal backups remain unverified.
 
 ## Implementation contracts
 
