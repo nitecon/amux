@@ -158,7 +158,7 @@ Use these gates when running the plan:
 
 ### Production migration inventory
 
-The read-only Defcon2 audit covered the entire authoritative gateway database
+The completed read-only Defcon2 audit covered the entire authoritative gateway database
 and the identifiable Defcon2 archives and journals. The running Release B
 gateway had no `v012_import_complete` or `v012_import_files` table. It retained
 448 legacy conversations (443 task-bound and 5 standalone), 275,811 legacy
@@ -178,10 +178,13 @@ archives held 16,856 more entries than the corresponding legacy SQLite logs.
 These counts do not establish whether the archives match the gateway sequence.
 The active Defcon2 Release A journal had no pending entries. Two historical
 backup journals held 3 and 8 entries, whose later delivery was not verified.
-The live Release B outbox grew from 1,604 to 1,685 events for one run during
-the sample. A follow-up is checking whether that backlog drains and whether
-the saved execution still matches the canonical owner. Other devices'
-archives and journals were outside the Defcon2 audit.
+The live Release B outbox initially grew from 1,604 to 1,685 events.
+Follow-up samples showed the queue drain to 127 and grow again during the
+audit's own tool activity. The gateway and worker event cursors advanced
+together, the execution matched the canonical owner and generation, and the
+logs reviewed had no delivery or generation-fence error. The queue was
+still active at the last sample. Other devices' archives and journals were
+outside the Defcon2 audit.
 
 The separate macOS inventory found 151 unique archive UUIDs across five
 projects. It covered 145 task-bound archives mapped to 125 distinct task
@@ -190,6 +193,13 @@ owner OS, and all six omit the slot. Two share the `amux` project and
 Antigravity provider. Each needs a separately verified destination because
 the importer rejects two standalone sources mapped to one agent. The macOS
 and Defcon2 source inventories have not been deduplicated.
+
+A copy of the macOS Release A worker journal held one pending command
+result. The importer refused the dry run with that entry present. Defcon2
+found the matching command still `claimed` under a different legacy task
+conversation in the live database and two historical backups. The command
+was absent from the new handoff conversation. The original macOS journal
+and its pending result were retained for reconciliation.
 
 The separate Defcon1 Windows inventory found 113 Markdown archives (110
 task-bound and 3 flat files). Archive markers indicate an estimated 84,156
