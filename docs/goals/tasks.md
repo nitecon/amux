@@ -53,17 +53,19 @@ export read the authoritative transcript without a local conversation file.
 
 Build only for this target state. The application carries no compatibility
 paths for the old conversation, agent, or project formats. After the upgrade
-it reads only the new format. Existing deployments import prior conversations
-once before reopening clients; a clean install with no prior Amux data starts
-with empty history. Legacy data left unimported is not visible in Release B.
+it reads only the new format. The operator authorized discarding the
+pre-v0.12 transcripts. No physical deletion was performed. These transcripts
+are not visible in Release B. A clean install with no prior Amux data also
+starts with empty history.
 
 A separate, one-time migration script can convert the old records. Running it
-is an optional product capability for general deployments; the current fleet
-cutover requires it for every existing installation. Today a task can have
-several conversations, one per past owner. The script merges them, in order,
-into the single task
-conversation keyed by the task UUID. This is the only place conversations are
-merged.
+is an optional product capability for deployments that choose to migrate
+history; rehearsals may use disposable copies. The operator authorized
+discarding pre-v0.12 history for the current fleet. No identity mapping,
+pending-result reconciliation, import receipt, or maintenance window is a
+rollout gate. No physical deletion was performed. When used, the script merges a task's
+several past-owner conversations, in order, into the single task conversation
+keyed by the task UUID. This is the only place conversations are merged.
 
 Credentials are outside this goal. Each project decides how its agents obtain
 credentials, including any OpenBao or SSH provisioning it operates. Amux
@@ -99,14 +101,14 @@ and [update guide](../updates.md) for operator steps. A packaged build passing
 CI or local packaging checks is not evidence that the release has been
 deployed and verified on staging or production.
 
-For Release B, inventory legacy gateway data, client archives, and worker
-journals, then prepare migration fixtures in milestone 3. Establish identity
-and the new transcript schema in milestones 4 and 5 before using the separate,
-versioned `migrate-v0.12.0` importer. The importer remains an optional product
-capability for general deployments, but this fleet's existing installations
-must import prior history before clients resume; only a clean install can
-start empty. Run it with gateway and client writers quiesced. Then complete
-ownership transfer in
+For Release B, identity and the new transcript schema are milestones 4 and 5.
+The separate, versioned `migrate-v0.12.0` importer remains an optional product
+capability for deployments that choose to migrate history. The operator
+authorized discarding the pre-v0.12 transcripts for this fleet. No physical
+deletion was performed, and the transcripts are not available in Release B.
+No archive mapping, pending command result, import receipt, or import
+maintenance window gates the fleet rollout. Importer rehearsals use disposable
+copies. Then complete ownership transfer in
 milestone 6, timed recovery in milestone 7, and rehearse rollback and cutover
 in milestone 8. Each milestone's completion criteria apply to the normal
 client and server entry points. Deployment readiness means the matching
@@ -118,10 +120,15 @@ Use these gates when running the plan:
 | Gate | Evidence required to proceed |
 | --- | --- |
 | Release A deployment | Package the same commit for Linux, macOS, and Windows. Deploy the matching gateway and clients, then verify a task checkout, submission, merge evaluation, and cleanup on that deployment. Follow the [worktree rollout](../../deploy/README.md#release-a-task-worktrees). |
-| Release B cutover rehearsal | Quiesce writers and take a matched backup of the Release A database and device transcript sources. Exercise import and clean-install paths on separate copies. For the existing-data copy, initialize the Release B schema, resolve identity mappings, dry-run the version-specific importer, then apply and verify before admitting clients. For the clean-install copy, verify a new task starts with an empty transcript. Restore the Release A backup and binaries and verify they work together. |
+| Optional importer rehearsal | On disposable copies only, exercise the versioned importer and clean-install paths. Verify identity mapping, dry run, apply, receipt, attribution, and rollback for product support. This is not a prerequisite for this fleet rollout. |
+| Release B rollout | Deploy the packaged Release B build and verify normal service and handoff behavior. No pre-v0.12 history mapping, pending-result reconciliation, importer receipt, or import maintenance window is required. The operator authorized discarding these transcripts; no physical deletion was performed. |
 | Release B promotion | Record the candidate commit, platform checks, staging host roles, and results of both cross-host scenarios in milestone 8. Publish packages using the [release procedure](../updates.md#release-packages). Record the deployed gateway and client versions and post-deployment observations separately from package publication. |
 
-### Release gate evidence (2026-11-28)
+### Historical release gate evidence (2026-11-28)
+
+This records the gate state before the later operator waiver and fleet rollout.
+Import receipt, mapping, and migration observations below are historical
+evidence, not current fleet rollout gates.
 
 - Release A candidate `bc3bfd7` passed a Linux Docker rehearsal with the
   packaged gateway, three headless clients, a scripted provider, loopback
@@ -142,19 +149,19 @@ Use these gates when running the plan:
   post-rollback fixture databases both pass SQLite `quick_check`, each retain
   2 legacy conversations, and neither contains a v0.12 receipt. Native macOS
   and Linux update logs verify restoration of the original v0.11.0 packages.
-- Stable Release B `v0.12.0` was tagged at `b90ba32` and deployed across
-  the fleet at the time of the operator’s confirmation. A read-only Defcon 2
-  audit observed the running Linux binary hash `b8d311ada6580fbcfb234ac76a57a659a01c12dfe9119fc6082d0fd68a93ca73`
+- Stable Release B `v0.12.0` was tagged at `b90ba32`. A read-only Defcon 2
+  audit at that time observed the running Linux binary hash `b8d311ada6580fbcfb234ac76a57a659a01c12dfe9119fc6082d0fd68a93ca73`
   with manifest revision `b90ba32`, but found no importer receipt tables in
-  the deployed `application.sqlite`; the production import receipt remains
-  unverified despite the operator-confirmed rollout. A live Windows handoff
+  the deployed `application.sqlite`. This was a historical observation before
+  the operator authorized discarding pre-v0.12 transcripts for the fleet.
+  A live Windows handoff
   is independently verified at sequence 1519: the clean checkout matched
   `ba8bb86a99dd522de2baefbc84eb7540096ca003`, fixture and Linux nonce
   sequences 479 and 482 were preserved with new Windows attribution, and the
   same task/thread UUID continued at generation 1 with a fresh execution and
   native binding. The offline import and rollback rehearsals above verified
-  fixture recovery. Production import and the associated post-deployment
-  checks remain pending.
+  fixture recovery. The operator later authorized discarding pre-v0.12
+  transcripts; this historical receipt gap is not a rollout blocker.
 - Release B `v0.12.1` is tagged at `8104166` and includes native
   notification isolation. The staged voluntary handoff is in `v0.12.2`,
   tagged at `76d4893`. An isolated v0.12.2 startup advanced schema 48 to 49,
@@ -197,11 +204,26 @@ Use these gates when running the plan:
 
 ### Current production rollout
 
-The operator confirmed that the entire fleet upgraded to v0.12.2. Defcon2
-returned to the project directory, where its follow-up audit is queued.
-Legacy transcript migration remains unverified.
+The operator confirmed that the entire fleet upgraded to v0.12.2 and
+authorized discarding the pre-v0.12 transcripts. No physical deletion was
+performed. The deployed `amux` project shows
+Defcon1 and Defcon2, with Windows-attributed turns verified. No checkout block
+or cleanup decision remains. Two obsolete or completed board items were
+closed, and the gateway showed zero open tasks, including stale tasks.
 
-### Production migration inventory
+Pre-v0.12 history is discarded for import purposes and will not appear in
+Release B. No mapping,
+pending-result reconciliation, import receipt, or maintenance window gates
+the rollout. The importer remains an optional product capability for
+deployments that choose to migrate history; its rehearsal is recorded above.
+The Defcon2 audit below is retained as
+historical evidence, not as an open rollout gate.
+
+### Historical production migration audit
+
+These read-only counts and identity findings describe the historical data
+snapshot inspected by the audit. They are not current production counts or
+rollout blockers.
 
 The completed read-only Defcon2 audit covered the entire authoritative gateway database
 and the identifiable Defcon2 archives and journals. The running Release B
@@ -449,7 +471,7 @@ unified conversation, handoff, and the migration.
 
 ### Release B: identity, conversation, and handoff
 
-3. **Define identity and prepare the one-time migration.** Map task, primary
+3. **Define identity and optional one-time migration support.** Map task, primary
    conversation, branch, enrolled machine, project, provider, slot, agent,
    session, execution instance, and provider thread. Use a separate migration
    script for this release to convert prior conversations to the new server
@@ -466,16 +488,17 @@ unified conversation, handoff, and the migration.
    source conversation ID. Scope imported event identities by source
    conversation and event ID so equal IDs in separate streams survive retries.
    The script lives outside the application and remains optional product
-   support for general deployments. Existing installations in the current
-   fleet cutover must use it; clean installs may start empty. The versioned
-   importer is not a runtime compatibility path.
+   support for general deployments. The operator authorized discarding the
+   pre-v0.12 transcripts for this fleet; no physical deletion was performed.
+   The versioned importer is not a runtime compatibility path.
    **Done when** a dry run and an interrupted migration produce one ordered
    conversation per task with every original entry, and keep different tasks'
    transcripts apart, the task-to-project bindings, and the canonical UUIDs.
    Verify that repeat execution cannot import or delete the same data twice.
    Verify the product's clean-install path starts empty. For an existing-data
    upgrade, verify the import preserves prior conversations before clients
-   resume.
+   resume. These criteria validate the optional importer capability and do not
+   gate the current fleet rollout.
 4. **Make the server authoritative for agent identity.** Resolve or issue one
    durable agent UUID and name per enrolled machine, project, provider, and
    slot. Surface the identity to clients while requiring exact session and
@@ -541,22 +564,19 @@ unified conversation, handoff, and the migration.
    repeated failover. Verify that a successor starts from the last published
    commit, can read prior context, test the existing branch, and complete the
    same task. Run the relevant race tests, Go suite, and desktop build.
-8. **Package, stage, and verify the upgrade.** Rehearse backup, restore, and
-   the migration on a copy with active tasks, agent conversations, existing
-   links, and managed worktrees. Verify repeat startup after an interrupted
-   migration. Quiesce writers and back up the server, local transcript
-   archives, and every device worker journal before switching binaries. Drain
-   reachable outboxes before quiescing; record pending event counts and retain
-   journals from offline devices. Do not report cutover complete until those
-   entries are drained or recovered and verified. Pass every journal to the
-   importer with `--worker-journal` on both dry run and apply; it refuses to
-   open the gateway database if any journal is unreadable or has undelivered
-   entries. Initialize the new schema before running
-   the versioned importer, and quiesce all writers during import. Existing
-   installations must import prior history; only a clean install may start
-   empty. Verify counts,
-   author attribution, order and bindings before deleting superseded records
-   and admitting clients. Separately verify that a clean install with no legacy
+8. **Package, stage, and verify the upgrade.** Rehearse package upgrade,
+   backup, restore, continuation, and recovery. Importer and clean-install
+   rehearsals are optional product-support checks on disposable copies only.
+   For an optional importer rehearsal, use a copy with representative tasks,
+   agent conversations, links, and managed worktrees; quiesce its writers,
+   inventory device journals, and pass each journal to the importer with
+   `--worker-journal` on dry run and apply. The importer must refuse an
+   unreadable journal or one with undelivered entries. Verify imported counts,
+   attribution, order, bindings, and receipt on that copy before testing
+   rollback. None of these mapping, pending-result, receipt, writer-quiescence,
+   or maintenance-window checks gates the current fleet rollout. Pre-v0.12
+   history may be left unimported and archived; no physical deletion is part
+   of this rollout. Separately verify that a clean install with no legacy
    sources starts with an empty transcript. Roll back by stopping upgraded
    writers and restoring the matched backup and previous binaries. Clients
    renegotiate with the upgraded gateway and establish new
@@ -608,8 +628,11 @@ unified conversation, handoff, and the migration.
   server format once, merging each task's old conversations into its single
   task conversation, then deletes the superseded records after verification.
   General deployments may use the product's clean-install path when no legacy
-  data exists. The fleet cutover requires importing every existing installation’s
-  legacy history. Legacy links are outside the new contract.
+  data exists. The operator authorized discarding pre-v0.12 transcripts for
+  the current fleet; they are not visible in Release B. No physical deletion
+  was performed. Import mapping, pending-result reconciliation, receipts, and
+  maintenance windows are not fleet rollout gates. Legacy links are outside
+  the new contract.
 - **Immutable bindings.** Tasks stay in their original projects. Conversations
   stay bound to their task or agent UUID and original project. Cross-project
   delegation creates a new target task UUID. A new session in an agent's own

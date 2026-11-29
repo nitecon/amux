@@ -56,12 +56,11 @@ conversation on any machine, read what the agent is doing, and type to it.
 > a YAML configuration and must start with `amux server --config PATH`.
 > Follow the [deployment upgrade steps](deploy/README.md#upgrade-an-existing-deployment)
 > before restarting an old installation.
-> Release B uses a new transcript format. Existing deployments must run and
-> verify the one-time import of prior server conversations and local Markdown
-> archives before clients resume. Follow the
-> [transcript cutover steps](deploy/README.md#release-b-transcript-cutover).
-> Only a clean install with no prior Amux data starts with empty history. Keep
-> client worker journals and offline archives until verified or rollback.
+> Release B uses a new transcript format. This fleet chose to leave pre-v0.12
+> conversations out of the upgrade. Keep tasks, identities, current
+> transcripts, and worker journals, including SQLite files with mixed history.
+> The [legacy importer](deploy/README.md#optional-legacy-transcript-retention)
+> is available for deployments that choose to retain that history.
 
 You need Git and at least one signed-in agent CLI
 ([Claude Code](https://claude.com/claude-code),

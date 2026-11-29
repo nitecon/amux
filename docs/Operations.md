@@ -46,23 +46,17 @@ a peering key. On the other desktop, choose **Client** and enter the address
 and invitation. Enrolled profiles can also be used by `amux headless` via
 `enrolled_profile` in `~/.amux/config.yaml`.
 
-For server and client upgrades, including the one-time Release B transcript
-import, follow the [deployment and upgrade guide](../deploy/README.md#upgrade-an-existing-deployment).
-For this fleet's Release B cutover, every existing installation must import its
-prior conversations before clients resume. Only a clean install with no prior
-Amux database, client archive, or worker journal starts empty. The product
-continues to support a no-import clean-install path; legacy data left behind
-by a skipped import is not visible in Release B. Stage and review the backup,
-source inventory, mappings, dry-run counts, and author attribution before
-`--apply`.
-Keep a worker's local journal across the upgrade. Allow reachable workers to
-publish queued entries before quiescing; for offline hosts, record pending
-event counts and retain the journal until it reconnects or rollback is chosen.
-Do not report the transcript cutover complete until all queued entries are
-drained or recovered and verified. An offline journal with pending entries is
-an unresolved cutover item. Supply each inventoried journal with
-`--worker-journal` on both importer runs; an unreadable journal or pending
-outbox stops the importer before it opens the gateway database.
+For server and client upgrades, follow the [deployment and upgrade guide](../deploy/README.md#upgrade-an-existing-deployment).
+This fleet chose to leave pre-v0.12 conversations out of the upgrade. It
+skips the legacy importer and has no import receipt gate. Keep tasks,
+comments, enrollments, identities, current server transcripts, and worker
+journals. Preserve mixed SQLite files even when they contain legacy tables.
+This choice leaves legacy records and archives physically intact.
+
+Deployments choosing to retain legacy history can follow the
+[optional import procedure](../deploy/README.md#optional-legacy-transcript-retention).
+Allow reachable workers to publish queued entries before quiescing. For
+offline hosts, record pending counts and retain their journals for recovery.
 
 Provider and Git credentials remain project-managed on each host (for example,
 through the project's OpenBao or SSH setup). Transcript import and task handoff

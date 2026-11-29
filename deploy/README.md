@@ -38,10 +38,8 @@ own binary or image update.
    sidecar files, along with the service configuration and environment file.
    Keep each client's enrollment credentials, YAML files, local transcript
    archives, and worker journal. For a journal that cannot reconnect, record
-   the pending event count and retain the
-   journal unchanged; do not discard undelivered entries. The cutover is not
-   complete while any offline journal has unresolved entries. Recover and
-   verify those entries before declaring the transcript cutover complete. A
+   the pending event count and retain the journal unchanged. Keep undelivered
+   entries available for recovery. A
    read-only inventory for a journal at `JOURNAL` is:
 
    ```sh
@@ -67,14 +65,20 @@ before starting the old binary.
 
 ### Release B transcript cutover
 
-Release B changes transcript storage. Obtain the matching versioned
-`migrate-v0.12.0` binary from the checksummed release assets. The upgraded
-application does not read the legacy conversation tables or local Markdown
-archives. For this deployment, every existing installation must run the
-separately shipped `migrate-v0.12.0` importer to move prior conversations
-before clients resume. There is no import choice for an existing installation.
-Only a clean install with no previous Amux database, client archive, or worker
-journal starts with empty history and skips this migration.
+Release B reads the new server transcript format. This fleet chose to leave
+pre-v0.12 conversations out of the upgrade. The fleet does not run the legacy
+importer or require an import receipt. Leaving legacy history out does not
+authorize physical deletion. Preserve the database and worker journals,
+including mixed SQLite files that contain both legacy and current records.
+Projects, tasks, comments, enrollments, agent identities, current server
+transcripts, and their pending writes remain in scope for preservation.
+
+#### Optional legacy transcript retention
+
+Deployments choosing to retain their pre-v0.12 conversations can use the
+separately shipped `migrate-v0.12.0` importer from the checksummed release
+assets. The steps below apply only to those deployments.
+
 The importer requires the Release B schema, so first install the matching
 Release B server and clients. Start just the gateway to initialize its schema.
 For standalone imports or explicit author mappings, register each required slot
@@ -123,8 +127,7 @@ invented agent identity.
 
 Review the dry-run source, destination, event, and archive counts. Pass the
 same complete worker-journal inventory when you rerun the command with
-`--apply`. Apply is required for an existing installation, even when the dry
-run reports zero source conversations. The import verifies the destination
+`--apply`. For a retention deployment, the import verifies the destination
 rows and commits them with a receipt before removing superseded legacy
 conversation rows and the verified archive files. If validation fails, the
 database transaction rolls back and sources remain. After apply, check the
@@ -148,8 +151,7 @@ database with an older backup without preserving its newer events.
 A localhost rehearsal verifies the profile, schema, and importer path. Before
 a multi-host rollout, validate certificate enrollment and slot registration
 from a second host, collect that host's archives and worker journal, verify
-cross-host continuation, and recover any offline journal entries. An
-unavailable journal with pending entries leaves cutover incomplete.
+cross-host continuation, and recover any offline journal entries. For a retention deployment, resolve any unavailable journal before importing.
 
 For rollback, stop all Release B writers and restore the matching pre-upgrade
 gateway backup, previous binaries, and archive backups. Restore any client
@@ -168,6 +170,8 @@ gateway and journal snapshots before starting the older binaries. Preserve
 a separate backup of any work recorded since the snapshots.
 
 ### Recover a pending Release A command result
+
+Use this procedure when retaining legacy history or restoring Release A.
 
 1. Stop the gateway and all clients. Keep immutable, consistent backups of the
    latest gateway database, the matching Release A gateway profile, the
