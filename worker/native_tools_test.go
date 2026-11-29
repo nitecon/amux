@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/nitecon/amux/identity/agent"
@@ -158,5 +159,26 @@ func TestValidEnvName(t *testing.T) {
 		if validEnvName(name) {
 			t.Errorf("invalid environment name %q accepted", name)
 		}
+	}
+}
+
+func TestNativeHandoffBindingUsesManagedRunAndDoesNotLeakToStandalone(t *testing.T) {
+	run := storage.WorkerRun{ID: "managed-run", JournalPath: "/saved/workers.db"}
+	args := strings.Join(nativeMCPArgs(run), " ")
+	if !strings.Contains(args, "--worker-journal /saved/workers.db --worker-run managed-run") {
+		t.Fatalf("managed MCP has no handoff binding: %s", args)
+	}
+	inherited := []string{HandoffJournalEnv + "=/stale/workers.db", HandoffRunEnv + "=stale"}
+	env := strings.Join(nativeProviderEnv(inherited, run, "", true), "\n")
+	if !strings.Contains(env, HandoffJournalEnv+"=/saved/workers.db") ||
+		!strings.Contains(env, HandoffRunEnv+"=managed-run") || strings.Contains(env, "stale") {
+		t.Fatalf("unexpected managed provider binding: %s", env)
+	}
+	run.Standalone = true
+	if args := strings.Join(nativeMCPArgs(run), " "); strings.Contains(args, "--worker-journal") || strings.Contains(args, "--worker-run") {
+		t.Fatalf("standalone MCP received a task handoff binding: %s", args)
+	}
+	if env := strings.Join(nativeProviderEnv(inherited, run, "", true), "\n"); strings.Contains(env, HandoffJournalEnv) || strings.Contains(env, HandoffRunEnv) {
+		t.Fatalf("standalone provider received a task handoff binding: %s", env)
 	}
 }

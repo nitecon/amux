@@ -17,6 +17,7 @@ import (
 	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/startupguidance"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker"
 	"github.com/nitecon/amux/worksubmission"
 )
 
@@ -29,6 +30,8 @@ type Binding struct {
 	Origin         agent.Origin
 	Goal           *string
 	Directory      *string
+	JournalPath    string
+	RunID          string
 }
 
 // Start serves the bound session over the official MCP transport.
@@ -101,7 +104,9 @@ func Start(ctx context.Context, transport sdk.Transport, binding Binding) error 
 	// MCP initialization and local bundled tools must work without a live
 	// gateway. Server-backed calls still carry the bound conversation and actor,
 	// and the gateway validates ownership when those calls are made.
-	catalog := mcpTools(ctx, client, binding.Project, id.String(), directory, workingDirectory, settings.WorkPreferences, origin, selectedGoal, binding.Standalone)
+	workerBinding := worker.HandoffBinding{Project: binding.Project, ConversationID: id.String(), Directory: workingDirectory,
+		Owner: origin, JournalPath: binding.JournalPath, RunID: binding.RunID}
+	catalog := mcpTools(ctx, client, workerBinding, directory, settings.WorkPreferences, selectedGoal, binding.Standalone)
 	server := sdk.NewServer(&sdk.Implementation{Name: "amux", Version: "1.0.0"}, &sdk.ServerOptions{Instructions: catalog.instructions})
 	for _, tool := range catalog.tools {
 		server.AddTool(&sdk.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
@@ -133,13 +138,14 @@ type toolCatalog struct {
 	call         func(context.Context, string, json.RawMessage) (storage.ToolResult, error)
 }
 
-func mcpTools(ctx context.Context, client *gatewayclient.Client, project, conversationID, directory, workingDirectory, workPreferences string, origin agent.Origin, selectedGoal *string, standalone bool) toolCatalog {
+func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.HandoffBinding, directory, workPreferences string, selectedGoal *string, standalone bool) toolCatalog {
+	project, conversationID, origin := binding.Project, binding.ConversationID, binding.Owner
 	nativeRequested := client != nil
 	executable, err := os.Executable()
 	if err != nil {
 		executable = ""
 	}
-	runner := bundledToolRunner{Executable: executable, OverrideDirectory: os.Getenv("AMUX_BUNDLED_DIR"), Directory: workingDirectory}
+	runner := bundledToolRunner{Executable: executable, OverrideDirectory: os.Getenv("AMUX_BUNDLED_DIR"), Directory: binding.Directory}
 	configuredWorkPreferences := os.Getenv("AMUX_WORK_SUBMISSION_PREFERENCES")
 	instructions := mcpStartupInstructionsFor(ctx, origin.Provider, os.Getenv("AMUX_AGENT_PROVIDER"), runner, standalone)
 	taskTools := server.AgentTaskTools()
@@ -170,7 +176,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, project, conver
 		}
 		if nativeRequested {
 			if name == "agent_identity" || name == "task_agents" || (!standalone && name == "task_reassign") {
-				return callTaskRoutingMCP(callCtx, client, project, conversationID, "", workingDirectory, origin, name, args), nil
+				return callTaskRoutingMCP(callCtx, client, binding, name, args), nil
 			}
 			for _, tool := range taskTools {
 				if name != tool.Name {

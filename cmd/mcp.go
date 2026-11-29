@@ -25,6 +25,8 @@ func newMCPCommand(transport sdk.Transport) *cli.Command {
 			&cli.StringFlag{Name: "os", Usage: "bound agent OS"},
 			&cli.StringFlag{Name: "goal", Usage: "selected task goal for this conversation"},
 			&cli.StringFlag{Name: "directory", Usage: "saved checkout directory"},
+			&cli.StringFlag{Name: "worker-journal", Hidden: true},
+			&cli.StringFlag{Name: "worker-run", Hidden: true},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.Args().Len() != 0 {
@@ -32,11 +34,12 @@ func newMCPCommand(transport sdk.Transport) *cli.Command {
 			}
 			binding := mcp.Binding{
 				Project: cmd.String("project"), ConversationID: cmd.String("conversation"),
+				JournalPath: cmd.String("worker-journal"), RunID: cmd.String("worker-run"),
 				Standalone: cmd.Bool("standalone"),
 				Origin: agent.Origin{SessionID: cmd.String("session"), InstanceID: cmd.String("instance"),
 					Provider: cmd.String("provider"), OS: cmd.String("os")},
 			}
-			for _, name := range []string{"project", "conversation", "session", "instance", "provider", "os", "goal", "standalone"} {
+			for _, name := range []string{"project", "conversation", "session", "instance", "provider", "os", "goal", "standalone", "worker-journal", "worker-run"} {
 				binding.Native = binding.Native || cmd.IsSet(name)
 			}
 			if cmd.IsSet("directory") {

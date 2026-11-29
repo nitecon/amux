@@ -16,10 +16,11 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const maxGoMigrationVersion = serverThreadsMigration
+const maxGoMigrationVersion = workerHandoffMigration
 
 // Store owns its database connections. Callers must close it after stopping workers.
 type Store struct {
+	path                string
 	db                  *sql.DB
 	eventMu             sync.Mutex
 	eventChanges        chan struct{}
@@ -108,7 +109,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("upgrade presence authority: %w", err)
 	}
-	s := &Store{db: db, eventChanges: make(chan struct{}), conversationChanges: make(chan struct{}), workerTaskChanges: make(chan struct{}), bus: eventbus.New()}
+	s := &Store{db: db, path: absolute, eventChanges: make(chan struct{}), conversationChanges: make(chan struct{}), workerTaskChanges: make(chan struct{}), bus: eventbus.New()}
 	if err := s.migrate(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate SQLite: %w", err)
@@ -254,6 +255,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	if err := migrateWorker(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateWorkerHandoffs(ctx, tx); err != nil {
 		return err
 	}
 	if err := migratePresence(ctx, tx); err != nil {

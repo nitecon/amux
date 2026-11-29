@@ -11,17 +11,23 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/config"
+	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/gatewayclient"
 	"github.com/nitecon/amux/identity/agent"
+	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker"
 )
 
 func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
 	base := t.TempDir()
 	checkout := filepath.Join(base, "checkout")
 	if err := os.Mkdir(checkout, 0700); err != nil {
@@ -64,6 +70,17 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 	branch := "amux/" + task.ID
 	submissionFixtureGit(t, checkout, "checkout", "-b", branch)
 	submissionFixtureGit(t, checkout, "push", "--set-upstream", "origin", branch)
+	submissionFixtureGit(t, checkout, "checkout", "main")
+	taskCheckout := filepath.Join(base, "worktrees", "demo", task.ID)
+	lease, err := projectid.EnsureTaskCheckout(ctx, projectid.TaskCheckoutRequest{
+		Directory: checkout, Path: taskCheckout, Branch: branch, BaseBranch: "main", Published: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := store.BindTaskCheckout(ctx, "demo", task.ID, storage.TaskCheckoutBinding{
 		Repository: remote, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true,
 	}, &actor); err != nil {
@@ -94,6 +111,29 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	thread, err := client.CreateConversation(ctx, "demo", task.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal := filepath.Join(base, "workers.db")
+	workerStore, err := storage.Open(ctx, journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workerStore.Close()
+	run := storage.WorkerRun{ID: uuid.NewString(), Server: host.URL, Project: "demo", ConversationID: thread.ID,
+		Directory: checkout, Owner: actor, ThreadGeneration: thread.Generation}
+	if err := workerStore.SaveWorkerRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	writeMCPTestSettings(t, config.Client{GatewayEndpoint: host.URL, WorkerJournal: journal})
+	getenv := func(name string) string {
+		if name == "GATEWAY_API_KEY" {
+			return "reassign-e2e-key"
+		}
+		return ""
+	}
+
 	// A session with no matching live target must be rejected before task
 	// ownership or routing changes.
 	args := []string{"--server", host.URL, "--project", "demo", "--session", actor.SessionID,
@@ -103,12 +143,12 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chdir(checkout); err != nil {
+	if err := os.Chdir(taskCheckout); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	var stdout, stderr bytes.Buffer
-	if err := runTasks(ctx, args, &stdout, &stderr, func(string) string { return "reassign-e2e-key" }); err == nil {
+	if err := runTasks(ctx, args, &stdout, &stderr, getenv); err == nil {
 		t.Fatal("reassignment to an unregistered recipient unexpectedly succeeded")
 	}
 	unchanged, err := store.Task(ctx, "demo", task.ID)
@@ -122,7 +162,7 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 	args[len(args)-1] = recipient.SessionID
 	stdout.Reset()
 	stderr.Reset()
-	if err := runTasks(ctx, args, &stdout, &stderr, func(string) string { return "reassign-e2e-key" }); err != nil {
+	if err := runTasks(ctx, args, &stdout, &stderr, getenv); err != nil {
 		t.Fatalf("reassignment CLI: %v\n%s", err, stderr.String())
 	}
 	preview := filepath.Join(base, "handoff-preview.json")
@@ -132,12 +172,27 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 	confirmArgs := append(args[:len(args)-2], "--confirm", preview)
 	stdout.Reset()
 	stderr.Reset()
-	if err := runTasks(ctx, confirmArgs, &stdout, &stderr, func(string) string { return "reassign-e2e-key" }); err != nil {
+	if err := runTasks(ctx, confirmArgs, &stdout, &stderr, getenv); err != nil {
 		t.Fatalf("confirm reassignment CLI: %v\n%s", err, stderr.String())
 	}
-	var receipt storage.Task
-	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil {
-		t.Fatalf("decode reassignment receipt %q: %v", stdout.String(), err)
+	var accepted worker.HandoffAcceptance
+	if err := json.Unmarshal(stdout.Bytes(), &accepted); err != nil || accepted.Status != "accepted_pending" || accepted.TaskID != task.ID {
+		t.Fatalf("CLI did not stage the handoff: %s, %v", stdout.String(), err)
+	}
+	beforeTransfer, err := client.Task(ctx, "demo", task.ID)
+	if err != nil || beforeTransfer.OwnerOrigin == nil || *beforeTransfer.OwnerOrigin != actor || beforeTransfer.Handoff != nil {
+		t.Fatalf("CLI transferred the task before worker settlement: %+v, %v", beforeTransfer, err)
+	}
+	// Recover the saved intent before resuming a provider or rotating the sender.
+	if err := worker.Run(ctx, worker.Config{Client: client, Store: workerStore, RunID: run.ID,
+		Open: func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
+			return nil, fmt.Errorf("provider started before staged handoff settled")
+		}}); err != nil {
+		t.Fatalf("settle staged CLI handoff: %v", err)
+	}
+	receipt, err := client.Task(ctx, "demo", task.ID)
+	if err != nil || receipt.Handoff == nil || receipt.Handoff.OperationID != accepted.OperationID {
+		t.Fatalf("worker did not publish the staged operation: %+v, %v", receipt, err)
 	}
 	if receipt.ID != task.ID || receipt.ProjectIdent != "demo" || receipt.Status != "todo" || receipt.OwnerOrigin == nil || *receipt.OwnerOrigin != recipient {
 		t.Fatalf("reassignment receipt did not confirm recipient ownership: %+v", receipt)
@@ -148,6 +203,14 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 	}
 	if err := json.Unmarshal(receipt.Routing, &route); err != nil || route.Mode != "session" || route.Target != registered.Target {
 		t.Fatalf("receipt routing=%s err=%v", receipt.Routing, err)
+	}
+	stdout.Reset()
+	if err := runTasks(ctx, confirmArgs, &stdout, &stderr, getenv); err != nil {
+		t.Fatalf("replay completed CLI handoff: %v", err)
+	}
+	var replay worker.HandoffAcceptance
+	if err := json.Unmarshal(stdout.Bytes(), &replay); err != nil || replay.Status != "transferred" || replay.OperationID != accepted.OperationID {
+		t.Fatalf("CLI did not report the same completed operation: %s, %v", stdout.String(), err)
 	}
 
 	// Use the gateway client for the recipient's authenticated HTTP claim.
@@ -175,7 +238,7 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 		"set-os", task.ID, "--os", "windows"}
 	stdout.Reset()
 	stderr.Reset()
-	if err := runTasks(ctx, setOSArgs, &stdout, &stderr, func(string) string { return "reassign-e2e-key" }); err != nil {
+	if err := runTasks(ctx, setOSArgs, &stdout, &stderr, getenv); err != nil {
 		t.Fatalf("recipient set-os CLI: %v\n%s", err, stderr.String())
 	}
 	var retagged storage.Task

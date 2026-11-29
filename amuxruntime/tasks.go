@@ -8,14 +8,17 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gatewayclient"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/worker"
 	"github.com/nitecon/amux/worksubmission"
 	"github.com/urfave/cli/v3"
 )
@@ -411,7 +414,27 @@ func runTasks(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 				return fmt.Errorf("read handoff preview: %w", decodeErr)
 			}
 			handoff.Proof.Confirmed = true
-			value, err = client.ConfirmTaskHandoff(ctx, *project, id, directory, handoff, *origin)
+			journal, runID := getenv(worker.HandoffJournalEnv), getenv(worker.HandoffRunEnv)
+			if journal == "" && runID == "" {
+				path, pathErr := config.DefaultClientPath()
+				if pathErr != nil {
+					return pathErr
+				}
+				settings, configErr := config.ReadClient(path)
+				if configErr != nil {
+					return fmt.Errorf("load the sender’s worker journal configuration: %w", configErr)
+				}
+				journal = settings.WorkerJournal
+				if journal == "" {
+					journal = filepath.Join(filepath.Dir(path), "workers.db")
+				}
+			} else if journal == "" || runID == "" {
+				return fmt.Errorf("handoff confirmation requires both managed worker binding values")
+			}
+			value, err = worker.StageTaskHandoff(ctx, client, worker.HandoffBinding{
+				JournalPath: journal, RunID: runID,
+				Project: *project, Directory: directory, Owner: *origin,
+			}, id, handoff)
 		}
 	case "cancel":
 		value, err = runTaskCancel(ctx, client, *project, opArgs, origin, stderr)

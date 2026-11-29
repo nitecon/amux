@@ -174,6 +174,9 @@ func nativeProviderEnv(inherited []string, run storage.WorkerRun, apiKeyEnv stri
 		{"AMUX_GATEWAY_PROJECT", run.Project},
 		{"AMUX_GATEWAY_URL", run.Server},
 	}
+	if !run.Standalone && run.JournalPath != "" {
+		identity = append(identity, [2]string{HandoffJournalEnv, run.JournalPath}, [2]string{HandoffRunEnv, run.ID})
+	}
 	if apiKeyEnv != "" && !enrolled {
 		identity = append(identity, [2]string{"AMUX_GATEWAY_API_KEY_ENV", apiKeyEnv})
 	}
@@ -181,6 +184,8 @@ func nativeProviderEnv(inherited []string, run storage.WorkerRun, apiKeyEnv stri
 	for _, entry := range identity {
 		overridden[entry[0]] = struct{}{}
 	}
+	overridden[HandoffJournalEnv] = struct{}{}
+	overridden[HandoffRunEnv] = struct{}{}
 	if enrolled {
 		overridden["AMUX_GATEWAY_API_KEY_ENV"] = struct{}{}
 		overridden["GATEWAY_API_KEY"] = struct{}{}
@@ -237,6 +242,8 @@ func nativeMCPArgs(run storage.WorkerRun) []string {
 		"--provider", run.Owner.Provider, "--os", run.Owner.OS}
 	if run.Standalone {
 		args = append(args, "--standalone")
+	} else if run.JournalPath != "" {
+		args = append(args, "--worker-journal", run.JournalPath, "--worker-run", run.ID)
 	}
 	return append(args, "--goal", goal)
 }

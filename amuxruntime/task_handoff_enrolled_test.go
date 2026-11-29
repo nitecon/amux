@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/gatewayclient"
 	"github.com/nitecon/amux/identity/agent"
@@ -46,7 +47,7 @@ func TestEnrolledTaskHandoffPreloadsHistoryAndFencesPreviousDevice(t *testing.T)
 	if err := run(ctx, []string{"server", "peering-key", "--profile", profile}, &key, io.Discard, os.Getenv); err != nil {
 		t.Fatal(err)
 	}
-	enroll := func() (*gatewayclient.Client, string) {
+	enroll := func() (*gatewayclient.Client, string, string) {
 		t.Helper()
 		peer, err := storage.PairRemote(ctx, t.TempDir(), endpoint, strings.TrimSpace(key.String()))
 		if err != nil {
@@ -56,10 +57,10 @@ func TestEnrolledTaskHandoffPreloadsHistoryAndFencesPreviousDevice(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return client, peer.Profile.NodeID
+		return client, peer.Profile.NodeID, peer.ProfilePath
 	}
-	sender, sourceMachine := enroll()
-	receiver, targetMachine := enroll()
+	sender, sourceMachine, sourceProfile := enroll()
+	receiver, targetMachine, _ := enroll()
 	if sourceMachine == targetMachine {
 		t.Fatal("fixture enrolled only one machine")
 	}
@@ -124,6 +125,7 @@ func TestEnrolledTaskHandoffPreloadsHistoryAndFencesPreviousDevice(t *testing.T)
 		t.Fatal(err)
 	}
 	preview.Proof.Confirmed = true
+	assertManagedMCPHandoffStage(t, ctx, sender, sourceProfile, from, sourceRun, *preview)
 	if _, err := sender.ConfirmTaskHandoff(ctx, project, task.ID, from, *preview, source); err != nil {
 		t.Fatal(err)
 	}
@@ -224,3 +226,83 @@ func (p *enrolledHandoffProvider) Prompt(ctx context.Context, text string) (stri
 }
 func (*enrolledHandoffProvider) ResolvePermission(context.Context, string, string) error { return nil }
 func (*enrolledHandoffProvider) Close() error                                            { return nil }
+
+func assertManagedMCPHandoffStage(t *testing.T, ctx context.Context, client *gatewayclient.Client, profile, directory string, run storage.WorkerRun, request gatewayclient.TaskHandoffRequest) {
+	t.Helper()
+	journal := filepath.Join(t.TempDir(), "workers.db")
+	if err := config.SaveClient(filepath.Join(os.Getenv("HOME"), ".amux", "config.yaml"), config.Client{EnrolledProfile: profile, WorkerJournal: journal}); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := storage.Open(ctx, journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	run.ID, run.Server, run.Directory = uuid.NewString(), client.Endpoint(), directory
+	if err := store.SaveWorkerRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--project", run.Project, "--conversation", run.ConversationID, "--directory", directory,
+		"--session", run.Owner.SessionID, "--instance", run.Owner.InstanceID, "--provider", run.Owner.Provider, "--os", run.Owner.OS,
+		"--worker-journal", journal, "--worker-run", run.ID}
+	call, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "task_reassign", "arguments": map[string]any{"id": run.ConversationID, "handoff": request}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"handoff-fixture","version":"1"}}}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" + string(call) + "\n"
+	callMCP := func(args []string) storage.ToolResult {
+		t.Helper()
+		var output, stderr bytes.Buffer
+		if err := runMCP(t, ctx, args, io.NopCloser(strings.NewReader(input)), &output, &stderr, os.Getenv); err != nil {
+			t.Fatalf("managed MCP: %v, %s", err, stderr.String())
+		}
+		for line := range strings.SplitSeq(strings.TrimSpace(output.String()), "\n") {
+			var response struct {
+				ID     int
+				Result *storage.ToolResult
+			}
+			if err := json.Unmarshal([]byte(line), &response); err == nil && response.ID == 2 && response.Result != nil {
+				return *response.Result
+			}
+		}
+		t.Fatalf("task_reassign returned no result: %s", output.String())
+		return storage.ToolResult{}
+	}
+	stale := append([]string(nil), args...)
+	stale[9] = uuid.NewString()
+	if result := callMCP(stale); !result.IsError {
+		t.Fatalf("stale execution could stage handoff: %+v", result)
+	}
+	dirty := filepath.Join(directory, "unpublished.txt")
+	if err := os.WriteFile(dirty, []byte("unexpected change"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if result := callMCP(args); !result.IsError {
+		t.Fatalf("dirty checkout could stage handoff: %+v", result)
+	}
+	if err := os.Remove(dirty); err != nil {
+		t.Fatal(err)
+	}
+	if staged, err := store.WorkerHandoff(ctx, run.ID); err != nil || staged != nil {
+		t.Fatalf("invalid requests stored an intent: %+v, %v", staged, err)
+	}
+	for range 2 {
+		result := callMCP(args)
+		var accepted worker.HandoffAcceptance
+		if result.IsError || len(result.Content) != 1 || json.Unmarshal([]byte(result.Content[0].Text), &accepted) != nil ||
+			accepted.Status != "accepted_pending" || accepted.TaskID != run.ConversationID || accepted.OperationID != request.Proof.OperationID {
+			t.Fatalf("handoff staging result: %+v", result)
+		}
+	}
+	staged, err := store.WorkerHandoff(ctx, run.ID)
+	if err != nil || staged == nil || staged.OperationID != request.Proof.OperationID {
+		t.Fatalf("durable handoff intent: %+v, %v", staged, err)
+	}
+	task, err := client.Task(ctx, run.Project, run.ConversationID)
+	if err != nil || task.Handoff != nil || task.OwnerOrigin == nil || *task.OwnerOrigin != run.Owner {
+		t.Fatalf("handoff settled before the worker finished: %+v, %v", task, err)
+	}
+}

@@ -1,0 +1,453 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/nitecon/amux/config"
+	"github.com/nitecon/amux/controllers"
+	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/fism"
+	"github.com/nitecon/amux/gatewayclient"
+	"github.com/nitecon/amux/identity/agent"
+	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/providers"
+	"github.com/nitecon/amux/server"
+	"github.com/nitecon/amux/storage"
+)
+
+type handoffResponseTransport struct {
+	base    http.RoundTripper
+	lose    atomic.Bool
+	entered chan struct{}
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (t *handoffResponseTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := t.base.RoundTrip(request)
+	if err != nil || request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/reassign") {
+		return response, err
+	}
+	t.calls.Add(1)
+	if t.lose.CompareAndSwap(true, false) {
+		close(t.entered)
+		select {
+		case <-t.release:
+		case <-request.Context().Done():
+			response.Body.Close()
+			return nil, request.Context().Err()
+		}
+		response.Body.Close()
+		return nil, errors.New("handoff response lost after gateway commit")
+	}
+	return response, nil
+}
+
+type stagedHandoffFixture struct {
+	ctx       context.Context
+	remote    *storage.Store
+	local     *storage.Store
+	client    *gatewayclient.Client
+	transport *handoffResponseTransport
+	task      *storage.Task
+	run       *storage.WorkerRun
+	source    agent.Origin
+	target    agent.Origin
+	checkout  string
+	request   gatewayclient.TaskHandoffRequest
+}
+
+type idleHandoffSession struct {
+	done chan struct{}
+	one  sync.Once
+}
+
+func (s *idleHandoffSession) Prompt(context.Context, string) (string, error) {
+	return "", errors.New("no prompt expected while idle")
+}
+func (s *idleHandoffSession) ResolvePermission(context.Context, string, string) error { return nil }
+func (s *idleHandoffSession) Done() <-chan struct{}                                   { return s.done }
+func (s *idleHandoffSession) Err() error                                              { return nil }
+func (s *idleHandoffSession) Close() error {
+	s.one.Do(func() { close(s.done) })
+	return nil
+}
+
+func newStagedHandoffFixture(t *testing.T, loseResponse bool) *stagedHandoffFixture {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
+	repository := "github.com/example/staged-handoff"
+	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = remote.Close() })
+	if err := remote.InsertProject(ctx, storage.Project{Ident: "staged", ChannelName: "staged", Kind: "repo", CanonicalRemote: &repository}); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := server.NewHandler(remote, "handoff-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := httptest.NewServer(handler)
+	t.Cleanup(host.Close)
+	transport := &handoffResponseTransport{base: http.DefaultTransport, entered: make(chan struct{}), release: make(chan struct{})}
+	transport.lose.Store(loseResponse)
+	client, err := gatewayclient.New(host.URL, "handoff-secret", &http.Client{Transport: transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}
+	target := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "claude", OS: "windows"}
+	for _, origin := range []agent.Origin{source, target} {
+		if _, err := client.RegisterTarget(ctx, "staged", storage.TargetRegistration{Origin: origin, Generation: origin.InstanceID, CanonicalRemote: &repository}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: origin.SessionID, Sequence: 1, Agents: []storage.PresenceAgent{{
+			ProjectIdent: "staged", Origin: origin, Generation: &origin.InstanceID, AutoAssign: true, ExecutionIdle: true,
+		}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	task, err := remote.InsertTask(ctx, storage.TaskInsert{Project: "staged", Title: "Drain before handoff", Reporter: "test"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.TransitionTask(ctx, "staged", task.ID, "in_progress", &source); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := client.CreateConversation(ctx, "staged", task.ID, source)
+	if err != nil || thread.ID != task.ID {
+		t.Fatalf("create task thread: %+v %v", thread, err)
+	}
+	origin, checkout := t.TempDir(), t.TempDir()
+	git := func(directory string, args ...string) string {
+		t.Helper()
+		command := exec.CommandContext(ctx, "git", append([]string{"-C", directory}, args...)...)
+		data, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, data)
+		}
+		return strings.TrimSpace(string(data))
+	}
+	git(origin, "init", "--bare", "--initial-branch=main")
+	git(checkout, "init", "--initial-branch=main")
+	git(checkout, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "https://"+repository)
+	git(checkout, "remote", "add", "origin", "https://"+repository)
+	git(checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "base")
+	git(checkout, "push", "origin", "main")
+	branch := "amux/" + task.ID
+	git(checkout, "checkout", "-b", branch)
+	git(checkout, "push", "--set-upstream", "origin", branch)
+	binding := storage.TaskCheckoutBinding{Repository: repository, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true}
+	if _, err := client.BindTaskCheckout(ctx, "staged", task.ID, binding, source); err != nil {
+		t.Fatal(err)
+	}
+	git(checkout, "checkout", "main")
+	managed := filepath.Join(t.TempDir(), "task-worktree")
+	checkoutLease, err := projectid.EnsureTaskCheckout(ctx, projectid.TaskCheckoutRequest{Directory: checkout, Path: managed,
+		Branch: branch, BaseBranch: "main", Published: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkoutLease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := projectid.ResolveCheckout(ctx, managed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed = resolved.Directory
+	preview, err := client.PreviewTaskHandoff(ctx, "staged", task.ID, target.SessionID, managed, "Finish this work on Windows.", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview.Proof.Confirmed = true
+	local, err := storage.Open(ctx, filepath.Join(t.TempDir(), "worker.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = local.Close() })
+	run := storage.WorkerRun{ID: uuid.NewString(), Server: host.URL, Project: "staged", ConversationID: task.ID,
+		Directory: checkout, Owner: source, ThreadGeneration: thread.Generation}
+	if err := local.SaveWorkerRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.QueueWorkerEvent(ctx, run.ID, conversation.Event{Kind: "session_ready", SessionID: "native-source"}); err != nil {
+		t.Fatal(err)
+	}
+	requestBytes, _ := json.Marshal(*preview)
+	if err := local.StageWorkerHandoff(ctx, run.ID, source, thread.Generation, preview.Proof.OperationID, managed, requestBytes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.QueueWorkerEvent(ctx, run.ID, conversation.Event{Kind: "text_delta", SessionID: "native-source", Text: "final provider output after staging"}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := local.WorkerRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &stagedHandoffFixture{ctx: ctx, remote: remote, local: local, client: client, transport: transport,
+		task: task, run: saved, source: source, target: target, checkout: managed, request: *preview}
+}
+
+func TestStagedWorkerHandoffDrainsConcurrentOutputBeforeConfirmAndReplaysLostResponse(t *testing.T) {
+	f := newStagedHandoffFixture(t, true)
+	staged, err := f.local.WorkerHandoff(f.ctx, f.run.ID)
+	if err != nil || staged == nil {
+		t.Fatalf("staged handoff: %+v %v", staged, err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		finished, err := finishStagedHandoff(f.ctx, Config{Store: f.local, Client: f.client}, f.run, staged, false)
+		if err == nil && !finished {
+			err = errors.New("handoff was not finalized")
+		}
+		done <- err
+	}()
+	select {
+	case <-f.transport.entered:
+	case err := <-done:
+		t.Fatalf("handoff finalizer ended before gateway confirmation: %v", err)
+	case <-f.ctx.Done():
+		t.Fatal("handoff confirm did not reach the gateway")
+	}
+	if _, err := f.local.QueueWorkerEvent(f.ctx, f.run.ID, conversation.Event{Kind: "text_delta", SessionID: "native-source", Text: "arrived after drain fence"}); !errors.Is(err, storage.ErrWorkerHandoffFrozen) {
+		t.Fatalf("concurrent post-fence event was accepted: %v", err)
+	}
+	close(f.transport.release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-f.ctx.Done():
+		t.Fatal("handoff retry did not complete")
+	}
+	if f.transport.calls.Load() != 2 {
+		t.Fatalf("confirm attempts=%d, want one lost response plus idempotent replay", f.transport.calls.Load())
+	}
+	if outbox, err := f.local.WorkerOutbox(f.ctx, f.run.ID, 100); err != nil || len(outbox) != 0 {
+		t.Fatalf("source outbox remains: %+v %v", outbox, err)
+	}
+	task, err := f.client.Task(f.ctx, "staged", f.task.ID)
+	if err != nil || task.Handoff == nil || task.Handoff.OperationID != f.request.Proof.OperationID || task.OwnerOrigin == nil || *task.OwnerOrigin != f.target {
+		t.Fatalf("authoritative handoff: %+v %v", task, err)
+	}
+	events, err := f.remote.ConversationEvents(f.ctx, "staged", f.task.ID, 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var finalFound bool
+	for _, event := range events {
+		finalFound = finalFound || event.Event.Text == "final provider output after staging"
+	}
+	if !finalFound {
+		t.Fatalf("staged turn output missing from gateway transcript: %+v", events)
+	}
+}
+
+func TestStagedHandoffYieldsToIndependentOwnershipTransfer(t *testing.T) {
+	f := newStagedHandoffFixture(t, false)
+	if err := f.remote.SetPluginEnabled(f.ctx, "reclaim", true); err != nil {
+		t.Fatal(err)
+	}
+	events := append(storage.RouterPresenceEventDefinitions(), controllers.ClockDefinition(), controllers.ClientHeartbeatDefinition())
+	events = append(events, controllers.NotificationEventDefinitions()...)
+	registry, err := fism.NewRegistry(events, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC().Truncate(time.Millisecond)
+	for _, minutes := range []int{5, 10, 15, 20} {
+		at := base.Add(time.Duration(minutes) * time.Minute)
+		if err := f.remote.ReconcileRouterProgress(f.ctx, registry, fism.Event{
+			UID: uuid.NewString(), ID: "clock.tick", Version: 1, EmittedAt: at.UnixMilli(), Payload: json.RawMessage(`{}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forced, err := f.client.Task(f.ctx, "staged", f.task.ID)
+	if err != nil || forced.OwnerOrigin != nil || forced.Handoff == nil || !forced.Handoff.Forced {
+		t.Fatalf("task was not forcibly requeued: %+v %v", forced, err)
+	}
+	staged, err := f.local.WorkerHandoff(f.ctx, f.run.ID)
+	if err != nil || staged == nil {
+		t.Fatalf("staged handoff: %+v %v", staged, err)
+	}
+	done, err := finishStagedHandoff(f.ctx, Config{Store: f.local, Client: f.client}, f.run, staged, false)
+	if err != nil || !done {
+		t.Fatalf("stale source was not settled after independent transfer: done=%v err=%v", done, err)
+	}
+	if outbox, err := f.local.WorkerOutbox(f.ctx, f.run.ID, 100); err != nil || len(outbox) != 0 {
+		t.Fatalf("verified fenced source outbox remains: %+v %v", outbox, err)
+	}
+}
+
+func TestRunRecoversConfirmedStagedHandoffBeforeProviderResume(t *testing.T) {
+	f := newStagedHandoffFixture(t, false)
+	if _, err := f.local.BeginWorkerHandoffDrain(f.ctx, f.run.ID, f.source, f.run.ThreadGeneration, f.request.Proof.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	if err := Flush(f.ctx, f.local, f.client, f.run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.client.ConfirmTaskHandoff(f.ctx, "staged", f.task.ID, f.checkout, f.request, f.source); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a crash after the gateway committed but before the local terminal
+	// fence was written. Run must replay the same receipt without opening a
+	// provider or requiring a checkout already adopted by the recipient.
+	if err := Run(f.ctx, Config{Store: f.local, Client: f.client, RunID: f.run.ID,
+		Open: func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
+			return nil, errors.New("provider must not reopen after handoff")
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := f.local.WorkerHandoff(f.ctx, f.run.ID)
+	if err != nil || state == nil || state.State != storage.WorkerHandoffCompleted {
+		t.Fatalf("recovered handoff state: %+v %v", state, err)
+	}
+}
+
+func TestRunFinalizesStagedHandoffBeforeOpeningProvider(t *testing.T) {
+	f := newStagedHandoffFixture(t, false)
+	if err := Run(f.ctx, Config{Store: f.local, Client: f.client, RunID: f.run.ID,
+		Open: func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
+			return nil, errors.New("provider must not reopen while a staged handoff is pending")
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := f.local.WorkerHandoff(f.ctx, f.run.ID)
+	if err != nil || state == nil || state.State != storage.WorkerHandoffCompleted {
+		t.Fatalf("recovered handoff state: %+v %v", state, err)
+	}
+	if outbox, err := f.local.WorkerOutbox(f.ctx, f.run.ID, 100); err != nil || len(outbox) != 0 {
+		t.Fatalf("startup recovery left local output pending: %+v %v", outbox, err)
+	}
+	task, err := f.client.Task(f.ctx, "staged", f.task.ID)
+	if err != nil || task.Handoff == nil || task.Handoff.OperationID != f.request.Proof.OperationID || task.OwnerOrigin == nil || *task.OwnerOrigin != f.target {
+		t.Fatalf("startup recovery did not transfer ownership: %+v %v", task, err)
+	}
+	events, err := f.remote.ConversationEvents(f.ctx, "staged", f.task.ID, 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var finalFound bool
+	for _, event := range events {
+		finalFound = finalFound || event.Event.Text == "final provider output after staging"
+	}
+	if !finalFound {
+		t.Fatalf("startup recovery omitted final source output: %+v", events)
+	}
+}
+
+func TestRunObservesIdleHandoffStagedThroughSecondJournalHandle(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", true, http.DefaultTransport)
+	defer remote.Close()
+	defer local.Close()
+	defer host.Close()
+	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	origin := t.TempDir()
+	runGit(t, origin, "init", "--bare", "--initial-branch=main")
+	runGit(t, pool.Directory, "symbolic-ref", "HEAD", "refs/heads/main")
+	runGit(t, pool.Directory, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
+	runGit(t, pool.Directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "initial")
+	runGit(t, pool.Directory, "push", "origin", "main")
+	target := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "claude", OS: "windows"}
+	repository := "github.com/example/native-pool"
+	if _, err := client.RegisterTarget(ctx, pool.Project, storage.TargetRegistration{Origin: target, Generation: target.InstanceID, CanonicalRemote: &repository}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: target.SessionID, Sequence: 1, Agents: []storage.PresenceAgent{{
+		ProjectIdent: pool.Project, Origin: target, Generation: &target.InstanceID, AutoAssign: true, ExecutionIdle: true,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	task, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "handoff while idle", Reporter: "test"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.TransitionTask(ctx, pool.Project, task.ID, "in_progress", &slot.Owner); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := client.CreateConversation(ctx, pool.Project, task.ID, slot.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := storage.WorkerRun{ID: uuid.NewString(), Server: host.URL, Project: pool.Project, ConversationID: thread.ID,
+		Directory: pool.Directory, Owner: slot.Owner, ThreadGeneration: thread.Generation}
+	if err := local.SaveWorkerRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	clientSettings := filepath.Join(t.TempDir(), "config.yaml")
+	worktrees := filepath.Join(t.TempDir(), "worktrees")
+	if err := os.WriteFile(clientSettings, []byte("gateway_endpoint: "+host.URL+"\napi_key_env: GATEWAY_API_KEY\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(clientSettings), "device.yaml"), []byte("worktrees_directory: "+worktrees+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GATEWAY_API_KEY", "pool-registration-secret")
+	if err := config.LoadClient(clientSettings); err != nil {
+		t.Fatal(err)
+	}
+	opened := make(chan storage.WorkerRun, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Config{Store: local, Client: client, RunID: run.ID, Open: func(_ context.Context, current storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
+			opened <- current
+			return &idleHandoffSession{done: make(chan struct{})}, nil
+		}})
+	}()
+	var current storage.WorkerRun
+	select {
+	case current = <-opened:
+	case <-ctx.Done():
+		t.Fatal("worker did not reach idle provider session")
+	}
+	request, err := client.PreviewTaskHandoff(ctx, pool.Project, task.ID, target.SessionID, current.Directory, "continue on Windows", current.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Proof.Confirmed = true
+	acceptance, err := StageTaskHandoff(ctx, client, HandoffBinding{JournalPath: current.JournalPath, RunID: current.ID,
+		Project: current.Project, ConversationID: current.ConversationID, Directory: current.Directory, Owner: current.Owner}, task.ID, *request)
+	if err != nil || acceptance == nil || acceptance.Status != "accepted_pending" {
+		t.Fatalf("stage through independent CLI/MCP-style handle: %+v %v", acceptance, err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("idle worker did not observe externally staged handoff")
+	}
+	saved, err := local.WorkerHandoff(ctx, current.ID)
+	if err != nil || saved == nil || saved.State != storage.WorkerHandoffCompleted {
+		t.Fatalf("idle handoff state: %+v %v", saved, err)
+	}
+	final, err := client.Task(ctx, pool.Project, task.ID)
+	if err != nil || final.OwnerOrigin == nil || *final.OwnerOrigin != target || final.Handoff == nil || final.Handoff.OperationID != request.Proof.OperationID {
+		t.Fatalf("idle worker did not confirm transfer: %+v %v", final, err)
+	}
+}

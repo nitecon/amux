@@ -18,6 +18,7 @@ import (
 // WorkerRun is local recovery state, not server task authority. Credentials are
 // supplied at runtime; the gateway credential is never stored in this journal.
 type WorkerRun struct {
+	JournalPath       string       `json:"-"`
 	ID                string       `json:"id"`
 	Server            string       `json:"server"`
 	Project           string       `json:"project"`
@@ -103,7 +104,11 @@ func readWorkerRun(ctx context.Context, q queryer, id string) (*WorkerRun, error
 	return &r, nil
 }
 func (s *Store) WorkerRun(ctx context.Context, id string) (*WorkerRun, error) {
-	return readWorkerRun(ctx, s.db, id)
+	run, err := readWorkerRun(ctx, s.db, id)
+	if err == nil {
+		run.JournalPath = s.path
+	}
+	return run, err
 }
 
 func (s *Store) ConversationWorkerRunID(ctx context.Context, server, project, conversation string) (string, error) {
@@ -172,6 +177,9 @@ func (s *Store) QueueWorkerEvent(ctx context.Context, id string, event conversat
 	}
 	eventID := uuid.NewString()
 	err = s.mutateWorkerRun(ctx, id, func(tx *sql.Tx, r *WorkerRun) error {
+		if err := checkWorkerHandoffFence(ctx, tx, id, true); err != nil {
+			return err
+		}
 		if r.PendingInstanceID != "" {
 			return ErrConversationConflict
 		}
@@ -256,6 +264,9 @@ func (s *Store) DiscardFencedWorkerOutbox(ctx context.Context, id string, owner 
 func (s *Store) PrepareWorkerInstance(ctx context.Context, id string) (*WorkerRun, error) {
 	var prepared *WorkerRun
 	err := s.mutateWorkerRun(ctx, id, func(tx *sql.Tx, r *WorkerRun) error {
+		if err := checkWorkerHandoffFence(ctx, tx, id, false); err != nil {
+			return err
+		}
 		var pending bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM amux_thread_worker_outbox WHERE run_id=?)", id).Scan(&pending); err != nil {
 			return err
@@ -281,7 +292,12 @@ func (s *Store) ActivateWorkerInstance(ctx context.Context, id, instance string)
 		}
 		r.Owner.InstanceID = instance
 		owner, _ := json.Marshal(r.Owner)
-		if _, err := tx.ExecContext(ctx, "UPDATE amux_thread_worker_commands SET local_state='interrupted' WHERE run_id=? AND local_state='started'", id); err != nil {
+		// A reserved prompt may still be queued remotely. Resume fences the
+		// previous instance before this transaction, so replay can distinguish
+		// a retargeted queued prompt from an interrupted old claim.
+		if _, err := tx.ExecContext(ctx, `UPDATE amux_thread_worker_commands
+ SET local_state=CASE local_state WHEN 'claiming' THEN 'new' ELSE 'interrupted' END
+ WHERE run_id=? AND local_state IN ('claiming','started')`, id); err != nil {
 			return err
 		}
 		// Re-read command revisions after takeover: the server may have changed
@@ -328,7 +344,15 @@ func (s *Store) ObserveWorkerCommand(ctx context.Context, id string, c Conversat
 	})
 }
 func (s *Store) WorkerCommands(ctx context.Context, id string) ([]WorkerCommand, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT remote_json,local_state FROM amux_thread_worker_commands WHERE run_id=? AND local_state='new' ORDER BY CASE WHEN json_extract(remote_json,'$.command.kind')='prompt' THEN 1 ELSE 0 END,sequence LIMIT 256`, id)
+	rows, err := s.db.QueryContext(ctx, `SELECT c.remote_json,c.local_state FROM amux_thread_worker_commands c
+ WHERE c.run_id=? AND c.local_state IN ('new','claiming')
+ AND NOT EXISTS(SELECT 1 FROM amux_thread_worker_handoffs h
+   WHERE h.run_id=c.run_id AND h.state<>'cancelled'
+   AND (h.state<>'staged' OR json_extract(c.remote_json,'$.command.kind') NOT IN ('permission','cancel')))
+ ORDER BY CASE
+  WHEN c.local_state='claiming' THEN 1
+  WHEN json_extract(c.remote_json,'$.command.kind')='prompt' THEN 2
+  ELSE 0 END,c.sequence LIMIT 256`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -347,9 +371,67 @@ func (s *Store) WorkerCommands(ctx context.Context, id string) ([]WorkerCommand,
 	}
 	return result, rows.Err()
 }
+
+// ReserveWorkerPromptClaim orders idle prompt admission against durable handoff
+// staging. The reservation remains until the gateway claim is known or the
+// server fences the old execution during instance recovery.
+func (s *Store) ReserveWorkerPromptClaim(ctx context.Context, runID, commandID string) error {
+	return s.mutateWorkerRun(ctx, runID, func(tx *sql.Tx, run *WorkerRun) error {
+		if err := checkWorkerHandoffFence(ctx, tx, runID, false); err != nil {
+			return err
+		}
+		if run.PendingInstanceID != "" {
+			return ErrConversationConflict
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE amux_thread_worker_commands AS c SET local_state='claiming'
+ WHERE c.run_id=? AND c.command_id=? AND c.local_state='new'
+ AND json_extract(c.remote_json,'$.command.kind')='prompt'
+ AND json_extract(c.remote_json,'$.target_instance_id')=?
+ AND json_extract(c.remote_json,'$.state') IN ('queued','claimed')
+ AND NOT EXISTS(SELECT 1 FROM amux_thread_worker_commands pending
+   WHERE pending.run_id=c.run_id AND pending.local_state='claiming')`, runID, commandID, run.Owner.InstanceID)
+		if err != nil {
+			return err
+		}
+		changed, err := result.RowsAffected()
+		if err == nil && changed != 1 {
+			return ErrConversationConflict
+		}
+		return err
+	})
+}
+
+// ReleaseWorkerPromptClaim releases a reservation after the gateway declined
+// it. After an ambiguous response the worker must keep or retry the claim.
+func (s *Store) ReleaseWorkerPromptClaim(ctx context.Context, runID, commandID string) error {
+	return s.mutateWorkerRun(ctx, runID, func(tx *sql.Tx, _ *WorkerRun) error {
+		_, err := tx.ExecContext(ctx, `UPDATE amux_thread_worker_commands
+ SET local_state=CASE json_extract(remote_json,'$.state')
+  WHEN 'done' THEN 'done' WHEN 'interrupted' THEN 'interrupted' WHEN 'rejected' THEN 'rejected' ELSE 'new' END
+ WHERE run_id=? AND command_id=? AND local_state='claiming'`, runID, commandID)
+		return err
+	})
+}
+
 func (s *Store) StartWorkerCommand(ctx context.Context, id, commandID string) error {
 	return s.mutateWorkerRun(ctx, id, func(tx *sql.Tx, r *WorkerRun) error {
-		result, err := tx.ExecContext(ctx, `UPDATE amux_thread_worker_commands SET local_state='started' WHERE run_id=? AND command_id=? AND local_state='new' AND json_extract(remote_json,'$.target_instance_id')=? AND json_extract(remote_json,'$.state') IN ('queued','claimed')`, id, commandID, r.Owner.InstanceID)
+		var kind string
+		err := tx.QueryRowContext(ctx, `SELECT json_extract(remote_json,'$.command.kind')
+ FROM amux_thread_worker_commands WHERE run_id=? AND command_id=?`, id, commandID).Scan(&kind)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrConversationConflict
+		}
+		if err != nil {
+			return err
+		}
+		// A response or cancellation may be required for the current turn
+		// to reach the staged handoff's drain barrier.
+		if err := checkWorkerHandoffFence(ctx, tx, id, kind == "permission" || kind == "cancel"); err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE amux_thread_worker_commands SET local_state='started'
+ WHERE run_id=? AND command_id=? AND local_state IN ('new','claiming')
+ AND json_extract(remote_json,'$.target_instance_id')=? AND json_extract(remote_json,'$.state') IN ('queued','claimed')`, id, commandID, r.Owner.InstanceID)
 		if err != nil {
 			return err
 		}

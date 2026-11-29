@@ -9,15 +9,17 @@ import (
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker"
 )
 
 var taskRoutingMCPTools = []storage.TaskTool{
 	{Name: "agent_identity", Description: "Read this worker's current Amux name, hostname, OS, architecture, provider, session, and execution instance.", InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)},
 	{Name: "task_agents", Description: "List live agent names, providers, and session IDs for this project. Optionally filter by OS.", InputSchema: json.RawMessage(`{"type":"object","properties":{"os":{"type":"string","enum":["linux","macos","windows"]}},"additionalProperties":false}`)},
-	{Name: "task_reassign", Description: "Preview a handoff to another live agent and verify the published commit. Confirm by returning the preview as handoff with proof.confirmed set to true.", InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string","description":"Assigned task UUID"},"recipient_session_id":{"type":"string","description":"Recipient agent or session UUID from task_agents"},"instructions":{"type":"string","description":"Instructions for the successor"},"handoff":{"type":"object","description":"Unmodified preview with proof.confirmed set to true","required":["target","proof"],"properties":{"target":{"type":"object"},"proof":{"type":"object"}}}},"required":["id"],"oneOf":[{"required":["recipient_session_id"]},{"required":["handoff"]}],"additionalProperties":false}`)},
+	{Name: "task_reassign", Description: "Preview a handoff to another live agent and verify the published commit. Confirm by returning the preview as handoff with proof.confirmed set to true. Confirmation is accepted pending completion of the current provider turn. Finish your reply promptly.", InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string","description":"Assigned task UUID"},"recipient_session_id":{"type":"string","description":"Recipient agent or session UUID from task_agents"},"instructions":{"type":"string","description":"Instructions for the successor"},"handoff":{"type":"object","description":"Unmodified preview with proof.confirmed set to true","required":["target","proof"],"properties":{"target":{"type":"object"},"proof":{"type":"object"}}}},"required":["id"],"oneOf":[{"required":["recipient_session_id"]},{"required":["handoff"]}],"additionalProperties":false}`)},
 }
 
-func callTaskRoutingMCP(ctx context.Context, client *gatewayclient.Client, project, conversationID, localTask, directory string, actor agent.Origin, name string, args json.RawMessage) storage.ToolResult {
+func callTaskRoutingMCP(ctx context.Context, client *gatewayclient.Client, binding worker.HandoffBinding, name string, args json.RawMessage) storage.ToolResult {
+	project, directory, actor := binding.Project, binding.Directory, binding.Owner
 	if name == "agent_identity" {
 		identity := agent.Current(actor)
 		if client.UsesEnrollment() {
@@ -64,29 +66,29 @@ func callTaskRoutingMCP(ctx context.Context, client *gatewayclient.Client, proje
 	if err := json.Unmarshal(args, &request); err != nil {
 		return localGatewayToolResult(nil, err)
 	}
-	if localTask == "" {
-		chat, err := client.Conversation(ctx, project, conversationID)
+	if request.Handoff == nil {
+		chat, err := client.Conversation(ctx, project, binding.ConversationID)
 		if err != nil {
 			return localGatewayToolResult(nil, err)
 		}
-		if chat.Owner != actor && request.Handoff == nil {
+		if chat.ID != binding.ConversationID || chat.ProjectIdent != project || chat.Owner != actor {
 			return localGatewayToolResult(nil, storage.ErrTaskOwnership)
 		}
-		localTask = chat.TaskID
-	}
-	if localTask == "" || request.ID != localTask {
-		return localGatewayToolResult(nil, fmt.Errorf("reassignment must target the task bound to this conversation"))
-	}
-	if request.Handoff == nil {
+		if chat.TaskID == "" || request.ID != chat.TaskID {
+			return localGatewayToolResult(nil, fmt.Errorf("reassignment must target the task bound to this conversation"))
+		}
 		preview, err := client.PreviewTaskHandoff(ctx, project, request.ID, request.Recipient, directory, request.Instructions, actor)
 		if err != nil {
 			return localGatewayToolResult(nil, err)
 		}
 		return localGatewayToolResult(json.Marshal(preview))
 	}
-	task, err := client.ConfirmTaskHandoff(ctx, project, request.ID, directory, *request.Handoff, actor)
+	if binding.RunID == "" {
+		return localGatewayToolResult(nil, fmt.Errorf("handoff confirmation requires a managed Amux worker run"))
+	}
+	accepted, err := worker.StageTaskHandoff(ctx, client, binding, request.ID, *request.Handoff)
 	if err != nil {
 		return localGatewayToolResult(nil, err)
 	}
-	return localGatewayToolResult(json.Marshal(task))
+	return localGatewayToolResult(json.Marshal(accepted))
 }

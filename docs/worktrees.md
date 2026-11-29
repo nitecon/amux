@@ -42,7 +42,11 @@ with the task's primary conversation using the same UUID. Same-project
 delegation keeps the branch when ownership moves to another machine or OS.
 The sender confirms that its changes are committed and pushed, and tooling
 verifies the remote branch commit before transferring ownership. The receiving
-agent opens its own worktree for that commit on the existing branch.
+agent opens its own worktree for that commit on the existing branch. In the
+[staged handoff candidate](goals/tasks.md#staged-voluntary-handoff-candidate-after-v0121),
+confirmation saves the request locally. The worker checks the clean checkout
+and remote branch again after draining the current turn, before transferring
+ownership. Forced handoff uses published Git without waiting on the sender.
 Record the repository identity, remote, branch, and prefix when the branch is
 first published. Confirm that the receiving checkout belongs to the same
 repository and can fetch the recorded commit.

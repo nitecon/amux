@@ -589,7 +589,8 @@ transcript. Use `task_agents` to find an eligible recipient and call
 `task_reassign` to preview the branch, remote, and published commit.
 Confirm by returning the preview as `handoff` with `proof.confirmed` set to
 `true`. The CLI equivalent stores the preview outside the checkout before
-confirming it.
+confirming it. Run confirmation from the sender’s task checkout on the
+machine that owns the active worker journal.
 
 ```sh
 amux tasks [common options] reassign TASK_UUID --to AGENT_UUID > /tmp/mux-handoff.json
@@ -597,9 +598,14 @@ amux tasks [common options] reassign TASK_UUID --confirm /tmp/mux-handoff.json
 ```
 
 The source checkout must be clean and its head must match the remote branch.
-If the task revision changes, obtain a new preview. Repeating a confirmed
-operation returns its original receipt. The successor checks the recorded
-commit before starting and receives the handoff instructions and prior thread.
+If the task revision changes before confirmation, obtain a new preview.
+`accepted_pending` means the intent is in the sender’s journal. Finish the
+current provider reply promptly. The worker publishes the handoff after it
+drains that turn, rechecks the published commit, and confirms the transfer
+with the gateway. Repeating the same confirmation reports the original
+operation. A `transferred` result means the worker recorded gateway acceptance.
+The successor checks the recorded commit before starting and receives the
+handoff instructions and prior thread.
 The gateway interrupts claimed commands and carries unclaimed prompts forward.
 Cross-project delegation continues to create its own linked task.
 

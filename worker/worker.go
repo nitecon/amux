@@ -135,6 +135,24 @@ func Run(parent context.Context, config Config) (runErr error) {
 	if config.Open == nil {
 		config.Open = OpenNative
 	}
+	// A staged handoff can outlive this process. Recover it before rotating the
+	// worker instance or opening a provider, so the exact old origin can drain
+	// its journal and replay the same operation if the gateway response was lost.
+	saved, err := config.Store.WorkerRun(parent, config.RunID)
+	if err != nil {
+		return err
+	}
+	if handoff, readErr := config.Store.WorkerHandoff(parent, config.RunID); readErr != nil {
+		return readErr
+	} else if handoff != nil {
+		done, finishErr := finishStagedHandoff(parent, config, saved, handoff, true)
+		if finishErr != nil {
+			return finishErr
+		}
+		if done {
+			return nil
+		}
+	}
 	if err := retry(parent, func() error { return Flush(parent, config.Store, config.Client, config.RunID) }); err != nil {
 		return err
 	}
@@ -368,6 +386,8 @@ func Run(parent context.Context, config Config) (runErr error) {
 	turns := make(chan turnResult, 1)
 	activeID := ""
 	var cancelTurn context.CancelFunc
+	handoffPoll := time.NewTicker(250 * time.Millisecond)
+	defer handoffPoll.Stop()
 	defer func() {
 		if cancelTurn != nil {
 			cancelTurn()
@@ -383,18 +403,43 @@ func Run(parent context.Context, config Config) (runErr error) {
 			return err
 		}
 		var retryDelay <-chan time.Time
+		promptClaimUnsettled := false
 		for _, entry := range commands {
 			c := entry.Record
 			if c.TargetInstanceID != r.Owner.InstanceID || (c.State != "queued" && c.State != "claimed") {
+				if entry.State == "claiming" {
+					if err := config.Store.ReleaseWorkerPromptClaim(ctx, r.ID, c.ID); err != nil {
+						return err
+					}
+				}
 				continue
 			}
-			if c.Command.Kind == "prompt" && activeID != "" {
+			prompt := c.Command.Kind == "prompt"
+			if prompt && (activeID != "" || promptClaimUnsettled) {
 				continue
+			}
+			if prompt && entry.State != "claiming" {
+				if err = config.Store.ReserveWorkerPromptClaim(ctx, r.ID, c.ID); err != nil {
+					if errors.Is(err, storage.ErrWorkerHandoffFrozen) || errors.Is(err, storage.ErrConversationConflict) {
+						continue
+					}
+					return err
+				}
 			}
 			claimed, err := config.Client.Claim(ctx, *r, c.ID)
 			if err != nil {
 				var response *gatewayclient.HTTPError
-				if gatewayclient.Retryable(err) || errors.As(err, &response) && response.Status == 409 {
+				conflict := errors.As(err, &response) && response.Status == 409
+				if prompt && conflict {
+					if err := config.Store.ReleaseWorkerPromptClaim(ctx, r.ID, c.ID); err != nil {
+						return err
+					}
+				}
+				retryable := gatewayclient.Retryable(err)
+				if conflict || retryable {
+					// An unavailable response might follow a committed claim.
+					// Keep the reservation and retry it before later prompts.
+					promptClaimUnsettled = prompt && retryable
 					if retryDelay == nil {
 						retryDelay = time.After(time.Second)
 					}
@@ -405,13 +450,21 @@ func Run(parent context.Context, config Config) (runErr error) {
 				}
 				return err
 			}
+			if prompt && (claimed.ID != c.ID || claimed.ConversationID != r.ConversationID ||
+				claimed.TargetInstanceID != r.Owner.InstanceID || claimed.State != "claimed") {
+				return fmt.Errorf("gateway did not confirm the reserved prompt claim")
+			}
 			if claimed.State != "claimed" {
 				continue
 			} // Expired controls are rejected atomically by the server.
 			if err = config.Store.StartWorkerCommand(ctx, r.ID, c.ID); err != nil {
+				if errors.Is(err, storage.ErrWorkerHandoffFrozen) {
+					// A control can race the final drain after its claim.
+					continue
+				}
 				return err
 			}
-			if c.Command.Kind == "prompt" {
+			if prompt {
 				turnCtx, cancel := context.WithCancel(ctx)
 				followUpDeadline = nil
 				activeID = c.ID
@@ -534,8 +587,39 @@ func Run(parent context.Context, config Config) (runErr error) {
 			if result.err != nil && !errors.Is(result.err, context.Canceled) {
 				return result.err
 			}
+			if handoff, readErr := config.Store.WorkerHandoff(ctx, r.ID); readErr != nil {
+				return readErr
+			} else if handoff != nil {
+				done, finishErr := finishStagedHandoff(ctx, config, r, handoff, false)
+				if finishErr != nil {
+					return finishErr
+				}
+				if done {
+					return nil
+				}
+			}
 			if config.followUp {
 				return nil
+			}
+		case <-handoffPoll.C:
+			// The agent CLI can stage intent from a separate process/store handle;
+			// such a write does not signal this process's in-memory change channel.
+			// Poll while idle so that request is not stranded without another turn.
+			if activeID != "" {
+				continue
+			}
+			handoff, readErr := config.Store.WorkerHandoff(ctx, r.ID)
+			if readErr != nil {
+				return readErr
+			}
+			if handoff != nil {
+				done, finishErr := finishStagedHandoff(ctx, config, r, handoff, false)
+				if finishErr != nil {
+					return finishErr
+				}
+				if done {
+					return nil
+				}
 			}
 		case <-changed:
 		case <-retryDelay:

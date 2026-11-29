@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -58,10 +59,11 @@ func (f *fixtureSession) Err() error            { return nil }
 func (f *fixtureSession) Close() error          { f.closeOnce.Do(func() { close(f.done) }); return nil }
 
 type flakyTransport struct {
-	base      http.RoundTripper
-	offline   atomic.Bool
-	loseClaim atomic.Bool
-	loseEvent atomic.Bool
+	base          http.RoundTripper
+	offline       atomic.Bool
+	loseClaim     atomic.Bool
+	loseEvent     atomic.Bool
+	holdLostClaim func(context.Context)
 }
 
 func (f *flakyTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -75,6 +77,9 @@ func (f *flakyTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if err == nil && strings.HasSuffix(r.URL.Path, "/claim") && f.loseClaim.CompareAndSwap(true, false) {
 		result.Body.Close()
+		if f.holdLostClaim != nil {
+			f.holdLostClaim(r.Context())
+		}
 		return nil, errors.New("claim response lost")
 	}
 	return result, err
@@ -110,7 +115,14 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	defer func() {
 		current.Load().(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
 	}()
-	transport := &flakyTransport{base: http.DefaultTransport}
+	claimCommitted, loseResponse := make(chan struct{}), make(chan struct{})
+	transport := &flakyTransport{base: http.DefaultTransport, holdLostClaim: func(ctx context.Context) {
+		close(claimCommitted)
+		select {
+		case <-loseResponse:
+		case <-ctx.Done():
+		}
+	}}
 	transport.loseClaim.Store(true)
 	transport.loseEvent.Store(true)
 	client, err := gatewayclient.New(srv.URL, "secret", &http.Client{Transport: transport})
@@ -153,6 +165,23 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	if err = client.Enqueue(ctx, "demo", bound.ID, promptID, conversation.Command{Kind: "prompt", Text: "Inspect the task"}); err != nil {
 		t.Fatal(err)
 	}
+	select {
+	case <-claimCommitted:
+	case <-ctx.Done():
+		t.Fatal("worker never sent the reserved claim")
+	}
+	canonical, err := remote.ConversationCommands(ctx, "demo", bound.ID, 0, 1)
+	if err != nil || len(canonical) != 1 || canonical[0].ID != promptID || canonical[0].State != "claimed" {
+		t.Fatalf("gateway did not commit the intercepted claim: %+v, %v", canonical, err)
+	}
+	active, err := local.WorkerRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := local.StageWorkerHandoff(ctx, active.ID, active.Owner, active.ThreadGeneration, uuid.NewString(), active.Directory, json.RawMessage(`{"target":"peer"}`)); !errors.Is(err, storage.ErrWorkerPromptClaimPending) {
+		t.Fatalf("handoff overtook a committed prompt whose receipt was unavailable: %v", err)
+	}
+	close(loseResponse)
 	select {
 	case <-provider.entered:
 	case err := <-done:

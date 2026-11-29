@@ -156,6 +156,10 @@ Use these gates when running the plan:
   broader multi-device rehearsal coverage, and post-deployment checks remain
   unverified or pending.
 
+- Release B `v0.12.1` is tagged at `8104166` and includes native
+  notification isolation. The staged voluntary handoff described below is a
+  later candidate change. It is absent from the released `v0.12.1` build.
+
 ### Production migration inventory
 
 The completed read-only Defcon2 audit covered the entire authoritative gateway database
@@ -267,15 +271,14 @@ and the location of historical Windows journal backups remain unverified.
   accepted action. At 20 minutes, when a fourth nudge would be due, `fism`
   rechecks the owner and activity and Amux assigns the work to another eligible
   agent. If none is eligible, fence the failed execution and leave the task
-  waiting for an eligible worker. An accepted action resets the count. Pause the countdown during a
-  recorded human-input or checkout block. Explicit delegation can happen
-  immediately after its checks. Deduplicate each nudge for the same execution
-  and inactivity window. A restart must not count unsent nudges or send a burst
+  waiting for an eligible worker. An accepted action resets the count. Pause
+  the countdown during a recorded human-input or checkout block. Forced
+  handoff can proceed before sender confirmation or provider turn completion.
+  Deduplicate each nudge for the same execution and inactivity window. A restart must not count unsent nudges or send a burst
   to catch up.
-- **Forced delegation discards unpublished work.** The failed execution's
-  uncommitted and unpushed changes are lost. The successor starts from the last
-  published commit and redoes the rest. Amux does not wait for the failed agent
-  to publish.
+- **Forced delegation recovers from published Git.** The successor starts
+  from the last published commit. The failed execution’s local changes do not
+  transfer, and Amux does not wait for the failed agent to publish.
 - **Every assigned step follows the nudge path.** Merging, evaluation, and
   review are assigned work like any other. If the responsible agent is
   unavailable or inactive, the same nudges apply and the step is delegated to
@@ -298,6 +301,32 @@ and the location of historical Windows journal backups remain unverified.
   count toward the 20-minute inactivity window. The assigned agent continues
   when it can and must ask a task question when missing work, access, or a
   checkout conflict blocks progress.
+
+### Staged voluntary handoff (candidate after v0.12.1)
+
+The sender previews the target and published commit, then confirms from the
+managed task execution through MCP or from the sender’s checkout and local
+worker journal through the CLI. Confirmation checks the current execution,
+task revision, target, clean checkout, and remote branch tip. It records the
+intent locally under a stable operation ID. `accepted_pending` confirms the
+intent was saved. Ownership changes when the gateway commits the transfer.
+
+The worker lets the current provider turn finish while preventing new prompts
+from starting on that execution. It drains the recorded turn output and
+command result to the gateway, then rechecks the branch and task revision
+before requesting transfer. The gateway commits ownership and the handoff
+receipt together. Repeating the same confirmation reports `transferred` once
+the worker has recorded gateway acceptance. The successor verifies the
+recorded commit and preloads the existing conversation before starting.
+
+If the sender crashes, the next worker start recovers the saved handoff before
+rotating the execution or opening a provider. It records a still-started
+command as interrupted and drains the surviving journal entries. A temporary
+gateway failure leaves the intent and undelivered entries available for retry.
+If the gateway committed but its response was lost, the worker can replay the
+same operation and recover its recorded receipt. A changed commit or task
+revision fails revalidation, so a stale voluntary request cannot transfer
+ownership. Forced recovery still follows the inactivity path above.
 
 ## Milestones
 
@@ -415,10 +444,11 @@ unified conversation, handoff, and the migration.
    recovery. Validate project access, requested OS, checkout and worker
    eligibility, and the expected owner execution. Commit the new task and
    conversation ownership and handoff outcome atomically in SQLite. Keep
-   intermediate transitions and retry scheduling in Go. Fence stale writes,
+   retry scheduling in Go. Fence stale writes,
    preserve queued work, and reconcile commands already claimed by the old
-   execution. For explicit delegation, require sender confirmation and a
-   verified remote branch commit before transferring ownership. Keep the
+   execution. For explicit delegation in the staged candidate, accept the
+   sender’s confirmation into the local journal and finish the current turn
+   before revalidating the remote commit and transferring ownership. Keep the
    cross-project tracker and target flow intact.
    **Builds on** `ReassignTask`, the conversation fence, and revoked
    conversations. Requires the Release A checkout path.
