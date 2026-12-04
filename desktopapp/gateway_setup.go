@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/amuxruntime"
-	"github.com/nitecon/amux/gatewayprocess"
+	"github.com/nitecon/amux/gateway"
 )
 
 func amuxCLIPath() (string, error) {
@@ -32,7 +32,7 @@ func startSecureGateway(ctx context.Context, profile, instanceID, advertisedHost
 	if err != nil {
 		return "", "", nil, err
 	}
-	return gatewayprocess.Start(ctx, cli, profile, instanceID, advertisedHost, remoteHosting, os.Stderr)
+	return gateway.StartProcess(ctx, cli, profile, instanceID, advertisedHost, remoteHosting, os.Stderr)
 }
 
 func requestServerPeeringKey(ctx context.Context, profile string, copyCurrent bool) (string, error) {

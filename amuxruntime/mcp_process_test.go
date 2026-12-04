@@ -15,11 +15,11 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/testfixture"
+	server "github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/providers/acp"
 	"github.com/nitecon/amux/providers/process"
-	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 )
 
 func TestMain(m *testing.M) {

@@ -8,7 +8,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/nitecon/amux/gatewayclient"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/worksubmission"
 	"github.com/urfave/cli/v3"

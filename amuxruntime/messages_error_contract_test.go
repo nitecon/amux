@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/nitecon/amux/gatewayclient"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 )
 
 func TestMessagesCLIReadFailureIsNotSuccessfulNullOutput(t *testing.T) {

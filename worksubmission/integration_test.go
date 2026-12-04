@@ -13,10 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nitecon/amux/gatewayclient"
+	server "github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
 )
 

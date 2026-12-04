@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/nitecon/amux/gatewayclient"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/worksubmission"
 	"github.com/urfave/cli/v3"
 )

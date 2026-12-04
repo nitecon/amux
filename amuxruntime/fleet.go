@@ -7,7 +7,7 @@ import (
 	"os"
 
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/gatewayclient"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 )
 
 // CloseFleetConversation uses the configured enrolled client without starting

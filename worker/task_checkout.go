@@ -6,15 +6,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/gatewayclient"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/worktrees"
 	"github.com/rs/zerolog/log"
 )
 
@@ -43,6 +45,15 @@ func checkoutProject(ctx context.Context, client *gatewayclient.Client, projectI
 }
 
 func reserveLargeCheckout(ctx context.Context, client *gatewayclient.Client, projectID, directory, taskID string, actor agent.Origin) (*os.File, error) {
+	if taskID != "" {
+		task, err := client.Task(ctx, projectID, taskID)
+		if err != nil {
+			return nil, err
+		}
+		if task.Kind == "delegated" && task.DelegationReady {
+			return nil, nil
+		}
+	}
 	project, err := checkoutProject(ctx, client, projectID)
 	if err != nil || project == nil {
 		return nil, err
@@ -65,29 +76,30 @@ func reserveLargeCheckout(ctx context.Context, client *gatewayclient.Client, pro
 	if err != nil {
 		return nil, err
 	}
+	repository := worktrees.New(checkout.Directory)
 	if binding != nil {
 		if !binding.LargeRepository {
 			// An existing branch requires a checkout question if the project
 			// crossed the limit. Allow the owner to report the blocked task.
 			return nil, nil
 		}
-		return projectid.ReserveDefaultCheckout(ctx, checkout.Directory, binding.DefaultBranch)
+		return repository.ReserveDefaultCheckout(ctx, binding.DefaultBranch)
 	}
 	if !large {
 		return nil, nil
 	}
-	branch, err := projectid.RemoteDefaultBranch(ctx, checkout.Directory)
+	branch, err := repository.RemoteDefaultBranch(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return projectid.ReserveDefaultCheckout(ctx, checkout.Directory, branch)
+	return repository.ReserveDefaultCheckout(ctx, branch)
 }
 
 func observeCheckoutSize(ctx context.Context, client *gatewayclient.Client, project *storage.ProjectOverview, checkout projectid.Identity, actor agent.Origin) (bool, error) {
 	if project.LargeRepository {
 		return true, nil
 	}
-	large, err := projectid.RepositoryExceedsLimit(ctx, checkout.Directory, config.Get().MaxRepositoryBytes)
+	large, err := worktrees.New(checkout.Directory).RepositoryExceedsLimit(ctx, config.Get().MaxRepositoryBytes)
 	if err != nil || !large {
 		return large, err
 	}
@@ -98,20 +110,45 @@ func waitForTaskCheckout(ctx context.Context, client *gatewayclient.Client, run 
 	lastQuestion := ""
 	lastBlock := ""
 	for {
-		project, err := retryValue(ctx, func() (*storage.ProjectOverview, error) {
-			return checkoutProject(ctx, client, run.Project)
+		task, err := retryValue(ctx, func() (*storage.Task, error) {
+			return client.Task(ctx, run.Project, taskID)
 		})
-		if err != nil || project == nil {
-			return nil, err
-		}
-		task, err := client.Task(ctx, run.Project, taskID)
 		if err != nil {
 			return nil, err
 		}
 		if task.ID != taskID {
 			return nil, fmt.Errorf("worker checkout task does not match its conversation")
 		}
+		if task.Status == "done" || task.Status == "cancelled" {
+			return nil, nil
+		}
+		inspection := task.Kind == "delegated" && task.DelegationReady
+		var project *storage.ProjectOverview
+		if !inspection {
+			project, err = retryValue(ctx, func() (*storage.ProjectOverview, error) {
+				return checkoutProject(ctx, client, run.Project)
+			})
+			if err != nil || project == nil {
+				return nil, err
+			}
+		}
+		if task.OwnerOrigin == nil || *task.OwnerOrigin != run.Owner || !storage.IsActiveTaskStatus(task.Status) {
+			return nil, storage.ErrTaskOwnership
+		}
+		checkoutQuestion := false
 		if task.WaitingOnUser {
+			questions, err := client.OpenProjectTaskQuestions(ctx, run.Project)
+			if err != nil {
+				return nil, err
+			}
+			for _, question := range questions {
+				if question.TaskID == task.ID && question.ProjectIdent == task.ProjectIdent && question.IsCheckoutBlockQuestion() {
+					checkoutQuestion = true
+					break
+				}
+			}
+		}
+		if task.WaitingOnUser && !checkoutQuestion && (!inspection || task.CheckoutBlock == nil) {
 			if reserved != nil {
 				_ = reserved.Close()
 				reserved = nil
@@ -122,9 +159,18 @@ func waitForTaskCheckout(ctx context.Context, client *gatewayclient.Client, run 
 			}
 			continue
 		}
-		lease, err := provisionTaskCheckout(ctx, client, run, project, task, reserved)
+		var lease *os.File
+		attempt := *run
+		if inspection {
+			if reserved != nil {
+				_ = reserved.Close()
+				reserved = nil
+			}
+		} else {
+			lease, err = provisionTaskCheckout(ctx, client, &attempt, project, task, reserved)
+		}
 		if err == nil {
-			if task.CheckoutBlock != nil && task.OwnerOrigin != nil && *task.OwnerOrigin == run.Owner && storage.IsActiveTaskStatus(task.Status) {
+			if task.CheckoutBlock != nil || checkoutQuestion {
 				if err := client.SetTaskCheckoutBlock(ctx, run.Project, taskID, run.Owner, ""); err != nil {
 					if lease != nil {
 						_ = lease.Close()
@@ -132,6 +178,17 @@ func waitForTaskCheckout(ctx context.Context, client *gatewayclient.Client, run 
 					return nil, err
 				}
 			}
+			if task.WaitingOnUser {
+				if lease != nil {
+					_ = lease.Close()
+				}
+				if reserved != nil {
+					_ = reserved.Close()
+				}
+				reserved = nil
+				continue
+			}
+			run.Directory, run.LargeRepository = attempt.Directory, attempt.LargeRepository
 			return lease, nil
 		}
 		if ctx.Err() != nil {
@@ -141,20 +198,15 @@ func waitForTaskCheckout(ctx context.Context, client *gatewayclient.Client, run 
 			_ = reserved.Close()
 			reserved = nil
 		}
-		// Follow-up sessions may resume a closed conversation for a late message.
-		// They must never reassign or reopen its task when checkout is blocked.
-		if task.OwnerOrigin == nil || *task.OwnerOrigin != run.Owner || !storage.IsActiveTaskStatus(task.Status) {
-			return nil, err
-		}
-		if reason := err.Error(); reason != lastBlock {
+		if reason := err.Error(); !checkoutQuestion && reason != lastBlock {
 			if blockErr := client.SetTaskCheckoutBlock(ctx, run.Project, taskID, run.Owner, reason); blockErr != nil {
 				log.Warn().Str("task", taskID).Err(blockErr).Msg("could not record checkout prerequisite")
 			} else {
 				lastBlock = reason
 			}
 		}
-		question := fmt.Sprintf("I cannot start work because the checkout is blocked. %s. Can you resolve this checkout issue?", err)
-		if !task.WaitingOnUser && question != lastQuestion && !gatewayclient.Retryable(err) {
+		question := storage.CheckoutBlockQuestion(err.Error())
+		if !task.WaitingOnUser && question != lastQuestion && !gatewayclient.Retryable(err) && !errors.Is(err, storage.ErrTaskCheckoutPrerequisite) {
 			if _, askErr := client.AskTaskQuestion(ctx, run.Project, task.ID, question, nil, &run.Owner); askErr == nil {
 				lastQuestion = question
 			} else {
@@ -175,11 +227,12 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 	if err := projectid.ValidateBinding(project.Kind, project.CanonicalRemote, checkout); err != nil {
 		return nil, err
 	}
+	repository := worktrees.New(checkout.Directory)
 	// Explicit push URLs must point at the same repository as fetch URLs.
-	if err := projectid.ValidatePushRepository(ctx, checkout.Directory, checkout.Upstream); err != nil {
+	if err := repository.ValidatePushRepository(ctx, checkout.Upstream); err != nil {
 		return nil, err
 	}
-	currentDefault, err := projectid.RemoteDefaultBranch(ctx, checkout.Directory)
+	currentDefault, err := repository.RemoteDefaultBranch(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +260,7 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 			prefix = strings.TrimSpace(preferences.BranchPrefix)
 			branch = prefix + task.ID
 		}
-		if err := projectid.ValidateTaskBranch(ctx, checkout.Directory, branch); err != nil {
+		if err := repository.ValidateTaskBranch(ctx, branch); err != nil {
 			return nil, err
 		}
 		newBinding := storage.TaskCheckoutBinding{
@@ -215,6 +268,11 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 			Branch: branch, Prefix: prefix, LargeRepository: large,
 		}
 		binding, err = client.BindTaskCheckout(ctx, run.Project, task.ID, newBinding, run.Owner)
+		if err != nil {
+			return nil, err
+		}
+	} else if binding.BaseBranch == "" {
+		binding, err = client.BindTaskCheckout(ctx, run.Project, task.ID, *binding, run.Owner)
 		if err != nil {
 			return nil, err
 		}
@@ -228,9 +286,10 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 	if binding.DefaultBranch != currentDefault {
 		return nil, fmt.Errorf("origin default branch changed from %q to %q", binding.DefaultBranch, currentDefault)
 	}
-	request := projectid.TaskCheckoutRequest{
-		Directory: checkout.Directory, Path: checkout.Directory, Branch: binding.Branch,
-		BaseBranch: binding.DefaultBranch, Published: binding.Published, LargeRepository: binding.LargeRepository,
+	request := worktrees.TaskCheckoutRequest{
+		Path: checkout.Directory, Branch: binding.Branch,
+		BaseBranch: binding.BaseBranch, BaseCommit: binding.RequiredCommit,
+		Published: binding.Published, LargeRepository: binding.LargeRepository,
 	}
 	if task.Handoff != nil && binding.Published {
 		request.HandoffID = task.Handoff.OperationID
@@ -241,25 +300,25 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 		request.IntegrationCommit = task.Submission.Commit
 		request.IntegrationTarget = task.Submission.Target
 	}
-	if task.CheckoutBaseBranch != "" {
-		request.BaseBranch = task.CheckoutBaseBranch
-	} else if !binding.LargeRepository && task.Parent != nil && task.Parent.ProjectIdent == run.Project && !binding.Published {
-		parent, err := client.TaskCheckoutBinding(ctx, run.Project, task.Parent.ID)
-		if err != nil {
-			return nil, err
+	request.ExactBase = slices.Contains(task.Labels, "task-review") && !task.IntegrationEvaluation
+	if request.ExactBase {
+		request.BaseFallback = binding.IntegrationTarget
+		if binding.RequiredCommit != "" {
+			request.RecoveryBranch, request.RecoveryCommit = binding.BaseBranch, binding.RequiredCommit
 		}
-		if parent == nil || !parent.Published || parent.Repository != binding.Repository {
-			return nil, fmt.Errorf("parent task %s has no published checkout branch", task.Parent.ID)
-		}
-		request.BaseBranch = parent.Branch
 	}
-	request.BaseCommit = task.CheckoutCommit
+	if task.Submission != nil {
+		request.RecoveryBranch, request.RecoveryCommit = binding.IntegrationTarget, task.Submission.Commit
+	}
+	if task.Handoff != nil && task.Handoff.PublishedCommit != "" {
+		request.RecoveryBranch, request.RecoveryCommit = binding.IntegrationTarget, task.Handoff.PublishedCommit
+	}
 	if !binding.LargeRepository {
-		root, err := projectid.WorktreeRoot(settings.ProjectsDirectory, settings.WorktreesDirectory)
+		root, err := worktrees.WorktreeRoot(settings.ProjectsDirectory, settings.WorktreesDirectory)
 		if err != nil {
 			return nil, err
 		}
-		request.Path, err = projectid.TaskWorktreePath(root, run.Project, task.ID)
+		request.Path, err = worktrees.TaskWorktreePath(root, run.Project, task.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -267,11 +326,11 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 			if settings.WorktreesDirectory != "" || settings.ProjectsDirectory == "" {
 				return nil, err
 			}
-			root, err = projectid.WorktreeRoot("", "")
+			root, err = worktrees.WorktreeRoot("", "")
 			if err != nil {
 				return nil, err
 			}
-			request.Path, err = projectid.TaskWorktreePath(root, run.Project, task.ID)
+			request.Path, err = worktrees.TaskWorktreePath(root, run.Project, task.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -279,9 +338,9 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 	}
 	var lease *os.File
 	if request.LargeRepository && reserved != nil {
-		err = projectid.UpdateReservedDefaultCheckout(ctx, request, reserved)
+		err = repository.UpdateReservedDefaultCheckout(ctx, request, reserved)
 	} else {
-		lease, err = projectid.EnsureTaskCheckout(ctx, request)
+		lease, err = repository.EnsureTaskCheckout(ctx, request)
 	}
 	if err != nil {
 		return nil, err

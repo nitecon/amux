@@ -8,7 +8,7 @@ The compatibility baseline is the checksum-pinned `agent-tools` v2.0.0 and `memo
 
 ## Storage and execution boundaries
 
-The Amux Go gateway database is the authoritative store for persistent tool data. Memory records and their search indexes, persisted code indexes, and any knowledge records or graph edges that require persistence belong in that database. Scope stored records to the gateway project and apply the existing authorization rules, including explicit access to global memory. Desktop, headless workers, and the standard CLI access persistent data through enrolled gateway APIs. Reuse [gateway memory storage and routes](../server/gateway_memories.go).
+The Amux Go gateway database is the authoritative store for persistent tool data. Memory records and their search indexes, persisted code indexes, and any knowledge records or graph edges that require persistence belong in that database. Scope stored records to the gateway project and apply the existing authorization rules, including explicit access to global memory. Desktop, headless workers, and the standard CLI access persistent data through enrolled gateway APIs. Reuse [gateway memory storage and routes](../gateway/gateway_memories.go).
 
 The checkout remains the source for file contents, Markdown, and file-backed OKF. Run format parsing, document lookup, and OKF graph traversal natively when the checkout provides everything needed for the correct result. Those operations should also work with the gateway disconnected. When a lookup needs persisted resources, edges, or indexes, use the gateway database. Any client-side scratch state is rebuildable. Existing client databases and indexes are migration sources.
 

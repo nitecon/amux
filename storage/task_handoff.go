@@ -127,8 +127,24 @@ func (s *Store) SetTaskCheckoutBlock(ctx context.Context, project, id string, ac
 		if task.OwnerOrigin == nil || *task.OwnerOrigin != *normalized || !IsActiveTaskStatus(task.Status) {
 			return ErrTaskOwnership
 		}
+		if _, err := readAgentAttribution(ctx, tx, task.ProjectIdent, *normalized); err != nil {
+			return err
+		}
 		if reason == "" {
-			_, err := tx.ExecContext(ctx, "DELETE FROM task_checkout_blocks WHERE task_id=?", id)
+			resolved, err := tx.ExecContext(ctx, `UPDATE task_questions SET answered_at=?
+ WHERE task_id=? AND answered_at IS NULL AND origin_json IS NOT NULL AND json_array_length(options_json)=0
+ AND question GLOB ?`, time.Now().UnixMilli(), id, checkoutQuestionPrefix+"?*"+checkoutQuestionSuffix)
+			if err != nil {
+				return err
+			}
+			count, err := resolved.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "DELETE FROM task_checkout_blocks WHERE task_id=?", id); err != nil || count == 0 {
+				return err
+			}
+			_, err = insertTaskComment(ctx, tx, id, "amux", "system", "Checkout no longer blocks this task.", nil, nil)
 			return err
 		}
 		raw, err := json.Marshal(normalized)

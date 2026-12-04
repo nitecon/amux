@@ -13,7 +13,7 @@ import (
 	fynetest "fyne.io/fyne/v2/test"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	"github.com/nitecon/amux/gatewayclient"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 )
 
 func TestBrowserNavigationStreamRefreshesReconnectsAndCancels(t *testing.T) {

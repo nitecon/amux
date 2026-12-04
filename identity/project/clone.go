@@ -33,7 +33,7 @@ func CloneDestination(parent, repository string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parent, err = canonicalDirectory(parent)
+	parent, err = CanonicalDirectory(parent)
 	if err != nil {
 		return "", fmt.Errorf("clone parent is not an available directory")
 	}
@@ -62,18 +62,18 @@ func cloneRepositoryAt(ctx context.Context, parent, name, repository string) (st
 	if err := validateCloneSource(repository); err != nil {
 		return "", err
 	}
-	parent, err := canonicalDirectory(parent)
+	parent, err := CanonicalDirectory(parent)
 	if err != nil {
 		return "", fmt.Errorf("clone parent is not an available directory")
 	}
 	destination := filepath.Join(parent, name)
 	reservation := filepath.Join(parent, "."+name+".amux-clone-incomplete")
-	lock, err := openCloneReservation(reservation)
+	lock, err := OpenReservation(reservation)
 	if err != nil {
 		return "", fmt.Errorf("reserve clone destination: %w", err)
 	}
 	defer lock.Close()
-	if err := tryCloneLock(lock); err != nil {
+	if err := TryReservationLock(lock); err != nil {
 		return "", fmt.Errorf("clone is already running at %s", destination)
 	}
 
@@ -137,7 +137,7 @@ func cloneRepositoryAt(ctx context.Context, parent, name, repository string) (st
 	if err := writeCloneState(lock, ""); err != nil {
 		return "", fmt.Errorf("clear clone reservation; checkout preserved at %s: %w", destination, err)
 	}
-	return canonicalDirectory(destination)
+	return CanonicalDirectory(destination)
 }
 
 // CloneOrigin returns the checkout's configured origin in cloneable form.
@@ -148,9 +148,9 @@ func CloneOrigin(ctx context.Context, directory string) (*string, error) {
 	if err != nil {
 		return nil, err
 	}
-	origin, err := observe(ctx, identity.Directory, "config", "--local", "--get", "remote.origin.url")
+	origin, err := ObserveGit(ctx, identity.Directory, "config", "--local", "--get", "remote.origin.url")
 	if err != nil {
-		if observeContextError(err) {
+		if IsGitContextError(err) {
 			return nil, err
 		}
 		// Git exits nonzero when a checkout has no configured origin.
@@ -274,19 +274,19 @@ func validSCPRemote(source string) bool {
 }
 
 func reusableCheckout(ctx context.Context, destination, repository, parent string) (string, error) {
-	path, err := canonicalDirectory(destination)
+	path, err := CanonicalDirectory(destination)
 	if err != nil {
 		return "", fmt.Errorf("%s already exists and is not a verified checkout", destination)
 	}
-	root, err := observe(ctx, path, "rev-parse", "--show-toplevel")
+	root, err := ObserveGit(ctx, path, "rev-parse", "--show-toplevel")
 	if err != nil {
-		if observeContextError(err) {
+		if IsGitContextError(err) {
 			return "", fmt.Errorf("verify checkout %s: %w", destination, err)
 		}
 		return "", fmt.Errorf("%s already exists and is not a checkout of the requested repository", destination)
 	}
 	root = strings.TrimRight(root, "\r\n")
-	canonicalRoot, err := canonicalDirectory(root)
+	canonicalRoot, err := CanonicalDirectory(root)
 	if err != nil || canonicalRoot != path {
 		return "", fmt.Errorf("%s is not the checkout root", destination)
 	}
@@ -295,9 +295,9 @@ func reusableCheckout(ctx context.Context, destination, repository, parent strin
 		// commit; root identity and the reservation are the relevant proofs here.
 		return path, nil
 	}
-	origin, originErr := observe(ctx, path, "config", "--local", "--get", "remote.origin.url")
+	origin, originErr := ObserveGit(ctx, path, "config", "--local", "--get", "remote.origin.url")
 	if originErr != nil {
-		if observeContextError(originErr) {
+		if IsGitContextError(originErr) {
 			return "", fmt.Errorf("verify checkout %s: %w", destination, originErr)
 		}
 		return "", fmt.Errorf("%s already exists and is not a checkout of the requested repository", destination)
@@ -309,8 +309,8 @@ func reusableCheckout(ctx context.Context, destination, repository, parent strin
 }
 
 func completeCheckout(ctx context.Context, path, destination string) (string, error) {
-	_, headErr := observe(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
-	if observeContextError(headErr) {
+	_, headErr := ObserveGit(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
+	if IsGitContextError(headErr) {
 		return "", fmt.Errorf("verify checkout %s: %w", destination, headErr)
 	}
 	marker, markerErr := os.Stat(filepath.Join(path, filepath.FromSlash(cloneMarker)))
@@ -328,7 +328,7 @@ func sameLocalCheckout(parent, requested, checkout string) bool {
 	if !filepath.IsAbs(requestedPath) {
 		requestedPath = filepath.Join(parent, requestedPath)
 	}
-	resolved, err := canonicalDirectory(requestedPath)
+	resolved, err := CanonicalDirectory(requestedPath)
 	return err == nil && resolved == checkout
 }
 
@@ -342,14 +342,15 @@ func sameRepository(parent, requested, origin, checkout string) bool {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(base, path)
 		}
-		return canonicalDirectory(path)
+		return CanonicalDirectory(path)
 	}
 	requestedPath, requestedErr := canonicalPath(requested, parent)
 	originPath, originErr := canonicalPath(origin, checkout)
 	return requestedErr == nil && originErr == nil && requestedPath == originPath
 }
 
-func canonicalDirectory(path string) (string, error) {
+// CanonicalDirectory resolves a directory to its absolute path without symlinks.
+func CanonicalDirectory(path string) (string, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
@@ -378,7 +379,8 @@ func writeCloneState(file *os.File, value string) error {
 	return file.Sync()
 }
 
-func openCloneReservation(path string) (*os.File, error) {
+// OpenReservation safely opens a regular file used as a reservation.
+func OpenReservation(path string) (*os.File, error) {
 	before, beforeErr := os.Lstat(path)
 	if beforeErr != nil && !errors.Is(beforeErr, os.ErrNotExist) {
 		return nil, beforeErr

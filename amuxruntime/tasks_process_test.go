@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
+	server "github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
 )
 

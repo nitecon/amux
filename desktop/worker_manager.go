@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/gatewayclient"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/storage"

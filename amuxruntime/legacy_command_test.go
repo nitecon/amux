@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/server"
+	server "github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/update"
 	"github.com/urfave/cli/v3"
 )

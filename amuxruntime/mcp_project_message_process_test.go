@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	server "github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/providers/acp"
-	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
 )
 

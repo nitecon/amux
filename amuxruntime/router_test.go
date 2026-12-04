@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/eventbus"
+	server "github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/identity/agent"
-	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
 )
 

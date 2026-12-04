@@ -2,12 +2,10 @@ package project
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 )
 
@@ -88,75 +86,6 @@ func TestResolveCheckout(t *testing.T) {
 	nested, err = Resolve(context.Background(), child)
 	if err != nil || root != nested {
 		t.Fatalf("inherited Git override: %+v, %v", nested, err)
-	}
-}
-
-func TestReadWorktreeStatus(t *testing.T) {
-	dir := t.TempDir()
-	git(t, dir, "init", "--quiet", "-b", "main")
-	git(t, dir, "config", "user.name", "Fixture")
-	git(t, dir, "config", "user.email", "fixture@example.test")
-	for i := 1; i <= 9; i++ {
-		if err := os.WriteFile(filepath.Join(dir, "commit.txt"), []byte(fmt.Sprint(i)), 0600); err != nil {
-			t.Fatal(err)
-		}
-		git(t, dir, "add", "commit.txt")
-		git(t, dir, "commit", "--quiet", "-m", fmt.Sprintf("commit %d", i))
-	}
-	if err := os.WriteFile(filepath.Join(dir, "untracked.txt"), []byte("x"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	got, err := ReadWorktreeStatus(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Branch != "main" || got.Changes != "?? untracked.txt" || len(got.Commits) != 8 || !strings.Contains(got.Commits[0], "commit 9") || strings.Contains(strings.Join(got.Commits, "\n"), "commit 1\n") {
-		t.Fatalf("status = %+v", got)
-	}
-}
-
-func TestReadWorktreeStatusHonorsCancellation(t *testing.T) {
-	dir := t.TempDir()
-	git(t, dir, "init", "--quiet")
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := ReadWorktreeStatus(ctx, dir); err == nil {
-		t.Fatal("cancelled status read succeeded")
-	}
-}
-
-func TestReadWorktreeStatusForUnbornCheckout(t *testing.T) {
-	dir := t.TempDir()
-	git(t, dir, "init", "--quiet", "-b", "initial")
-	if err := os.WriteFile(filepath.Join(dir, "untracked.txt"), []byte("x"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	got, err := ReadWorktreeStatus(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Branch != "initial" || got.Changes != "?? untracked.txt" || len(got.Commits) != 0 {
-		t.Fatalf("unborn checkout status = %+v", got)
-	}
-}
-
-func TestReadWorktreeStatusDisablesConfiguredFSMonitor(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fixture uses a local shell hook")
-	}
-	dir := t.TempDir()
-	git(t, dir, "init", "--quiet", "-b", "main")
-	marker := filepath.Join(t.TempDir(), "fsmonitor-ran")
-	hook := filepath.Join(t.TempDir(), "fsmonitor")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\ntouch \""+marker+"\"\necho token\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	git(t, dir, "config", "core.fsmonitor", hook)
-	if _, err := ReadWorktreeStatus(context.Background(), dir); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatalf("configured fsmonitor executed during status read: stat err=%v", err)
 	}
 }
 

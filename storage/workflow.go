@@ -419,6 +419,9 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 			return nil, err
 		}
 	case "done":
+		if actor != nil && t.Kind == "delegated" && t.Status != "done" && !t.DelegationReady {
+			return nil, fmt.Errorf("%w: delegated target must be complete before source inspection", ErrTaskConflict)
+		}
 		if t.Status != "done" && !update.Policy.integrationEvaluated && !update.Policy.submissionReviewVerdict {
 			if t.Submission != nil {
 				if actor != nil && IsActiveTaskStatus(t.Status) && (t.OwnerOrigin == nil || *t.OwnerOrigin != *actor) {
@@ -426,7 +429,7 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 				}
 				return requestTaskMerge(ctx, tx, t)
 			}
-			if nextType == "software" && !hasLabel(t.Labels, "task-review") {
+			if nextType == "software" && !hasLabel(t.Labels, "task-review") && !(t.Kind == "delegated" && t.DelegationReady) {
 				binding, err := readTaskCheckoutBinding(ctx, tx, t.ProjectIdent, t.ID)
 				if err != nil {
 					return nil, err

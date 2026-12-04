@@ -11,8 +11,8 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nitecon/amux/amuxruntime"
 	"github.com/nitecon/amux/config"
+	"github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/providers/process"
-	"github.com/nitecon/amux/server"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/urfave/cli/v3"
@@ -79,7 +79,7 @@ func newCommand() *cli.Command {
 					if err := config.LoadServer(cmd.String("config")); err != nil {
 						return err
 					}
-					return server.Start(ctx, cmd.Writer, cmd.ErrWriter)
+					return gateway.Start(ctx, cmd.Writer, cmd.ErrWriter)
 				},
 			},
 			{

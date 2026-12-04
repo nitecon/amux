@@ -1,4 +1,4 @@
-package config
+package config_test
 
 import (
 	"context"
@@ -10,7 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/nitecon/amux/gatewayclient"
+	"github.com/nitecon/amux/config"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 )
 
 func TestFleetSettingsIntersectDeviceProvidersAndRejectFailedReload(t *testing.T) {
@@ -32,21 +33,21 @@ func TestFleetSettingsIntersectDeviceProvidersAndRejectFailedReload(t *testing.T
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	settings := Client{GatewayEndpoint: host.URL, APIKeyEnv: "GATEWAY_API_KEY", Providers: []string{"claude", "codex"}}
-	if err := SaveClient(path, settings); err != nil {
+	settings := config.Client{GatewayEndpoint: host.URL, APIKeyEnv: "GATEWAY_API_KEY", Providers: []string{"claude", "codex"}}
+	if err := config.SaveClient(path, settings); err != nil {
 		t.Fatal(err)
 	}
-	if err := LoadClientFleet(context.Background(), path, gateway); err != nil {
+	if err := config.LoadClientFleet(context.Background(), path, gateway); err != nil {
 		t.Fatal(err)
 	}
-	if got := Get().Providers; !slices.Equal(got, []string{"codex"}) {
+	if got := config.Get().Providers; !slices.Equal(got, []string{"codex"}) {
 		t.Fatalf("effective fleet providers = %v", got)
 	}
 	failed.Store(true)
-	if err := LoadClientFleet(context.Background(), path, gateway); err == nil {
+	if err := config.LoadClientFleet(context.Background(), path, gateway); err == nil {
 		t.Fatal("accepted a failed fleet settings request")
 	}
-	if got := Get().Providers; !slices.Equal(got, []string{"codex"}) {
+	if got := config.Get().Providers; !slices.Equal(got, []string{"codex"}) {
 		t.Fatalf("failed reload changed providers to %v", got)
 	}
 }

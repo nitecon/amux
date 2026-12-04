@@ -64,21 +64,7 @@ func recordTaskSubmission(ctx context.Context, tx *sql.Tx, t *Task, update TaskW
 	if !matches {
 		return fmt.Errorf("%w: the submission comment does not identify the supplied commit", ErrTaskConflict)
 	}
-	target := binding.DefaultBranch
-	if t.IntegrationEvaluation {
-		target = t.CheckoutBaseBranch
-	}
-	if t.Parent != nil && !binding.LargeRepository && !hasLabel(t.Labels, "task-review") {
-		parent, err := readTaskCheckoutBinding(ctx, tx, t.ProjectIdent, t.Parent.ID)
-		if err != nil {
-			return err
-		}
-		if parent == nil || !parent.Published || parent.Repository != binding.Repository || parent.Remote != binding.Remote {
-			return fmt.Errorf("%w: parent task branch is unavailable", ErrTaskConflict)
-		}
-		target = parent.Branch
-	}
-	if submission.Target != target {
+	if submission.Target != binding.IntegrationTarget {
 		return fmt.Errorf("%w: submission target does not match the task integration branch", ErrTaskConflict)
 	}
 	if t.MergePending {

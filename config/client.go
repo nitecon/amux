@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nitecon/amux/gatewayorigin"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/storage"
 	"gopkg.in/yaml.v3"
 )
 
@@ -78,7 +78,7 @@ func (config Client) Validate() error {
 		return errors.New("provide an enrolled_profile or a gateway_endpoint with an API key environment variable")
 	}
 	if config.GatewayEndpoint != "" {
-		if _, err := gatewayorigin.Parse(config.GatewayEndpoint); err != nil {
+		if _, err := storage.ParseGatewayOrigin(config.GatewayEndpoint); err != nil {
 			return err
 		}
 	}

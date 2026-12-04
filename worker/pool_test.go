@@ -17,9 +17,9 @@ import (
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/gatewayclient"
+	server "github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/providers"
-	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
 )
 

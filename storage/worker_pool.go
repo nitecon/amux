@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/gatewayorigin"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 )
@@ -99,7 +98,7 @@ func validateWorkerPool(pool WorkerPool) error {
 }
 
 func validWorkerPoolServer(raw string) bool {
-	u, err := gatewayorigin.Parse(raw)
+	u, err := ParseGatewayOrigin(raw)
 	if err != nil || u.Hostname() == "" || u.ForceQuery || u.Path != "" || u.RawPath != "" || u.Opaque != "" {
 		return false
 	}

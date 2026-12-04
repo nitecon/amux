@@ -12,9 +12,9 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nitecon/amux/bundledtools"
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/gatewayclient"
+	"github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
-	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/startupguidance"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
@@ -148,11 +148,11 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	runner := bundledToolRunner{Executable: executable, OverrideDirectory: os.Getenv("AMUX_BUNDLED_DIR"), Directory: binding.Directory}
 	configuredWorkPreferences := os.Getenv("AMUX_WORK_SUBMISSION_PREFERENCES")
 	instructions := mcpStartupInstructionsFor(ctx, origin.Provider, os.Getenv("AMUX_AGENT_PROVIDER"), runner, standalone)
-	taskTools := server.AgentTaskTools()
+	taskTools := gateway.AgentTaskTools()
 	if standalone {
-		taskTools = server.StandaloneConversationTaskTools()
+		taskTools = gateway.StandaloneConversationTaskTools()
 	}
-	tools := make([]storage.TaskTool, 0, len(bundledToolCatalog)+len(server.AgentTaskTools())+len(taskRoutingMCPTools)+1)
+	tools := make([]storage.TaskTool, 0, len(bundledToolCatalog)+len(gateway.AgentTaskTools())+len(taskRoutingMCPTools)+1)
 	if nativeRequested {
 		tools = append(tools, taskTools...)
 		if !standalone {

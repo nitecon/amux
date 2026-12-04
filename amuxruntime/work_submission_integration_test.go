@@ -18,9 +18,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/gatewayclient"
+	server "github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
-	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worksubmission"
 )

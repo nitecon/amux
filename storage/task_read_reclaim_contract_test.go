@@ -12,7 +12,7 @@ import (
 
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/server"
+	server "github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/storage"
 	_ "modernc.org/sqlite"
 )

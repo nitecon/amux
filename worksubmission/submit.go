@@ -12,10 +12,11 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/gatewayclient"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worktrees"
 )
 
 const maxTaskCommentBytes = 65536
@@ -106,13 +107,19 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 	}
 	var repository *repo
 	if binding != nil {
+		if binding.IntegrationTarget == "" {
+			binding, err = client.BindTaskCheckout(ctx, input.Project, taskID, *binding, *input.Origin)
+			if err != nil {
+				return receipt, fmt.Errorf("resolve task checkout binding: %w", err)
+			}
+		}
 		if !binding.Published {
 			return receipt, errors.New("task checkout has not been published")
 		}
 		if projectLarge && !binding.LargeRepository {
 			return receipt, errors.New("project now requires work on the default branch; ask a task question to resolve the existing task branch")
 		}
-		lock, err := projectid.LockCheckoutMutation(root)
+		lock, err := worktrees.New(root).LockCheckoutMutation()
 		if err != nil {
 			return receipt, err
 		}
@@ -153,10 +160,6 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 	}
 	var submission *storage.TaskSubmission
 	if repository != nil {
-		target, err := submissionTarget(ctx, client, task, binding)
-		if err != nil {
-			return receipt, err
-		}
 		if input.ResumeCommit == "" {
 			head, err := repository.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
 			if err != nil {
@@ -169,7 +172,7 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 		// A managed task already has its published branch. PR policy is
 		// applied at integration; large checkouts always use the default.
 		preferences.Mode = CommitAndPush
-		submission = &storage.TaskSubmission{Remote: binding.Remote, Branch: binding.Branch, Target: target, Large: binding.LargeRepository}
+		submission = &storage.TaskSubmission{Remote: binding.Remote, Branch: binding.Branch, Target: binding.IntegrationTarget, Large: binding.LargeRepository}
 	}
 	request := Request{Root: root, TaskID: taskID, Message: input.Message, Paths: paths, NoRebase: binding != nil}
 	var outcome *Outcome

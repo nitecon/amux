@@ -10,7 +10,7 @@ import (
 
 	fynetest "fyne.io/fyne/v2/test"
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/gatewayclient"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 )

@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nitecon/amux/clientcontrol"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/desktop"
-	"github.com/nitecon/amux/clientcontrol"
-	"github.com/nitecon/amux/server"
+	server "github.com/nitecon/amux/gateway"
 )
 
 func TestStopClientForUpdateWaitsForProfileRelease(t *testing.T) {

@@ -20,12 +20,13 @@ import (
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/gatewayclient"
+	server "github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/providers"
-	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worktrees"
 )
 
 type handoffResponseTransport struct {
@@ -159,7 +160,7 @@ func newStagedHandoffFixture(t *testing.T, loseResponse bool) *stagedHandoffFixt
 	}
 	git(checkout, "checkout", "main")
 	managed := filepath.Join(t.TempDir(), "task-worktree")
-	checkoutLease, err := projectid.EnsureTaskCheckout(ctx, projectid.TaskCheckoutRequest{Directory: checkout, Path: managed,
+	checkoutLease, err := worktrees.New(checkout).EnsureTaskCheckout(ctx, worktrees.TaskCheckoutRequest{Path: managed,
 		Branch: branch, BaseBranch: "main", Published: true})
 	if err != nil {
 		t.Fatal(err)

@@ -11,10 +11,10 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/gatewayclient"
+	"github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/providers/process"
-	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
 	"github.com/urfave/cli/v3"
@@ -130,7 +130,7 @@ func runPoolMode(ctx context.Context, args []string, stdout, stderr io.Writer, g
 		}
 		*project, *directory = matches[0], checkout.Directory
 	}
-	lock, err := server.LockProfile(*state)
+	lock, err := gateway.LockProfile(*state)
 	if err != nil {
 		return err
 	}

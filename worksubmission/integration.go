@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
-	"github.com/nitecon/amux/gatewayclient"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worktrees"
 )
 
 var fullCommitID = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
@@ -24,7 +26,7 @@ func boundCheckout(ctx context.Context, root string, binding *storage.TaskChecko
 	if binding.Remote != "origin" {
 		return nil, errors.New("managed task checkouts use origin")
 	}
-	if err := projectid.ValidatePushRepository(ctx, root, binding.Repository); err != nil {
+	if err := worktrees.New(root).ValidatePushRepository(ctx, binding.Repository); err != nil {
 		return nil, err
 	}
 	branch, err := repository.git(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
@@ -42,21 +44,27 @@ func boundCheckout(ctx context.Context, root string, binding *storage.TaskChecko
 // published commit the gateway assigned to this review.
 func VerifyTaskReview(ctx context.Context, client *gatewayclient.Client, project, id, root string) error {
 	task, err := client.Task(ctx, project, id)
-	if err != nil || task.CheckoutCommit == "" {
+	if err != nil {
 		return err
 	}
 	binding, err := client.TaskCheckoutBinding(ctx, project, id)
 	if err != nil {
 		return err
 	}
-	if binding == nil {
+	if binding == nil && task.CheckoutCommit == "" {
+		return nil
+	}
+	if binding == nil || binding.RequiredCommit == "" {
+		if task.CheckoutCommit == "" && !task.IntegrationEvaluation && !slices.Contains(task.Labels, "task-review") {
+			return nil
+		}
 		return errors.New("review must run in its bound checkout")
 	}
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
 		return err
 	}
-	lock, err := projectid.LockCheckoutMutation(root)
+	lock, err := worktrees.New(root).LockCheckoutMutation()
 	if err != nil {
 		return err
 	}
@@ -76,14 +84,20 @@ func VerifyTaskReview(ctx context.Context, client *gatewayclient.Client, project
 	if err != nil {
 		return err
 	}
-	exact := !binding.LargeRepository && !task.IntegrationEvaluation
-	if (exact && head != task.CheckoutCommit) || (!exact && !repository.isAncestor(ctx, task.CheckoutCommit, head)) {
-		return fmt.Errorf("review checkout must contain published commit %s", task.CheckoutCommit)
+	exact := !task.IntegrationEvaluation
+	if (exact && head != binding.RequiredCommit) || (!exact && !repository.isAncestor(ctx, binding.RequiredCommit, head)) {
+		return fmt.Errorf("review checkout must contain published commit %s", binding.RequiredCommit)
 	}
 	if task.MergedCommit != "" {
-		return repository.verifyPublished(ctx, binding.Remote, task.CheckoutBaseBranch, task.MergedCommit, false)
+		return repository.verifyPublished(ctx, binding.Remote, binding.BaseBranch, task.MergedCommit, false)
 	}
-	return repository.verifyPublished(ctx, binding.Remote, task.CheckoutBaseBranch, task.CheckoutCommit, exact)
+	err = repository.verifyPublished(ctx, binding.Remote, binding.BaseBranch, binding.RequiredCommit, false)
+	if err != nil && exact && binding.IntegrationTarget != binding.BaseBranch {
+		if fallbackErr := repository.verifyPublished(ctx, binding.Remote, binding.IntegrationTarget, binding.RequiredCommit, false); fallbackErr == nil {
+			return nil
+		}
+	}
+	return err
 }
 
 // Fetch the advertised branch and keep its exact object ID local so ancestry
@@ -122,28 +136,14 @@ func (r *repo) verifyPublished(ctx context.Context, remote, branch, commit strin
 	return nil
 }
 
-func submissionTarget(ctx context.Context, client *gatewayclient.Client, task storage.Task, binding *storage.TaskCheckoutBinding) (string, error) {
-	if task.IntegrationEvaluation {
-		return task.CheckoutBaseBranch, nil
-	}
-	if task.Parent == nil || binding.LargeRepository || task.CheckoutCommit != "" {
-		return binding.DefaultBranch, nil
-	}
-	parent, err := client.TaskCheckoutBinding(ctx, task.ProjectIdent, task.Parent.ID)
-	if err != nil {
-		return "", err
-	}
-	if parent == nil || !parent.Published || parent.Repository != binding.Repository || parent.Remote != binding.Remote {
-		return "", errors.New("parent task branch is unavailable")
-	}
-	return parent.Branch, nil
-}
-
 func integrateTask(ctx context.Context, client *gatewayclient.Client, input Input, task storage.Task, binding *storage.TaskCheckoutBinding, repository *repo, preferPR bool) (Receipt, error) {
 	var receipt Receipt
 	submission := task.Submission
 	if !task.MergePending || submission == nil {
 		return receipt, errors.New("the task has no approved merge pending")
+	}
+	if submission.Target != binding.IntegrationTarget {
+		return receipt, errors.New("approved submission does not match the bound integration target")
 	}
 	commit, err := repository.publishBoundIntegration(ctx, binding, *submission, preferPR)
 	if err != nil {
@@ -167,7 +167,7 @@ func integrateTask(ctx context.Context, client *gatewayclient.Client, input Inpu
 
 func (r *repo) publishBoundIntegration(ctx context.Context, binding *storage.TaskCheckoutBinding, submission storage.TaskSubmission, preferPR bool) (string, error) {
 	if submission.Target == binding.DefaultBranch {
-		actual, err := projectid.RemoteDefaultBranch(ctx, r.root)
+		actual, err := worktrees.New(r.root).RemoteDefaultBranch(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -209,15 +209,16 @@ func (r *repo) publishIntegration(ctx context.Context, repository string, submis
 	if err != nil {
 		return "", err
 	}
+	checkout := worktrees.New(r.root)
 	if r.isAncestor(ctx, submission.Commit, target) {
 		// A previous push may have succeeded before the task state was recorded.
 		if head != submission.Commit && r.isAncestor(ctx, head, target) &&
-			projectid.VerifyIntegrationHead(ctx, r.root, submission.Commit, target, head) == nil {
+			checkout.VerifyIntegrationHead(ctx, submission.Commit, target, head) == nil {
 			return head, nil
 		}
 		return target, nil
 	}
-	if err := projectid.VerifyIntegrationHead(ctx, r.root, submission.Commit, target, head); err != nil {
+	if err := checkout.VerifyIntegrationHead(ctx, submission.Commit, target, head); err != nil {
 		return "", err
 	}
 	if !r.isAncestor(ctx, target, head) {

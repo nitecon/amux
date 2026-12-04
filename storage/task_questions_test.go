@@ -7,6 +7,41 @@ import (
 	"testing"
 )
 
+func TestCheckoutRecoveryClosesOnlyGeneratedQuestionWithActiveOwner(t *testing.T) {
+	s := taskStore(t)
+	ctx := context.Background()
+	actor := taskActor()
+	task := makeTask(t, s, nil)
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", actor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AskTaskQuestion(ctx, "tasks", task.ID, CheckoutBlockQuestion("old checkout failure"), nil, actor); err != nil {
+		t.Fatal(err)
+	}
+	review, err := s.AskTaskQuestion(ctx, "tasks", task.ID, "Approve the release?", []string{"Yes", "No"}, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := *actor
+	stale.InstanceID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	if err := s.SetTaskCheckoutBlock(ctx, "tasks", task.ID, stale, ""); !errors.Is(err, ErrTaskOwnership) {
+		t.Fatalf("stale execution recovered the question: %v", err)
+	}
+	open, err := s.OpenTaskQuestions(ctx, "tasks")
+	if err != nil || len(open) != 2 {
+		t.Fatalf("questions after stale recovery: %+v, %v", open, err)
+	}
+	for range 2 {
+		if err := s.SetTaskCheckoutBlock(ctx, "tasks", task.ID, *actor, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open, err = s.OpenTaskQuestions(ctx, "tasks")
+	if err != nil || len(open) != 1 || open[0].ID != review.ID {
+		t.Fatalf("questions after recovery: %+v, %v", open, err)
+	}
+}
+
 func TestTaskQuestionRaiseListAnswerAndClear(t *testing.T) {
 	s := taskStore(t)
 	ctx := context.Background()

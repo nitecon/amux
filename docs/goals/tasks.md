@@ -430,10 +430,10 @@ unified conversation, handoff, and the migration.
 
 1. **Implement checkout, submission, and merge gates.** Resolve the branch
    binding and use one checkout lock for launch, submission, and cleanup.
-   Create task worktrees, subtask worktrees from the parent task branch, and
-   review worktrees at the submitted commit. Verify the submitted SHA at review
-   and merge. Use the parent branch as the integration target for a subtask
-   and the default branch for a top-level task. Approval or a Done request
+   Create worktrees from the base on the task binding and pin review worktrees
+   to the submitted commit. Verify the required SHA at checkout and merge.
+   Record the integration target for each task following the
+   [branch origin rules](../worktrees.md#task-branch). Approval or a Done request
    starts integration. Complete the source task only after remote publication
    and independent evaluation succeed. In a large repository, verify the
    published default-branch SHA directly. If branch protection prevents a

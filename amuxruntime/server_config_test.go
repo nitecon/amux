@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nitecon/amux/gatewayclient"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 )
 
 func TestGenerateAndRunServerConfig(t *testing.T) {

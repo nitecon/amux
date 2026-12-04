@@ -16,13 +16,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/gatewayclient"
+	server "github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
-	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/providers"
-	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
+	"github.com/nitecon/amux/worktrees"
 )
 
 func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
@@ -72,8 +72,8 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 	submissionFixtureGit(t, checkout, "push", "--set-upstream", "origin", branch)
 	submissionFixtureGit(t, checkout, "checkout", "main")
 	taskCheckout := filepath.Join(base, "worktrees", "demo", task.ID)
-	lease, err := projectid.EnsureTaskCheckout(ctx, projectid.TaskCheckoutRequest{
-		Directory: checkout, Path: taskCheckout, Branch: branch, BaseBranch: "main", Published: true,
+	lease, err := worktrees.New(checkout).EnsureTaskCheckout(ctx, worktrees.TaskCheckoutRequest{
+		Path: taskCheckout, Branch: branch, BaseBranch: "main", Published: true,
 	})
 	if err != nil {
 		t.Fatal(err)

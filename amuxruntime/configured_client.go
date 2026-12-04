@@ -18,10 +18,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/clientcontrol"
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/gatewayclient"
-	"github.com/nitecon/amux/gatewayprocess"
+	"github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/server"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
 )
@@ -42,7 +41,7 @@ type configuredPoolExit struct {
 }
 
 func runConfiguredClient(parent context.Context, path, state string, stdout, stderr io.Writer) error {
-	owner, err := server.LockProfile(path)
+	owner, err := gateway.LockProfile(path)
 	if err != nil {
 		return err
 	}
@@ -59,7 +58,7 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 		state = filepath.Join(filepath.Dir(path), "workers.db")
 	}
 
-	lock, err := server.LockProfile(state)
+	lock, err := gateway.LockProfile(state)
 	if err != nil {
 		return err
 	}
@@ -76,7 +75,7 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 	}
 	if hosted := settings.HostedGateway; hosted != nil {
 		startup, stopStartup := context.WithTimeout(ctx, 20*time.Second)
-		_, _, stopGateway, err := gatewayprocess.Start(startup, executable, filepath.Dir(settings.EnrolledProfile), hosted.InstanceID, hosted.AdvertisedHost, hosted.RemoteHosting, stderr)
+		_, _, stopGateway, err := gateway.StartProcess(startup, executable, filepath.Dir(settings.EnrolledProfile), hosted.InstanceID, hosted.AdvertisedHost, hosted.RemoteHosting, stderr)
 		stopStartup()
 		if err != nil {
 			return fmt.Errorf("start configured local gateway: %w", err)

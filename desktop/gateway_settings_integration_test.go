@@ -18,8 +18,8 @@ import (
 
 	fynetest "fyne.io/fyne/v2/test"
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/gatewayclient"
-	"github.com/nitecon/amux/server"
+	server "github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 	_ "modernc.org/sqlite"
 )
@@ -128,7 +128,7 @@ func startDesktopGatewayFixture(t *testing.T, profile string, port int, seedProj
 		SecurityEnrollment: enrollment, LocalNodeID: admin.NodeID, DiscoveryPort: discoveryPort,
 		ProcessNonce: uuid.NewString(), SecureBind: rawListener.Addr().String(), DiscoveryBind: discoveryListener.Addr().String(), Shutdown: func() {},
 	}
-	handler, err := server.NewHandlerWithConfig(store, "gateway-fixture-only", config)
+	handler, err := server.New(store, "gateway-fixture-only", config)
 	if err != nil {
 		store.Close()
 		appLock.Close()

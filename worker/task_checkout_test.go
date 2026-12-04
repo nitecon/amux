@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -12,9 +13,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/conversation"
-	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worktrees"
 )
 
 func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
@@ -42,6 +43,9 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 	if _, err = remote.TransitionTask(ctx, pool.Project, task.ID, "in_progress", &slot.Owner); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := remote.AskTaskQuestion(ctx, pool.Project, task.ID, storage.CheckoutBlockQuestion("origin was temporarily unavailable"), nil, &slot.Owner); err != nil {
+		t.Fatal(err)
+	}
 	conv, err := remote.CreateConversation(ctx, pool.Project, task.ID, &slot.Owner)
 	if err != nil {
 		t.Fatal(err)
@@ -52,10 +56,10 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 	}
 	opened := errors.New("provider fixture has opened")
 	err = Run(ctx, Config{Store: local, Client: client, RunID: run.ID, Open: func(ctx context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
-		if filepath.Base(run.Directory) != task.ID || !projectid.IsManagedWorktree(ctx, run.Directory) {
+		if filepath.Base(run.Directory) != task.ID || !worktrees.New(run.Directory).IsManagedWorktree(ctx) {
 			t.Fatalf("provider opened in the wrong directory: %s", run.Directory)
 		}
-		if lease, err := projectid.LockCheckout(run.Directory); err == nil {
+		if lease, err := worktrees.New(run.Directory).LockCheckout(); err == nil {
 			_ = lease.Close()
 			t.Fatal("provider opened without its checkout lease")
 		}
@@ -63,10 +67,69 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 		if err != nil || binding == nil || !binding.Published || binding.Branch != "amux/"+task.ID {
 			t.Fatalf("provider started before its branch was published: %+v, %v", binding, err)
 		}
+		detail, err := remote.Task(ctx, pool.Project, task.ID)
+		if err != nil || detail.Task.WaitingOnUser {
+			t.Fatalf("provider started before the obsolete checkout question cleared: %+v, %v", detail, err)
+		}
 		return nil, opened
 	}})
 	if !errors.Is(err, opened) {
 		t.Fatalf("provider did not open: %v", err)
+	}
+}
+
+func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", false, http.DefaultTransport)
+	defer remote.Close()
+	defer local.Close()
+	defer host.Close()
+	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	if err := remote.InsertProject(ctx, storage.Project{Ident: "receiver", ChannelName: "receiver", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	delegated, err := remote.DelegateTask(ctx, storage.TaskDelegationInput{SourceProject: pool.Project, TargetProject: "receiver", Title: "Inspect", Reporter: "test"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.UpdateTaskWorkflow(ctx, "receiver", delegated.TargetTask.ID, storage.TaskWorkflowUpdate{
+		Status: "done", Changeset: json.RawMessage("null"), Policy: storage.TaskTransitionPolicy{HumanRequest: true},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	id := delegated.SourceTask.ID
+	if _, err := remote.TransitionTask(ctx, pool.Project, id, "in_progress", &slot.Owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.BindTaskCheckout(ctx, pool.Project, id, storage.TaskCheckoutBinding{
+		Repository: "github.com/example/native-pool", Remote: "origin", Branch: "amux/" + id, Prefix: "amux/", DefaultBranch: "main", Published: true,
+	}, &slot.Owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.AskTaskQuestion(ctx, pool.Project, id, storage.CheckoutBlockQuestion("previous execution could not clone"), nil, &slot.Owner); err != nil {
+		t.Fatal(err)
+	}
+	if lease, err := reserveLargeCheckout(ctx, client, pool.Project, pool.Directory, id, slot.Owner); err != nil || lease != nil {
+		t.Fatalf("inspection tried to reserve a checkout: lease=%v err=%v", lease, err)
+	}
+	run := storage.WorkerRun{Project: pool.Project, Owner: slot.Owner, Directory: pool.Directory}
+	if lease, err := waitForTaskCheckout(ctx, client, &run, id, nil); err != nil || lease != nil || run.Directory != pool.Directory {
+		t.Fatalf("inspection tried to provision a checkout: dir=%s lease=%v err=%v", run.Directory, lease, err)
+	}
+	source, err := client.Task(ctx, pool.Project, id)
+	if err != nil || source.WaitingOnUser || source.Status != "in_progress" {
+		t.Fatalf("sender should be ready for inspection: %+v, %v", source, err)
+	}
+	completed, err := remote.UpdateTaskWorkflow(ctx, pool.Project, id, storage.TaskWorkflowUpdate{
+		Status: "done", Changeset: json.RawMessage("null"),
+	}, &slot.Owner)
+	if err != nil || completed.Status != "done" {
+		t.Fatalf("inspected sender could not complete: %+v, %v", completed, err)
+	}
+	target, err := client.Task(ctx, "receiver", delegated.TargetTask.ID)
+	if err != nil || target.Status != "done" {
+		t.Fatalf("inspection changed receiver completion: %+v, %v", target, err)
 	}
 }
 
@@ -114,7 +177,7 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := object.Truncate(projectid.DefaultMaxRepositoryBytes + 1); err != nil {
+	if err := object.Truncate(worktrees.DefaultMaxRepositoryBytes + 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := object.Close(); err != nil {
@@ -137,7 +200,7 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	if secondLease, err := reserveLargeCheckout(ctx, client, pool.Project, working, second.ID, slot.Owner); err == nil || secondLease != nil {
 		t.Fatalf("second task obtained the busy checkout: %v, %v", secondLease, err)
 	}
-	if above, err := projectid.RepositoryExceedsLimit(ctx, small, projectid.DefaultMaxRepositoryBytes); err != nil || above {
+	if above, err := worktrees.New(small).RepositoryExceedsLimit(ctx, worktrees.DefaultMaxRepositoryBytes); err != nil || above {
 		t.Fatalf("second host fixture is not a small clone: %v, %v", above, err)
 	}
 	secondLease, err := reserveLargeCheckout(ctx, client, pool.Project, small, second.ID, slot.Owner)
@@ -173,6 +236,7 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 		t.Fatalf("existing small binding did not report that its branch needs resolution: %v", err)
 	}
 	recorded, err := remote.TaskCheckoutBinding(ctx, pool.Project, prior.ID)
+	priorBinding.BaseBranch, priorBinding.IntegrationTarget = "main", "main"
 	if err != nil || recorded == nil || *recorded != priorBinding {
 		t.Fatalf("large repository policy changed an existing branch binding: %+v, %v", recorded, err)
 	}

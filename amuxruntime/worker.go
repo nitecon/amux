@@ -12,14 +12,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/gatewayclient"
-	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/server"
+	"github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
-	"github.com/nitecon/amux/worktreecleanup"
+	"github.com/nitecon/amux/worktrees"
 	"github.com/urfave/cli/v3"
 )
 
@@ -95,7 +93,7 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer, get
 			return fmt.Errorf("--agent-command must be a nonempty JSON string array")
 		}
 	}
-	lock, err := server.LockProfile(*state)
+	lock, err := gateway.LockProfile(*state)
 	if err != nil {
 		return err
 	}
@@ -184,72 +182,11 @@ func WorktreeMaintenance(store *storage.Store, client *gatewayclient.Client) wor
 
 // ReconcileWorktrees is shared by worker hooks and the configured-client timer.
 func ReconcileWorktrees(ctx context.Context, store *storage.Store, client *gatewayclient.Client, run storage.WorkerRun) error {
-	settings := config.Get()
-	root, err := projectid.WorktreeRoot(settings.ProjectsDirectory, settings.WorktreesDirectory)
+	pools, err := store.WorkerPools(ctx, client.Endpoint())
 	if err != nil {
 		return err
 	}
-	roots := []string{root}
-	if settings.WorktreesDirectory == "" && settings.ProjectsDirectory != "" {
-		fallback, fallbackErr := projectid.WorktreeRoot("", "")
-		if fallbackErr != nil {
-			return fallbackErr
-		}
-		roots = append(roots, fallback)
-	}
-	managedCount := 0
-	for _, candidateRoot := range roots {
-		for project := range settings.Projects {
-			entries, readErr := os.ReadDir(filepath.Join(candidateRoot, project))
-			if os.IsNotExist(readErr) {
-				continue
-			}
-			if readErr != nil {
-				return readErr
-			}
-			for _, entry := range entries {
-				if entry.IsDir() && projectid.IsManagedWorktree(ctx, filepath.Join(candidateRoot, project, entry.Name())) {
-					managedCount++
-				}
-			}
-		}
-	}
-	slots := 0
-	pools, poolErr := store.WorkerPools(ctx, client.Endpoint())
-	if poolErr != nil {
-		return poolErr
-	}
-	for _, pool := range pools {
-		configuredDirectory, configured := settings.Projects[pool.Project]
-		if !configured || settings.ExcludedProjects[pool.Project] || filepath.Clean(configuredDirectory) != filepath.Clean(pool.Directory) {
-			continue
-		}
-		providerConfigured := false
-		for _, provider := range settings.Providers {
-			if provider == pool.Provider {
-				providerConfigured = true
-				break
-			}
-		}
-		if providerConfigured {
-			slots += pool.SlotCount
-		}
-	}
-	var errs []error
-	for _, candidateRoot := range roots {
-		for project, checkout := range settings.Projects {
-			current := run
-			if project != run.Project {
-				current = storage.WorkerRun{}
-			}
-			runner := worktreecleanup.Runner{Client: client, Root: candidateRoot, Project: project,
-				Checkout: checkout, Slots: slots, ManagedCount: managedCount, Run: current, RetireBranches: run.ID == ""}
-			if err := runner.Reconcile(ctx); err != nil {
-				errs = append(errs, err)
-			}
-		}
-	}
-	return errors.Join(errs...)
+	return worktrees.CleanupHost(ctx, client, pools, run)
 }
 
 func startWorktreeReconciliation(ctx context.Context, store *storage.Store, client *gatewayclient.Client) func() {

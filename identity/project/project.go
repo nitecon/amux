@@ -131,12 +131,12 @@ func Resolve(ctx context.Context, directory string) (Identity, error) {
 	if err != nil {
 		return Identity{}, err
 	}
-	root, err := observe(ctx, local.Directory, "rev-parse", "--show-toplevel")
+	root, err := ObserveGit(ctx, local.Directory, "rev-parse", "--show-toplevel")
 	if ctx.Err() != nil {
 		return Identity{}, ctx.Err()
 	}
 	if err != nil {
-		if observeContextError(err) {
+		if IsGitContextError(err) {
 			return Identity{}, err
 		}
 	} else {
@@ -158,9 +158,9 @@ func ResolveCheckout(ctx context.Context, directory string) (Identity, error) {
 	if err != nil {
 		return Identity{}, err
 	}
-	root, err := observe(ctx, local.Directory, "rev-parse", "--show-toplevel")
+	root, err := ObserveGit(ctx, local.Directory, "rev-parse", "--show-toplevel")
 	if err != nil {
-		if observeContextError(err) {
+		if IsGitContextError(err) {
 			return Identity{}, fmt.Errorf("inspect Git checkout: %w", err)
 		}
 		return Identity{}, fmt.Errorf("directory is not an available Git checkout")
@@ -177,12 +177,12 @@ func ResolveCheckout(ctx context.Context, directory string) (Identity, error) {
 }
 
 func resolveOrigin(ctx context.Context, local Identity) (Identity, error) {
-	upstream, err := observe(ctx, local.Directory, "config", "--local", "--get", "remote.origin.url")
+	upstream, err := ObserveGit(ctx, local.Directory, "config", "--local", "--get", "remote.origin.url")
 	if ctx.Err() != nil {
 		return Identity{}, ctx.Err()
 	}
 	if err != nil {
-		if observeContextError(err) {
+		if IsGitContextError(err) {
 			return Identity{}, err
 		}
 		return local, nil
@@ -214,11 +214,13 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 // Windows process creation and antivirus overhead under parallel load.
 var observeTimeout = 10 * time.Second
 
-func observeContextError(err error) bool {
+// IsGitContextError reports cancellation or expiration of a Git command context.
+func IsGitContextError(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
-func observe(ctx context.Context, directory string, args ...string) (string, error) {
+// ObserveGit runs Git with bounded output and a bounded, non-interactive environment.
+func ObserveGit(ctx context.Context, directory string, args ...string) (string, error) {
 	observeCtx, cancel := context.WithTimeout(ctx, observeTimeout)
 	defer cancel()
 	base := []string{"--no-optional-locks", "-c", "core.hooksPath=" + os.DevNull, "-C", directory}

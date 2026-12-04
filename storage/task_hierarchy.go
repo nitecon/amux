@@ -17,6 +17,9 @@ var createdTaskSnapshotTables = []struct {
 }
 
 func attachTaskParent(ctx context.Context, tx *sql.Tx, parent *Task, childID string) error {
+	if err := checkTaskRetirementPending(ctx, tx, parent.ID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO task_subtasks(parent_id,child_id) VALUES(?,?)", parent.ID, childID); err != nil {
 		return err
 	}

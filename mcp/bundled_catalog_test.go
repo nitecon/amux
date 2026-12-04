@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/nitecon/amux/server"
+	server "github.com/nitecon/amux/gateway"
 )
 
 func TestBundledCatalogHasExactUniqueSourceTools(t *testing.T) {

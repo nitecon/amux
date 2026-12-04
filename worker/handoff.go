@@ -9,9 +9,10 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/gatewayclient"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worktrees"
 )
 
 // finishStagedHandoff drains the durable source transcript only after the
@@ -87,13 +88,13 @@ func finishStagedHandoff(ctx context.Context, config Config, run *storage.Worker
 			if rootErr != nil || root.Directory != checkout.Directory {
 				return cancelStagedHandoff(ctx, config, run, handoff, "the staged large-repository checkout changed")
 			}
-		} else if !projectid.IsManagedWorktree(ctx, checkout.Directory) {
+		} else if !worktrees.New(checkout.Directory).IsManagedWorktree(ctx) {
 			return cancelStagedHandoff(ctx, config, run, handoff, "the staged task checkout is not an Amux-managed worktree")
 		}
 		current, currentErr := projectid.ResolveCheckout(ctx, run.Directory)
 		alreadyReserved := currentErr == nil && current.Directory == checkout.Directory
 		if recoverTurn || !alreadyReserved {
-			checkoutLease, err = projectid.LockCheckout(checkout.Directory)
+			checkoutLease, err = worktrees.New(checkout.Directory).LockCheckout()
 			if err != nil {
 				return false, err
 			}

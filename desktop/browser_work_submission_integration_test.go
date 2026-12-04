@@ -11,8 +11,8 @@ import (
 
 	"fyne.io/fyne/v2"
 	fynetest "fyne.io/fyne/v2/test"
-	"github.com/nitecon/amux/gatewayclient"
-	"github.com/nitecon/amux/server"
+	server "github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 )
 

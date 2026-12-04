@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/server"
+	server "github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/storage"
 )
 

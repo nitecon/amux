@@ -16,10 +16,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/clientcontrol"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/desktop"
-	"github.com/nitecon/amux/clientcontrol"
-	"github.com/nitecon/amux/server"
+	"github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/update"
 )
 
@@ -78,7 +78,7 @@ func scheduleDesktopUpdate(ctx context.Context, cli, settings, endpoint, archive
 }
 
 func stopClientForUpdate(ctx context.Context, settings string) error {
-	if lock, err := server.LockProfile(settings); err == nil {
+	if lock, err := gateway.LockProfile(settings); err == nil {
 		return lock.Close()
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -89,7 +89,7 @@ func stopClientForUpdate(ctx context.Context, settings string) error {
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if lock, err := server.LockProfile(settings); err == nil {
+		if lock, err := gateway.LockProfile(settings); err == nil {
 			return lock.Close()
 		}
 		select {
@@ -160,7 +160,7 @@ func writeClientConfig(ctx context.Context, path, enrollment, endpoint, preferen
 	if err := settings.Validate(); err != nil {
 		return err
 	}
-	lock, lockErr := server.LockProfile(path)
+	lock, lockErr := gateway.LockProfile(path)
 	if lockErr != nil && switchGateway && hadConfig {
 		waitCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
@@ -172,7 +172,7 @@ func writeClientConfig(ctx context.Context, path, enrollment, endpoint, preferen
 			case <-waitCtx.Done():
 				return fmt.Errorf("waiting for previous local client: %w", waitCtx.Err())
 			case <-time.After(100 * time.Millisecond):
-				lock, lockErr = server.LockProfile(path)
+				lock, lockErr = gateway.LockProfile(path)
 			}
 		}
 	}
@@ -227,7 +227,7 @@ func startOrAttachClient(ctx context.Context, cli, path, endpoint string) error 
 			return fmt.Errorf("restart outdated local client: %w", err)
 		}
 		for {
-			lock, err := server.LockProfile(path)
+			lock, err := gateway.LockProfile(path)
 			if err == nil {
 				_ = lock.Close()
 				break

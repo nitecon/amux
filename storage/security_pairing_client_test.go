@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/server"
+	server "github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -82,7 +82,7 @@ func newPairingFixture(t *testing.T) *pairingFixture {
 		SecurityEnrollment: enrollment, LocalNodeID: admin.NodeID, DiscoveryPort: discoveryPort,
 		ProcessNonce: uuid.NewString(), SecureBind: secureListener.Addr().String(), Shutdown: func() {},
 	}
-	handler, err := server.NewHandlerWithConfig(store, "fixture-only-key", config)
+	handler, err := server.New(store, "fixture-only-key", config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func (f *pairingFixture) restartServers(t *testing.T) {
 		SecurityEnrollment: f.enrollment, LocalNodeID: f.admin.NodeID, DiscoveryPort: f.discoveryPort,
 		ProcessNonce: uuid.NewString(), SecureBind: secureListener.Addr().String(), Shutdown: func() {},
 	}
-	f.handler, err = server.NewHandlerWithConfig(f.store, "fixture-only-key", config)
+	f.handler, err = server.New(f.store, "fixture-only-key", config)
 	if err != nil {
 		t.Fatal(err)
 	}

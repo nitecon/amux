@@ -67,6 +67,19 @@ func taskQuestionComment(question string, options []string) string {
 	return body.String()
 }
 
+const checkoutQuestionPrefix = "I cannot start work because the checkout is blocked. "
+const checkoutQuestionSuffix = ". Can you resolve this checkout issue?"
+
+// CheckoutBlockQuestion identifies the question generated for a checkout block.
+func CheckoutBlockQuestion(reason string) string {
+	return checkoutQuestionPrefix + strings.TrimSpace(reason) + checkoutQuestionSuffix
+}
+
+func (q TaskQuestion) IsCheckoutBlockQuestion() bool {
+	return q.Origin != nil && len(q.Options) == 0 && len(q.Question) > len(checkoutQuestionPrefix)+len(checkoutQuestionSuffix) &&
+		strings.HasPrefix(q.Question, checkoutQuestionPrefix) && strings.HasSuffix(q.Question, checkoutQuestionSuffix)
+}
+
 // AskTaskQuestion records an open question from the active owner of a task.
 // The question is also posted as an agent comment so the task thread keeps
 // the full history. Ownership and status are unchanged.

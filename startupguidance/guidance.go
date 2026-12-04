@@ -5,7 +5,7 @@ import (
 	"context"
 	"path/filepath"
 
-	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/worktrees"
 )
 
 const (
@@ -33,7 +33,7 @@ func CheckoutInstruction(project string) string {
 }
 
 func managedTaskWorktree(project string) bool {
-	return projectid.IsManagedWorktree(context.Background(), filepath.Clean(project))
+	return worktrees.New(filepath.Clean(project)).IsManagedWorktree(context.Background())
 }
 
 func LocalConversationContext(codeTools, memoryTools bool, memories string) string {

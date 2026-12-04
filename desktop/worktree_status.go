@@ -8,7 +8,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
-	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/worktrees"
 )
 
 type worktreeStatusView struct {
@@ -58,7 +58,7 @@ func (v *worktreeStatusView) bind(checkout string, parent context.Context) (uint
 	return generation, ctx
 }
 
-func (v *worktreeStatusView) finish(generation uint64, result projectid.WorktreeStatus, err error) {
+func (v *worktreeStatusView) finish(generation uint64, result worktrees.WorktreeStatus, err error) {
 	if generation != v.generation {
 		return
 	}
@@ -118,7 +118,7 @@ func (b *Browser) refreshWorktreeStatus() {
 		defer b.wg.Done()
 		readCtx, cancel := context.WithTimeout(ctx, 11*time.Second)
 		defer cancel()
-		result, err := projectid.ReadWorktreeStatus(readCtx, checkout)
+		result, err := worktrees.New(checkout).ReadWorktreeStatus(readCtx)
 		b.dispatch(func() {
 			b.mu.Lock()
 			closing := b.closing

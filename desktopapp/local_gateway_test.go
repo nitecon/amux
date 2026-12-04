@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/gatewayclient"
-	"github.com/nitecon/amux/gatewayprocess"
+	"github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -34,7 +34,7 @@ func TestLocalGatewayServesProjectsAndPersistsTasks(t *testing.T) {
 		t.Helper()
 		const key = "synthetic-desktop-local-key"
 		t.Setenv("AMUX_GO_TEST_GATEWAY_KEY", key)
-		endpoint, stop, err := gatewayprocess.StartHTTP(ctx, cli, db, "127.0.0.1:0", "AMUX_GO_TEST_GATEWAY_KEY", os.Stderr)
+		endpoint, stop, err := gateway.StartHTTPProcess(ctx, cli, db, "127.0.0.1:0", "AMUX_GO_TEST_GATEWAY_KEY", os.Stderr)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,5 +1,10 @@
 # Task worktrees
 
+The [worktrees package](../worktrees/worktrees.go) owns the Git worktree
+lifecycle. Call `worktrees.New(checkoutDirectory)` to provision, inspect,
+lock, or clean up worktrees for that checkout. The worker runtime schedules
+cleanup on startup, on its timer, and around task execution.
+
 Status: Release A implementation is complete. Task worktree provisioning,
 managed-worktree startup guidance, and cleanup are implemented. The configured
 client reconciles on startup and every five minutes, including while idle, and
@@ -21,8 +26,8 @@ continue on another machine, or in the same folder on one machine, without
 depending on what a previous agent left on disk.
 
 - Task `abc-123` is worked on branch `amux/abc-123` in worktree `abc-123`.
-- A subtask has its own branch and worktree, created from its parent task's
-  branch.
+- A subtask has its own branch and worktree. Its starting point depends on
+  whether the parent is still developing or has already integrated its work.
 - A review has its own worktree, created from the submitted commit.
 - If the folder is missing (another machine, or it was cleaned up), amux checks
   it out again from the pushed branch.
@@ -51,12 +56,21 @@ Record the repository identity, remote, branch, and prefix when the branch is
 first published. Confirm that the receiving checkout belongs to the same
 repository and can fetch the recorded commit.
 
-A subtask's branch starts from its parent task's branch, so the subtasks
-converge on the parent's code. A subtask can pull later commits from the
-parent branch.
+The checkout binding records the base branch, required commit when applicable,
+and integration target. Checkout, submission, and reassignment use that decision.
+A child of an active coding parent waits for the parent to publish its branch,
+then starts from that branch and merges back into it. For a follow-up to
+completed work, fetch the surviving integration target and verify it contains
+the required parent commit. Start the follow-up from the fetched tip. A
+coordination task can complete without a code submission. A cross-project
+delegation sender inspects the receiving task’s outcome.
 
 A review is its own task. Its branch and worktree start from the submitted
 commit of the task under review, so the reviewer checks committed work only.
+In a repository above the worktree size limit, an exact-revision review can
+use the shared default checkout only while its tip matches the submitted SHA.
+If the tip has advanced, the worker reports the required SHA and preserves
+the shared checkout.
 When the author pushes changes in response to the review, the review branch
 fast-forwards to the new submitted commit.
 
@@ -110,8 +124,8 @@ uses a worktree. Large repositories use the assigned existing checkout.
    and add the worktree from it.
 3. **Neither exists on first checkout.** Create the branch, add the worktree,
    and push the branch with its upstream set. A top-level task starts from the
-   default branch, a subtask from its parent task's branch, and a review from
-   the submitted commit. For a previously published task, report a missing
+   fetched remote default branch. A child uses its recorded base and a review
+   starts at the exact submitted commit. For a previously published task, report a missing
    branch or commit as blocked.
 
 amux then starts the agent with the worktree as its checkout.
@@ -147,14 +161,13 @@ transition.
 The last agent to commit and push the task changes owns the merge and runs it
 in the task worktree. The merge is assigned work. If that agent is unavailable
 or inactive, the usual [nudge path](goals/tasks.md#delegation-and-recovery)
-applies and the merge is delegated to another eligible agent. A subtask merges
-into its parent task's branch. A top-level task merges into the default branch.
+applies and the merge is delegated to another eligible agent. Each task merges
+into its recorded integration target. For active parent work this is the parent branch. For a follow-up it is the surviving target.
 A large repository has no task branch to merge: its commits are already on the
 default branch, and completion verifies the pushed commit. If branch protection
 prevents a direct push, ask a task question and keep the task blocked.
 
-1. Fetch and integrate the latest target branch (parent for a subtask, default
-   for a top-level task). Evaluate the combined result,
+1. Fetch and integrate the latest recorded target branch. Evaluate the combined result,
    resolve conflicts, and confirm the task changes still work with upstream.
 2. Push the result without force, or use the required pull-request flow. If the
    target branch moves, integrate the new upstream before pushing again.
@@ -198,8 +211,11 @@ removal, recheck the task's completion conditions, execution leases, Git
 status, and recoverability of the exact commit. Keep unfamiliar worktrees,
 untracked user files, and in-progress Git operations for review. Deduplicate
 cleanup questions for an unchanged candidate set. The maintenance hook
-removes local worktrees only. Remote branch retirement follows verified merge
-and must check that the branch tip has not changed.
+removes local worktrees only. Before retiring a remote branch, the gateway
+checks open descendants and checkout, review, and integration dependencies. It coordinates retirement
+with new attachments. Git deletes only the expected remote tip. A worker
+that restarts after Git succeeds reconciles the missing ref with the recorded
+retirement before allowing new attachments.
 
 When launching an agent in a task worktree, include this instruction in its
 startup guidance: “You are already in this task’s worktree. Work in this
@@ -230,9 +246,8 @@ checkout and use its existing task branch. Do not create another worktree.”
   that repository. Waiting for a checkout does not count toward inactivity
   reassignment.
 - **Branch origins.** A top-level task branches from the default branch. A
-  subtask branches from its parent task's branch. A review gets its own
-  worktree at the submitted commit and fast-forwards when the author pushes
-  changes.
+  subtask uses its recorded base according to the parent’s integration state.
+  A review gets its own worktree at the submitted commit.
 - **Handoff and cleanup.** Same-project delegation requires a verified published
   commit. Forced reassignment discards unpublished work, and the successor
   starts from the last published commit. The successor preloads the existing

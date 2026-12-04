@@ -298,7 +298,7 @@ func TestCloneRepositoryPopulatesEmptyDestinationAndHonorsReservation(t *testing
 		t.Fatal(err)
 	}
 	defer func() { _ = file.Close() }()
-	if err := tryCloneLock(file); err != nil {
+	if err := TryReservationLock(file); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(destination); err != nil {

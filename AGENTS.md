@@ -16,7 +16,7 @@
 
 - Keep client and server settings separate. Use `config.Get()` for client settings and `config.GetServer()` for server settings. Protect publication with separate mutexes and treat returned maps, slices, and pointed-to values as read-only.
 - Apply settings changes by writing the file first, then calling the same loader used at startup. The loader reads and validates before publishing under its mutex. A failed load returns the error and preserves the active settings. Keep getters free of deep copies.
-- Keep server runtime settings in YAML. Start the server with `amux server --config PATH` and let `server.Start` read the active settings.
+- Keep server runtime settings in YAML. Start the server with `amux server --config PATH` and let `gateway.Start` read the active settings.
 - Desktop, headless clients, and stdio MCP use `$HOME/.amux/config.yaml` for gateway connectivity. Keep machine-specific settings in `$HOME/.amux/device.yaml`. Load fleet policy from the gateway's authenticated API and apply device-local limits.
 
 # State machine

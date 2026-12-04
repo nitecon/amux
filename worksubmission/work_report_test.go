@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/gatewayclient"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 )
 
 func TestBuildLocalReportGroupsAmuxTrailersFilesAndUntraileredCommitsReadOnly(t *testing.T) {
