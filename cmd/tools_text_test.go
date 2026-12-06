@@ -337,6 +337,7 @@ func TestToolsTextPayloadPinnedParity(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			wantOut, wantErr, wantCode := runPinnedAgentTools(t, binary, dir, args)
+			wantErr = normalizeReferenceTextUsage(wantErr, args[0])
 			native := append([]string{"tools", "--directory", dir}, args...)
 			out, stderr, err := runTextCommand(t, native, "")
 			code := 0
@@ -352,6 +353,13 @@ func TestToolsTextPayloadPinnedParity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func normalizeReferenceTextUsage(stderr, command string) string {
+	for _, executable := range []string{"agent-tools", "agent-tools.exe"} {
+		stderr = strings.Replace(stderr, "\nUsage: "+executable+" "+command+" ", "\nUsage: amux tools "+command+" ", 1)
+	}
+	return stderr
 }
 
 func TestToolsSedPayloadWritePinnedParity(t *testing.T) {
@@ -390,5 +398,30 @@ func TestToolsSedPayloadWritePinnedParity(t *testing.T) {
 	}
 	if out != actualOut || stderr != actualErr || code != actualCode || !bytes.Equal(reference, actual) {
 		t.Fatalf("reference (%q,%q,%d,%q), native (%q,%q,%d,%q)", out, stderr, code, reference, actualOut, actualErr, actualCode, actual)
+	}
+}
+
+func TestToolsTextConflictUsageNamesNativeCommand(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"tools", "grep", "--pattern-file", "p", "data"}, "\nUsage: amux tools grep --pattern-file <FILE> [PATTERN] [PATHS]...\n"},
+		{[]string{"tools", "sed", "--regex", "cat", "--replace", "dog", "--replacement-file", "r", "data"}, "\nUsage: amux tools sed --regex <PATTERN> --replace <REPLACEMENT> <EXPRESSION> [PATHS]...\n"},
+	} {
+		out, stderr, err := runTextCommand(t, tc.args, "")
+		if code, ok := textExitCode(err); !ok || code != 2 || out != "" || !strings.Contains(stderr, tc.want) || strings.Contains(stderr, "Usage: agent-tools") {
+			t.Fatalf("%v: stdout=%q stderr=%q error=%v", tc.args, out, stderr, err)
+		}
+	}
+}
+
+func TestReferenceTextUsageNormalizationIsLimitedToUsageLine(t *testing.T) {
+	for _, executable := range []string{"agent-tools", "agent-tools.exe"} {
+		raw := "error: " + executable + " remains literal\n\nUsage: " + executable + " grep --pattern-file <FILE> [PATTERN] [PATHS]...\n"
+		want := "error: " + executable + " remains literal\n\nUsage: amux tools grep --pattern-file <FILE> [PATTERN] [PATHS]...\n"
+		if got := normalizeReferenceTextUsage(raw, "grep"); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
 	}
 }
