@@ -62,7 +62,7 @@ jobs:
           cp go.mod target/proof.mod
           cp go.sum target/proof.sum
           go mod edit -modfile=target/proof.mod -require=github.com/yalue/onnxruntime_go@v1.11.0 -require=github.com/sugarme/tokenizer@v0.3.0
-          go test -modfile=target/proof.mod -mod=mod -tags inferenceproof -timeout 30m ./memory -run '^TestInferenceProof$' -v
+          go test -modfile=target/proof.mod -mod=mod -tags inferenceproof -timeout 30m ./memory -run '^TestInference(Proof|Runtime)$' -v
       - name: Run inference proof in an offline scratch image
         if: runner.os == 'Linux'
         shell: bash

@@ -1,25 +1,22 @@
 # Native inference proof and packaging considerations
 
-Status: a runnable tagged test and CI workflow, validated locally on Linux.
-Production backend and model packaging remain undecided. The existing product
-minimum remains macOS 12.0. The proof supports a backend decision; a few vectors
-do not establish full retrieval parity.
+Status: `memory/` contains an inference backend using the tested ONNX Runtime
+and tokenizer. Its original proof passed native Linux x86_64, macOS ARM64 and
+Windows x86_64 CI, including an offline Linux scratch Docker run, at `f024f15`.
+The new backend passes the tagged proof and backend tests on Linux; CI execution
+of the backend itself on all three platforms and in scratch remains pending.
+Retrieval wiring and release packaging are not implemented. The existing product
+minimum remains macOS 12.0. These fixtures do not establish full retrieval parity.
 
-## Candidate and observed evidence
+## Backend and observed evidence
 
-The ignored `target/native-inference` proof runs the pinned MiniLM and Jina ONNX
-models with `github.com/sugarme/tokenizer` v0.3.0 and
-`github.com/yalue/onnxruntime_go` v1.38.0 / ONNX Runtime 1.31.0. It applies a
-model-specific NFD/BERT normalization fix, mean pooling and L2 normalization.
-The new tagged test asserts its numerical results. The reference embedding
-fixtures were extracted from the pinned `memory` v1.13.11 executable using
-synthetic inputs. On the inspected Linux host, ASCII, accented/CJK, and a
-256-token truncation fixture differ by at most 1.08e-7 from those references.
-
-A second ignored copy of the same proof, with only the binding/runtime pair
-changed to `onnxruntime_go` v1.11.0 and ONNX Runtime 1.18.1, ran both models on
-Linux. All three existing reference embedding fixtures reported zero float32
-maximum difference. Its Jina single-example logits were approximately
+The backend uses `github.com/sugarme/tokenizer` v0.3.0,
+`github.com/yalue/onnxruntime_go` v1.11.0 and ONNX Runtime 1.18.1. It applies
+model-specific NFD/BERT normalization, truncation, mean pooling and L2
+normalization. The synthetic embedding fixtures were extracted from pinned
+`memory` v1.13.11. On the inspected Linux host the ASCII, accented/CJK and
+256-token truncation vectors each had zero float32 maximum difference. The
+Jina single-example logits were approximately
 `[-0.7736261, -3.7150898, -1.9287102]`, with padded batch values within about
 2e-6. These logits currently have no independently captured pinned-reference
 logit golden. The saved reference search output orders kittens, feline, train;
@@ -32,9 +29,34 @@ macOS library declares minimum macOS 11.0; the 1.20.1 library declares 13.3,
 and the 1.31.0 library declares 14.0. The app's
 [`Info.plist`](../packaging/macos/Info.plist) declares 12.0. The older pair is
 therefore a candidate for the existing floor, not proof that it runs on macOS
-12. The two models executed on Linux with this runtime; target execution and
-complete retrieval parity still need testing. ONNX Runtime documents the API version
+12. Both models ran in the original three-platform proof, but the new backend
+still needs those platform runs and complete retrieval parity testing. ONNX Runtime documents the API version
 negotiation through [`OrtApiBase.GetApi`](https://onnxruntime.ai/docs/api/c/struct_ort_api_base.html).
+
+`InferenceAssetDirectory()` resolves `$HOME/.amux/inference`. `OpenInference`
+verifies locally provisioned files using the embedded manifest, then initializes
+the sessions; it does not download or install files. The required layout is:
+
+```text
+minilm/model.onnx
+minilm/tokenizer.json
+jina/model.onnx
+jina/tokenizer.json
+runtime/libonnxruntime.so          # Linux
+runtime/libonnxruntime.dylib       # macOS
+runtime/onnxruntime.dll            # Windows
+runtime/onnxruntime_providers_shared.dll # Windows
+```
+
+Provision only the runtime files for the platform. `Embed` returns the MiniLM
+vector, and `Rerank` accepts already formatted documents and returns sigmoid
+scores in input order. One process may hold one active inference environment;
+`Close` releases it. Calls are serialized and each session uses two intra-op
+threads and one inter-op thread. Context cancellation is checked during asset
+verification, while waiting for ownership, and around inference calls. An
+in-flight native call itself cannot be interrupted; `Close` waits for it.
+There is no model installer, retrieval integration, local offline memory store,
+or CLI/MCP wiring yet.
 
 ## Reproducible artifact inventory
 
@@ -64,47 +86,43 @@ redistributing weights; this proof does not change the release package.
 | Jina `tokenizer_config.json` | same revision | `d291c6652d96d56ffdbcf1ea19d9bae5ed79003f7648c627e725a619227ce8fa` |
 | Jina `special_tokens_map.json` | same revision | `06e405a36dfe4b9604f484f6a1e619af1a7f7d09e34a8555eb0b77b66318067f` |
 
-The corresponding v1.31.0 NuGet SHA-256 is
-`7e35fdb4f5adb62f01e60798e2e5ed05108f5fbbe1cca03fbcc37903cf7c5e3b`;
-it is useful for reproducing the original Linux experiment, but its macOS
-library does not meet the current floor. NuGet's 1.18.1 native RID set includes
+NuGet's 1.18.1 native RID set includes
 Linux x64, macOS ARM64, and Windows x64. This package has no Linux x64
 `providers_shared` file; the Windows package contains one. The CPU proof must
 verify which files it actually loads on each target rather than assuming they
 are interchangeable with GPU-provider packages.
 
 Keep the package's MIT `LICENSE` and `ThirdPartyNotices.txt` with any deployed
-runtime. `onnxruntime_go` v1.11.0 is MIT, `sugarme/tokenizer` v0.3.0 is
-Apache-2.0, and their transitive module licenses also need inventory. Microsoft's
+runtime. `onnxruntime_go` v1.11.0 is MIT and `sugarme/tokenizer` v0.3.0 is
+Apache-2.0; Go dependency notices are in `packaging/third-party-licenses.txt`.
+Microsoft's
 [Visual C++ redistribution terms](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
 are separate from ONNX Runtime's MIT license and require review before bundling
 or distributing the VC runtime. The model files are approximately 90 MB and
 151 MB respectively before tokenizers, native libraries, and caches.
 
-## Smallest CI proof
+## CI proof
 
 The tagged test in `memory/inference_proof_test.go` uses a small manifest of
-immutable URLs, sizes, and SHA-256 values. CI copies the root module files to an
-ignored `target/proof.mod` and pins test-only dependencies there, keeping
-ordinary `go build ./...` dependency graphs unchanged. It runs only
-when an explicit proof job invokes it; no updater or release archive changes
-are needed. Fetch the exact package and model files into an isolated CI cache;
+immutable URLs, sizes, and SHA-256 values. The SDK and tokenizer are now direct
+root-module dependencies. CI still copies module files to an ignored
+`target/proof.mod` for the tagged tests; no updater or release archive changes
+are needed. The workflow fetches the exact package and model files into an isolated CI cache;
 validate the package and each extracted/native file as well as all model and
 tokenizer hashes on every use, including cache hits. Restrict extracted paths
 to the allowlist. Keep synthetic golden vectors and token IDs as small source
 fixtures, not the proof's local SQLite database, logs, user data, large model
 files, or an installed profile.
 
-Run the same harness natively on Linux x86_64, Windows x86_64, and macOS ARM64,
-using the existing runner matrix as a starting point. Each job uses the same
+The workflow runs the original proof and the new backend tests natively on
+Linux x86_64, Windows x86_64, and macOS ARM64. Each job uses the same
 1.18.1 API-18 library and byte-identical model/tokenizer snapshots, an explicit
 absolute library path, CPU execution, fixed test data, empty isolated HOME and
 model cache, no installed `memory` helper, and fail-closed initialization. It
-must emit platform, architecture, runner OS version, binding/runtime versions,
-asset hashes, selected tensor names/shapes, and test results without printing
-private content. The Go harness should turn the existing print-only code into
-assertions and fail on a missing library, bad checksum, invalid tensor or
-unsupported model. A cache is a speed optimization, not a source of truth.
+logs platform, architecture, binding/runtime versions, asset hashes and test
+results. The tests assert the model outputs and fail on missing files, bad
+checksums, invalid tensor shapes or unsupported platforms. A cache is a speed
+optimization, not a source of truth.
 
 Tests should compare:
 
@@ -140,10 +158,11 @@ the existing GitHub Windows image may already have these installed and is not
 a clean-install proof. Check the built Go executable's own imports as well.
 Windows tests must load the DLL from an explicit verified path and execute both
 models; compiling on Linux or passing a startup `--help` test is insufficient.
-The candidate binding calls `LoadLibrary` on Windows. An absolute path to the
-main DLL does not by itself constrain [dependency lookup](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-search-order).
-Before production, verify and test a safe dependency search policy and the
-actual loaded module paths; selecting that policy is part of the backend gate.
+The binding calls `LoadLibrary` on Windows. The new backend first loads the
+verified absolute path using `LoadLibraryEx` with DLL-directory and System32
+search flags, without changing process-wide search settings. The new Windows
+backend test and clean-install behavior remain to be verified in CI; an absolute
+path alone does not constrain [dependency lookup](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-search-order).
 
 The Linux x64 runtime depends on the dynamic loader, glibc through 2.27,
 `libstdc++.so.6` through GLIBCXX_3.4.22, `libgcc_s`, `libm`, `libdl`, `librt`
@@ -155,16 +174,18 @@ separate `FROM scratch` image with `--network none`. Its model and runtime
 assets come from the verified proof cache and are reverified inside the image.
 This experimental image does not modify the production Dockerfile or establish
 that an actual packaged server has the right dependencies or notices.
-On the development Linux host, the assembled filesystem also passed the same
-assertions under an unprivileged Bubblewrap sandbox with a separate network
-namespace and non-root UID. Docker daemon access was denied there, so that run
-does not establish a successful Docker build or container run; CI runs those.
+The original proof passed the actual offline scratch Docker run in CI at
+`f024f15`. The updated workflow also runs the new backend test in that image;
+its CI result is pending. The backend test passed locally in an unprivileged,
+network-isolated Bubblewrap filesystem, which is separate from Docker evidence.
 
-A host experiment built the older proof with the current Dockerfile's static
+A host experiment built the proof with the current Dockerfile's static
 linker flags. The linker warned about `dlopen` in static glibc binaries, and
 ONNX Runtime initialization segfaulted on that host. The dynamically linked
 scratch proof is therefore a separate approach, not evidence that the current
-static server can load ONNX Runtime. Verify a future packaged server separately.
+static server can load ONNX Runtime. The backend detects and rejects a static
+Linux executable before loading the runtime. Verify a future packaged server
+separately.
 
 ## Deployment boundary to evaluate
 

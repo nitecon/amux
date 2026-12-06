@@ -51,7 +51,7 @@ done < "$stage/dependencies.txt"
 
 # Validate the compiled test executable itself against the staged cache before
 # trying the container; the test rechecks all hashes on every invocation.
-(cd memory && AMUX_INFERENCE_PROOF_CACHE="$stage/assets" "$stage/proof.test" -test.run '^TestInferenceProof$' -test.v -test.timeout 20m)
+(cd memory && AMUX_INFERENCE_PROOF_CACHE="$stage/assets" "$stage/proof.test" -test.run '^TestInference(Proof|Runtime)$' -test.v -test.timeout 20m)
 if [[ "$mode" == --prepare-only ]]; then exit 0; fi
 
 cat > "$stage/Dockerfile" <<'DOCKERFILE'
@@ -63,7 +63,7 @@ COPY assets/ /proof/assets/
 USER 65532:65532
 WORKDIR /proof/memory
 ENV HOME=/tmp TMPDIR=/tmp AMUX_INFERENCE_PROOF_CACHE=/proof/assets
-ENTRYPOINT ["/proof/memory/proof.test", "-test.run=^TestInferenceProof$", "-test.v", "-test.timeout=20m"]
+ENTRYPOINT ["/proof/memory/proof.test", "-test.run=^TestInference(Proof|Runtime)$", "-test.v", "-test.timeout=20m"]
 DOCKERFILE
 docker build -t "$image" "$stage"
 image_built=1
