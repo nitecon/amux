@@ -90,7 +90,13 @@ func TestRepositoryLimitIncludesExternalLFSAndExcludesCheckout(t *testing.T) {
 	}
 }
 
-func TestForcedHandoffPreservesUnpublishedWork(t *testing.T) {
+func TestHandoffPreservesUnpublishedWork(t *testing.T) {
+	t.Run("forced receipt has no pinned commit", func(t *testing.T) { testHandoffPreservesUnpublishedWork(t, false) })
+	t.Run("voluntary receipt pins the verified commit", func(t *testing.T) { testHandoffPreservesUnpublishedWork(t, true) })
+}
+
+func testHandoffPreservesUnpublishedWork(t *testing.T, pinned bool) {
+	t.Helper()
 	ctx := t.Context()
 	origin, directory := t.TempDir(), t.TempDir()
 	fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
@@ -113,9 +119,11 @@ func TestForcedHandoffPreservesUnpublishedWork(t *testing.T) {
 	}
 	request.Published = true
 	request.HandoffID = uuid.NewString()
-	request.HandoffCommit, err = gitValue(ctx, path, "rev-parse", "HEAD")
-	if err != nil {
-		t.Fatal(err)
+	if pinned {
+		request.HandoffCommit, err = gitValue(ctx, path, "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	tracked, unpublished := filepath.Join(path, "tracked"), filepath.Join(path, "unpublished")
 	if err := os.WriteFile(tracked, []byte("staged\n"), 0600); err != nil {
@@ -134,7 +142,7 @@ func TestForcedHandoffPreservesUnpublishedWork(t *testing.T) {
 	lease.Close()
 	for i := 0; i < 2; i++ {
 		if _, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "pending changes") {
-			t.Fatalf("dirty forced handoff attempt %d: %v", i, err)
+			t.Fatalf("dirty handoff attempt %d: %v", i, err)
 		}
 		if content, err := os.ReadFile(tracked); err != nil || string(content) != "unstaged\n" {
 			t.Fatalf("unstaged work lost: %q %v", content, err)
@@ -160,18 +168,20 @@ func TestForcedHandoffPreservesUnpublishedWork(t *testing.T) {
 	if head, err := gitValue(ctx, path, "rev-parse", "HEAD"); err != nil || head != local {
 		t.Fatalf("local commit lost: %s %v", head, err)
 	}
-	// Publishing is the user's explicit reconciliation; a clean handoff and
-	// retry must now succeed without changing the published commit.
+	// Publishing is the user's explicit reconciliation. A forced receipt has
+	// no commit to pin; a voluntary receipt still fences its verified commit.
 	fixtureGit(t, path, "push", "origin", request.Branch)
-	if _, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "does not match handoff commit") {
-		t.Fatalf("stale handoff receipt accepted an advanced branch: %v", err)
+	if pinned {
+		if _, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "does not match handoff commit") {
+			t.Fatalf("stale handoff receipt accepted an advanced branch: %v", err)
+		}
+		request.HandoffID = uuid.NewString()
+		request.HandoffCommit = local // Model a separate receipt for the reconciled branch.
 	}
-	request.HandoffID = uuid.NewString()
-	request.HandoffCommit = local // A new receipt identifies the reconciled branch.
 	for i := 0; i < 2; i++ {
 		lease, err := New(directory).EnsureTaskCheckout(ctx, request)
 		if err != nil {
-			t.Fatalf("clean forced handoff attempt %d: %v", i, err)
+			t.Fatalf("clean handoff attempt %d: %v", i, err)
 		}
 		lease.Close()
 		if head, err := gitValue(ctx, path, "rev-parse", "HEAD"); err != nil || head != local {

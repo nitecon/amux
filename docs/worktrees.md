@@ -118,10 +118,8 @@ uses a worktree. Large repositories use the assigned existing checkout.
 
 1. **The folder exists.** Fetch the task branch and fast-forward. If the folder
    has uncommitted changes or has diverged from the remote branch, stop and
-   report on the task. Never reset. The exception is a folder left by an
-   execution that was fenced by forced reassignment: after verifying the old
-   worker has stopped and the checkout lock is held, its unpublished changes
-   are discarded and the folder is brought to the published branch.
+   report on the task. Preserve unpublished work, including after forced
+   reassignment; never reset or discard it.
 2. **The folder is missing and the branch is on the remote.** Fetch the branch
    and add the worktree from it.
 3. **Neither exists on first checkout.** Create the branch, add the worktree,
@@ -145,8 +143,10 @@ Only pushed commits reach another machine. Handoff therefore means pushed:
   worktree needs its own build.
 - Forced reassignment preserves unpublished work in existing checkouts. A
   clean successor checkout starts from the last published commit; dirty or
-  divergent checkouts block. Publishing recovered work also requires a handoff
-  receipt for that published commit before execution can resume. See
+  divergent checkouts block. Once the old writer has stopped, an operator can
+  reconcile and publish the recovered work to the bound task branch; the
+  waiting worker retries. Timed forced handoffs do not pin a commit. A voluntary
+  handoff pins its verified commit and blocks if the branch has since advanced. See
   [delegation and recovery](goals/tasks.md#delegation-and-recovery).
 
 One agent writes in a task folder at a time. The author, each subtask, and the
