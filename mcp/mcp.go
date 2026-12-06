@@ -141,7 +141,6 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	}
 	runner := bundledToolRunner{Executable: executable, OverrideDirectory: os.Getenv("AMUX_BUNDLED_DIR"), Directory: binding.Directory}
 	configuredWorkPreferences := os.Getenv("AMUX_WORK_SUBMISSION_PREFERENCES")
-	instructions := mcpStartupInstructionsFor(ctx, origin.Provider, os.Getenv("AMUX_AGENT_PROVIDER"), runner, standalone)
 	taskTools := gateway.AgentTaskTools()
 	if standalone {
 		taskTools = gateway.StandaloneConversationTaskTools()
@@ -174,6 +173,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	}
 	tools = append(tools, filesystemTools...)
 	tools = append(tools, textTools...)
+	instructions := mcpStartupInstructionsFor(ctx, origin.Provider, os.Getenv("AMUX_AGENT_PROVIDER"), runner, standalone, tools)
 	return toolCatalog{tools: tools, instructions: instructions, call: func(callCtx context.Context, name string, args json.RawMessage) (storage.ToolResult, error) {
 		if name == "grep" || name == "sed" {
 			return callTextTool(callCtx, runner.workingDirectory(), name, args), nil
@@ -244,7 +244,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	}}
 }
 
-func mcpStartupInstructionsFor(ctx context.Context, explicitProvider, environmentProvider string, runner bundledToolRunner, localConversation bool) string {
+func mcpStartupInstructionsFor(ctx context.Context, explicitProvider, environmentProvider string, runner bundledToolRunner, localConversation bool, tools []storage.TaskTool) string {
 	provider := explicitProvider
 	if provider == "" {
 		provider = environmentProvider
@@ -255,22 +255,23 @@ func mcpStartupInstructionsFor(ctx context.Context, explicitProvider, environmen
 	if _, supplied := os.LookupEnv("AMUX_DESKTOP_GUIDANCE"); supplied {
 		return ""
 	}
-	return nativeMCPStartupInstructions(ctx, runner, localConversation)
+	return nativeMCPStartupInstructions(ctx, runner, localConversation, tools)
 }
 
-func nativeMCPStartupInstructions(ctx context.Context, runner bundledToolRunner, localConversation bool) string {
+func nativeMCPStartupInstructions(ctx context.Context, runner bundledToolRunner, localConversation bool, tools []storage.TaskTool) string {
 	query, ok := startupguidance.MemoryQuery(runner.workingDirectory())
 	if !ok {
 		return ""
 	}
-	codeTools, memoryTools := false, false
-	for _, tool := range runner.AvailableTools() {
-		codeTools = codeTools || tool.Name == "code_symbols"
-		memoryTools = memoryTools || tool.Name == "memory_search"
+	capabilities := startupguidance.Tools{}
+	for _, tool := range tools {
+		capabilities.Code = capabilities.Code || tool.Name == "code_symbols"
+		capabilities.Search = capabilities.Search || tool.Name == "code_search"
+		capabilities.Memory = capabilities.Memory || tool.Name == "memory_search"
 	}
 	memories := bundledtools.DurableMemoriesContext(ctx, runner.workingDirectory(), query)
 	if localConversation {
-		return startupguidance.LocalConversationContext(codeTools, memoryTools, memories) + startupguidance.CheckoutInstruction(runner.workingDirectory())
+		return startupguidance.LocalConversationContext(capabilities, memories) + startupguidance.CheckoutInstruction(runner.workingDirectory())
 	}
-	return startupguidance.ContextForCheckout(runner.workingDirectory(), codeTools, memoryTools, memories)
+	return startupguidance.ContextForCheckout(runner.workingDirectory(), capabilities, memories)
 }

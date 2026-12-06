@@ -11,6 +11,7 @@ import (
 	"github.com/nitecon/amux/providers/acp"
 	"github.com/nitecon/amux/providers/claude"
 	"github.com/nitecon/amux/providers/codex"
+	"github.com/nitecon/amux/providers/process"
 )
 
 func antigravityCommand(prefs Preferences) ([]string, error) {
@@ -81,12 +82,17 @@ func startCodex(ctx context.Context, options StartOptions, sink conversation.Sin
 	config := codex.Config{
 		Command: options.Command, Directory: options.Directory, ResumeID: options.ResumeID, Env: options.Env, MCP: options.MCP,
 	}
-	if options.MCP != nil {
-		config.DeveloperInstructions = codex.DeveloperInstructions(options.Directory)
-	}
+	config.DeveloperInstructions = codexInstructions(options)
 	session, err := codex.Start(ctx, config, sink)
 	if err != nil {
 		return nil, err
 	}
 	return session, nil
+}
+
+func codexInstructions(options StartOptions) string {
+	if options.MCP == nil || options.MCP.Env[process.ManagedMCPEnv] != "1" {
+		return ""
+	}
+	return codex.DeveloperInstructions(options.Directory)
 }

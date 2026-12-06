@@ -265,13 +265,13 @@ func TestNativeMCPInitializeUsesMemoryOnlyRecallAndCapabilityHints(t *testing.T)
 	if err := json.Unmarshal([]byte(lines[0]), &initialized); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"[Amux session guidance]", "amux memory_search", "memory_update", recalled} {
+	for _, want := range []string{"[Amux session guidance]", "code_symbols", "amux memory_search", "memory_update", recalled} {
 		if !strings.Contains(initialized.Result.Instructions, want) {
 			t.Fatalf("initialize instructions missing %q: %q", want, initialized.Result.Instructions)
 		}
 	}
-	if strings.Contains(initialized.Result.Instructions, "code_search") || !strings.Contains(lines[1], `"name":"code_search"`) {
-		t.Fatalf("gateway-bound install should expose native search without helper startup guidance: instructions=%q tools=%s", initialized.Result.Instructions, lines[1])
+	if !strings.Contains(initialized.Result.Instructions, "code_search") || !strings.Contains(lines[1], `"name":"code_search"`) {
+		t.Fatalf("gateway-bound install should expose and advertise native search: instructions=%q tools=%s", initialized.Result.Instructions, lines[1])
 	}
 	if !strings.Contains(lines[1], `"name":"code_symbols"`) {
 		t.Fatal("memory-only install omitted native file symbols")

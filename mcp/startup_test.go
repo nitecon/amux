@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	gatewayclient "github.com/nitecon/amux/gateway/client"
+	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker"
 )
 
 func TestMCPStartupInstructionsRespectCodexAndDesktopPrecedence(t *testing.T) {
@@ -21,17 +25,48 @@ func TestMCPStartupInstructionsRespectCodexAndDesktopPrecedence(t *testing.T) {
 	runner := bundledToolRunner{Executable: filepath.Join(t.TempDir(), "amux")}
 
 	_ = os.Unsetenv(key)
-	if got := mcpStartupInstructionsFor(context.Background(), "", "codex", runner, false); got != "" {
+	if got := mcpStartupInstructionsFor(context.Background(), "", "codex", runner, false, nil); got != "" {
 		t.Fatalf("standalone Codex got duplicate MCP instructions: %q", got)
 	}
-	if got := mcpStartupInstructionsFor(context.Background(), "claude", "codex", runner, false); !strings.Contains(got, "Finish code with amux submit-work") {
+	if got := mcpStartupInstructionsFor(context.Background(), "claude", "codex", runner, false, nil); !strings.Contains(got, "Finish code with amux submit-work") {
 		t.Fatal("explicit native provider did not take precedence over inherited provider")
 	}
 	if err := os.Setenv(key, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := mcpStartupInstructionsFor(context.Background(), "claude", "", runner, false); got != "" {
+	if got := mcpStartupInstructionsFor(context.Background(), "claude", "", runner, false, nil); got != "" {
 		t.Fatalf("present empty desktop guidance did not suppress MCP instructions: %q", got)
+	}
+}
+
+func TestMCPStartupGuidanceMatchesHelperFreeCatalog(t *testing.T) {
+	project := t.TempDir()
+	t.Setenv("AMUX_BUNDLED_DIR", filepath.Join(project, "no-helpers"))
+	t.Setenv("AMUX_AGENT_PROVIDER", "claude")
+	t.Setenv("AMUX_DESKTOP_GUIDANCE", "")
+	if err := os.Unsetenv("AMUX_DESKTOP_GUIDANCE"); err != nil {
+		t.Fatal(err)
+	}
+	binding := worker.HandoffBinding{Directory: project, Owner: agent.Origin{Provider: "claude"}}
+	for _, tc := range []struct {
+		name       string
+		client     *gatewayclient.Client
+		wantSearch bool
+	}{
+		{"local", nil, false}, {"gateway", &gatewayclient.Client{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			catalog := mcpTools(context.Background(), tc.client, binding, project, "", nil, tc.client == nil)
+			if !strings.Contains(catalog.instructions, "code_symbols") || !strings.Contains(catalog.instructions, "doc_outline") {
+				t.Fatalf("missing native checkout hints: %q", catalog.instructions)
+			}
+			if got := strings.Contains(catalog.instructions, "code_search"); got != tc.wantSearch {
+				t.Fatalf("search hint=%v, want %v: %q", got, tc.wantSearch, catalog.instructions)
+			}
+			if strings.Contains(catalog.instructions, "memory_search") {
+				t.Fatalf("advertised missing memory helper: %q", catalog.instructions)
+			}
+		})
 	}
 }
 
@@ -50,7 +85,7 @@ func TestMCPStartupGuidanceIsNotSuppressedByMemoryHookConfiguration(t *testing.T
 	if err := os.Unsetenv("AMUX_DESKTOP_GUIDANCE"); err != nil {
 		t.Fatal(err)
 	}
-	got := nativeMCPStartupInstructions(context.Background(), bundledToolRunner{Directory: project, Executable: filepath.Join(project, "amux")}, false)
+	got := nativeMCPStartupInstructions(context.Background(), bundledToolRunner{Directory: project, Executable: filepath.Join(project, "amux")}, false, nil)
 	if !strings.Contains(got, "[Amux session guidance]") {
 		t.Fatalf("hook config suppressed Amux startup guidance: %q", got)
 	}

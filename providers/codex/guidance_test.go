@@ -71,3 +71,20 @@ func TestCodexDeveloperInstructionsPreserveUserAndAncestorConfiguration(t *testi
 		t.Fatalf("ancestor project developer instructions were replaced: %q", got)
 	}
 }
+
+func TestDeveloperInstructionsAdvertiseAvailableNativeTools(t *testing.T) {
+	project := t.TempDir()
+	t.Setenv("CODEX_HOME", filepath.Join(project, "codex"))
+	t.Setenv("AMUX_BUNDLED_DIR", filepath.Join(project, "no-helpers"))
+	t.Setenv("AMUX_DESKTOP_GUIDANCE", "")
+	if err := os.Unsetenv("AMUX_DESKTOP_GUIDANCE"); err != nil {
+		t.Fatal(err)
+	}
+	got := DeveloperInstructions(project)
+	if !strings.Contains(got, "code_symbols") || !strings.Contains(got, "code_search") {
+		t.Fatalf("missing native checkout guidance: %q", got)
+	}
+	if strings.Contains(got, "memory_search") {
+		t.Fatalf("advertised missing memory helper: %q", got)
+	}
+}
