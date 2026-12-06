@@ -8,6 +8,9 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'scripts/inference-proof-scratch.sh'
+      - 'scripts/inference-proof-production-image.sh'
+      - 'Dockerfile'
+      - 'packaging/**'
       - '.github/workflows/native-inference-proof.yml'
   push:
     branches: [main, go-rebuild, 'mvp/**']
@@ -16,6 +19,9 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'scripts/inference-proof-scratch.sh'
+      - 'scripts/inference-proof-production-image.sh'
+      - 'Dockerfile'
+      - 'packaging/**'
       - '.github/workflows/native-inference-proof.yml'
 
 permissions:
@@ -67,3 +73,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: scripts/inference-proof-scratch.sh
+      - name: Run verified inference assets in the production image
+        if: runner.os == 'Linux'
+        shell: bash
+        run: scripts/inference-proof-production-image.sh

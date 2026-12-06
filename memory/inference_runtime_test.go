@@ -5,8 +5,10 @@ package memory
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +16,12 @@ import (
 	"sync"
 	"testing"
 )
+
+type inferenceOfflineTransport struct{}
+
+func (inferenceOfflineTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, fmt.Errorf("unexpected inference network request")
+}
 
 func TestInferenceRuntime(t *testing.T) {
 	var manifest proofManifest
@@ -27,15 +35,13 @@ func TestInferenceRuntime(t *testing.T) {
 	if !filepath.IsAbs(cache) {
 		t.Fatal("asset cache must be absolute")
 	}
-	root := t.TempDir()
-	var archive string
+	root := filepath.Join(t.TempDir(), "models-λ-漢字")
 	for _, a := range manifest.Assets {
 		src := proofDownload(t, cache, a)
-		if strings.HasSuffix(a.Name, ".nupkg") {
-			archive = src
-			continue
-		}
 		dest := filepath.Join(root, filepath.FromSlash(a.Name))
+		if strings.HasSuffix(a.Name, ".nupkg") {
+			dest = filepath.Join(root, "cache", filepath.Base(a.Name))
+		}
 		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -60,12 +66,14 @@ func TestInferenceRuntime(t *testing.T) {
 			}
 		}
 	}
-	runtimeDir := filepath.Join(root, "runtime")
-	if err := os.MkdirAll(runtimeDir, 0755); err != nil {
+	ctx := context.Background()
+	var installManifest inferenceAssetManifest
+	if err := json.Unmarshal(inferenceManifest, &installManifest); err != nil {
 		t.Fatal(err)
 	}
-	proofLibrary(t, archive, runtimeDir, manifest.Libraries[runtime.GOOS+"/"+runtime.GOARCH])
-	ctx := context.Background()
+	if err := installInferenceAssets(ctx, root, io.Discard, installManifest, &http.Client{Transport: inferenceOfflineTransport{}}, runtime.GOOS+"/"+runtime.GOARCH); err != nil {
+		t.Fatalf("offline warm-cache install: %v", err)
+	}
 	engine, err := openInference(ctx, root)
 	if err != nil {
 		t.Fatal(err)
@@ -118,5 +126,8 @@ func TestInferenceRuntime(t *testing.T) {
 	}
 	if _, err := engine.Embed(ctx, "closed"); err == nil {
 		t.Fatal("closed engine accepted input")
+	}
+	if err := checkInference(ctx, root); err != nil {
+		t.Fatalf("check installed inference: %v", err)
 	}
 }

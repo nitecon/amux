@@ -23,12 +23,13 @@ import (
 var inferenceManifest []byte
 
 type inferenceAsset struct {
-	Name, SHA256 string
-	Size         int64
+	Name, URL, SHA256 string
+	Size              int64
 }
 type inferenceAssetManifest struct {
 	Assets    []inferenceAsset
 	Libraries map[string][]inferenceAsset
+	Notices   []inferenceAsset
 }
 
 // InferenceAssetDirectory is the machine-local directory for pre-provisioned
@@ -97,6 +98,33 @@ func OpenInference(ctx context.Context) (*Inference, error) {
 		return nil, err
 	}
 	return openInference(ctx, root)
+}
+
+// CheckInference verifies the local assets and exercises both models without
+// downloading assets or exposing model output.
+func CheckInference(ctx context.Context) error {
+	root, err := InferenceAssetDirectory()
+	if err != nil {
+		return err
+	}
+	return checkInference(ctx, root)
+}
+
+func checkInference(ctx context.Context, root string) (retErr error) {
+	engine, err := openInference(ctx, root)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := engine.Close(); retErr == nil {
+			retErr = err
+		}
+	}()
+	if _, err := engine.Embed(ctx, "memory readiness"); err != nil {
+		return err
+	}
+	_, err = engine.Rerank(ctx, "memory readiness", []string{"readiness check"})
+	return err
 }
 
 func openInference(ctx context.Context, root string) (_ *Inference, retErr error) {

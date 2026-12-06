@@ -6,6 +6,10 @@
     {"name":"jina/model.onnx","url":"https://huggingface.co/jinaai/jina-reranker-v1-turbo-en/resolve/b8c14f4e723d9e0aab4732a7b7b93741eeeb77c2/onnx/model.onnx","size":151296975,"sha256":"c1296c66c119de645fa9cdee536d8637740efe85224cfa270281e50f213aa565"},
     {"name":"jina/tokenizer.json","url":"https://huggingface.co/jinaai/jina-reranker-v1-turbo-en/resolve/b8c14f4e723d9e0aab4732a7b7b93741eeeb77c2/tokenizer.json","size":2030772,"sha256":"0046da43cc8c424b317f56b092b0512aaaa65c4f925d2f16af9d9eeb4d0ef902"}
   ],
+  "notices": [
+    {"name":"LICENSE","size":1094,"sha256":"c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"},
+    {"name":"ThirdPartyNotices.txt","size":345046,"sha256":"7e16e579b65470b1e0a76457413981a199d71617ee29866f7d41c23a6a00feeb"}
+  ],
   "libraries": {
     "linux/amd64": [{"name":"runtimes/linux-x64/native/libonnxruntime.so","size":15285336,"sha256":"1147caa734d19f7549f90a659aa9ca444366eeb80a596900d19d242145a9f4c9"}],
     "darwin/arm64": [{"name":"runtimes/osx-arm64/native/libonnxruntime.dylib","size":24870696,"sha256":"cf0c4da3d0ccae9b71cc854333e716d162869a3c42f9017b142408542fcec9b7"}],

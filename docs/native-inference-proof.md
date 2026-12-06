@@ -3,9 +3,10 @@
 Status: `memory/` contains an inference backend using the tested ONNX Runtime
 and tokenizer. Its original proof passed native Linux x86_64, macOS ARM64 and
 Windows x86_64 CI, including an offline Linux scratch Docker run, at `f024f15`.
-The new backend passes the tagged proof and backend tests on Linux; CI execution
-of the backend itself on all three platforms and in scratch remains pending.
-Retrieval wiring and release packaging are not implemented. The existing product
+The backend and its release packaging passed all three platforms at `5fc1ca3`,
+including both model tests in the isolated offline scratch image. Explicit
+provisioning, readiness commands and the production image test await their own
+CI results. Retrieval wiring remains incomplete. The existing product
 minimum remains macOS 12.0. These fixtures do not establish full retrieval parity.
 
 ## Backend and observed evidence
@@ -35,7 +36,12 @@ negotiation through [`OrtApiBase.GetApi`](https://onnxruntime.ai/docs/api/c/stru
 
 `InferenceAssetDirectory()` resolves `$HOME/.amux/inference`. `OpenInference`
 verifies locally provisioned files using the embedded manifest, then initializes
-the sessions; it does not download or install files. The required layout is:
+the sessions; it does not download or install files. The explicit
+`InstallInferenceAssets(ctx, progress)` operation downloads and verifies missing
+assets, publishes each atomically, and retains verified completed files for
+retry. It also installs the pinned runtime and model license notices. The
+`CheckInference(ctx)` operation verifies the installed assets and exercises
+both models. The required layout is:
 
 ```text
 minilm/model.onnx
@@ -55,8 +61,8 @@ scores in input order. One process may hold one active inference environment;
 threads and one inter-op thread. Context cancellation is checked during asset
 verification, while waiting for ownership, and around inference calls. An
 in-flight native call itself cannot be interrupted; `Close` waits for it.
-There is no model installer, retrieval integration, local offline memory store,
-or CLI/MCP wiring yet.
+The installer has no CLI/MCP wiring yet. Retrieval integration and a local
+offline memory store are also not implemented.
 
 ## Reproducible artifact inventory
 
@@ -166,26 +172,29 @@ path alone does not constrain [dependency lookup](https://learn.microsoft.com/en
 
 The Linux x64 runtime depends on the dynamic loader, glibc through 2.27,
 `libstdc++.so.6` through GLIBCXX_3.4.22, `libgcc_s`, `libm`, `libdl`, `librt`
-and pthread libraries. The current static `scratch` server has none of these.
+and pthread libraries. The production `scratch` image now builds Amux dynamically
+and copies the builder's resolved loader and shared-library closure, CA roots,
+and package notices. `HOME=/data` keeps explicitly provisioned assets on the
+persistent data volume. Weights and ONNX Runtime remain outside the image.
 The Linux proof workflow compiles the tagged test dynamically, collects the
 loader and libraries resolved by `ldd` for both the test and the verified ORT
 library, and runs the same MiniLM and Jina assertions as a non-root user in a
 separate `FROM scratch` image with `--network none`. Its model and runtime
 assets come from the verified proof cache and are reverified inside the image.
-This experimental image does not modify the production Dockerfile or establish
-that an actual packaged server has the right dependencies or notices.
+This experimental image is separate from the production image.
 The original proof passed the actual offline scratch Docker run in CI at
-`f024f15`. The updated workflow also runs the new backend test in that image;
-its CI result is pending. The backend test passed locally in an unprivileged,
-network-isolated Bubblewrap filesystem, which is separate from Docker evidence.
+`f024f15`; the backend test also passed there at `5fc1ca3`. A second workflow
+step builds the actual Dockerfile and runs `amux memory models check` with
+verified assets, networking disabled and the image's non-root UID. That result
+is pending. The collected production runtime filesystem passed locally in an
+unprivileged network-isolated Bubblewrap sandbox; this does not prove the
+Docker build or image execution.
 
-A host experiment built the proof with the current Dockerfile's static
+A host experiment built the proof with the previous Dockerfile's static
 linker flags. The linker warned about `dlopen` in static glibc binaries, and
 ONNX Runtime initialization segfaulted on that host. The dynamically linked
-scratch proof is therefore a separate approach, not evidence that the current
-static server can load ONNX Runtime. The backend detects and rejects a static
-Linux executable before loading the runtime. Verify a future packaged server
-separately.
+scratch proof does not make static loading safe. The backend detects and
+rejects a static Linux executable before loading the runtime.
 
 ## Deployment boundary to evaluate
 
@@ -195,8 +204,8 @@ gateway for memory search and startup recall. Keep inference, tokenization,
 ranking, and orchestration in `memory/`; keep SQLite persistence CRUD in
 `storage/` and transport adapters thin. A server-only candidate still needs
 Linux, macOS, and Windows server feasibility if those platforms remain
-supported; the current static scratch server also needs a deliberate runtime
-solution. Do not change the updater archive format as part of this proof.
+supported. The dynamic scratch image's production check remains a release
+gate. The updater archive format and limits are unchanged.
 
 This placement does not by itself preserve behavior: prove identical scopes,
 model identities, ranking, authorization and failure behavior, and account for
@@ -205,5 +214,5 @@ quietly become lexical-only on failure; startup recall follows its established
 bounded fail-soft policy. If offline local memory use remains a supported
 workflow, server-only execution needs an agreed equivalent or remains an open
 product constraint. First-run model downloads need integrity checks, cache
-isolation, resumable/atomic installation, and explicit missing/offline errors;
+isolation, verified atomic publication, and explicit missing/offline errors;
 a clean-install test cannot rely on a developer's or runner's warm cache.

@@ -65,9 +65,10 @@ and rebuilds derived vectors instead of mixing vector spaces.
 `Embed`, `Rerank`, and `Close`, using `onnxruntime_go` v1.11.0, ONNX Runtime
 1.18.1 and `sugarme/tokenizer` v0.3.0. The caller supplies fully formatted
 reranking documents; results are sigmoid scores in input order. It verifies
-pre-provisioned files under `$HOME/.amux/inference` against the embedded
-manifest; no installer or automatic download exists. The asset layout, hashes,
-and licenses are detailed in [the inference proof](native-inference-proof.md).
+files under `$HOME/.amux/inference` against the embedded manifest. An explicit
+`InstallInferenceAssets` operation provisions missing files; initialization
+never downloads automatically. The asset layout, hashes, and licenses are
+detailed in [the inference proof](native-inference-proof.md).
 
 The backend holds one active process-global ONNX environment, serializes its
 calls, and limits each session to two intra-op threads and one inter-op thread.
@@ -77,17 +78,19 @@ for it. Linux static executables are rejected before runtime loading.
 
 The original isolated proof passed Linux x86_64, macOS ARM64 and Windows x86_64
 CI, including actual offline Linux scratch Docker execution, at `f024f15`.
-The new backend has passed its Linux fixture and race tests; CI verification
-of that backend on all three OSes and in scratch is pending. Its Linux vectors
+The backend passed fixture and packaging CI on all three OSes, including the
+isolated offline scratch image, at `5fc1ca3`. Its Linux vectors
 match the three pinned reference fixtures exactly. Jina numerical values are
 candidate baselines, while an independently captured boosted ordering matches;
 neither establishes complete retrieval parity. Actual macOS 12 execution and
 clean Windows VC runtime behavior remain unverified. The product minimum is
 still macOS 12.
 
-The backend is not wired into search, startup recall, CLI or MCP, and there is
-no local offline memory datastore yet. Packaging and model provisioning remain
-open, including the Linux dynamic loader for the current static scratch server.
+`amux memory models install` explicitly provisions the verified assets, and
+`amux memory models check` exercises both models without downloading. The
+production scratch image uses a matched dynamic runtime; its actual image
+check is pending. Search, startup recall and MCP retrieval wiring remain
+incomplete, and there is no local offline memory datastore yet.
 The reference preserves pre-rerank ordering when both scope boosts are disabled;
 native retrieval primitives retain that behavior. Broader tokenizer, reranker,
 and end-to-end retrieval tests remain required.
