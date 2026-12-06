@@ -39,7 +39,7 @@ func writeMemoryRetrievalResponse(w http.ResponseWriter, result any) {
 	}
 	// Match the gateway client's 5 MiB response bound without truncating results.
 	if len(body) > 5<<20 {
-		writeError(w, http.StatusBadRequest, "memory search response exceeds the wire limit; reduce the result limit")
+		writeMemoryRetrievalError(w, http.StatusBadRequest, "memory_search_response_too_large", "memory search response exceeds the wire limit; reduce the result limit")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -78,9 +78,17 @@ func memoryRetrievalError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, memory.ErrSearchRequest):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, memory.ErrSearchIndexIncomplete), errors.Is(err, memory.ErrSearchUnavailable):
-		writeError(w, http.StatusServiceUnavailable, err.Error())
+	case errors.Is(err, memory.ErrSearchIndexIncomplete):
+		writeMemoryRetrievalError(w, http.StatusServiceUnavailable, "memory_search_index_incomplete", memory.ErrSearchIndexIncomplete.Error())
+	case errors.Is(err, memory.ErrSearchUnavailable):
+		writeMemoryRetrievalError(w, http.StatusServiceUnavailable, "memory_search_unavailable", memory.ErrSearchUnavailable.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "memory retrieval failed")
 	}
+}
+
+func writeMemoryRetrievalError(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "error": message})
 }

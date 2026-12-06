@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,6 +48,49 @@ func TestMemoryRebuildUsesCallerCancellation(t *testing.T) {
 	}
 	if client.http.Timeout != time.Nanosecond {
 		t.Fatalf("shared client timeout changed: %v", client.http.Timeout)
+	}
+}
+
+func TestMemoryRetrievalErrorsAreAllowlistedAndRedacted(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		status     int
+		rebuild    bool
+		want       error
+		guidance   string
+	}{
+		{"incomplete", "memory_search_index_incomplete", 503, false, memory.ErrSearchIndexIncomplete, "rebuild"},
+		{"unavailable", "memory_search_unavailable", 503, true, memory.ErrSearchUnavailable, "models"},
+		{"oversize", "memory_search_response_too_large", 400, false, ErrResponseTooLarge, "reduce the result limit"},
+		{"unknown", "private-secret", 503, false, nil, ""},
+		{"wrong status", "memory_search_index_incomplete", 400, false, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(`{"code":"` + tc.code + `","error":"private-secret"}`))
+			}))
+			defer host.Close()
+			client, err := New(host.URL, "key", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.rebuild {
+				_, err = client.RebuildMemorySearch(t.Context(), "demo")
+			} else {
+				_, err = client.RetrieveMemories(t.Context(), "demo", memory.RetrievalRequest{})
+			}
+			var status *HTTPError
+			if !errors.As(err, &status) || status.Status != tc.status || Retryable(err) != (tc.status == 503) {
+				t.Fatalf("status/retryability: %v", err)
+			}
+			if tc.want != nil && (!errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.guidance)) {
+				t.Fatalf("missing actionable error: %v", err)
+			}
+			if strings.Contains(err.Error(), "private-secret") || (tc.want == nil && status.Code != "") {
+				t.Fatalf("untrusted response exposed: %v (%+v)", err, status)
+			}
+		})
 	}
 }
 

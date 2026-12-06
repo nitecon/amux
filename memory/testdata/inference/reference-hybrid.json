@@ -1,0 +1,65 @@
+{
+  "reference_sha256": "51ed8fc0dd4add07b582dff483b2d8cac63d314cc2ba67a2a8f2d57e7c87e942",
+  "reference_version": "agent-memory 1.13.11",
+  "reference_platform": "x86_64-unknown-linux-gnu",
+  "reference_archive_sha256": "2b0dfa844cba7e2e7ee55c82684305cc2e5a12f1177e6c0c2f7fced2fe456056",
+  "capture": "Fresh isolated project corpus; graph depth 0, limit 10, project boost enabled; no updater or autosync, offline model caches. Rerank-on uses MEMORY_RERANK=1 and rerank-off uses MEMORY_RERANK=0. Stored titles/types were unchanged after search. MiniLM and Jina assets are pinned in manifest.json.",
+  "query": "cats sleep",
+  "documents": [
+    {
+      "ID": "d09c53e5-8476-4915-aff5-757eecd1303f",
+      "Body": "A feline rests comfortably on a warm bed.",
+      "Title": "A feline rests comfortably on a warm bed.",
+      "Description": "",
+      "ConceptType": "Agent Memory/user",
+      "Project": "inference-fixture",
+      "Tags": []
+    },
+    {
+      "ID": "b57ba8f9-1c5f-4e84-9dc4-e54c55c8449f",
+      "Body": "A train crosses the bridge at sunrise.",
+      "Title": "A train crosses the bridge at sunrise.",
+      "Description": "",
+      "ConceptType": "Agent Memory/user",
+      "Project": "inference-fixture",
+      "Tags": []
+    },
+    {
+      "ID": "ff45eec0-29c6-4d4c-b44f-1a8666c207ff",
+      "Body": "Kittens often nap for many hours each day.",
+      "Title": "Kittens often nap for many hours each day.",
+      "Description": "",
+      "ConceptType": "Agent Memory/user",
+      "Project": "inference-fixture",
+      "Tags": []
+    },
+    {
+      "ID": "c1fa19be-8c65-47be-8dc2-d9f4d8b40f08",
+      "Body": "Cats sleep soundly during the night.",
+      "Title": "Cats sleep soundly during the night.",
+      "Description": "",
+      "ConceptType": "Agent Memory/user",
+      "Project": "inference-fixture",
+      "Tags": []
+    }
+  ],
+  "rerank_on": [
+    "c1fa19be-8c65-47be-8dc2-d9f4d8b40f08",
+    "d09c53e5-8476-4915-aff5-757eecd1303f",
+    "ff45eec0-29c6-4d4c-b44f-1a8666c207ff",
+    "b57ba8f9-1c5f-4e84-9dc4-e54c55c8449f"
+  ],
+  "rerank_off": [
+    "c1fa19be-8c65-47be-8dc2-d9f4d8b40f08",
+    "ff45eec0-29c6-4d4c-b44f-1a8666c207ff",
+    "d09c53e5-8476-4915-aff5-757eecd1303f",
+    "b57ba8f9-1c5f-4e84-9dc4-e54c55c8449f"
+  ],
+  "invalid_query": "AND",
+  "invalid_rerank_off": [
+    "ff45eec0-29c6-4d4c-b44f-1a8666c207ff",
+    "c1fa19be-8c65-47be-8dc2-d9f4d8b40f08",
+    "d09c53e5-8476-4915-aff5-757eecd1303f",
+    "b57ba8f9-1c5f-4e84-9dc4-e54c55c8449f"
+  ]
+}

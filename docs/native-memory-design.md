@@ -383,6 +383,14 @@ must be made explicit, since the pinned source has no SQL `ORDER BY` on its
 embedding read. Use the existing `memory/` vector and fusion code rather than
 introducing a database-specific vector extension before corpus size warrants it.
 
+The current-record implementation reads vectors in canonical memory-ID order,
+so equal cosine scores preserve that order. Float32 lexical-score ties use ID
+order; fusion ties preserve first-seen lexical then vector order. These explicit
+deterministic choices do not claim to reproduce an unspecified legacy SQL or
+HashMap iteration order. The four-document pinned-runtime golden checks result
+IDs/order with reranking on, off and an invalid FTS query; it does not establish
+reference tied-order, lifecycle or graph parity.
+
 The proposed shared FTS table follows the pinned whole-corpus BM25 statistics.
 Authorization filters apply to returned candidates before limits; other scopes
 can still influence document frequencies and ordering. This provides record

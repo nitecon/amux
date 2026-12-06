@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/nitecon/amux/storage"
 )
 
 type inferenceOfflineTransport struct{}
@@ -123,6 +125,7 @@ func TestInferenceRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	testReferenceHybrid(t, ctx, engine)
 	store := searchFixtureStore(t)
 	insertSearchFixture(t, store, "feline", "alpha", "A feline rests comfortably on a warm bed.", 1)
 	insertSearchFixture(t, store, "train", "alpha", "A train crosses the bridge at sunrise.", 2)
@@ -200,5 +203,67 @@ func TestInferenceRuntime(t *testing.T) {
 	}
 	if err := search.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The golden was captured from a fresh, offline, isolated pinned CLI corpus;
+// it compares the production retrieval path, not a duplicate implementation.
+func testReferenceHybrid(t *testing.T, ctx context.Context, engine *Inference) {
+	t.Helper()
+	var fixture struct {
+		Query            string
+		Documents        []struct{ ID, Body, Title, ConceptType string }
+		RerankOn         []string `json:"rerank_on"`
+		RerankOff        []string `json:"rerank_off"`
+		InvalidQuery     string   `json:"invalid_query"`
+		InvalidRerankOff []string `json:"invalid_rerank_off"`
+	}
+	data, err := os.ReadFile("testdata/inference/reference-hybrid.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	store := searchFixtureStore(t)
+	for i, doc := range fixture.Documents {
+		record := insertSearchFixture(t, store, doc.ID, "alpha", doc.Body, int64(i+1))
+		record.Tags = []string{}
+		title, err := json.Marshal(doc.Title)
+		if err != nil {
+			t.Fatal(err)
+		}
+		document := fmt.Sprintf("---\ntype: %s\ntitle: %s\n---\n%s", doc.ConceptType, title, doc.Body)
+		record.OKF, err = json.Marshal(map[string]string{"document": document})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error { return tx.UpdateMemory(ctx, record) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rebuilt, err := rebuildSearchWithModel(ctx, store, "alpha", engine); err != nil || rebuilt.Indexed != len(fixture.Documents) {
+		t.Fatalf("reference fixture rebuild: %+v %v", rebuilt, err)
+	}
+	for _, tc := range []struct {
+		name, query string
+		rerank      bool
+		want        []string
+	}{
+		{"rerank-on", fixture.Query, true, fixture.RerankOn},
+		{"rerank-off", fixture.Query, false, fixture.RerankOff},
+		{"invalid-fts", fixture.InvalidQuery, false, fixture.InvalidRerankOff},
+	} {
+		result, err := hybridSearchWithModel(ctx, store, "alpha", RetrievalRequest{Query: tc.query, Limit: 10, Rerank: &tc.rerank}, engine)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		var ids []string
+		for _, r := range result.Results {
+			ids = append(ids, r.Memory.ID)
+		}
+		if !reflect.DeepEqual(ids, tc.want) {
+			t.Errorf("%s: got %v; pinned reference %v", tc.name, ids, tc.want)
+		}
 	}
 }

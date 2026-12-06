@@ -14,3 +14,14 @@ indices, not generated IDs. All documents have the same project multiplier.
 The boosted order checks the relative reranker order; the disabled-boost order
 records the reference's preservation of pre-rerank order. This is not a full
 end-to-end native retrieval comparison. The CLI does not output raw scores.
+
+reference-hybrid.json is a separate four-document capture from the checksum-
+pinned Linux memory 1.13.11 executable. Its archive and executable hashes are
+recorded in the fixture. All records are synthetic, project-scoped, and use
+unchanged body/title/type/tag descriptors with the models from manifest.json.
+The query runs at graph depth zero, limit ten and default scope boosts, with
+MEMORY_RERANK=1 and MEMORY_RERANK=0; a third search uses the invalid FTS query
+AND with reranking disabled. TestInferenceRuntime reconstructs those descriptors
+in gateway SQLite, rebuilds with native inference, and checks exact IDs/order
+through the production hybrid retrieval path. These cases do not establish
+legacy tie ordering, lifecycle, graph, or cross-scope parity.

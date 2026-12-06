@@ -28,7 +28,7 @@ var ErrResponseTooLarge = errors.New("gateway response exceeds wire limit")
 
 type HTTPError struct {
 	Status int
-	// Code is populated only for known task confirmation responses. Raw
+	// Code is populated only for known, allowlisted responses. Raw
 	// response messages are intentionally excluded from transport errors.
 	Code           string
 	checkoutDetail string
@@ -200,6 +200,21 @@ func (c *Client) doTaskGoalLimitWithHeaders(ctx context.Context, method, path st
 			if err == nil && len(raw) <= 4096 && json.Unmarshal(raw, &envelope) == nil {
 				switch envelope.Code {
 				case "task_confirmation_required", "changeset_confirmation_required", "agent_session_retired", "agent_instance_retired":
+					failure.Code = envelope.Code
+				}
+			}
+		}
+		parts := strings.Split(path, "/")
+		if method == http.MethodPost && len(parts) == 6 && parts[0] == "" && parts[1] == "v1" && parts[2] == "projects" && parts[3] != "" && parts[4] == "memories" && (parts[5] == "search" || parts[5] == "rebuild") && (response.StatusCode == http.StatusServiceUnavailable || response.StatusCode == http.StatusBadRequest) {
+			raw, err := io.ReadAll(io.LimitReader(response.Body, 4097))
+			var envelope struct {
+				Code string `json:"code"`
+			}
+			if err == nil && len(raw) <= 4096 && json.Unmarshal(raw, &envelope) == nil {
+				switch {
+				case response.StatusCode == http.StatusServiceUnavailable && (envelope.Code == "memory_search_index_incomplete" || envelope.Code == "memory_search_unavailable"):
+					failure.Code = envelope.Code
+				case response.StatusCode == http.StatusBadRequest && parts[5] == "search" && envelope.Code == "memory_search_response_too_large":
 					failure.Code = envelope.Code
 				}
 			}

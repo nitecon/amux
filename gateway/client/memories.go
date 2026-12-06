@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,7 +26,7 @@ func (c *Client) RetrieveMemories(ctx context.Context, project string, request m
 	}
 	var response memory.RetrievalResponse
 	if err := c.do(ctx, http.MethodPost, memoriesPath(project)+"/search", request, nil, &response); err != nil {
-		return nil, err
+		return nil, memorySearchError(err)
 	}
 	return &response, nil
 }
@@ -42,9 +43,26 @@ func (c *Client) RebuildMemorySearch(ctx context.Context, project string) (*memo
 	longClient.http = &longHTTP
 	var response memory.RebuildResult
 	if err := longClient.do(ctx, http.MethodPost, memoriesPath(project)+"/rebuild", struct{}{}, nil, &response); err != nil {
-		return nil, err
+		return nil, memorySearchError(err)
 	}
 	return &response, nil
+}
+
+func memorySearchError(err error) error {
+	var response *HTTPError
+	if !errors.As(err, &response) {
+		return err
+	}
+	switch response.Code {
+	case "memory_search_index_incomplete":
+		return fmt.Errorf("%w: %w", memory.ErrSearchIndexIncomplete, err)
+	case "memory_search_unavailable":
+		return fmt.Errorf("%w: %w", memory.ErrSearchUnavailable, err)
+	case "memory_search_response_too_large":
+		return fmt.Errorf("memory search response exceeds the wire limit; reduce the result limit: %w: %w", ErrResponseTooLarge, err)
+	default:
+		return err
+	}
 }
 
 // SearchMemories reads gateway memories using the server's supported filters.

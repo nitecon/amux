@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,6 +48,22 @@ func TestMemoryRetrievalRoutesValidateBeforeProjectAndInference(t *testing.T) {
 	}
 	if got := call(base+"rebuild", `{}`, ""); got != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated rebuild: %d", got)
+	}
+}
+
+func TestMemoryRetrievalErrorsDoNotExposeNativeDetails(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{memory.ErrSearchIndexIncomplete, "memory_search_index_incomplete"},
+		{memory.ErrSearchUnavailable, "memory_search_unavailable"},
+	} {
+		w := httptest.NewRecorder()
+		memoryRetrievalError(w, fmt.Errorf("%w: private-native-detail", tc.err))
+		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), tc.code) || strings.Contains(w.Body.String(), "private-native-detail") {
+			t.Fatalf("response %d: %s", w.Code, w.Body.String())
+		}
 	}
 }
 
