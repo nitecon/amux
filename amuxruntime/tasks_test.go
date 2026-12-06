@@ -119,7 +119,7 @@ func TestTasksStartedRequiresExactActiveNativeOwnerAndOnlyComments(t *testing.T)
 						t.Errorf("started comment = %q", body.Content)
 					}
 					w.Header().Set("Content-Type", "application/json")
-					_, _ = w.Write([]byte(`{"id":"comment-1","task_id":"` + taskTestID + `","author":"` + taskTestSession + `","author_type":"agent","origin":{"session_id":"` + taskTestSession + `","instance_id":"` + taskTestInstance + `","provider":"codex","os":"linux"},"content":"started"}`))
+					_ = json.NewEncoder(w).Encode(storage.TaskComment{ID: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", TaskID: taskTestID, Author: body.Author, AuthorType: body.AuthorType, Origin: tc.owner, Content: body.Content})
 					return
 				}
 				t.Errorf("unexpected request %s %s", r.Method, r.URL)
