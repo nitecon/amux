@@ -388,8 +388,9 @@ so equal cosine scores preserve that order. Float32 lexical-score ties use ID
 order; fusion ties preserve first-seen lexical then vector order. These explicit
 deterministic choices do not claim to reproduce an unspecified legacy SQL or
 HashMap iteration order. The four-document pinned-runtime golden checks result
-IDs/order with reranking on, off and an invalid FTS query; it does not establish
-reference tied-order, lifecycle or graph parity.
+IDs/order with reranking on, off and an invalid FTS query, plus a case with
+expired stale-after metadata and a deprecated concept. It does not establish
+reference tied-order, supersession, graph or cross-scope parity.
 
 The proposed shared FTS table follows the pinned whole-corpus BM25 statistics.
 Authorization filters apply to returned candidates before limits; other scopes

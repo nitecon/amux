@@ -61,5 +61,16 @@
     "c1fa19be-8c65-47be-8dc2-d9f4d8b40f08",
     "d09c53e5-8476-4915-aff5-757eecd1303f",
     "b57ba8f9-1c5f-4e84-9dc4-e54c55c8449f"
-  ]
+  ],
+  "lifecycle": {
+    "capture": "Pinned okf put expected revision 1; post-search okf get verified revision 2 and fields. Query AND, rerank off, graph depth 0, project boost enabled.",
+    "stale_id": "ff45eec0-29c6-4d4c-b44f-1a8666c207ff",
+    "stale_after": "2000-01-01T00:00:00Z",
+    "deprecated_id": "b57ba8f9-1c5f-4e84-9dc4-e54c55c8449f",
+    "results": [
+      "c1fa19be-8c65-47be-8dc2-d9f4d8b40f08",
+      "d09c53e5-8476-4915-aff5-757eecd1303f",
+      "ff45eec0-29c6-4d4c-b44f-1a8666c207ff"
+    ]
+  }
 }

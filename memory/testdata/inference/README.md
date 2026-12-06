@@ -23,5 +23,8 @@ The query runs at graph depth zero, limit ten and default scope boosts, with
 MEMORY_RERANK=1 and MEMORY_RERANK=0; a third search uses the invalid FTS query
 AND with reranking disabled. TestInferenceRuntime reconstructs those descriptors
 in gateway SQLite, rebuilds with native inference, and checks exact IDs/order
-through the production hybrid retrieval path. These cases do not establish
-legacy tie ordering, lifecycle, graph, or cross-scope parity.
+through the production hybrid retrieval path. A lifecycle case updates the
+canonical reference OKF documents with revision checks, verifies the metadata
+survives search, then checks stale downranking and deprecated exclusion against
+the native rebuild/search path. These cases do not establish legacy tie
+ordering, supersession, graph, or cross-scope parity.

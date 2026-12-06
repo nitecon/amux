@@ -217,6 +217,12 @@ func testReferenceHybrid(t *testing.T, ctx context.Context, engine *Inference) {
 		RerankOff        []string `json:"rerank_off"`
 		InvalidQuery     string   `json:"invalid_query"`
 		InvalidRerankOff []string `json:"invalid_rerank_off"`
+		Lifecycle        struct {
+			StaleID      string   `json:"stale_id"`
+			StaleAfter   string   `json:"stale_after"`
+			DeprecatedID string   `json:"deprecated_id"`
+			Results      []string `json:"results"`
+		} `json:"lifecycle"`
 	}
 	data, err := os.ReadFile("testdata/inference/reference-hybrid.json")
 	if err != nil {
@@ -265,5 +271,52 @@ func testReferenceHybrid(t *testing.T, ctx context.Context, engine *Inference) {
 		if !reflect.DeepEqual(ids, tc.want) {
 			t.Errorf("%s: got %v; pinned reference %v", tc.name, ids, tc.want)
 		}
+	}
+	for i, doc := range fixture.Documents {
+		if doc.ID != fixture.Lifecycle.StaleID && doc.ID != fixture.Lifecycle.DeprecatedID {
+			continue
+		}
+		title, err := json.Marshal(doc.Title)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lifecycle := "status: deprecated\n"
+		if doc.ID == fixture.Lifecycle.StaleID {
+			lifecycle = fmt.Sprintf("status: stable\nstale_after: %q\n", fixture.Lifecycle.StaleAfter)
+		}
+		document := fmt.Sprintf("---\ntype: %s\ntitle: %s\n%s---\n%s", doc.ConceptType, title, lifecycle, doc.Body)
+		okf, err := json.Marshal(map[string]string{"document": document})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+			record, found, err := tx.Memory(ctx, "alpha", doc.ID)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return fmt.Errorf("fixture memory %s missing", doc.ID)
+			}
+			record.ServerRevision = int64(len(fixture.Documents) + i + 1)
+			record.OKF = okf
+			return tx.UpdateMemory(ctx, record)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rebuilt, err := rebuildSearchWithModel(ctx, store, "alpha", engine); err != nil || rebuilt.Indexed != 2 {
+		t.Fatalf("lifecycle fixture rebuild: %+v %v", rebuilt, err)
+	}
+	off := false
+	result, err := hybridSearchWithModel(ctx, store, "alpha", RetrievalRequest{Query: fixture.InvalidQuery, Limit: 10, Rerank: &off}, engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lifecycleIDs []string
+	for _, r := range result.Results {
+		lifecycleIDs = append(lifecycleIDs, r.Memory.ID)
+	}
+	if !reflect.DeepEqual(lifecycleIDs, fixture.Lifecycle.Results) {
+		t.Errorf("lifecycle: got %v; pinned reference %v", lifecycleIDs, fixture.Lifecycle.Results)
 	}
 }
