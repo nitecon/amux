@@ -202,6 +202,55 @@ func TestWorkerPoolRejectsInvalidAndConflictingAttachments(t *testing.T) {
 	}
 }
 
+func TestRecoverMissingWorkerPoolRunPreservesHistoryAndActiveRuns(t *testing.T) {
+	ctx := context.Background()
+	s, pool, _ := workerPoolFixture(t, 2)
+	createWorkerPool(t, s, pool)
+	slots, err := s.WorkerPoolSlots(ctx, pool.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := uuid.NewString()
+	if _, err := s.db.ExecContext(ctx, `UPDATE amux_worker_pool_slots SET run_id=?,report_sequence=42 WHERE id=?`, missing, slots[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	// Model an upgrade that deliberately keeps the old journal without importing it.
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE amux_worker_runs(id TEXT PRIMARY KEY); INSERT INTO amux_worker_runs(id) VALUES(?)`, missing); err != nil {
+		t.Fatal(err)
+	}
+	run := WorkerRun{ID: uuid.NewString(), Server: pool.Server, Project: pool.Project, ConversationID: uuid.NewString(), Directory: pool.Directory, Command: pool.Command, Owner: slots[1].Owner}
+	if err := s.AttachWorkerPoolRun(ctx, pool.ID, slots[1].ID, run); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		for _, slot := range slots {
+			if err := s.RecoverMissingWorkerPoolRun(ctx, pool.ID, slot.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	recovered, err := s.WorkerPoolSlots(ctx, pool.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range recovered {
+		if slot.ID == slots[0].ID {
+			if slot.RunID != "" || slot.Owner.SessionID != slots[0].Owner.SessionID || slot.Owner.InstanceID == slots[0].Owner.InstanceID || slot.ReportSequence != 42 || slot.LastActivityAt != slots[0].LastActivityAt {
+				t.Fatalf("recovered slot: %+v", slot)
+			}
+		} else if slot.RunID != run.ID || slot.Owner != run.Owner {
+			t.Fatalf("active slot changed: %+v", slot)
+		}
+	}
+	var retained string
+	if err := s.db.QueryRowContext(ctx, `SELECT id FROM amux_worker_runs`).Scan(&retained); err != nil || retained != missing {
+		t.Fatalf("historical journal changed: %q, %v", retained, err)
+	}
+	if _, err := s.NextWorkerPoolReport(ctx, pool.ID, slots[0].ID); err != nil {
+		t.Fatalf("recovered slot cannot advertise: %v", err)
+	}
+}
+
 func TestWorkerPoolReportSequenceIsMonotonicUnderConcurrency(t *testing.T) {
 	ctx := context.Background()
 	s, pool, _ := workerPoolFixture(t, 1)

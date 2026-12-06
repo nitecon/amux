@@ -298,6 +298,35 @@ func (s *Store) NextWorkerPoolReport(ctx context.Context, poolID, slotID string)
 	return slot, nil
 }
 
+// RecoverMissingWorkerPoolRun releases a slot whose run is absent from the
+// current journal. Historical journals remain untouched. Rotate the execution
+// instance so a late report from the abandoned execution cannot claim new work.
+func (s *Store) RecoverMissingWorkerPoolRun(ctx context.Context, poolID, slotID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	slot, err := readWorkerPoolSlot(ctx, tx, poolID, slotID)
+	if err != nil {
+		return err
+	}
+	if slot.RunID != "" {
+		_, err := readWorkerRun(ctx, tx, slot.RunID)
+		if errors.Is(err, ErrConversationNotFound) {
+			slot.Owner.InstanceID = uuid.NewString()
+			owner, _ := json.Marshal(slot.Owner)
+			if _, err = tx.ExecContext(ctx, `UPDATE amux_worker_pool_slots SET run_id='',owner_json=?
+ WHERE pool_id=? AND id=? AND run_id=?`, string(owner), poolID, slotID, slot.RunID); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func sameWorkerPoolRunConfig(pool *WorkerPool, run WorkerRun) bool {
 	return run.Server == pool.Server && run.Project == pool.Project && run.Directory == pool.Directory && run.Owner.Provider == pool.Provider && run.Owner.OS == pool.OS && slices.Equal(run.Command, pool.Command) && sameOptionalString(run.Goal, pool.Goal)
 }

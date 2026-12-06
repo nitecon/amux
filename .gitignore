@@ -7,6 +7,7 @@ __pycache__/
 /docs/goals/*
 !/docs/goals/statemachine-upgrade.md
 !/docs/goals/tasks.md
+!/docs/goals/native.md
 .codex/
 .claude/
 .copilot/

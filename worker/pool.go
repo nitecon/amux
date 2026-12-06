@@ -138,7 +138,16 @@ func poolMachineMetadata() (string, *string) {
 }
 
 func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool, initial storage.WorkerPoolSlot) error {
-	slot := initial
+	if err := config.Store.RecoverMissingWorkerPoolRun(ctx, pool.ID, initial.ID); err != nil {
+		return err
+	}
+	slot, err := poolSlot(ctx, config.Store, pool.ID, initial.ID)
+	if err != nil {
+		return err
+	}
+	if initial.RunID != "" && slot.RunID == "" {
+		log.Warn().Str("project", pool.Project).Str("slot", slot.ID).Str("run", initial.RunID).Msg("released worker slot with missing recovery run")
+	}
 	var activeCancel context.CancelFunc
 	var activeDone chan error
 	activeTask := ""

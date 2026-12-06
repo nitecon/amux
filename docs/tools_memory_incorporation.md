@@ -1,5 +1,9 @@
 # Incorporate agent-tools and memory into Amux
 
+Use [the native execution goal](goals/native.md) as the ordered implementation
+and retirement checklist. This document retains the detailed compatibility
+requirements for the original twelve MCP tools.
+
 ## Objective
 
 Move the twelve code, documentation, knowledge, and memory tools currently exposed by the `amux` MCP server into native Go packages. The desktop and headless workers will keep using the same `amux` MCP entry point. A clean Amux installation must run these tools with the `agent-tools` and `memory` executables absent. Amux already owns task tracking, agent identity, and gateway transport. Reuse those systems.
@@ -7,6 +11,19 @@ Move the twelve code, documentation, knowledge, and memory tools currently expos
 The compatibility baseline is the checksum-pinned `agent-tools` v2.0.0 and `memory` v1.13.11 release binaries in [bundled-tools.json](../packaging/bundled-tools.json). The [current MCP catalog](../mcp/bundled_catalog.go) defines the public tool names, schemas, and argument handling. Confirm behavior against the pinned binaries, including where an older source checkout disagrees. Record applicable licenses and notices for any copied code, grammar, or model artifact.
 
 ## Storage and execution boundaries
+
+All replacement agent-tools functionality belongs in one Go package at `tools/`.
+All memory functionality belongs in one Go package at `memory/`. CLI, MCP, and
+gateway handlers call these packages; they do not own separate implementations.
+Do not introduce `tools-client`, `tools-runtime`, or equivalent sibling packages.
+The retirement scope includes the broken functionality of both original
+applications, including their CLI and skill workflows, beyond the twelve tools
+already exposed through MCP. Inventory those surfaces before removing either
+application. Stabilize providers and task checkouts before cutting over tools.
+
+Project identity comes from the authenticated gateway binding. Code lookups
+must use the selected execution checkout and identify the revision or content
+indexed there. Memory scope must survive a task worktree being moved or removed.
 
 The Amux Go gateway database is the authoritative store for persistent tool data. Memory records and their search indexes, persisted code indexes, and any knowledge records or graph edges that require persistence belong in that database. Scope stored records to the gateway project and apply the existing authorization rules, including explicit access to global memory. Desktop, headless workers, and the standard CLI access persistent data through enrolled gateway APIs. Reuse [gateway memory storage and routes](../gateway/gateway_memories.go).
 
