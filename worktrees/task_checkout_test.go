@@ -265,3 +265,80 @@ func TestPublishedTaskCheckoutOnlyRecreatesMissingRefWithRemoteEvidence(t *testi
 		t.Fatalf("recovered tip = %s, want %s, error=%v", tip, submitted, err)
 	}
 }
+
+func TestMissingWorktreeRetainsPublishedAncestorAndRejectsUnpublishedCommits(t *testing.T) {
+	for _, mode := range []string{"published ancestor", "unpublished descendant", "divergent"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			origin, directory := t.TempDir(), t.TempDir()
+			fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
+			fixtureGit(t, directory, "init", "--initial-branch=main")
+			fixtureGit(t, directory, "remote", "add", "origin", origin)
+			fixtureGit(t, directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "base")
+			fixtureGit(t, directory, "push", "origin", "main")
+			path, err := TaskWorktreePath(t.TempDir(), "demo", uuid.NewString())
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := TaskCheckoutRequest{Path: path, Branch: "amux/" + filepath.Base(path), BaseBranch: "main"}
+			lease, err := New(directory).EnsureTaskCheckout(ctx, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := lease.Close(); err != nil {
+				t.Fatal(err)
+			}
+			fixtureGit(t, directory, "worktree", "remove", path)
+			other := filepath.Join(t.TempDir(), "clone")
+			fixtureGit(t, filepath.Dir(other), "clone", origin, other)
+			fixtureGit(t, other, "checkout", "-b", request.Branch, "--track", "origin/"+request.Branch)
+			fixtureGit(t, other, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "published")
+			fixtureGit(t, other, "push", "origin", request.Branch)
+			published, err := gitValue(ctx, other, "rev-parse", "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode != "published ancestor" {
+				if mode == "unpublished descendant" {
+					fixtureGit(t, directory, "fetch", "origin", request.Branch)
+					fixtureGit(t, directory, "branch", "-f", request.Branch, "FETCH_HEAD")
+				}
+				localPath := filepath.Join(t.TempDir(), "local")
+				fixtureGit(t, directory, "worktree", "add", localPath, request.Branch)
+				fixtureGit(t, localPath, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "unpublished")
+				fixtureGit(t, directory, "worktree", "remove", localPath)
+			}
+			before, err := gitValue(ctx, directory, "rev-parse", "refs/heads/"+request.Branch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Published = true
+			lease, err = New(directory).EnsureTaskCheckout(ctx, request)
+			if mode == "published ancestor" {
+				if err != nil {
+					t.Fatalf("published ancestor rejected: %v", err)
+				}
+				defer lease.Close()
+				head, err := gitValue(ctx, path, "rev-parse", "HEAD")
+				if err != nil || head != published {
+					t.Fatalf("head=%s published=%s err=%v", head, published, err)
+				}
+			} else {
+				if err == nil {
+					lease.Close()
+					t.Fatal("accepted unpublished work")
+				}
+				if !strings.Contains(err.Error(), "has unpublished commits") {
+					t.Fatalf("unexpected rejection: %v", err)
+				}
+				after, readErr := gitValue(ctx, directory, "rev-parse", "refs/heads/"+request.Branch)
+				if readErr != nil || after != before {
+					t.Fatalf("unpublished branch changed from %s to %s: %v", before, after, readErr)
+				}
+				if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+					t.Fatalf("unexpected checkout path: %v", statErr)
+				}
+			}
+		})
+	}
+}
