@@ -679,7 +679,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 						}
 						prompt = boundRestoredContext(prior, prompt) + prompt
 						if err = turnCtx.Err(); err == nil {
-							_, err = session.Prompt(turnCtx, prompt)
+							_, err = session.Prompt(turnCtx, config.Client.LocalizeAttachments(turnCtx, prompt))
 						}
 						mu.Lock()
 						replayingPrompt = false

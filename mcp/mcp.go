@@ -326,7 +326,11 @@ func mcpToolsWithCheckout(ctx context.Context, client *gatewayclient.Client, bin
 						return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
 					}
 				}
-				return client.CallTaskToolWithGoal(callCtx, project, conversationID, origin, selectedGoal, name, args)
+				result, err := client.CallTaskToolWithGoal(callCtx, project, conversationID, origin, selectedGoal, name, args)
+				for i := range result.Content {
+					result.Content[i].Text = client.LocalizeAttachments(callCtx, result.Content[i].Text)
+				}
+				return result, err
 			}
 		}
 		return bundledToolError("unknown tool: " + name), nil
