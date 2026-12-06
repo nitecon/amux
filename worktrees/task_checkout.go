@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/storage"
 )
 
 const DefaultMaxRepositoryBytes int64 = 500_000_000
@@ -283,7 +285,7 @@ func (w *Worktrees) EnsureTaskCheckout(ctx context.Context, request TaskCheckout
 	if err != nil {
 		return nil, err
 	}
-	if err := w.ensureTaskCheckout(ctx, request); err != nil {
+	if err := w.ensureTaskCheckout(ctx, request, lease); err != nil {
 		_ = lease.Close()
 		return nil, err
 	}
@@ -338,10 +340,10 @@ func (w *Worktrees) UpdateReservedDefaultCheckout(ctx context.Context, request T
 	if _, err := lease.Stat(); err != nil {
 		return err
 	}
-	return w.ensureTaskCheckout(ctx, request)
+	return w.ensureTaskCheckout(ctx, request, lease)
 }
 
-func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckoutRequest) error {
+func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckoutRequest, lease *os.File) error {
 	mutation, err := New(request.Path).LockCheckoutMutation()
 	if err != nil {
 		return err
@@ -359,10 +361,40 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 		return statErr
 	}
 	var head string
-	if exists {
-		head, err = validateTaskCheckout(ctx, directory, path, branch, request.LargeRepository)
+	var intent *checkoutIntent
+	if !request.LargeRepository {
+		intent, err = readCheckoutIntent(lease)
 		if err != nil {
 			return err
+		}
+		if intent != nil {
+			binding, err := checkoutIntentBinding(ctx, directory, path, branch)
+			if err != nil || !intent.matches(binding) {
+				return errors.New("checkout creation intent does not match the requested checkout")
+			}
+		}
+	}
+	if exists {
+		managed := request.LargeRepository || New(path).IsManagedWorktree(ctx)
+		intentLocked := false
+		if intent != nil {
+			intentLocked, err = checkoutIntentLock(ctx, path, *intent)
+			if err != nil || (!managed && !intentLocked) {
+				return fmt.Errorf("checkout creation intent does not own the Git worktree: %v", err)
+			}
+		}
+		head, err = validateTaskCheckout(ctx, directory, path, branch, request.LargeRepository || (!managed && intentLocked))
+		if err != nil {
+			return err
+		}
+		if intent != nil && !managed && head != intent.Head && head != intent.Base {
+			return errors.New("checkout creation intent does not match checkout commit")
+		}
+		if intent != nil && managed {
+			if err := finishCheckoutIntent(ctx, directory, path, lease, *intent); err != nil {
+				return err
+			}
+			intent = nil
 		}
 	}
 	tip, err := remoteBranchTip(ctx, directory, branch)
@@ -438,10 +470,14 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 			return fmt.Errorf("origin branch %q cannot fast-forward to the submitted commit", branch)
 		}
 	}
+	if intent != nil && intent.Base != base {
+		return errors.New("checkout creation intent does not match the current base")
+	}
 	if !exists {
 		local, localErr := gitValue(ctx, directory, "rev-parse", "--verify", ref)
-		command := []string{"worktree", "add"}
+		expectedHead := base
 		if localErr == nil {
+			expectedHead = local
 			if local != base && local != tip {
 				if _, err := gitValue(ctx, directory, "merge-base", "--is-ancestor", local, base); err != nil {
 					if projectid.IsGitContextError(err) {
@@ -450,9 +486,25 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 					return fmt.Errorf("local branch %q has unpublished commits", branch)
 				}
 			}
-			command = append(command, "--", path, branch)
 		} else if projectid.IsGitContextError(localErr) {
 			return localErr
+		}
+		if intent == nil {
+			binding, err := checkoutIntentBinding(ctx, directory, path, branch)
+			if err != nil {
+				return err
+			}
+			binding.Base, binding.Head, binding.Nonce = base, expectedHead, uuid.NewString()
+			if err := writeCheckoutIntent(lease, binding); err != nil {
+				return fmt.Errorf("save checkout creation intent: %w", err)
+			}
+			intent = &binding
+		} else if intent.Head != expectedHead {
+			return errors.New("checkout creation intent does not match local branch")
+		}
+		command := []string{"worktree", "add", "--lock", "--reason=amux:" + intent.Nonce}
+		if localErr == nil {
+			command = append(command, "--", path, branch)
 		} else {
 			command = append(command, "-b", branch, "--", path, base)
 		}
@@ -462,6 +514,10 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 		head, err = gitValue(ctx, path, "rev-parse", "--verify", "HEAD")
 		if err != nil {
 			return err
+		}
+		locked, err := checkoutIntentLock(ctx, path, *intent)
+		if err != nil || !locked || head != intent.Head {
+			return fmt.Errorf("created checkout does not match its intent: %v", err)
 		}
 	}
 	if head != base {
@@ -483,6 +539,11 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 	}
 	if err := markManagedWorktree(ctx, path); err != nil {
 		return err
+	}
+	if intent != nil {
+		if err := finishCheckoutIntent(ctx, directory, path, lease, *intent); err != nil {
+			return err
+		}
 	}
 	if tip != base {
 		args := []string{"push", "--set-upstream"}
@@ -570,7 +631,7 @@ func (w *Worktrees) VerifyIntegrationHead(ctx context.Context, submitted, target
 	return nil
 }
 
-func validateTaskCheckout(ctx context.Context, directory, path, branch string, large bool) (string, error) {
+func validateTaskCheckout(ctx context.Context, directory, path, branch string, allowUnmarked bool) (string, error) {
 	canonical, err := projectid.CanonicalDirectory(path)
 	if err != nil {
 		return "", err
@@ -583,15 +644,13 @@ func validateTaskCheckout(ctx context.Context, directory, path, branch string, l
 	if err != nil || root != canonical {
 		return "", fmt.Errorf("%s is not a checkout root", path)
 	}
-	if !large {
-		main, err := commonGitDirectory(ctx, directory)
-		if err != nil {
-			return "", err
-		}
-		linked, err := commonGitDirectory(ctx, path)
-		if err != nil || linked != main || !New(path).IsManagedWorktree(ctx) {
-			return "", fmt.Errorf("%s is not this repository's managed worktree", path)
-		}
+	main, err := commonGitDirectory(ctx, directory)
+	if err != nil {
+		return "", err
+	}
+	linked, err := commonGitDirectory(ctx, path)
+	if err != nil || linked != main || (!allowUnmarked && !New(path).IsManagedWorktree(ctx)) {
+		return "", fmt.Errorf("%s is not this repository's managed worktree", path)
 	}
 	current, err := gitValue(ctx, path, "symbolic-ref", "--short", "HEAD")
 	if err != nil || current != branch {
@@ -618,7 +677,10 @@ func markManagedWorktree(ctx context.Context, directory string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(path, managedWorktreeMarker), []byte("managed\n"), 0600)
+	return storage.SaveAsset(ctx, filepath.Join(path, managedWorktreeMarker), func(w io.Writer) error {
+		_, err := io.WriteString(w, "managed\n")
+		return err
+	})
 }
 
 func (w *Worktrees) IsManagedWorktree(ctx context.Context) bool {

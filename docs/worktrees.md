@@ -130,6 +130,15 @@ uses a worktree. Large repositories use the assigned existing checkout.
 
 amux then starts the agent with the worktree as its checkout.
 
+Before creating a worktree, Amux records a bounded creation intent under the
+checkout lease and asks Git to lock the new worktree with a unique reason. A
+retry can finish setup only when the intent, Git lock, repository, path,
+branch and expected commit agree and the checkout is clean. Unmarked
+worktrees without that evidence remain outside Amux's ownership. A crash
+before Git has created complete worktree metadata, or a changed base before an
+unmarked checkout is recovered, remains blocked for inspection. Amux does not
+delete or reset the partial checkout to recover it.
+
 ## Pushed work only
 
 Only pushed commits reach another machine. Handoff therefore means pushed:
