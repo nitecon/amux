@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 )
@@ -295,6 +296,16 @@ func mkdirAllLikeRust(path string) error {
 func mutationError(message string, err error) error {
 	var errno syscall.Errno
 	if errors.As(err, &errno) {
+		// Go uses synthetic POSIX errno values for these Windows checks;
+		// report the native errors produced by the reference filesystem calls.
+		if runtime.GOOS == "windows" {
+			switch errno {
+			case syscall.EISDIR:
+				errno = syscall.Errno(5) // ERROR_ACCESS_DENIED
+			case syscall.EEXIST:
+				errno = syscall.Errno(183) // ERROR_ALREADY_EXISTS
+			}
+		}
 		cause := errno.Error()
 		if cause != "" {
 			cause = strings.ToUpper(cause[:1]) + cause[1:]
