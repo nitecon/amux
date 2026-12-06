@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nitecon/amux/testfixture"
 )
 
 type recallFixtureRecord struct {
@@ -93,12 +95,6 @@ func installRecallFixture(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contents, err := os.ReadFile(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, contents, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testfixture.CopyExecutable(t, source, path)
 	return root
 }

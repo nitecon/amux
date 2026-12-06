@@ -29,8 +29,8 @@ func TestStandaloneMCPListsAndRunsOnlyAvailableBundledTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	copyBundledTestBinary(t, executable, filepath.Join(binDirectory, bundledtools.FileName("memory")))
-	copyBundledTestBinary(t, executable, filepath.Join(binDirectory, bundledtools.FileName("agent-tools")))
+	testfixture.CopyExecutable(t, executable, filepath.Join(binDirectory, bundledtools.FileName("memory")))
+	testfixture.CopyExecutable(t, executable, filepath.Join(binDirectory, bundledtools.FileName("agent-tools")))
 	workDirectory := t.TempDir()
 	marker := filepath.Join(t.TempDir(), "child.json")
 	t.Setenv("AMUX_BUNDLED_DIR", binDirectory)
@@ -114,7 +114,7 @@ func TestNativeMCPRunsBundledToolsLocallyWithoutGatewayRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	copyBundledTestBinary(t, executable, filepath.Join(binDirectory, bundledtools.FileName("agent-tools")))
+	testfixture.CopyExecutable(t, executable, filepath.Join(binDirectory, bundledtools.FileName("agent-tools")))
 	workDirectory := t.TempDir()
 	marker := filepath.Join(t.TempDir(), "native-child.json")
 	var gatewayRequests atomic.Int32
@@ -209,7 +209,7 @@ func TestNativeMCPInitializeUsesMemoryOnlyRecallAndCapabilityHints(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	copyBundledTestBinary(t, executable, filepath.Join(binDirectory, bundledtools.FileName("memory")))
+	testfixture.CopyExecutable(t, executable, filepath.Join(binDirectory, bundledtools.FileName("memory")))
 	workDirectory := t.TempDir()
 	if err := os.Mkdir(filepath.Join(workDirectory, ".claude"), 0700); err != nil {
 		t.Fatal(err)

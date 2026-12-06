@@ -9,7 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +18,7 @@ import (
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 )
 
 func integrationFixture(t *testing.T) (fixture, *repo, storage.TaskSubmission) {
@@ -89,32 +90,61 @@ func TestIntegrationRejectsMissingOrMovedSubmissionAndDirtyCheckout(t *testing.T
 }
 
 func TestProtectedIntegrationUsesPullRequestAndVerifiesSquash(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fixture shell commands require a POSIX shell")
+	for _, entry := range os.Environ() {
+		key, value, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(strings.ToUpper(key), "GIT_") {
+			t.Setenv(key, value)
+			if err := os.Unsetenv(key); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	f, repository, submission := integrationFixture(t)
 	ctx := t.Context()
 	before := f.remoteHead(t)
+	// Production Git deliberately drops GIT_* configuration overrides. Keep
+	// its hook paths local too, including Git's remote receive process.
+	f.git(t, f.root, "config", "core.hooksPath", t.TempDir())
+	f.git(t, f.remote, "config", "core.hooksPath", filepath.Join(f.remote, "hooks"))
 	hook := filepath.Join(f.remote, "hooks", "update")
 	write(t, hook, "#!/bin/sh\n[ \"$1\" != refs/heads/main ]\n")
 	if err := os.Chmod(hook, 0755); err != nil {
 		t.Fatal(err)
 	}
-	path := t.TempDir()
-	t.Setenv("PATH", path+string(os.PathListSeparator)+os.Getenv("PATH"))
-	prData := filepath.Join(path, "requests.json")
-	t.Setenv("AMUX_TEST_PR_DATA", prData)
-	write(t, prData, "[]")
-	gh := filepath.Join(path, "gh")
-	write(t, gh, "#!/bin/sh\ncase \"$2\" in\nlist) cat \"$AMUX_TEST_PR_DATA\";;\ncreate) printf 'https://example.invalid/team/project/pull/42\\n';;\n*) exit 1;;\nesac\n")
-	if err := os.Chmod(gh, 0755); err != nil {
-		t.Fatal(err)
-	}
+	callsPath := testfixture.InstallGH(t, "example.invalid/team/project", "[]", "")
+	t.Setenv("AMUX_TEST_GH_PR_URL", "https://example.invalid/team/project/pull/42")
 	if _, err := repository.publishIntegration(ctx, "example.invalid/team/project", submission, false); err == nil || !strings.Contains(err.Error(), "pull/42 is waiting") {
 		t.Fatalf("expected a pending pull request for the protected target: %v", err)
 	}
 	if f.remoteHead(t) != before {
 		t.Fatal("protected target moved before pull request merge")
+	}
+	calls, err := os.ReadFile(callsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range []string{"list", "create"} {
+		seen := false
+		for _, line := range strings.Split(string(calls), "\n") {
+			if !strings.HasPrefix(line, "pr "+operation+" ") {
+				continue
+			}
+			seen = true
+			for _, expected := range []string{"--repo=example.invalid/team/project", "--head=" + submission.Branch, "--base=main"} {
+				if !slices.Contains(strings.Fields(line), expected) {
+					t.Fatalf("missing %q in gh %s invocation: %s", expected, operation, line)
+				}
+			}
+		}
+		if !seen {
+			t.Fatalf("missing gh pr %s invocation: %s", operation, calls)
+		}
 	}
 	if err := os.Remove(hook); err != nil {
 		t.Fatal(err)
@@ -132,7 +162,7 @@ func TestProtectedIntegrationUsesPullRequestAndVerifiesSquash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, prData, string(receipt))
+	t.Setenv("AMUX_TEST_GH_PAGES", string(receipt))
 	result, err := repository.publishIntegration(ctx, "example.invalid/team/project", submission, false)
 	if err != nil || result != squashed {
 		t.Fatalf("verified PR result = %q, expected squash %q: %v", result, squashed, err)

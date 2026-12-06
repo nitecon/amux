@@ -67,17 +67,6 @@ func writeBundledFixtureFile(t *testing.T, path string) {
 	}
 }
 
-func copyBundledTestBinary(t *testing.T, source, target string) {
-	t.Helper()
-	data, err := os.ReadFile(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(target, data, 0700); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func readBundledRunnerFixtureRecord(t *testing.T, path string) bundledRunnerFixtureRecord {
 	t.Helper()
 	data, err := os.ReadFile(path)

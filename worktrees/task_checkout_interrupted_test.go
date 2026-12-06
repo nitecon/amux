@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 )
 
 // The copied test executable delegates to real Git, then simulates an error
@@ -61,13 +62,7 @@ func TestTaskCheckoutRetriesInterruptedGitWorktreeCreation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			data, err := os.ReadFile(executable)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(wrapper, binaryName), data, 0700); err != nil {
-				t.Fatal(err)
-			}
+			testfixture.CopyExecutable(t, executable, filepath.Join(wrapper, binaryName))
 			t.Setenv("AMUX_CHECKOUT_REAL_GIT", realGit)
 			t.Setenv("AMUX_CHECKOUT_GIT_WRAPPER", "1")
 			// The copied race-enabled test binary is launched once per Git

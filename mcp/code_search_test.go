@@ -17,6 +17,7 @@ import (
 	"github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 )
 
 func TestNativeCodeSearchUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
@@ -221,7 +222,7 @@ func TestCodeSearchDoesNotFallbackOnAuthorizationOrRepositoryErrors(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	copyBundledTestBinary(t, executable, filepath.Join(bundle, bundledtools.FileName("agent-tools")))
+	testfixture.CopyExecutable(t, executable, filepath.Join(bundle, bundledtools.FileName("agent-tools")))
 	marker := filepath.Join(t.TempDir(), "helper-marker.json")
 	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE", "1")
 	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE_MARKER", marker)
