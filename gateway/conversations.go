@@ -366,7 +366,7 @@ func (a *Gateway) conversationStream(w http.ResponseWriter, r *http.Request) {
 				}
 				after = event.Sequence
 			}
-			commands, err := a.store.ConversationCommandChanges(ctx, project, id, afterCommands, 100)
+			commands, err := a.store.ConversationCommandSnapshots(ctx, project, id, afterCommands, 100)
 			if err != nil {
 				return
 			}

@@ -272,6 +272,27 @@ func (s *Store) ConversationCommandChanges(ctx context.Context, project, id stri
 	}
 	return collectConversationCommands(rows, true)
 }
+
+// ConversationCommandSnapshots returns current command snapshots changed after
+// the cursor, ordered by their latest revision. The change history is retained.
+func (s *Store) ConversationCommandSnapshots(ctx context.Context, project, id string, after int64, limit int) ([]ConversationCommand, error) {
+	if after < 0 || limit < 1 || limit > 1000 {
+		return nil, fmt.Errorf("%w: invalid command change range", ErrConversationInput)
+	}
+	if _, err := s.Conversation(ctx, project, id); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT c.id,c.conversation_id,c.sequence,c.request_json,c.request_id,c.target_instance_id,c.state,c.created_at,c.updated_at,h.revision
+ FROM (SELECT command_id,MAX(revision) AS revision FROM amux_thread_command_changes
+ WHERE conversation_id=? AND revision>? GROUP BY command_id) h
+ JOIN amux_thread_commands c ON c.conversation_id=? AND c.id=h.command_id
+ ORDER BY h.revision LIMIT ?`, id, after, id, limit)
+	if err != nil {
+		return nil, err
+	}
+	return collectConversationCommands(rows, true)
+}
+
 func collectConversationCommands(rows *sql.Rows, withRevision bool) ([]ConversationCommand, error) {
 	defer rows.Close()
 	result := []ConversationCommand{}
