@@ -17,6 +17,7 @@ import (
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/startupguidance"
 	"github.com/nitecon/amux/storage"
+	checkouttools "github.com/nitecon/amux/tools"
 	"github.com/nitecon/amux/worker"
 	"github.com/nitecon/amux/worksubmission"
 )
@@ -197,6 +198,18 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		if isCheckoutTool(name) {
 			for _, spec := range bundledToolCatalog {
 				if spec.Name == name {
+					if name == "code_read" || name == "doc_outline" || name == "doc_section" {
+						values, err := toolArguments(spec, args)
+						if err != nil {
+							return bundledToolError(err.Error()), nil
+						}
+						if !checkouttools.CheckoutTargetExists(runner.workingDirectory(), values["file"]) {
+							if _, ok := runner.binaryPath(spec.Binary); !ok {
+								return bundledToolError("no file at target; knowledge resource lookup requires the agent-tools helper"), nil
+							}
+							return runner.Call(callCtx, name, args)
+						}
+					}
 					return callCheckoutTool(callCtx, client, project, runner.workingDirectory(), spec, args), nil
 				}
 			}

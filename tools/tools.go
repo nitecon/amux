@@ -15,6 +15,17 @@ import (
 	"unicode/utf8"
 )
 
+// CheckoutTargetExists follows symlinks and reports whether a target exists,
+// matching the pinned file-or-resource resolver's path check.
+func CheckoutTargetExists(directory, target string) bool {
+	path := target
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(directory, path)
+	}
+	_, err := os.Stat(path)
+	return err == nil
+}
+
 // Read returns a UTF-8 file, optionally restricted to a one-based line range.
 func Read(ctx context.Context, directory, file, lines string) (string, error) {
 	text, err := readFile(ctx, directory, file, false)

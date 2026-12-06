@@ -122,8 +122,10 @@ headings. Reference execution compares stdout, stderr, and error status from
 isolated environments. CI enables it for the pinned binary on each platform.
 The production-MCP test removes helper discovery, selects a checkout explicitly,
 and verifies the three tools, literal filenames, CRLF ranges, and tool errors.
-Indexed knowledge fallback for missing filenames remains pending with the
-knowledge milestone; empty-index missing-file behavior is covered.
+MCP delegates missing filesystem targets to the agent-tools helper for indexed
+knowledge URI, title, and identifier reads; without the helper it reports that
+resource lookup is unavailable. Existing filesystem targets keep native reads.
+The native CLI reads files only; native indexed knowledge remains pending.
 
 ## Native symbols and checkout index: preflight and evidence
 
