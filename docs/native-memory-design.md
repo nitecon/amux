@@ -126,6 +126,21 @@ and end-to-end retrieval tests remain required.
 
 ## Existing amux gateway boundary
 
+`memory/graph.go` implements the pinned search-neighbor expansion over a
+caller-supplied authorized edge projection and record metadata. It preserves
+outgoing/incoming ordering, per-path cycles, first-path selection, relation
+factors and two-hop decay. Neighbors use the same visibility predicate as text
+results; stale penalties and scope boosts remain a later, single stage. The
+function retains at most twelve ordered edges per node and direction, but
+scans every supplied edge, so its caller must bound the input projection.
+
+Unit tests cover traversal limits, ordering, hidden transit nodes, and scoring.
+An isolated pinned-binary fixture also matches neighbor IDs, order, relation
+and distance; the CLI does not expose numeric graph scores for that comparison.
+This is an algorithm foundation, not live retrieval: current gateway records
+do not provide the required durable resolved-edge view. Schema, authorization,
+target resolution and import mapping remain separate integration gates.
+
 Reusable server infrastructure is already present:
 
 - [`storage/gateway_memories.go`](../storage/gateway_memories.go) stores

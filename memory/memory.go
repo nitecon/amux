@@ -316,12 +316,14 @@ func DefaultScopeBoosts(currentProject string) ScopeBoosts {
 // ScopedResult adds the lifecycle and project fields used after ranking.
 type ScopedResult struct {
 	RankedResult
-	ProjectIdent string
-	ConceptType  string
-	Tags         []string
-	Stale        bool
-	Superseded   bool
-	Deprecated   bool
+	ProjectIdent  string
+	ConceptType   string
+	Tags          []string
+	Stale         bool
+	Superseded    bool
+	Deprecated    bool
+	GraphRelation string
+	GraphDistance int
 }
 
 // SearchFilter is the exact post-load filtering surface used by the pinned
@@ -339,10 +341,7 @@ type SearchFilter struct {
 func ApplyVisibilityAndBoosts(results []ScopedResult, filter SearchFilter, boosts ScopeBoosts) []ScopedResult {
 	visible := make([]ScopedResult, 0, len(results))
 	for _, result := range results {
-		if result.Deprecated || result.Superseded ||
-			(filter.OnlyProject != "" && result.ProjectIdent != filter.OnlyProject) ||
-			(filter.ConceptType != "" && result.ConceptType != filter.ConceptType) ||
-			(filter.Tag != "" && !hasTag(result.Tags, filter.Tag)) {
+		if !visibleSearchResult(result, filter) {
 			continue
 		}
 		if result.Stale {
@@ -368,6 +367,13 @@ func ApplyVisibilityAndBoosts(results []ScopedResult, filter SearchFilter, boost
 	}
 	sort.SliceStable(visible, func(i, j int) bool { return visible[i].Score > visible[j].Score })
 	return visible
+}
+
+func visibleSearchResult(result ScopedResult, filter SearchFilter) bool {
+	return !result.Deprecated && !result.Superseded &&
+		(filter.OnlyProject == "" || result.ProjectIdent == filter.OnlyProject) &&
+		(filter.ConceptType == "" || result.ConceptType == filter.ConceptType) &&
+		(filter.Tag == "" || hasTag(result.Tags, filter.Tag))
 }
 
 func hasTag(tags []string, expected string) bool {
