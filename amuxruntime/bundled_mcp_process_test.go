@@ -68,13 +68,21 @@ func TestStandaloneMCPListsAndRunsOnlyAvailableBundledTools(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[1]), &listed); err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Result.Tools) != 16 {
-		t.Fatalf("standalone catalog has %d tools, want %d: %s", len(listed.Result.Tools), 16, lines[1])
+	wantTools := map[string]bool{
+		"code_read": true, "code_search": true, "code_symbol": true, "code_symbols": true,
+		"doc_outline": true, "doc_section": true, "file_ops": true, "grep": true,
+		"knowledge_get": true, "knowledge_graph": true, "list": true, "memory_get": true,
+		"memory_search": true, "memory_store": true, "memory_update": true, "okf_validate": true,
+		"project_summary": true, "sed": true, "tree": true,
 	}
 	for _, tool := range listed.Result.Tools {
-		if strings.HasPrefix(tool.Name, "task_") || tool.Name == "submit_work" {
-			t.Fatalf("standalone catalog exposed native tool %q", tool.Name)
+		if !wantTools[tool.Name] {
+			t.Fatalf("unexpected or duplicate standalone tool %q", tool.Name)
 		}
+		delete(wantTools, tool.Name)
+	}
+	if len(wantTools) != 0 {
+		t.Fatalf("standalone catalog missing tools: %v", wantTools)
 	}
 	var called struct {
 		Result struct {

@@ -92,6 +92,8 @@ func pinnedBundleContractEnvironment(home string) []string {
 		"AMUX_DESKTOP_GUIDANCE=1",
 		"PATH=" + os.Getenv("PATH"), "HOME=" + home, "USERPROFILE=" + home,
 		"XDG_CONFIG_HOME=" + home, "XDG_DATA_HOME=" + home, "APPDATA=" + home,
+		"AGENT_TOOLS_STATE_DIR=" + filepath.Join(home, "tools-state"),
+		"AGENT_MEMORY_DIR=" + filepath.Join(home, "memory-state"),
 		"AGENT_MEMORY_NO_UPDATE=1", "AGENT_TOOLS_NO_UPDATE=1", "NO_COLOR=1",
 	}
 }
@@ -123,7 +125,7 @@ func TestPinnedBundledMCPReadsGoModuleOverRealStdio(t *testing.T) {
 			Tools []storage.TaskTool `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal(lines[1], &listed); err != nil || len(listed.Result.Tools) != len(bundledToolCatalog)+len(filesystemTools) {
+	if err := json.Unmarshal(lines[1], &listed); err != nil || len(listed.Result.Tools) != len(bundledToolCatalog)+len(filesystemTools)+len(textTools) {
 		t.Fatalf("pinned tool listing: %s err=%v", lines[1], err)
 	}
 	var actualNames, expectedNames []string
@@ -134,6 +136,9 @@ func TestPinnedBundledMCPReadsGoModuleOverRealStdio(t *testing.T) {
 		expectedNames = append(expectedNames, tool.Name)
 	}
 	for _, tool := range filesystemTools {
+		expectedNames = append(expectedNames, tool.Name)
+	}
+	for _, tool := range textTools {
 		expectedNames = append(expectedNames, tool.Name)
 	}
 	slices.Sort(actualNames)

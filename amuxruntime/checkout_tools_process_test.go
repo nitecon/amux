@@ -74,8 +74,20 @@ func TestNativeCheckoutToolsOverProductionMCPWithoutHelpers(t *testing.T) {
 	if err := json.Unmarshal(lines[1], &listed); err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Result.Tools) != 9 {
-		t.Fatalf("helper-free tools: %+v", listed.Result.Tools)
+	wantTools := map[string]bool{
+		"code_read": true, "code_symbol": true, "code_symbols": true,
+		"doc_outline": true, "doc_section": true, "file_ops": true,
+		"grep": true, "list": true, "okf_validate": true,
+		"project_summary": true, "sed": true, "tree": true,
+	}
+	for _, tool := range listed.Result.Tools {
+		if !wantTools[tool.Name] {
+			t.Fatalf("unexpected or duplicate helper-free tool %q", tool.Name)
+		}
+		delete(wantTools, tool.Name)
+	}
+	if len(wantTools) != 0 {
+		t.Fatalf("helper-free catalog missing tools: %v", wantTools)
 	}
 	for i, want := range []string{"selected worktree\r\n", "# Top (L1)\n  ## Section (L2)\n", "## Section\nselected worktree\n"} {
 		var response struct{ Result storage.ToolResult }

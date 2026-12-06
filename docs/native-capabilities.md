@@ -313,10 +313,11 @@ normalization do not edit a stored record. The snapshot getter above prints the
 stored document without normalization; legacy virtual-target and history reads
 remain incomplete.
 
-`amux tools okf validate PATH` validates an explicitly selected authored knowledge
-bundle without configuration, a gateway, an index, or helper execution. It uses
-the same bundle loader and link diagnostics as the native knowledge foundation.
+`amux tools okf validate PATH` and MCP `okf_validate` with an explicit `path`
+validate an authored knowledge bundle without a gateway request, an index, or
+helper execution. MCP startup still loads the normal client configuration. Both
+use the same bundle loader and link diagnostics as the native knowledge foundation.
 Pinned fixtures compare current and legacy/CRLF summaries, broken and unsafe
-links, and missing/extra operand diagnostics. Invalid bundles exit with status 2;
-filesystem errors use the native loader's wording. Import, export, persisted
+links, and missing/extra operand diagnostics. The CLI exits with status 2 for an
+invalid bundle; MCP reports a tool error. Filesystem errors use the native loader's wording. Import, export, persisted
 knowledge lookup and graph cutover remain incomplete.
