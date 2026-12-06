@@ -225,8 +225,12 @@ partial failures. Full regex parity remains incomplete: Unicode boundaries on
 non-ASCII input, nested/set-operation classes, and some complemented Unicode
 classes are rejected. Pattern and replacement files are supported. The
 reference defers stdin-sourced pattern and replacement payloads, and the native
-flags report the same unsupported mode. MCP text adapters are pending. The
-original helper is retained.
+flags report the same unsupported mode. Native MCP `grep` and `sed` call these
+same implementations in the selected checkout, including preview/write and
+pattern/replacement files. MCP does not consume stdin; no-match is a normal
+result and partial failures retain output with `isError`. A helper-free stdio
+fixture verifies two conflicting checkouts, CRLF writes, previews, and errors.
+Full regex parity remains required before retiring the original helper.
 
 ## Durable data and validation still required
 

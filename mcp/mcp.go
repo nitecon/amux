@@ -175,7 +175,11 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		}
 	}
 	tools = append(tools, filesystemTools...)
+	tools = append(tools, textTools...)
 	return toolCatalog{tools: tools, instructions: instructions, call: func(callCtx context.Context, name string, args json.RawMessage) (storage.ToolResult, error) {
+		if name == "grep" || name == "sed" {
+			return callTextTool(callCtx, runner.workingDirectory(), name, args), nil
+		}
 		if isFilesystemTool(name) {
 			return callFilesystemTool(callCtx, runner.workingDirectory(), name, args), nil
 		}
