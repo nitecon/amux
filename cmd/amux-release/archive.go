@@ -223,7 +223,7 @@ func saveArchive(output string, files map[string][]byte, binaries []string, zipp
 		expanded += 1024 // tar end-of-archive marker
 	}
 	if expanded > maxArchiveSize {
-		return fmt.Errorf("expanded release archive exceeds the size limit")
+		return fmt.Errorf("expanded release archive exceeds the size limit: %d bytes, limit %d", expanded, maxArchiveSize)
 	}
 	if err := os.MkdirAll(filepath.Dir(output), 0755); err != nil {
 		return err

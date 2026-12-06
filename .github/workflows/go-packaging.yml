@@ -101,14 +101,14 @@ jobs:
           mkdir -p bin
       - name: Build Amux
         shell: bash
-        run: go build -tags desktop -trimpath -ldflags "-X main.version=${RELEASE_TAG#v}" -o "bin/amux${{ matrix.ext }}" ./cmd
+        run: go build -tags desktop -trimpath -ldflags "-s -w -X main.version=${RELEASE_TAG#v}" -o "bin/amux${{ matrix.ext }}" ./cmd
       - name: Preserve desktop launcher
         if: runner.os != 'Windows'
         run: cp bin/amux bin/amux-desktop
       - name: Build Windows desktop
         if: runner.os == 'Windows'
         shell: bash
-        run: go build -tags desktop -trimpath -ldflags "-H=windowsgui -X main.version=${RELEASE_TAG#v}" -o bin/amux-desktop.exe ./cmd
+        run: go build -tags desktop -trimpath -ldflags "-H=windowsgui -s -w -X main.version=${RELEASE_TAG#v}" -o bin/amux-desktop.exe ./cmd
       - name: Desktop CLI argument smoke
         shell: bash
         run: |
