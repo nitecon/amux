@@ -104,6 +104,9 @@ func (c *Client) PullMemories(ctx context.Context, project string, request memor
 	if err := c.doWithHeaders(ctx, http.MethodPost, memoriesPath(project)+"/pull", wire, http.Header{
 		"X-Memory-Capabilities": {"okf-markdown-v1"},
 	}, &response); err != nil {
+		if errors.Is(err, ErrResponseTooLarge) {
+			return nil, memory.ErrRecordPageTooLarge
+		}
 		return nil, err
 	}
 	return &response, nil

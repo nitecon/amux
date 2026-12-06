@@ -20,6 +20,7 @@ var (
 	ErrRecordNotFound         = errors.New("gateway memory was not found")
 	ErrRecordConflict         = errors.New("gateway memory changed during the operation")
 	ErrDocumentUpdateNeedsOKF = errors.New("changing this document-backed memory requires a coordinated OKF document update")
+	ErrRecordPageTooLarge     = errors.New("gateway response exceeds wire limit")
 )
 
 type RecordScope string
@@ -133,6 +134,10 @@ func walkCurrentRecordPages(ctx context.Context, gateway RecordTransport, projec
 	for {
 		page, err := gateway.PullMemories(ctx, project, PullRequest{SinceRevision: &since, PageSize: &pageSize, IncludeTombstones: true})
 		if err != nil {
+			if errors.Is(err, ErrRecordPageTooLarge) && pageSize > 1 {
+				pageSize = max(1, pageSize/2)
+				continue
+			}
 			return err
 		}
 		if page == nil || projectid.NormalizeIdent(page.ProjectIdent) != project {

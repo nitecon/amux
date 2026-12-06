@@ -24,6 +24,7 @@ import (
 )
 
 var ErrUnavailable = errors.New("gateway is unavailable")
+var ErrResponseTooLarge = errors.New("gateway response exceeds wire limit")
 
 type HTTPError struct {
 	Status int
@@ -213,7 +214,7 @@ func (c *Client) doTaskGoalLimitWithHeaders(ctx context.Context, method, path st
 		return ErrUnavailable
 	}
 	if int64(len(raw)) > maxResponseBytes {
-		return fmt.Errorf("gateway response exceeds wire limit")
+		return ErrResponseTooLarge
 	}
 	if err = json.Unmarshal(raw, result); err != nil {
 		return fmt.Errorf("invalid gateway response")

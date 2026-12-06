@@ -257,6 +257,9 @@ a conflict result and nonzero status. `forget` creates a retained tombstone.
 Listing coalesces the highest observed revision per ID across pages, but the
 gateway does not provide a snapshot cursor: concurrent writes can move rows
 across page boundaries, and continuous writes can delay completion.
+If a revision page exceeds the client's 5 MiB response limit, current-record
+reads retry the same cursor with a smaller page. A single record that exceeds
+the limit still produces an error; writes are not retried by this mechanism.
 When records are updated, the existing provenance and source metadata are
 carried forward; forwarded source metadata still identifies the stored origin,
 not the CLI user as a new editor.
@@ -274,3 +277,9 @@ existing project. Real gateway/SQLite tests cover pagination beyond 500
 records, interleaved revisions and tombstones across pages, concurrent revision
 conflicts, metadata retention, bad credentials, missing projects, and
 document-backed edit guards.
+
+`amux memory okf validate FILE|-` validates standalone memory OKF documents
+without gateway configuration or models. It applies the pinned input and typed
+metadata limits and emits the legacy-format diagnostic count. Normalized
+rendering, history import and gateway-envelope hash ownership remain separate
+unfinished work; validation does not edit a stored record.

@@ -81,7 +81,7 @@ func runToolsGrep(ctx context.Context, cmd *cli.Command) error {
 		return writeTextOperationError(cmd, fmt.Errorf("error: invalid-input: --fixed and --regex conflict"))
 	}
 	if cmd.IsSet("pattern-file") && len(args) > 0 {
-		return writeTextOperationError(cmd, fmt.Errorf("error: the argument '--pattern-file <FILE>' cannot be used with '[PATTERN]'\n\nUsage: agent-tools grep --pattern-file <FILE> [PATTERN] [PATHS]...\n\nFor more information, try '--help'."))
+		return writeTextOperationError(cmd, fmt.Errorf("error: the argument '--pattern-file <FILE>' cannot be used with '[PATTERN]'\n\nUsage: %s --pattern-file <FILE> [PATTERN] [PATHS]...\n\nFor more information, try '--help'.", cmd.FullName()))
 	}
 	if cmd.Bool("pattern-stdin") {
 		return writeTextOperationError(cmd, fmt.Errorf("error: unsupported: stdin payload modes are deferred"))
@@ -128,7 +128,7 @@ func runToolsGrep(ctx context.Context, cmd *cli.Command) error {
 func runToolsSed(ctx context.Context, cmd *cli.Command) error {
 	args := cmd.Args().Slice()
 	if cmd.IsSet("replace") && cmd.IsSet("replacement-file") {
-		usage := "Usage: agent-tools sed"
+		usage := "Usage: " + cmd.FullName()
 		if cmd.IsSet("regex") {
 			usage += " --regex <PATTERN>"
 		}
