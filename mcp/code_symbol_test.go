@@ -64,9 +64,6 @@ func TestNativeCodeSymbolMCPUsesBoundCheckoutWithoutHelpers(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if tool.Name == "code_search" {
-			t.Fatal("code_search was exposed without its bundled helper")
-		}
 	}
 	if schema == nil {
 		t.Fatal("helper-free gateway-bound MCP did not expose code_symbol")

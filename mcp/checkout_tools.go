@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
 
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
@@ -11,6 +13,35 @@ import (
 
 func isCheckoutTool(name string) bool {
 	return name == "code_read" || name == "code_symbols" || name == "code_symbol" || name == "doc_outline" || name == "doc_section"
+}
+
+func callCodeSearch(ctx context.Context, client *gatewayclient.Client, project string, runner bundledToolRunner, spec bundledToolSpec, raw json.RawMessage) (storage.ToolResult, error) {
+	args, err := toolArguments(spec, raw)
+	if err != nil {
+		return bundledToolError(err.Error()), nil
+	}
+	kind := args["type"]
+	if kind == "knowledge" || kind == "all" {
+		if _, ok := runner.binaryPath(spec.Binary); !ok {
+			return bundledToolError("knowledge and all searches require the agent-tools helper"), nil
+		}
+		return runner.Call(ctx, spec.Name, raw)
+	}
+	if kind != "" && kind != "symbol" && kind != "file" {
+		return bundledToolError(fmt.Sprintf("search type %q is not supported", kind)), nil
+	}
+	limit := 20
+	if args["limit"] != "" {
+		limit, err = strconv.Atoi(args["limit"])
+		if err != nil || limit < 0 {
+			return bundledToolError("search limit must be a nonnegative integer"), nil
+		}
+	}
+	output, err := tools.Search(ctx, client, project, runner.workingDirectory(), args["query"], tools.SearchOptions{Type: kind, Limit: limit})
+	if err != nil {
+		return bundledToolError(err.Error()), nil
+	}
+	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}, nil
 }
 
 func callCheckoutTool(ctx context.Context, client *gatewayclient.Client, project, directory string, spec bundledToolSpec, raw json.RawMessage) storage.ToolResult {

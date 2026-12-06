@@ -170,8 +170,12 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		available[tool.Name] = true
 	}
 	for _, spec := range bundledToolCatalog {
-		if isCheckoutTool(spec.Name) || available[spec.Name] {
-			tools = append(tools, bundledToolDefinition(spec))
+		if isCheckoutTool(spec.Name) || (spec.Name == "code_search" && nativeRequested) || available[spec.Name] {
+			tool := bundledToolDefinition(spec)
+			if spec.Name == "code_search" && nativeRequested {
+				tool.Description = "Search the selected checkout's gateway index for symbols (default) or files. Knowledge and all searches require the agent-tools helper."
+			}
+			tools = append(tools, tool)
 		}
 	}
 	tools = append(tools, filesystemTools...)
@@ -182,6 +186,13 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		}
 		if isFilesystemTool(name) {
 			return callFilesystemTool(callCtx, runner.workingDirectory(), name, args), nil
+		}
+		if name == "code_search" && nativeRequested {
+			for _, spec := range bundledToolCatalog {
+				if spec.Name == name {
+					return callCodeSearch(callCtx, client, project, runner, spec, args)
+				}
+			}
 		}
 		if isCheckoutTool(name) {
 			for _, spec := range bundledToolCatalog {

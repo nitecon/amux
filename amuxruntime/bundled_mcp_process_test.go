@@ -138,7 +138,8 @@ func TestNativeMCPRunsBundledToolsLocallyWithoutGatewayRequest(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"code_search","arguments":{"query":"-literal $(touch should-not-exist) Î»","type":"symbol"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"code_search","arguments":{"query":"-literal $(touch should-not-exist) Î»","type":"knowledge"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"code_search","arguments":{"query":"all fixture","type":"all"}}}`,
 		"",
 	}, "\n")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -156,8 +157,8 @@ func TestNativeMCPRunsBundledToolsLocallyWithoutGatewayRequest(t *testing.T) {
 		t.Fatalf("native MCP process: %v stderr=%s", err, stderr.String())
 	}
 	lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("MCP responses=%d, want initialize/list/call: %s", len(lines), output)
+	if len(lines) != 4 {
+		t.Fatalf("MCP responses=%d, want initialize/list/two calls: %s", len(lines), output)
 	}
 	var listed struct {
 		Result struct {
@@ -184,6 +185,10 @@ func TestNativeMCPRunsBundledToolsLocallyWithoutGatewayRequest(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(lines[2]), &called); err != nil || called.Result.IsError || len(called.Result.Content) != 1 || called.Result.Content[0].Text != "native local fixture" {
 		t.Fatalf("native bundled call response=%+v err=%v line=%s", called, err, lines[2])
+	}
+	called.Result.Content = nil
+	if err := json.Unmarshal([]byte(lines[3]), &called); err != nil || called.Result.IsError || len(called.Result.Content) != 1 || called.Result.Content[0].Text != "native local fixture" {
+		t.Fatalf("native all-search response=%+v err=%v line=%s", called, err, lines[3])
 	}
 	if got := gatewayRequests.Load(); got != 0 {
 		t.Fatalf("bundled call made %d gateway requests, want 0", got)
@@ -265,8 +270,8 @@ func TestNativeMCPInitializeUsesMemoryOnlyRecallAndCapabilityHints(t *testing.T)
 			t.Fatalf("initialize instructions missing %q: %q", want, initialized.Result.Instructions)
 		}
 	}
-	if strings.Contains(initialized.Result.Instructions, "code_search") || strings.Contains(lines[1], `"name":"code_search"`) {
-		t.Fatalf("memory-only install advertised a bundled index capability: instructions=%q tools=%s", initialized.Result.Instructions, lines[1])
+	if strings.Contains(initialized.Result.Instructions, "code_search") || !strings.Contains(lines[1], `"name":"code_search"`) {
+		t.Fatalf("gateway-bound install should expose native search without helper startup guidance: instructions=%q tools=%s", initialized.Result.Instructions, lines[1])
 	}
 	if !strings.Contains(lines[1], `"name":"code_symbols"`) {
 		t.Fatal("memory-only install omitted native file symbols")

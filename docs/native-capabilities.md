@@ -153,8 +153,11 @@ session it searches and auto-indexes the selected checkout using the bound
 gateway project. Local/unbound MCP requires `file`, with no inferred project
 mapping or helper fallback. A production stdio regression with both helper
 binaries absent covers conflicting worktrees, checkout edits, and the
-current-checkout miss message. Knowledge integration and MCP `code_search`
-cutover remain pending.
+current-checkout miss message. In gateway-bound MCP, `code_search` uses that
+same fresh selected-checkout index for symbol (the default) and file searches;
+knowledge and all searches still require the agent-tools helper. Local MCP
+continues to use the helper for `code_search`. Knowledge integration remains
+pending.
 
 The CLI now requires a C compiler. A host-built static executable with the
 native parser ran symbol extraction; the Docker build retains a static
