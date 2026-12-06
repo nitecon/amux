@@ -136,7 +136,9 @@ same-drive relative paths use the selected checkout's volume and directory.
 Different-drive relative paths fail explicitly because their meaning depends
 on process-local drive state. List, tree, summary, grep and sed also preserve
 selected targets and text output paths. Pinned fixtures cover parent and local
-ignore rules, preview and write operations. Windows physical-target checks use
+ignore rules, preview and write operations. Symbol extraction and explicitly
+selected OKF bundles use the same path boundary, with pinned regressions for
+symlink parents. Windows physical-target checks use
 a metadata handle rather than Go's component-by-component symlink walk, so they
 follow Win32 path normalization; drive, long and verbatim paths have dedicated
 tests. Actual Windows results remain a CI gate, not a Linux test claim.
