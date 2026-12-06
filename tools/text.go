@@ -796,7 +796,11 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 	if options.Limit <= 0 || options.Skip < 0 {
 		return nil, fmt.Errorf("error: invalid-input: invalid limit or skip")
 	}
-	root, err := filepath.Abs(directory)
+	root, err := absoluteCheckoutPath(directory, ".")
+	if err != nil {
+		return nil, err
+	}
+	root, err = resolveFilesystemPath(root)
 	if err != nil {
 		return nil, err
 	}
@@ -814,14 +818,16 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		absolute := path
-		if !filepath.IsAbs(path) {
-			absolute = filepath.Join(root, path)
+		absolute, err := checkoutPath(root, path)
+		if err != nil {
+			return err
 		}
-		absolute = filepath.Clean(absolute)
 		display := absolute
-		if rel, e := filepath.Rel(root, absolute); e == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if rel, found := strings.CutPrefix(absolute, strings.TrimRight(root, string(filepath.Separator))+string(filepath.Separator)); found {
 			display = rel
+			for strings.HasPrefix(display, "."+string(filepath.Separator)) {
+				display = display[2:]
+			}
 		}
 		display = filepath.ToSlash(display)
 		matched := func(patterns []string) bool {
@@ -847,7 +853,7 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 			result = append(result, textFile{path: display, absolute: absolute, skip: fmt.Sprintf("skip: warning: traversal-error %s: cannot capture file identity\n", display), partial: true})
 			return nil
 		}
-		resolved, e := filepath.EvalSymlinks(absolute)
+		resolved, e := resolveFilesystemPath(absolute)
 		if e != nil {
 			result = append(result, textFile{path: display, absolute: absolute, skip: fmt.Sprintf("skip: warning: traversal-error %s: %s\n", display, e), partial: true})
 			return nil
@@ -877,9 +883,9 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 		if path == "-" {
 			return nil, fmt.Errorf("error: unsupported: stdin text input")
 		}
-		absolute := path
-		if !filepath.IsAbs(path) {
-			absolute = filepath.Join(root, path)
+		absolute, err := checkoutPath(root, path)
+		if err != nil {
+			return nil, err
 		}
 		info, e := os.Stat(absolute)
 		if e != nil {
@@ -906,7 +912,11 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 			if traversalErr != nil {
 				return
 			}
-			target := filepath.Join(absolute, relative)
+			target, err := checkoutPath(absolute, relative)
+			if err != nil {
+				traversalErr = err
+				return
+			}
 			if entry.IsDir() {
 				return
 			}
@@ -986,7 +996,7 @@ func textGlob(pattern, value string) bool {
 var errTextDrift = errors.New("file changed since preview")
 
 func textAtomicWrite(file textFile, data []byte) error {
-	target, err := filepath.EvalSymlinks(file.absolute)
+	target, err := resolveFilesystemPath(file.absolute)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errTextDrift, err)
 	}
@@ -1024,7 +1034,7 @@ func textAtomicWrite(file textFile, data []byte) error {
 	if err = temp.Close(); err != nil {
 		return err
 	}
-	again, err := filepath.EvalSymlinks(file.absolute)
+	again, err := resolveFilesystemPath(file.absolute)
 	if err != nil || again != target {
 		return fmt.Errorf("%w: file target changed since preview", errTextDrift)
 	}

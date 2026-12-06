@@ -20,7 +20,7 @@ func checkoutPath(directory, path string) (string, error) {
 	if runtime.GOOS == "windows" {
 		volume := filepath.VolumeName(path)
 		if volume != "" || len(path) > 0 && os.IsPathSeparator(path[0]) {
-			base, err := filepath.EvalSymlinks(directory)
+			base, err := resolveFilesystemPath(directory)
 			if err != nil {
 				return "", err
 			}
@@ -45,6 +45,25 @@ func checkoutPath(directory, path string) (string, error) {
 		return directory + path, nil
 	}
 	return directory + string(os.PathSeparator) + path, nil
+}
+
+// absoluteCheckoutPath preserves components when the selected directory is
+// relative too. filepath.Abs would clean them before filesystem resolution.
+func absoluteCheckoutPath(directory, path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	if !filepath.IsAbs(directory) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		directory, err = checkoutPath(cwd, directory)
+		if err != nil {
+			return "", err
+		}
+	}
+	return checkoutPath(directory, path)
 }
 
 // parentPath returns the syntactic parent without removing dot components.

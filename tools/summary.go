@@ -20,15 +20,11 @@ func Summary(ctx context.Context, directory, path string) (string, error) {
 	if path == "" {
 		path = "."
 	}
-	root := path
-	if !filepath.IsAbs(root) {
-		root = filepath.Join(directory, root)
-	}
-	root, err := filepath.Abs(root)
+	root, err := absoluteCheckoutPath(directory, path)
 	if err != nil {
 		return "", err
 	}
-	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+	if resolved, err := resolveFilesystemPath(root); err == nil {
 		root = resolved
 	}
 	if info, err := os.Stat(root); err == nil && info.Mode().IsRegular() {
@@ -41,7 +37,7 @@ func Summary(ctx context.Context, directory, path string) (string, error) {
 		if err != nil || !info.Mode().IsRegular() {
 			return
 		}
-		canonical, err := filepath.EvalSymlinks(full)
+		canonical, err := resolveFilesystemPath(full)
 		if err != nil || !withinDirectory(root, canonical) {
 			return
 		}

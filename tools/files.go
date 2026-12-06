@@ -246,7 +246,7 @@ func copyFile(ctx context.Context, src, dst, srcDisplay, dstDisplay string) erro
 // rejectCopyIntoSource resolves existing symlink ancestors, including those of
 // a destination that does not exist yet, before any destination is created.
 func rejectCopyIntoSource(src, dst string) error {
-	source, err := filepath.EvalSymlinks(src)
+	source, err := resolveFilesystemPath(src)
 	if err != nil {
 		return err
 	}
@@ -278,7 +278,7 @@ func resolveExistingAncestors(path string) (string, error) {
 	}
 	var suffix []string
 	for {
-		resolved, err := filepath.EvalSymlinks(path)
+		resolved, err := resolveFilesystemPath(path)
 		if err == nil {
 			// Missing directories may be created before a later .. reaches an
 			// existing symlink. Resume symlink resolution once that happens.
@@ -300,7 +300,7 @@ func resolveExistingAncestors(path string) (string, error) {
 				if part == ".." {
 					continue
 				}
-				next, lookupErr := filepath.EvalSymlinks(resolved)
+				next, lookupErr := resolveFilesystemPath(resolved)
 				if lookupErr == nil {
 					resolved = next
 				} else if os.IsNotExist(lookupErr) {
