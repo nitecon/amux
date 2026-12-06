@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +52,9 @@ func TestPoolReassignedTaskResumesExistingNativeSession(t *testing.T) {
 		select {
 		case <-done:
 		case <-time.After(3 * time.Second):
-			t.Error("pool shutdown timed out")
+			stacks := make([]byte, 1<<20)
+			n := runtime.Stack(stacks, true)
+			t.Errorf("pool shutdown timed out; goroutines:\n%s", stacks[:n])
 		}
 	}()
 	wait := func(name string, check func() (bool, error)) {
