@@ -822,7 +822,7 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 		paths = []string{"."}
 	}
 	var result []textFile
-	add := func(path string) error {
+	add := func(path, logical string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -830,11 +830,16 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 		if err != nil {
 			return err
 		}
-		display := absolute
-		if rel, found := strings.CutPrefix(absolute, strings.TrimRight(root, string(filepath.Separator))+string(filepath.Separator)); found {
-			display = rel
-			for strings.HasPrefix(display, "."+string(filepath.Separator)) {
-				display = display[2:]
+		display := logical
+		if display == "" {
+			display = absolute
+		}
+		if logical == "" {
+			if rel, found := strings.CutPrefix(absolute, strings.TrimRight(root, string(filepath.Separator))+string(filepath.Separator)); found {
+				display = rel
+				for strings.HasPrefix(display, "."+string(filepath.Separator)) {
+					display = display[2:]
+				}
 			}
 		}
 		display = filepath.ToSlash(display)
@@ -895,12 +900,19 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 		if err != nil {
 			return nil, err
 		}
+		logical := ""
+		if runtime.GOOS == "windows" && filepath.VolumeName(path) != "" && !filepath.IsAbs(path) {
+			logical = path
+		}
 		info, e := os.Stat(absolute)
 		if e != nil {
+			if logical != "" {
+				return nil, fmt.Errorf("error: invalid-path: %s", filepath.ToSlash(logical))
+			}
 			return nil, fmt.Errorf("error: invalid-path: %s", filepath.ToSlash(filepath.Clean(path)))
 		}
 		if info.Mode().IsRegular() {
-			if err := add(absolute); err != nil {
+			if err := add(absolute, logical); err != nil {
 				return nil, err
 			}
 			continue
@@ -912,8 +924,25 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 		if err != nil {
 			return nil, err
 		}
+		walkRoot := absolute
+		if logical != "" {
+			if resolved, resolveErr := resolveFilesystemPath(absolute); resolveErr == nil {
+				walkRoot = resolved
+			}
+		}
 		var traversalErr error
 		walkOptions := checkoutWalkOptions{gitWithoutRepo: true, globalIgnore: globalIgnore, onError: func(path string, err error) {
+			if logical != "" {
+				if relative, relErr := filepath.Rel(walkRoot, path); relErr == nil && filepath.IsLocal(relative) {
+					path = logical
+					if relative != "." {
+						path = driveRelativeDisplayChild(logical, relative)
+					}
+					if pathErr, ok := err.(*os.PathError); ok {
+						err = &os.PathError{Op: pathErr.Op, Path: path, Err: pathErr.Err}
+					}
+				}
+			}
 			result = append(result, textFile{path: filepath.ToSlash(path), skip: fmt.Sprintf("warning: traversal-error: %s: %s\n", path, err), partial: true, diagnosticOnly: true})
 		}}
 		e = walkCheckoutWithOptions(ctx, absolute, -1, walkOptions, func(relative string, entry os.DirEntry) {
@@ -931,7 +960,11 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 			if entry.Type()&os.ModeSymlink != 0 || !entry.Type().IsRegular() {
 				return
 			}
-			traversalErr = add(target)
+			display := ""
+			if logical != "" {
+				display = driveRelativeDisplayChild(logical, relative)
+			}
+			traversalErr = add(target, display)
 		})
 		if e != nil {
 			return nil, e
@@ -947,6 +980,15 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 		return result[i].path < result[j].path
 	})
 	return result, nil
+}
+
+// Preserve the Rust walker's original drive-relative spelling for display and
+// preview identities. In particular, C: followed by a name stays C:name.
+func driveRelativeDisplayChild(root, relative string) string {
+	if len(root) == len(filepath.VolumeName(root)) || strings.HasSuffix(root, `\`) || strings.HasSuffix(root, "/") {
+		return root + relative
+	}
+	return root + `\` + relative
 }
 
 func textGlobalIgnore(ctx context.Context, directory string) (string, error) {

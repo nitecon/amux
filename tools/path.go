@@ -31,7 +31,10 @@ func checkoutPath(directory, path string) (string, error) {
 			selectedVolume := filepath.VolumeName(base)
 			if volume != "" {
 				if !strings.EqualFold(volume, selectedVolume) {
-					return "", fmt.Errorf("drive-relative path is outside the selected checkout drive")
+					base, err = driveRelativeBase(volume, os.Environ())
+					if err != nil {
+						return "", err
+					}
 				}
 				path = path[len(volume):]
 			}
@@ -45,6 +48,33 @@ func checkoutPath(directory, path string) (string, error) {
 		return directory + path, nil
 	}
 	return directory + string(os.PathSeparator) + path, nil
+}
+
+// driveRelativeBase uses the environment inherited by a helper process, not
+// the caller's current drive, which may have a different current directory.
+func driveRelativeBase(volume string, environment []string) (string, error) {
+	if len(volume) != 2 || volume[1] != ':' || !('A' <= volume[0] && volume[0] <= 'Z' || 'a' <= volume[0] && volume[0] <= 'z') {
+		return "", fmt.Errorf("invalid drive-relative path volume")
+	}
+	key := "=" + volume
+	var value string
+	found := false
+	for _, entry := range environment {
+		if len(entry) < len(key) || !strings.EqualFold(entry[:len(key)], key) {
+			continue
+		}
+		if len(entry) == len(key) || entry[len(key)] != '=' {
+			return "", fmt.Errorf("invalid current directory for drive %s", volume)
+		}
+		value, found = entry[len(key)+1:], true
+	}
+	if !found {
+		return volume + `\`, nil
+	}
+	if !filepath.IsAbs(value) || !strings.EqualFold(filepath.VolumeName(value), volume) {
+		return "", fmt.Errorf("invalid current directory for drive %s", volume)
+	}
+	return value, nil
 }
 
 // absoluteCheckoutPath preserves components when the selected directory is

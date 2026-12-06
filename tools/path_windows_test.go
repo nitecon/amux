@@ -44,10 +44,12 @@ func TestCheckoutPathWindowsRootsAndDrives(t *testing.T) {
 	if strings.EqualFold(volume, other) {
 		other = "Y:"
 	}
-	if _, err := checkoutPath(directory, other+`relative`); err == nil {
-		t.Fatal("different-drive relative path accepted")
+	base, err := driveRelativeBase(other, os.Environ())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !CheckoutTargetExists(directory, other+`relative`) {
-		t.Fatal("different-drive error could route to helper")
+	got, err := checkoutPath(directory, other+`relative`)
+	if err != nil || !strings.EqualFold(got, filepath.Join(base, "relative")) {
+		t.Fatalf("different drive path = %q, error = %v", got, err)
 	}
 }

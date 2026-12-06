@@ -118,6 +118,9 @@ func Tree(ctx context.Context, directory, path string, depth, maxFiles int) (str
 	}
 	var out strings.Builder
 	nameRoot := root
+	if runtime.GOOS == "windows" && filepath.VolumeName(path) != "" && !filepath.IsAbs(path) {
+		nameRoot = path
+	}
 	for len(nameRoot) > 0 && os.IsPathSeparator(nameRoot[len(nameRoot)-1]) {
 		nameRoot = nameRoot[:len(nameRoot)-1]
 	}

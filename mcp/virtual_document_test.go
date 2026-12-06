@@ -171,17 +171,4 @@ func TestVirtualDocumentMissingHelperAndExistingDirectory(t *testing.T) {
 			t.Fatalf("missing parent error=%v text=%q", missingParent.IsError, codeSymbolText(t, missingParent))
 		}
 	}
-	if runtime.GOOS == "windows" {
-		volume := filepath.VolumeName(root)
-		if len(volume) == 2 && volume[1] == ':' {
-			other := "Z:"
-			if strings.EqualFold(volume, other) {
-				other = "Y:"
-			}
-			result := call(ctx, "code_read", other+`relative`)
-			if !result.IsError || !strings.Contains(codeSymbolText(t, result), "drive-relative") || strings.Contains(codeSymbolText(t, result), "requires the agent-tools helper") {
-				t.Fatalf("drive-relative error=%v text=%q", result.IsError, codeSymbolText(t, result))
-			}
-		}
-	}
 }

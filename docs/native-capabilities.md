@@ -133,8 +133,10 @@ fixtures cover source and destination paths, missing intermediate components,
 recursive copies, directory removal and Markdown reads; recursive-copy safety
 checks still resolve existing symlink ancestors. Windows rooted paths and
 same-drive relative paths use the selected checkout's volume and directory.
-Different-drive relative paths fail explicitly because their meaning depends
-on process-local drive state. List, tree, summary, grep and sed also preserve
+Different-drive relative paths use the inherited per-drive directory, or the
+drive root when no entry exists; malformed entries fail explicitly. Windows
+runtime parity for this handling remains pending CI. List, tree, summary,
+grep and sed also preserve
 selected targets and text output paths. Pinned fixtures cover parent and local
 ignore rules, preview and write operations. Symbol extraction and explicitly
 selected OKF bundles use the same path boundary, with pinned regressions for
