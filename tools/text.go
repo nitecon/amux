@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -800,7 +801,14 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 	if err != nil {
 		return nil, err
 	}
-	root, err = resolveFilesystemPath(root)
+	if runtime.GOOS == "windows" {
+		// The child's Windows working directory preserves short-name aliases.
+		// Keep that spelling for strip-prefix display and preview identifiers;
+		// resolveFilesystemPath still checks each actual file's target below.
+		root, err = filepath.Abs(root)
+	} else {
+		root, err = resolveFilesystemPath(root)
+	}
 	if err != nil {
 		return nil, err
 	}

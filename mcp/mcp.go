@@ -44,7 +44,7 @@ func Start(ctx context.Context, transport sdk.Transport, binding Binding) error 
 		}
 		checkout, err := projectid.FromParts(*binding.Directory, "")
 		if err != nil {
-			return fmt.Errorf("resolve bundled-tool directory: %w", err)
+			return fmt.Errorf("--directory must name an existing directory: %w", err)
 		}
 		workingDirectory = checkout.Directory
 	}
