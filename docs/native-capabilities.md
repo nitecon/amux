@@ -156,8 +156,10 @@ gateway project. Local/unbound MCP requires `file`, with no inferred project
 mapping or helper fallback. A production stdio regression with both helper
 binaries absent covers conflicting worktrees, checkout edits, and the
 current-checkout miss message. In gateway-bound MCP, `code_search` uses that
-same fresh selected-checkout index for symbol (the default) and file searches;
-knowledge and all searches still require the agent-tools helper. Local MCP
+same fresh selected-checkout index for symbol (the default) and file searches
+in repository-bound projects. Ad hoc projects without a canonical remote use
+the agent-tools helper because native non-repository indexing is unavailable;
+knowledge and all searches also require the helper. Local MCP
 continues to use the helper for `code_search`. Knowledge integration remains
 pending.
 

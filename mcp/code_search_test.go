@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -11,8 +12,10 @@ import (
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nitecon/amux/bundledtools"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -63,7 +66,7 @@ func TestNativeCodeSearchUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	for _, tool := range list.Tools {
 		if tool.Name == "code_search" {
 			found = true
-			if !strings.Contains(tool.Description, "Knowledge and all searches require") {
+			if !strings.Contains(tool.Description, "knowledge, and all searches require") {
 				t.Fatalf("description=%q", tool.Description)
 			}
 		}
@@ -126,5 +129,176 @@ func TestNativeCodeSearchUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 		if tool.Name == "code_search" {
 			t.Fatal("local MCP exposed search without helper")
 		}
+	}
+}
+
+func TestAdhocCodeSearchUsesPinnedHelperWithoutGit(t *testing.T) {
+	binaryDir := pinnedBundleContractDirectory(t)
+	binary := filepath.Join(binaryDir, bundledtools.FileName("agent-tools"))
+	root, home := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "adhoc.go"), []byte("package fixture\nfunc AdhocNeedle() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(t.Context(), filepath.Join(t.TempDir(), "gateway.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.InsertProject(t.Context(), storage.Project{Ident: "demo", ChannelName: "demo", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := gateway.NewHandler(store, "code-symbol-test-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := httptest.NewServer(handler)
+	defer host.Close()
+	defer handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	if err := config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: host.URL, APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{"AGENT_TOOLS_STATE_DIR": filepath.Join(home, "tools-state"), "AGENT_MEMORY_DIR": filepath.Join(home, "memory-state"), "AGENT_TOOLS_NO_UPDATE": "1", "AGENT_MEMORY_NO_UPDATE": "1", "AGENT_MEMORY_GATEWAY_AUTO_SYNC": "false", "XDG_CONFIG_HOME": home, "XDG_DATA_HOME": home, "XDG_CACHE_HOME": home} {
+		t.Setenv(key, value)
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command(binary, args...)
+		cmd.Dir = root
+		cmd.Env = append(pinnedBundleContractEnvironment(home), "XDG_CACHE_HOME="+home, "AGENT_MEMORY_GATEWAY_AUTO_SYNC=false")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("helper %v: %s %v", args, out, err)
+		}
+		return string(out)
+	}
+	run("index")
+	expected := run("search", "--type=symbol", "AdhocNeedle")
+	if !strings.Contains(expected, "AdhocNeedle") {
+		t.Fatalf("pinned helper failed to index fixture: %q", expected)
+	}
+	session, ctx := connectCodeSymbolMCP(t, home, binaryDir, root, true)
+	defer session.Close()
+	for _, tc := range []struct{ kind, query, want string }{{"symbol", "AdhocNeedle", expected}, {"file", "adhoc.go", run("search", "--type=file", "adhoc.go")}} {
+		raw, _ := json.Marshal(map[string]string{"query": tc.query, "type": tc.kind})
+		r, err := session.CallTool(ctx, &sdk.CallToolParams{Name: "code_search", Arguments: json.RawMessage(raw)})
+		if err != nil {
+			t.Fatalf("adhoc %s call: %v", tc.kind, err)
+		}
+		if r.IsError || codeSymbolText(t, r) != tc.want {
+			t.Fatalf("adhoc %s error=%v text=%q want=%q", tc.kind, r.IsError, codeSymbolText(t, r), tc.want)
+		}
+	}
+	empty := t.TempDir()
+	without, withoutCtx := connectCodeSymbolMCP(t, home, empty, root, true)
+	defer without.Close()
+	r, err := without.CallTool(withoutCtx, &sdk.CallToolParams{Name: "code_search", Arguments: json.RawMessage(`{"query":"AdhocNeedle"}`)})
+	if err != nil || !r.IsError || !strings.Contains(codeSymbolText(t, r), "ad hoc project search requires") {
+		t.Fatalf("missing helper result=%+v err=%v", r, err)
+	}
+}
+
+func TestCodeSearchDoesNotFallbackOnAuthorizationOrRepositoryErrors(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	checkout, _ := symbolMCPWorktrees(t)
+	bundle := t.TempDir()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyBundledTestBinary(t, executable, filepath.Join(bundle, bundledtools.FileName("agent-tools")))
+	marker := filepath.Join(t.TempDir(), "helper-marker.json")
+	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE", "1")
+	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE_MARKER", marker)
+	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE_STDOUT", "unexpected helper output")
+	runner := bundledToolRunner{OverrideDirectory: bundle, Directory: checkout}
+	var spec bundledToolSpec
+	for _, candidate := range bundledToolCatalog {
+		if candidate.Name == "code_search" {
+			spec = candidate
+			break
+		}
+	}
+	store, err := storage.Open(t.Context(), filepath.Join(t.TempDir(), "gateway.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	remote := "github.com/example/different"
+	if err := store.InsertProject(t.Context(), storage.Project{Ident: "demo", ChannelName: "demo", Kind: "repo", CanonicalRemote: &remote}); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := gateway.NewHandler(store, "code-symbol-test-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := httptest.NewServer(handler)
+	defer host.Close()
+	defer handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	authenticated, err := gatewayclient.New(host.URL, "code-symbol-test-secret", host.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	forbidden, err := gatewayclient.New(host.URL, "incorrect", host.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closed.URL
+	closedClient := closed.Client()
+	closed.Close()
+	offline, err := gatewayclient.New(closedURL, "fixture", closedClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundAdhoc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/projects" {
+			_ = json.NewEncoder(w).Encode([]storage.ProjectOverview{{Project: storage.Project{Ident: "demo", Kind: "adhoc", CanonicalRemote: &remote}}})
+			return
+		}
+		http.Error(w, "index forbidden", http.StatusForbidden)
+	}))
+	defer boundAdhoc.Close()
+	boundClient, err := gatewayclient.New(boundAdhoc.URL, "fixture", boundAdhoc.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	duplicateProjects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/projects" {
+			_ = json.NewEncoder(w).Encode([]storage.ProjectOverview{
+				{Project: storage.Project{Ident: "demo", Kind: "adhoc"}},
+				{Project: storage.Project{Ident: "demo", Kind: "repo", CanonicalRemote: &remote}},
+			})
+			return
+		}
+		http.Error(w, "unexpected index request", http.StatusInternalServerError)
+	}))
+	defer duplicateProjects.Close()
+	duplicateClient, err := gatewayclient.New(duplicateProjects.URL, "fixture", duplicateProjects.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, project string
+		client        *gatewayclient.Client
+		want          string
+	}{
+		{"unauthorized", "demo", forbidden, "load selected project"},
+		{"unreachable", "demo", offline, "load selected project"},
+		{"missing", "missing", authenticated, "not found"},
+		{"duplicate project", "demo", duplicateClient, "ambiguous"},
+		{"wrong repository", "demo", authenticated, "http 400"},
+		{"adhoc with repository binding", "demo", boundClient, "http 403"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := callCodeSearch(t.Context(), tc.client, tc.project, runner, spec, json.RawMessage(`{"query":"Shared"}`))
+			if err != nil || !result.IsError || len(result.Content) != 1 || !strings.Contains(strings.ToLower(result.Content[0].Text), tc.want) {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+			if _, err := os.Stat(marker); !os.IsNotExist(err) {
+				t.Fatalf("helper was invoked; marker stat=%v", err)
+			}
+		})
 	}
 }

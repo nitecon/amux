@@ -37,6 +37,28 @@ func callCodeSearch(ctx context.Context, client *gatewayclient.Client, project s
 			return bundledToolError("search limit must be a nonnegative integer"), nil
 		}
 	}
+	projects, err := client.Projects(ctx)
+	if err != nil {
+		return bundledToolError(fmt.Sprintf("load selected project: %v", err)), nil
+	}
+	var selected *storage.Project
+	for i := range projects {
+		if projects[i].Ident == project {
+			if selected != nil {
+				return bundledToolError(fmt.Sprintf("selected project %q is ambiguous", project)), nil
+			}
+			selected = &projects[i].Project
+		}
+	}
+	if selected == nil {
+		return bundledToolError(fmt.Sprintf("selected project %q was not found", project)), nil
+	}
+	if selected.Kind == "adhoc" && selected.CanonicalRemote == nil {
+		if _, ok := runner.binaryPath(spec.Binary); !ok {
+			return bundledToolError("ad hoc project search requires the agent-tools helper; native non-repository indexing is unavailable"), nil
+		}
+		return runner.Call(ctx, spec.Name, raw)
+	}
 	output, err := tools.Search(ctx, client, project, runner.workingDirectory(), args["query"], tools.SearchOptions{Type: kind, Limit: limit})
 	if err != nil {
 		return bundledToolError(err.Error()), nil
