@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -29,6 +30,11 @@ func List(ctx context.Context, directory, path string, sizes, all bool) (string,
 	}
 	entries, err := os.ReadDir(target)
 	if err != nil {
+		// Rust's directory iterator reports ERROR_PATH_NOT_FOUND for a
+		// missing directory where Go's opening call returns FILE_NOT_FOUND.
+		if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(2)) {
+			err = syscall.Errno(3)
+		}
 		return "", directoryError(err)
 	}
 	type item struct {
