@@ -130,3 +130,13 @@ type Attribution struct {
 	DisplayName string `json:"display_name"`
 	Origin      Origin `json:"origin"`
 }
+
+// MatchesAuthor checks the author snapshot accompanying an execution receipt.
+// Unregistered executions use their session ID as the author.
+func MatchesAuthor(author string, attribution *Attribution, origin Origin) bool {
+	if attribution == nil {
+		return author == origin.SessionID
+	}
+	id, err := uuid.Parse(attribution.AgentID)
+	return err == nil && id != uuid.Nil && attribution.DisplayName != "" && author == attribution.DisplayName && attribution.Origin == origin
+}

@@ -9,11 +9,61 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+	"github.com/nitecon/amux/auth"
 	server "github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
 )
+
+func TestRegisteredAgentCommentAcknowledgement(t *testing.T) {
+	ctx := t.Context()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "registered.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.InsertProject(ctx, storage.Project{Ident: "demo", ChannelName: "demo", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	origin := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}
+	slot := 1
+	registered, err := store.RegisterTarget(auth.WithEnrolledMachine(ctx, uuid.NewString()), "demo", storage.TargetRegistration{Origin: origin, Generation: origin.InstanceID, Slot: &slot}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := store.InsertTask(ctx, storage.TaskInsert{Project: "demo", Title: "Registered", Reporter: "user"}, &origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := server.NewHandler(store, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := httptest.NewServer(handler)
+	defer host.Close()
+	client, err := New(host.URL, "secret", host.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := client.TaskComment(ctx, "demo", task.ID, "Work submitted", &origin)
+	if err != nil {
+		t.Fatalf("registered comment acknowledgement: %v", err)
+	}
+	var comment storage.TaskComment
+	if err := json.Unmarshal(raw, &comment); err != nil {
+		t.Fatal(err)
+	}
+	if comment.Attribution == nil || comment.Attribution.AgentID != registered.Agent.ID || comment.Author != registered.Agent.DisplayName {
+		t.Fatalf("attribution: %+v", comment)
+	}
+	detail, err := store.Task(ctx, "demo", task.ID)
+	if err != nil || len(detail.Comments) != 1 {
+		t.Fatalf("expected exactly one posted comment: %+v, %v", detail, err)
+	}
+}
 
 func TestNativeTaskOperationsPreserveGoalOriginAndGuidedConfirmation(t *testing.T) {
 	ctx := context.Background()
@@ -250,5 +300,46 @@ func TestTaskUpdateRejectsIgnoredRankAndLabels(t *testing.T) {
 		if _, err := client.TaskUpdate(context.Background(), "demo", "requested", update, nil, nil); err == nil {
 			t.Errorf("ignored update acknowledged: %+v", update)
 		}
+	}
+}
+
+func TestTaskCommentRejectsForgedReceipts(t *testing.T) {
+	origin := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}
+	taskID := uuid.NewString()
+	base := storage.TaskComment{ID: uuid.NewString(), TaskID: taskID, Author: "Registered agent", AuthorType: "agent", Content: "Work submitted", Origin: &origin, Attribution: &agent.Attribution{AgentID: uuid.NewString(), DisplayName: "Registered agent", Origin: origin}}
+	cases := map[string]func(*storage.TaskComment){
+		"valid":                  func(*storage.TaskComment) {},
+		"wrong task":             func(c *storage.TaskComment) { c.TaskID = uuid.NewString() },
+		"wrong content":          func(c *storage.TaskComment) { c.Content = "wrong" },
+		"missing id":             func(c *storage.TaskComment) { c.ID = "" },
+		"wrong origin":           func(c *storage.TaskComment) { o := *c.Origin; o.InstanceID = uuid.NewString(); c.Origin = &o },
+		"spoofed author":         func(c *storage.TaskComment) { c.Author = "spoof" },
+		"missing snapshot":       func(c *storage.TaskComment) { c.Attribution = nil },
+		"missing agent identity": func(c *storage.TaskComment) { a := *c.Attribution; a.AgentID = ""; c.Attribution = &a },
+		"wrong snapshot origin": func(c *storage.TaskComment) {
+			a := *c.Attribution
+			a.Origin.InstanceID = uuid.NewString()
+			c.Attribution = &a
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			receipt := base
+			mutate(&receipt)
+			count := 0
+			host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { count++; _ = json.NewEncoder(w).Encode(receipt) }))
+			defer host.Close()
+			client, err := New(host.URL, "secret", host.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = client.TaskComment(t.Context(), "demo", taskID, "Work submitted", &origin)
+			if (err == nil) != (name == "valid") {
+				t.Fatalf("receipt result: %v", err)
+			}
+			if count != 1 {
+				t.Fatalf("comment posted %d times", count)
+			}
+		})
 	}
 }
