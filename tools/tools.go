@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -211,8 +212,7 @@ func readFile(ctx context.Context, directory, file string, document bool) (strin
 			}
 			return "", fmt.Errorf("Error: no such file, and no knowledge resource matches that name\n\nCaused by:\n    failed to read UTF-8 file %s\n", file)
 		}
-		var errno syscall.Errno
-		if errors.As(err, &errno) {
+		if errno, ok := readErrorNumber(err); ok {
 			message := errno.Error()
 			if message != "" {
 				message = strings.ToUpper(message[:1]) + message[1:]
@@ -228,4 +228,22 @@ func readFile(ctx context.Context, directory, file string, document bool) (strin
 		return "", err
 	}
 	return string(data), nil
+}
+
+func readErrorNumber(err error) (syscall.Errno, bool) {
+	var errno syscall.Errno
+	if !errors.As(err, &errno) {
+		return 0, false
+	}
+	// Rust refuses directory handles at open on Windows. Go opens the handle,
+	// then ReadFile reports ERROR_INVALID_FUNCTION rather than ACCESS_DENIED.
+	if runtime.GOOS == "windows" && errno == 1 {
+		var pathError *os.PathError
+		if errors.As(err, &pathError) {
+			if info, statErr := os.Stat(pathError.Path); statErr == nil && info.IsDir() {
+				errno = syscall.Errno(5)
+			}
+		}
+	}
+	return errno, true
 }

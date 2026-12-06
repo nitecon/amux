@@ -170,7 +170,9 @@ func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {
 }
 
 func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// This fixture starts many Git processes; Windows CI can spend most of a
+	// short deadline creating the two repositories under package-level load.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", true, http.DefaultTransport)
 	defer remote.Close()
