@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,44 +17,70 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
+type pauseFailedSlotOmission struct {
+	base             http.RoundTripper
+	source           string
+	entered, release chan struct{}
+	once             sync.Once
+}
+
+func (p *pauseFailedSlotOmission) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/worker-presence") && request.GetBody != nil {
+		body, err := request.GetBody()
+		if err == nil {
+			var report storage.PresenceReport
+			err = json.NewDecoder(body).Decode(&report)
+			body.Close()
+			if err == nil && report.Source == p.source && len(report.Agents) == 0 {
+				p.once.Do(func() { close(p.entered); <-p.release })
+			}
+		}
+	}
+	return p.base.RoundTrip(request)
+}
+
 func TestRunPoolIsolatesFailedSlot(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	remote, local, client, host, base, _ := poolRegistrationFixture(t, ctx, "", false, http.DefaultTransport)
+	setupCtx := t.Context()
+	transport := &pauseFailedSlotOmission{base: http.DefaultTransport, entered: make(chan struct{}), release: make(chan struct{})}
+	remote, local, client, host, base, _ := poolRegistrationFixture(t, setupCtx, "", false, transport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
+	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
 	config := *base
 	config.ID, config.SlotCount = uuid.NewString(), 2
-	pool, err := local.CreateWorkerPool(ctx, config)
+	pool, err := local.CreateWorkerPool(setupCtx, config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	slots, err := local.WorkerPoolSlots(ctx, pool.ID)
+	slots, err := local.WorkerPoolSlots(setupCtx, pool.ID)
 	if err != nil || len(slots) != 2 {
 		t.Fatalf("slots: %v %v", slots, err)
 	}
 	tasks := make([]*storage.Task, 2)
 	for i, slot := range slots {
-		tasks[i], err = remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "assigned", Reporter: "test"}, nil)
+		tasks[i], err = remote.InsertTask(setupCtx, storage.TaskInsert{Project: pool.Project, Title: "assigned", Reporter: "test"}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = remote.TransitionTask(ctx, pool.Project, tasks[i].ID, "in_progress", &slot.Owner); err != nil {
+		if _, err = remote.TransitionTask(setupCtx, pool.Project, tasks[i].ID, "in_progress", &slot.Owner); err != nil {
 			t.Fatal(err)
 		}
-		conv, e := remote.CreateConversation(ctx, pool.Project, tasks[i].ID, &slot.Owner)
+		conv, e := remote.CreateConversation(setupCtx, pool.Project, tasks[i].ID, &slot.Owner)
 		if e != nil {
 			t.Fatal(e)
 		}
 		run := storage.WorkerRun{ID: uuid.NewString(), Server: host.URL, Project: pool.Project, ConversationID: conv.ID, Directory: pool.Directory, Owner: slot.Owner}
-		if err = local.AttachWorkerPoolRun(ctx, pool.ID, slot.ID, run); err != nil {
+		if err = local.AttachWorkerPoolRun(setupCtx, pool.ID, slot.ID, run); err != nil {
 			t.Fatal(err)
 		}
-		if err = client.Enqueue(ctx, pool.Project, conv.ID, uuid.NewString(), conversation.Command{Kind: "prompt", Text: "work"}); err != nil {
+		if err = client.Enqueue(setupCtx, pool.Project, conv.ID, uuid.NewString(), conversation.Command{Kind: "prompt", Text: "work"}); err != nil {
 			t.Fatal(err)
 		}
 	}
+	transport.source = pool.ID + "/" + slots[1].ID
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
 	started := make(chan string, 2)
 	release := make(chan struct{})
 	failed := make(chan struct{})
@@ -83,6 +111,11 @@ func TestRunPoolIsolatesFailedSlot(t *testing.T) {
 	defer func() {
 		stop()
 		select {
+		case <-transport.release:
+		default:
+			close(transport.release)
+		}
+		select {
 		case <-done:
 		case <-time.After(3 * time.Second):
 			t.Error("pool did not stop")
@@ -94,9 +127,14 @@ func TestRunPoolIsolatesFailedSlot(t *testing.T) {
 		t.Fatal("provider did not fail after healthy prompt started")
 	}
 	select {
+	case <-transport.entered:
+	case <-ctx.Done():
+		t.Fatal("failed slot did not reach cleanup")
+	}
+	select {
 	case err := <-done:
 		t.Fatalf("healthy slot stopped after sibling failure: %v", err)
-	case <-time.After(150 * time.Millisecond):
+	default:
 	}
 	close(release)
 	for {
@@ -173,6 +211,7 @@ func TestRunPoolIsolatesFailedSlot(t *testing.T) {
 		t.Fatalf("subsequent task: %+v %v", task, err)
 	}
 	stop()
+	close(transport.release)
 	select {
 	case err := <-done:
 		if !errors.Is(err, failure) {

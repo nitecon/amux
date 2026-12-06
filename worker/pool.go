@@ -81,7 +81,7 @@ func RunPool(parent context.Context, config PoolConfig) error {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			if err := runPoolSlot(ctx, config, *pool, slot); err != nil && ctx.Err() == nil {
+			if err := runPoolSlot(ctx, config, *pool, slot); err != nil && (ctx.Err() == nil || !errors.Is(err, ctx.Err())) {
 				result := fmt.Errorf("worker pool slot %s: %w", slot.ID, err)
 				log.Error().Err(result).Msg("worker pool slot stopped")
 				results <- result
