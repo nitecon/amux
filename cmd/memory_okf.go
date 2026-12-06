@@ -19,15 +19,8 @@ func memoryOKFCommand() *cli.Command {
 	return &cli.Command{Name: "okf", Usage: "Validate memory OKF documents", Commands: []*cli.Command{{
 		Name: "validate", Usage: "Validate an OKF Markdown document", ArgsUsage: "FILE",
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if cmd.NArg() != 1 {
-				message := "error: the following required arguments were not provided:\n  <FILE>"
-				if cmd.NArg() > 1 {
-					message = fmt.Sprintf("error: unexpected argument '%s' found", cmd.Args().Get(1))
-				}
-				if _, err := fmt.Fprintf(cmd.ErrWriter, "%s\n\nUsage: %s <FILE>\n\nFor more information, try '--help'.\n", message, cmd.FullName()); err != nil {
-					return err
-				}
-				return cli.Exit("", 2)
+			if err := requiredOperand(cmd, "FILE"); err != nil {
+				return err
 			}
 			var reader io.Reader = cmd.Reader
 			if cmd.Args().First() != "-" {

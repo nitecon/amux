@@ -63,6 +63,45 @@ func TestLoadKnowledgeBundleAndSnapshotResolution(t *testing.T) {
 	}
 }
 
+func TestKnowledgeBundleValidationReferenceParity(t *testing.T) {
+	binary := os.Getenv("AMUX_REFERENCE_AGENT_TOOLS")
+	if binary == "" {
+		t.Skip("AMUX_REFERENCE_AGENT_TOOLS not set")
+	}
+	binary, err := filepath.Abs(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, legacy := range []bool{false, true} {
+		t.Run(map[bool]string{false: "current", true: "legacy"}[legacy], func(t *testing.T) {
+			root := t.TempDir()
+			bundle := filepath.Join(root, "bundle")
+			if err := os.Mkdir(bundle, 0700); err != nil {
+				t.Fatal(err)
+			}
+			text := "---\nokf_version: '0.2'\ntype: Service\ntitle: Unicode λ\nx-custom: kept\n---\n# Unicode λ\n[missing](missing.md)\n[unsafe](../outside.md)\n[external](https://example.invalid)\n"
+			if legacy {
+				text = strings.Replace(text, "okf_version: '0.2'", "okf_version: '0.1'\ntimestamp: '2026-01-01'", 1)
+				text += "# Citations\nhttps://example.invalid\n"
+				text = strings.ReplaceAll(text, "\n", "\r\n")
+			}
+			if err := os.WriteFile(filepath.Join(bundle, "note.md"), []byte(text), 0600); err != nil {
+				t.Fatal(err)
+			}
+			command := exec.Command(binary, "okf", "validate", "bundle")
+			command.Dir, command.Env = root, referenceAgentToolsEnv(t)
+			want, err := command.CombinedOutput()
+			if err != nil {
+				t.Fatalf("reference validation: %s (%v)", want, err)
+			}
+			got, err := ValidateKnowledgeBundle(t.Context(), root, "bundle")
+			if err != nil || got != string(want) {
+				t.Fatalf("native=%q reference=%q err=%v", got, want, err)
+			}
+		})
+	}
+}
+
 func TestLoadKnowledgeBundleSymlinkBoundaries(t *testing.T) {
 	root := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "outside.md")

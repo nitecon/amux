@@ -22,6 +22,27 @@ type KnowledgeBundle struct {
 	Diagnostics []KnowledgeDiagnostic
 }
 
+// ValidateKnowledgeBundle returns the pinned bundle summary and diagnostics
+// without opening an index or contacting the gateway.
+func ValidateKnowledgeBundle(ctx context.Context, directory, name string) (string, error) {
+	if name == "" {
+		return "", fmt.Errorf("OKF bundle path is required")
+	}
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(directory, name)
+	}
+	bundle, err := LoadKnowledgeBundle(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "OKF %s: %d concepts, %d diagnostics\n", bundle.Version, len(bundle.Documents), len(bundle.Diagnostics))
+	for _, diagnostic := range bundle.Diagnostics {
+		fmt.Fprintf(&out, "%s %s %s: %s\n", diagnostic.Level, diagnostic.Code, diagnostic.Path, diagnostic.Message)
+	}
+	return out.String(), nil
+}
+
 // LoadKnowledgeBundle reads only the explicitly selected bundle directory.
 // It does not index files, persist state, or synthesize code resources.
 func LoadKnowledgeBundle(ctx context.Context, directory string) (*KnowledgeBundle, error) {
