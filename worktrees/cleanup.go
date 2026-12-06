@@ -218,12 +218,14 @@ func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions,
 	checkout := New(path)
 	lease, err := checkout.LockCheckout()
 	if err != nil {
-		return false, candidateNote(*task, path, "worktree is in use"), nil
+		log.Debug().Str("path", path).Msg("cleanup waiting for worktree execution to finish")
+		return false, "", nil
 	}
 	defer lease.Close()
 	mutation, err := checkout.LockCheckoutMutation()
 	if err != nil {
-		return false, candidateNote(*task, path, "Git operation is in progress"), nil
+		log.Debug().Str("path", path).Msg("cleanup waiting for worktree Git operation to finish")
+		return false, "", nil
 	}
 	defer mutation.Close()
 	if !checkout.IsManagedWorktree(ctx) {

@@ -214,6 +214,8 @@ committed and recoverable remotely. For worktrees that need a decision, ask a
 cleanup question identifying their tasks, paths, and unpublished changes. With
 zero configured slots, completion cleanup still applies. Open tasks, User review
 tasks and parents with open descendants are preserved even under disk pressure.
+Execution and Git locks are temporary: retain the worktree and retry on a later
+pass without opening a user question on another task.
 
 Use the same local checkout lock for startup and cleanup. Immediately before
 removal, recheck the task's completion conditions, execution leases, Git

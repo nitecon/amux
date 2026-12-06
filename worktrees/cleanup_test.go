@@ -117,6 +117,50 @@ func TestCleanupThresholdAndQuestionDeduplication(t *testing.T) {
 	}
 }
 
+func TestCleanupRetriesLockedWorktreesWithoutBlockingAnotherTask(t *testing.T) {
+	ctx := context.Background()
+	project, root, path := managedFixture(t, taskOne)
+	var questions atomic.Int32
+	client := testGateway(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/subtasks"), r.URL.Path == "/v1/questions":
+			_, _ = w.Write([]byte("[]"))
+		case strings.Contains(r.URL.Path, "/conversations/"):
+			_ = json.NewEncoder(w).Encode(storage.Conversation{ID: taskTwo, TaskID: taskTwo})
+		case strings.HasSuffix(r.URL.Path, "/questions"):
+			questions.Add(1)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			_ = json.NewEncoder(w).Encode(storage.Task{ID: taskOne, ProjectIdent: "demo", Status: "done"})
+		}
+	})
+	options := worktrees.CleanupOptions{Client: client, Root: root, Project: "demo", Slots: 1, ManagedCount: 2,
+		Run: storage.WorkerRun{Project: "demo", ConversationID: taskTwo, Owner: agent.Origin{SessionID: "session", InstanceID: "instance"}}}
+	for _, lock := range []func() (*os.File, error){worktrees.New(path).LockCheckout, worktrees.New(path).LockCheckoutMutation} {
+		lease, err := lock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = worktrees.New(project).Cleanup(ctx, options)
+		_ = lease.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("locked worktree removed: %v", err)
+		}
+	}
+	if questions.Load() != 0 {
+		t.Fatal("transient cleanup lock blocked another task on a user decision")
+	}
+	if err := worktrees.New(project).Cleanup(ctx, options); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("unlocked completed worktree was not removed: %v", err)
+	}
+}
+
 func TestCleanupRejectsDeletedRemoteDespiteStaleTrackingRef(t *testing.T) {
 	ctx := context.Background()
 	project, root, path := managedFixture(t, taskOne)
