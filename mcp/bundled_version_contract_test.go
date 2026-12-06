@@ -123,7 +123,7 @@ func TestPinnedBundledMCPReadsGoModuleOverRealStdio(t *testing.T) {
 			Tools []storage.TaskTool `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal(lines[1], &listed); err != nil || len(listed.Result.Tools) != len(bundledToolCatalog) {
+	if err := json.Unmarshal(lines[1], &listed); err != nil || len(listed.Result.Tools) != len(bundledToolCatalog)+len(filesystemTools) {
 		t.Fatalf("pinned tool listing: %s err=%v", lines[1], err)
 	}
 	var actualNames, expectedNames []string
@@ -131,6 +131,9 @@ func TestPinnedBundledMCPReadsGoModuleOverRealStdio(t *testing.T) {
 		actualNames = append(actualNames, tool.Name)
 	}
 	for _, tool := range bundledToolCatalog {
+		expectedNames = append(expectedNames, tool.Name)
+	}
+	for _, tool := range filesystemTools {
 		expectedNames = append(expectedNames, tool.Name)
 	}
 	slices.Sort(actualNames)

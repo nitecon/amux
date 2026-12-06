@@ -73,7 +73,7 @@ func TestNativeCheckoutToolsOverProductionMCPWithoutHelpers(t *testing.T) {
 	if err := json.Unmarshal(lines[1], &listed); err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Result.Tools) != 4 {
+	if len(listed.Result.Tools) != 8 {
 		t.Fatalf("helper-free tools: %+v", listed.Result.Tools)
 	}
 	for i, want := range []string{"selected worktree\r\n", "# Top (L1)\n  ## Section (L2)\n", "## Section\nselected worktree\n"} {

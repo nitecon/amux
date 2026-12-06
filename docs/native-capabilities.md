@@ -188,7 +188,14 @@ messages and effects. Copy deliberately rejects source aliases and recursive
 destinations: the pinned helper truncates a file copied onto itself or a
 hardlink. Native summary reads current checkout metadata without a stored-index
 notice; it excludes file symlinks outside the selected checkout and counts
-internal aliases deterministically. These operations still need MCP adapters.
+internal aliases deterministically. MCP now exposes native `tree`, `list`,
+`file_ops`, and `project_summary`, using the separately shipped agent-tools
+v2.0.0 names and typed arguments. They are additive to Amux's original twelve
+tools and work without a gateway or either helper binary. A production stdio
+test exercises actual mutations in the explicitly selected checkout, conflicting
+environment directories, malformed arguments, and zero depth. Real operation
+failures use Amux's `isError` convention; the standalone reference reports them
+as ordinary text. This envelope difference is deliberate.
 Explicitly selected ignored directories remain traversable while their
 descendant ignore rules apply. Directory roots containing newlines are
 rejected because they cannot be safely encoded in the ignore matcher.

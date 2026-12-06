@@ -152,7 +152,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	if standalone {
 		taskTools = gateway.StandaloneConversationTaskTools()
 	}
-	tools := make([]storage.TaskTool, 0, len(bundledToolCatalog)+len(gateway.AgentTaskTools())+len(taskRoutingMCPTools)+1)
+	tools := make([]storage.TaskTool, 0, len(bundledToolCatalog)+len(filesystemTools)+len(gateway.AgentTaskTools())+len(taskRoutingMCPTools)+1)
 	if nativeRequested {
 		tools = append(tools, taskTools...)
 		if !standalone {
@@ -174,7 +174,11 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 			tools = append(tools, bundledToolDefinition(spec))
 		}
 	}
+	tools = append(tools, filesystemTools...)
 	return toolCatalog{tools: tools, instructions: instructions, call: func(callCtx context.Context, name string, args json.RawMessage) (storage.ToolResult, error) {
+		if isFilesystemTool(name) {
+			return callFilesystemTool(callCtx, runner.workingDirectory(), name, args), nil
+		}
 		if isCheckoutTool(name) {
 			for _, spec := range bundledToolCatalog {
 				if spec.Name == name {

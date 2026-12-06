@@ -68,8 +68,8 @@ func TestStandaloneMCPListsAndRunsOnlyAvailableBundledTools(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[1]), &listed); err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Result.Tools) != 12 {
-		t.Fatalf("standalone catalog has %d tools, want %d: %s", len(listed.Result.Tools), 12, lines[1])
+	if len(listed.Result.Tools) != 16 {
+		t.Fatalf("standalone catalog has %d tools, want %d: %s", len(listed.Result.Tools), 16, lines[1])
 	}
 	for _, tool := range listed.Result.Tools {
 		if strings.HasPrefix(tool.Name, "task_") || tool.Name == "submit_work" {
