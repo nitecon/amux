@@ -13,6 +13,23 @@ import (
 func memoryRecordCommands() []*cli.Command {
 	return []*cli.Command{
 		{
+			Name: "projects", Usage: "List gateway memory projects as JSON",
+			Action: func(ctx context.Context, cmd *cli.Command) error {
+				if err := noArguments(cmd); err != nil {
+					return err
+				}
+				gateway, err := configuredGateway()
+				if err != nil {
+					return err
+				}
+				projects, err := gateway.MemoryProjects(ctx)
+				if err != nil {
+					return err
+				}
+				return writeMemoryJSON(cmd, projects)
+			},
+		},
+		{
 			Name: "list", Usage: "List current gateway memories as JSON",
 			Flags: memoryScopeFlags(),
 			Action: func(ctx context.Context, cmd *cli.Command) error {

@@ -250,8 +250,8 @@ cross-platform acceptance gates has been established by this inventory.
 
 ## Native current gateway-memory CLI slice
 
-The current CLI now has `amux memory list`, `get`, `store`, `update`, and
-`forget`, plus the separate `memory models install/check` commands. Record
+The current CLI now has `amux memory projects`, `list`, `get`, `store`, `update`,
+and `forget`, plus the separate `memory models install/check` commands. Record
 commands use the normal authenticated client configuration and gateway
 project IDs; callers must select `--project ID` or explicitly choose
 `--scope global`. They emit JSON. IDs are exact canonical gateway UUIDs, not
@@ -267,6 +267,12 @@ the limit still produces an error; writes are not retried by this mechanism.
 When records are updated, the existing provenance and source metadata are
 carried forward; forwarded source metadata still identifies the stored origin,
 not the CLI user as a new editor.
+
+`amux memory projects` lists gateway project IDs, live memory counts, and latest
+server revisions. It includes tombstone-only projects with a zero count, but
+omits projects without memory records. Unlike the legacy local command, it
+does not include unsynced local or unscoped records, infer a project from the
+current checkout, or mark a current project.
 
 This is current-record CRUD only. It does not implement semantic or BM25
 search, offline memory state, local-database migration/history, or helper/MCP
@@ -284,9 +290,15 @@ document-backed edit guards.
 
 `amux memory okf validate FILE|-` validates standalone memory OKF documents
 without gateway configuration or models. It applies the pinned input and typed
-metadata limits and emits the legacy-format diagnostic count. Normalized
-rendering, history import and gateway-envelope hash ownership remain separate
-unfinished work; validation does not edit a stored record.
+metadata limits and emits the legacy-format diagnostic count. A pure normalized
+renderer also accepts explicit canonical identity, semantic revision and scope.
+Pinned fixtures cover unknown extensions, nested collections, block scalars,
+floating-point values, CRLF bodies and retained relationship edges. It renders
+only relationships supplied in the document; the legacy store can add edges
+from persisted source relationships. Full record rendering, history import and
+gateway-envelope hash ownership remain separate unfinished work. Validation and
+normalization do not edit a stored record, and native `memory okf get` has not
+been cut over.
 
 `amux tools okf validate PATH` validates an explicitly selected authored knowledge
 bundle without configuration, a gateway, an index, or helper execution. It uses

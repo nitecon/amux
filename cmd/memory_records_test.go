@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"sync/atomic"
 	"testing"
 
@@ -33,6 +34,11 @@ func TestMemoryRecordCommandsUseAuthenticatedGatewayAndEmitJSON(t *testing.T) {
 	if err := store.InsertProject(ctx, storage.Project{Ident: "cli-project", ChannelName: "cli", RoomID: "cli", Kind: "adhoc"}); err != nil {
 		t.Fatal(err)
 	}
+	for _, ident := range []string{"live-project", "empty-project"} {
+		if err := store.InsertProject(ctx, storage.Project{Ident: ident, ChannelName: ident, RoomID: ident, Kind: "adhoc"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	handler, err := gateway.NewHandler(store, "memory-cli-test-key")
 	if err != nil {
 		t.Fatal(err)
@@ -47,8 +53,16 @@ func TestMemoryRecordCommandsUseAuthenticatedGatewayAndEmitJSON(t *testing.T) {
 	if err := config.SaveClient(configPath, config.Client{GatewayEndpoint: host.URL, APIKeyEnv: "AMUX_MEMORY_CLI_TEST_KEY"}); err != nil {
 		t.Fatal(err)
 	}
+	output, err := runMemoryCLI(ctx, "memory", "projects")
+	var projects memory.ProjectsResponse
+	if err != nil || json.Unmarshal([]byte(output), &projects) != nil || len(projects.Projects) != 0 {
+		t.Fatalf("empty projects output=%q result=%+v err=%v", output, projects, err)
+	}
+	if output, err := runMemoryCLI(ctx, "memory", "projects", "extra"); err == nil || output != "" {
+		t.Fatalf("projects extra argument output=%q err=%v", output, err)
+	}
 
-	output, err := runMemoryCLI(ctx, "memory", "store", "--project", "cli-project", "Lesson from the gateway")
+	output, err = runMemoryCLI(ctx, "memory", "store", "--project", "cli-project", "Lesson from the gateway")
 	if err != nil {
 		t.Fatalf("store: %v, output=%s", err, output)
 	}
@@ -91,6 +105,26 @@ func TestMemoryRecordCommandsUseAuthenticatedGatewayAndEmitJSON(t *testing.T) {
 	var listed []storage.GatewayMemory
 	if err := json.Unmarshal([]byte(output), &listed); err != nil || len(listed) != 0 {
 		t.Fatalf("list JSON=%q parsed=%+v err=%v", output, listed, err)
+	}
+	for _, args := range [][]string{
+		{"memory", "store", "--project", "live-project", "First live lesson"},
+		{"memory", "store", "--project", "live-project", "Second live lesson"},
+		{"memory", "store", "--scope", "global", "--memory-type", "preference", "Global preference"},
+	} {
+		if output, err := runMemoryCLI(ctx, args...); err != nil {
+			t.Fatalf("seed %v: output=%q err=%v", args, output, err)
+		}
+	}
+	output, err = runMemoryCLI(ctx, "memory", "projects")
+	projects = memory.ProjectsResponse{}
+	decodeErr := json.Unmarshal([]byte(output), &projects)
+	want := []memory.Project{
+		{ProjectIdent: memory.GlobalScopeIdent, MemoryCount: 1, ServerRevision: 1},
+		{ProjectIdent: "cli-project", MemoryCount: 0, ServerRevision: 3},
+		{ProjectIdent: "live-project", MemoryCount: 2, ServerRevision: 2},
+	}
+	if err != nil || decodeErr != nil || !reflect.DeepEqual(projects.Projects, want) {
+		t.Fatalf("projects output=%q result=%+v err=%v decode=%v want=%+v", output, projects, err, decodeErr, want)
 	}
 }
 
