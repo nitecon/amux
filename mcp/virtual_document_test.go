@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -148,6 +149,39 @@ func TestVirtualDocumentMissingHelperAndExistingDirectory(t *testing.T) {
 		directory := call(ctx, name, "existing")
 		if !directory.IsError || strings.Contains(codeSymbolText(t, directory), "requires the agent-tools helper") {
 			t.Fatalf("%s directory error=%v text=%q", name, directory.IsError, codeSymbolText(t, directory))
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, "branch", "nested"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "branch", "only.txt"), []byte("branch file\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("branch", "nested"), filepath.Join(root, "alias")); err == nil && runtime.GOOS != "windows" {
+		result := call(ctx, "code_read", "alias/../only.txt")
+		if result.IsError || codeSymbolText(t, result) != "branch file\n" {
+			t.Fatalf("symlink parent error=%v text=%q", result.IsError, codeSymbolText(t, result))
+		}
+	} else {
+		t.Logf("Unix symlink semantics fixture unavailable: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		missingParent := call(ctx, "code_read", "missing/../existing")
+		if !missingParent.IsError || !strings.Contains(codeSymbolText(t, missingParent), "requires the agent-tools helper") {
+			t.Fatalf("missing parent error=%v text=%q", missingParent.IsError, codeSymbolText(t, missingParent))
+		}
+	}
+	if runtime.GOOS == "windows" {
+		volume := filepath.VolumeName(root)
+		if len(volume) == 2 && volume[1] == ':' {
+			other := "Z:"
+			if strings.EqualFold(volume, other) {
+				other = "Y:"
+			}
+			result := call(ctx, "code_read", other+`relative`)
+			if !result.IsError || !strings.Contains(codeSymbolText(t, result), "drive-relative") || strings.Contains(codeSymbolText(t, result), "requires the agent-tools helper") {
+				t.Fatalf("drive-relative error=%v text=%q", result.IsError, codeSymbolText(t, result))
+			}
 		}
 	}
 }

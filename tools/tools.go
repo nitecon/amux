@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -16,13 +15,14 @@ import (
 )
 
 // CheckoutTargetExists follows symlinks and reports whether a target exists,
-// matching the pinned file-or-resource resolver's path check.
+// matching the pinned file-or-resource resolver's path check. A rebasing error
+// stays on the native path so the caller cannot accidentally invoke a helper.
 func CheckoutTargetExists(directory, target string) bool {
-	path := target
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(directory, path)
+	path, err := checkoutPath(directory, target)
+	if err != nil {
+		return true
 	}
-	_, err := os.Stat(path)
+	_, err = os.Stat(path)
 	return err == nil
 }
 
@@ -243,9 +243,9 @@ func readUTF8File(ctx context.Context, directory, file string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	path := file
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(directory, path)
+	path, err := checkoutPath(directory, file)
+	if err != nil {
+		return "", err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

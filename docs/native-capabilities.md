@@ -127,6 +127,16 @@ knowledge URI, title, and identifier reads; without the helper it reports that
 resource lookup is unavailable. Existing filesystem targets keep native reads.
 The native CLI reads files only; native indexed knowledge remains pending.
 
+Reads and file mutations preserve user path components during rebasing, so the
+filesystem resolves a symlink followed by `..` in its original order. Pinned
+fixtures cover source and destination paths, missing intermediate components,
+recursive copies, directory removal and Markdown reads; recursive-copy safety
+checks still resolve existing symlink ancestors. Windows rooted paths and
+same-drive relative paths use the selected checkout's volume and directory.
+Different-drive relative paths fail explicitly because their meaning depends
+on process-local drive state. List/tree/text traversal still need the same
+path review; this is not a claim of complete path parity.
+
 ## Native symbols and checkout index: preflight and evidence
 
 The pinned Tree-sitter runtime and six grammar versions compile through the
