@@ -147,14 +147,17 @@ regression covers two different worktrees, uncommitted edits, nested files,
 ignored files, rename/removal, retained data after worktree removal, and
 cross-project writes. Native CLI symbol/file search and indexed name lookup
 verify the stored snapshot against current checkout content before reading
-positions. Knowledge integration and the MCP symbol/search cutover remain
-pending.
+positions. MCP `code_symbols` now uses the same native file parser. A production
+stdio test with both helper binaries absent verifies that it selects the bound
+task checkout over a conflicting environment directory. Knowledge integration
+and the MCP project-wide symbol/search cutover remain pending.
 
 The CLI now requires a C compiler. A host-built static executable with the
 native parser ran symbol extraction; the Docker build retains a static
 executable and packages notices. Local Docker daemon access was denied, so
-image execution is unverified. Cross-platform CI must prove parser execution
-and packaging before the symbol MCP tools switch to native dispatch.
+image execution is unverified. Parser execution passed the Linux, macOS ARM64,
+and Windows Go suites; release packaging passed on Windows and macOS at
+`5f61353`. Its Linux packaging job remains in progress.
 
 ## Native file mutations and summaries
 

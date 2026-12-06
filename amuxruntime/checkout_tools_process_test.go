@@ -28,6 +28,12 @@ func TestNativeCheckoutToolsOverProductionMCPWithoutHelpers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(other, name), []byte("wrong checkout"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(checkout, "code.go"), []byte("package selected\nfunc WorktreeOnly() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "code.go"), []byte("package other\nfunc Wrong() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("AMUX_AGENT_PROJECT", other)
 	requests := []any{
 		map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2025-11-25", "clientInfo": map[string]string{"name": "native-checkout-test", "version": "1"}, "capabilities": map[string]any{}}},
@@ -42,6 +48,7 @@ func TestNativeCheckoutToolsOverProductionMCPWithoutHelpers(t *testing.T) {
 		{"doc_outline", map[string]string{"file": name}},
 		{"doc_section", map[string]string{"file": name, "section": "section"}},
 		{"code_read", map[string]string{"file": name, "lines": "3:1"}},
+		{"code_symbols", map[string]string{"file": "code.go"}},
 	} {
 		requests = append(requests, map[string]any{"jsonrpc": "2.0", "id": i + 3, "method": "tools/call", "params": map[string]any{"name": call.name, "arguments": call.args}})
 	}
@@ -57,8 +64,8 @@ func TestNativeCheckoutToolsOverProductionMCPWithoutHelpers(t *testing.T) {
 		t.Fatalf("production MCP: %v (%s)", err, &diagnostics)
 	}
 	lines := bytes.Split(bytes.TrimSpace(output.Bytes()), []byte("\n"))
-	if len(lines) != 6 {
-		t.Fatalf("expected initialize/list/four calls, got %d: %s", len(lines), &output)
+	if len(lines) != 7 {
+		t.Fatalf("expected initialize/list/five calls, got %d: %s", len(lines), &output)
 	}
 	var listed struct {
 		Result struct{ Tools []storage.TaskTool }
@@ -66,7 +73,7 @@ func TestNativeCheckoutToolsOverProductionMCPWithoutHelpers(t *testing.T) {
 	if err := json.Unmarshal(lines[1], &listed); err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Result.Tools) != 3 {
+	if len(listed.Result.Tools) != 4 {
 		t.Fatalf("helper-free tools: %+v", listed.Result.Tools)
 	}
 	for i, want := range []string{"selected worktree\r\n", "# Top (L1)\n  ## Section (L2)\n", "## Section\nselected worktree\n"} {
@@ -78,6 +85,10 @@ func TestNativeCheckoutToolsOverProductionMCPWithoutHelpers(t *testing.T) {
 	var failed struct{ Result storage.ToolResult }
 	if err := json.Unmarshal(lines[5], &failed); err != nil || !failed.Result.IsError || !strings.Contains(failed.Result.Content[0].Text, "end is before start") {
 		t.Fatalf("invalid range: %s (%v)", lines[5], err)
+	}
+	var symbols struct{ Result storage.ToolResult }
+	if err := json.Unmarshal(lines[6], &symbols); err != nil || symbols.Result.IsError || len(symbols.Result.Content) != 1 || !strings.Contains(symbols.Result.Content[0].Text, "WorktreeOnly") || strings.Contains(symbols.Result.Content[0].Text, "Wrong") {
+		t.Fatalf("symbols used the wrong checkout: %s (%v)", lines[6], err)
 	}
 	if _, err := os.Stat(filepath.Join(checkout, "not-a-command")); !os.IsNotExist(err) {
 		t.Fatalf("literal filename executed: %v", err)

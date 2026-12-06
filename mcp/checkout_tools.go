@@ -9,7 +9,7 @@ import (
 )
 
 func isCheckoutTool(name string) bool {
-	return name == "code_read" || name == "doc_outline" || name == "doc_section"
+	return name == "code_read" || name == "code_symbols" || name == "doc_outline" || name == "doc_section"
 }
 
 func callCheckoutTool(ctx context.Context, directory string, spec bundledToolSpec, raw json.RawMessage) storage.ToolResult {
@@ -21,6 +21,8 @@ func callCheckoutTool(ctx context.Context, directory string, spec bundledToolSpe
 	switch spec.Name {
 	case "code_read":
 		output, err = tools.Read(ctx, directory, args["file"], args["lines"])
+	case "code_symbols":
+		output, err = tools.Symbols(ctx, directory, args["file"])
 	case "doc_outline":
 		output, err = tools.Outline(ctx, directory, args["file"])
 	case "doc_section":

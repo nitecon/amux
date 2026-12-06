@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/bundledtools"
-	"github.com/nitecon/amux/testfixture"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 )
 
 func TestStandaloneMCPListsAndRunsOnlyAvailableBundledTools(t *testing.T) {
@@ -130,7 +130,7 @@ func TestNativeMCPRunsBundledToolsLocallyWithoutGatewayRequest(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"code_symbols","arguments":{"file":"README.md"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"code_symbol","arguments":{"name":"Example","file":"README.md"}}}`,
 		"",
 	}, "\n")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -257,8 +257,11 @@ func TestNativeMCPInitializeUsesMemoryOnlyRecallAndCapabilityHints(t *testing.T)
 			t.Fatalf("initialize instructions missing %q: %q", want, initialized.Result.Instructions)
 		}
 	}
-	if strings.Contains(initialized.Result.Instructions, "code_symbols") || strings.Contains(lines[1], `"name":"code_symbols"`) {
-		t.Fatalf("memory-only install advertised code capability: instructions=%q tools=%s", initialized.Result.Instructions, lines[1])
+	if strings.Contains(initialized.Result.Instructions, "code_search") || strings.Contains(lines[1], `"name":"code_search"`) {
+		t.Fatalf("memory-only install advertised a bundled index capability: instructions=%q tools=%s", initialized.Result.Instructions, lines[1])
+	}
+	if !strings.Contains(lines[1], `"name":"code_symbols"`) {
+		t.Fatal("memory-only install omitted native file symbols")
 	}
 	if strings.Contains(initialized.Result.Instructions, "WorkingContext") {
 		t.Fatal("startup guidance advertised shared handoff context")
