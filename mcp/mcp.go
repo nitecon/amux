@@ -9,12 +9,12 @@ import (
 
 	"github.com/google/uuid"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/nitecon/amux/bundledtools"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/startupguidance"
 	"github.com/nitecon/amux/storage"
 	checkouttools "github.com/nitecon/amux/tools"
@@ -259,7 +259,7 @@ func mcpStartupInstructionsFor(ctx context.Context, explicitProvider, environmen
 }
 
 func nativeMCPStartupInstructions(ctx context.Context, runner bundledToolRunner, localConversation bool, tools []storage.TaskTool) string {
-	query, ok := startupguidance.MemoryQuery(runner.workingDirectory())
+	memories, ok := memory.StartupRecall(ctx, runner.workingDirectory())
 	if !ok {
 		return ""
 	}
@@ -269,7 +269,6 @@ func nativeMCPStartupInstructions(ctx context.Context, runner bundledToolRunner,
 		capabilities.Search = capabilities.Search || tool.Name == "code_search"
 		capabilities.Memory = capabilities.Memory || tool.Name == "memory_search"
 	}
-	memories := bundledtools.DurableMemoriesContext(ctx, runner.workingDirectory(), query)
 	if localConversation {
 		return startupguidance.LocalConversationContext(capabilities, memories) + startupguidance.CheckoutInstruction(runner.workingDirectory())
 	}

@@ -73,7 +73,8 @@ pattern APIs, and injects per-session MCP configuration into Claude and Codex
 without installing a personal skill. `startupguidance` builds physical session
 instructions; Codex preserves configured developer instructions, while other
 MCP startup instructions are suppressed if desktop
-provided guidance. Startup recall still runs the bundled `memory search` with
+provided guidance. `memory.StartupRecall` owns startup query construction and
+recall; the adapters render its result. It still runs bundled `memory search` with
 a project-basename query, five results, a five-second deadline, and a 10,000
 byte read limit; errors produce no recalled text. This is neither the pinned
 per-turn prompt retrieval nor WorkingContext.

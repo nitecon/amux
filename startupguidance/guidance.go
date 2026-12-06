@@ -61,11 +61,3 @@ func contextWithHints(hints string, tools Tools, memories string) string {
 	}
 	return hints + "\n" + memories
 }
-
-func MemoryQuery(project string) (string, bool) {
-	base := filepath.Base(filepath.Clean(project))
-	if base == "." || base == string(filepath.Separator) {
-		return "", false
-	}
-	return base + " project decisions and conventions", true
-}

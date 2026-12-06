@@ -1,4 +1,4 @@
-package bundledtools_test
+package memory_test
 
 import (
 	"encoding/json"
@@ -19,7 +19,7 @@ type recallFixtureRecord struct {
 }
 
 // TestMain doubles as a portable executable fixture when the test binary is
-// copied to the bundled memory filename and launched by DurableMemories.
+// copied to the bundled memory filename and launched by StartupRecall.
 func TestMain(m *testing.M) {
 	basename := strings.ToLower(filepath.Base(os.Args[0]))
 	if os.Getenv("AMUX_RECALL_FIXTURE") == "1" &&

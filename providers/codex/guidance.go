@@ -1,11 +1,13 @@
 package codex
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/nitecon/amux/bundledtools"
+	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/startupguidance"
 )
 
@@ -14,12 +16,11 @@ func DeveloperInstructions(project string) string {
 	if _, present := os.LookupEnv("AMUX_DESKTOP_GUIDANCE"); present || codexConfigHasDeveloperInstructions(project) {
 		return ""
 	}
-	query, ok := startupguidance.MemoryQuery(project)
+	memories, ok := memory.StartupRecall(context.Background(), project)
 	if !ok {
 		return ""
 	}
 	_, memoryTools := bundledtools.Path("", os.Getenv("AMUX_BUNDLED_DIR"), "memory")
-	memories := bundledtools.DurableMemories(project, query)
 	return startupguidance.ContextForCheckout(project, startupguidance.Tools{Code: true, Search: true, Memory: memoryTools}, memories)
 }
 
