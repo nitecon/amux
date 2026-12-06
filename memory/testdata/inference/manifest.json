@@ -1,0 +1,14 @@
+{
+  "assets": [
+    {"name":"ort-1.18.1.nupkg","url":"https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.18.1/microsoft.ml.onnxruntime.1.18.1.nupkg","size":103790494,"sha256":"e1fdeb5359407c948569905b4eb76af50b8bdb38b2bd3f2ad6516fe4a7186d6a"},
+    {"name":"minilm/model.onnx","url":"https://huggingface.co/Qdrant/all-MiniLM-L6-v2-onnx/resolve/d13954661f83248295ba75c1ed411eef3b7b936e/model.onnx","size":90387630,"sha256":"bbd7b466f6d58e646fdc2bd5fd67b2f5e93c0b687011bd4548c420f7bd46f0c5"},
+    {"name":"minilm/tokenizer.json","url":"https://huggingface.co/Qdrant/all-MiniLM-L6-v2-onnx/resolve/d13954661f83248295ba75c1ed411eef3b7b936e/tokenizer.json","size":711649,"sha256":"851ca67100d372ca3ae031a6abd168f53489eebfd7d89523f35c5c9b4d372c3c"},
+    {"name":"jina/model.onnx","url":"https://huggingface.co/jinaai/jina-reranker-v1-turbo-en/resolve/b8c14f4e723d9e0aab4732a7b7b93741eeeb77c2/onnx/model.onnx","size":151296975,"sha256":"c1296c66c119de645fa9cdee536d8637740efe85224cfa270281e50f213aa565"},
+    {"name":"jina/tokenizer.json","url":"https://huggingface.co/jinaai/jina-reranker-v1-turbo-en/resolve/b8c14f4e723d9e0aab4732a7b7b93741eeeb77c2/tokenizer.json","size":2030772,"sha256":"0046da43cc8c424b317f56b092b0512aaaa65c4f925d2f16af9d9eeb4d0ef902"}
+  ],
+  "libraries": {
+    "linux/amd64": [{"name":"runtimes/linux-x64/native/libonnxruntime.so","size":15285336,"sha256":"1147caa734d19f7549f90a659aa9ca444366eeb80a596900d19d242145a9f4c9"}],
+    "darwin/arm64": [{"name":"runtimes/osx-arm64/native/libonnxruntime.dylib","size":24870696,"sha256":"cf0c4da3d0ccae9b71cc854333e716d162869a3c42f9017b142408542fcec9b7"}],
+    "windows/amd64": [{"name":"runtimes/win-x64/native/onnxruntime.dll","size":10764376,"sha256":"c707fd4b555781b0d7ac6f6d64f2e94227793f9d21283664638c21817fe5597d"},{"name":"runtimes/win-x64/native/onnxruntime_providers_shared.dll","size":21584,"sha256":"680ef1621db3bd8d6fb3aa241e4a8a2705e437a7aa4d2b9824f728adf9df229c"}]
+  }
+}
