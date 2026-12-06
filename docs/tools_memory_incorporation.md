@@ -1,9 +1,5 @@
 # Incorporate agent-tools and memory into Amux
 
-Use [the native execution goal](goals/native.md) as the ordered implementation
-and retirement checklist. This document retains the detailed compatibility
-requirements for the original twelve MCP tools.
-
 ## Objective
 
 Move the twelve code, documentation, knowledge, and memory tools currently exposed by the `amux` MCP server into native Go packages. The desktop and headless workers will keep using the same `amux` MCP entry point. A clean Amux installation must run these tools with the `agent-tools` and `memory` executables absent. Amux already owns task tracking, agent identity, and gateway transport. Reuse those systems.
