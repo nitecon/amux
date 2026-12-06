@@ -364,7 +364,10 @@ func (s *Store) AttachWorkerPoolRun(ctx context.Context, poolID, slotID string, 
 	if run.Owner != slot.Owner {
 		return ErrWorkerPoolConflict
 	}
-	if run.NativeSessionID != "" || run.PendingInstanceID != "" || run.CommandCursor != 0 || run.EventCursor != 0 || run.OutboxCursor != 0 {
+	// The gateway can reassign the same conversation to this stable session
+	// after a completed turn, retaining its provider session. Progress remains
+	// local to the new run and must start empty.
+	if run.PendingInstanceID != "" || run.CommandCursor != 0 || run.EventCursor != 0 || run.OutboxCursor != 0 {
 		return ErrWorkerPoolInput
 	}
 	if _, err = readWorkerRun(ctx, tx, run.ID); err == nil {
