@@ -16,7 +16,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const maxGoMigrationVersion = taskBranchRetirementMigration
+const maxGoMigrationVersion = codeIndexMigration
 
 // Store owns its database connections. Callers must close it after stopping workers.
 type Store struct {
@@ -390,6 +390,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	if err := migrateUserAccounts(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateCodeIndex(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()

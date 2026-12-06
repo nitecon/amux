@@ -79,6 +79,14 @@ jobs:
         if: runner.os == 'Linux'
         # The serial SQLite storage suite can exceed 30 minutes under race instrumentation.
         run: go test -race -timeout 45m ./identity/project ./worktrees ./worksubmission ./worker ./storage
+      - name: Verify static server image and native parser
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -t amux-native-ci .
+          docker run --rm amux-native-ci --help
+          docker run --rm -v "$PWD/tools/tools.go:/sample.go:ro" amux-native-ci tools symbols /sample.go
       - name: Resolve package version and prepare build directory
         shell: bash
         run: |
@@ -116,7 +124,7 @@ jobs:
           mkdir -p dist/install
           cp "bin/amux${{ matrix.ext }}" "bin/amux-desktop${{ matrix.ext }}" dist/install/
           cp "target/bundled/agent-tools${{ matrix.ext }}" "target/bundled/memory${{ matrix.ext }}" dist/install/
-          cp LICENSE dist/install/
+          cat LICENSE packaging/third-party-licenses.txt > dist/install/LICENSE
           cp assets/models.json dist/install/models.json
           version_args=(--version "$RELEASE_TAG")
           if [ "$GITHUB_REF_TYPE" = tag ]; then

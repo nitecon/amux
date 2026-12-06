@@ -19,7 +19,7 @@ binaries:
 	GO="$(GO)" ./scripts/build-binaries.sh
 
 cli: | bin
-	CGO_ENABLED=0 $(GO) build -trimpath -o bin/amux$(EXE) ./cmd
+	CGO_ENABLED=1 $(GO) build -trimpath -o bin/amux$(EXE) ./cmd
 
 desktop: $(if $(TOOL_TARGET),tools) | bin
 	CGO_ENABLED=1 $(GO) build -trimpath -tags desktop -o bin/amux$(EXE) ./cmd

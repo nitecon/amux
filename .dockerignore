@@ -1,6 +1,13 @@
 **
 !go.mod
 !go.sum
+!LICENSE
+!packaging
+!packaging/third-party-licenses.txt
+!tools
+!tools/*.go
+!memory
+!memory/*.go
 !deploy
 !deploy/amux-server.yml
 !cmd

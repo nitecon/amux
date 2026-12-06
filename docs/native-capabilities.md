@@ -17,9 +17,12 @@ Read-only verification of `bin/agent-tools --version` and `bin/memory --version`
 reported `2.0.0` and `1.13.11`. Their top-level `--help` output was also read;
 the command inventory below reflects those binaries, checked against the
 tagged source CLI definitions. The source checkouts have unrelated dirty
-changes, so their mutable HEADs are not evidence of release behavior. No source
-has been copied into amux. Any future copied code, grammar, or model artifact
-needs its own license and notice review. The semantic model/runtime and its
+changes, so their mutable HEADs are not evidence of release behavior. Native
+symbol/directory behavior and memory retrieval primitives include translated
+Apache-2.0 code; changed files identify their source. Distribution combines the
+project license with `packaging/third-party-licenses.txt`, retaining the native
+parser/ignore dependencies' MIT notices. Every further copied grammar or model
+artifact needs the same license and notice review. The semantic model/runtime and its
 distributable license/size/platform support still need explicit verification
 before choosing a native implementation.
 
@@ -121,6 +124,37 @@ The production-MCP test removes helper discovery, selects a checkout explicitly,
 and verifies the three tools, literal filenames, CRLF ranges, and tool errors.
 Indexed knowledge fallback for missing filenames remains pending with the
 knowledge milestone; empty-index missing-file behavior is covered.
+
+## Native symbols and checkout index: preflight and evidence
+
+The pinned Tree-sitter runtime and six grammar versions compile through the
+official Go bindings. Generated grammar sources were compared with the pinned
+Rust crate sources. The `tools` package owns extraction and directory walking;
+`storage` only saves, loads, replaces, and deletes index snapshots. Gateway and
+CLI adapters call those owners.
+
+Gateway snapshots are scoped to the authenticated enrolled machine, or to the
+authenticated principal for bearer clients. Caller-supplied owner scopes are
+rejected. Bearer clients using the shared API key share that principal's
+namespace; enrolled machine identity is needed for independent machine scopes.
+
+`amux tools symbols FILE` runs local extraction. `amux tools index --project ID`
+uses the selected directory and authenticated gateway configuration. Each
+snapshot identifies project, canonical repository, checkout UUID, Git revision,
+content fingerprint, parser version, and per-file content hashes. Source
+positions are derived from the same bytes that are hashed. A real-Git/gateway
+regression covers two different worktrees, uncommitted edits, nested files,
+ignored files, rename/removal, retained data after worktree removal, and
+cross-project writes. Native CLI symbol/file search and indexed name lookup
+verify the stored snapshot against current checkout content before reading
+positions. Knowledge integration and the MCP symbol/search cutover remain
+pending.
+
+The CLI now requires a C compiler. A host-built static executable with the
+native parser ran symbol extraction; the Docker build retains a static
+executable and packages notices. Local Docker daemon access was denied, so
+image execution is unverified. Cross-platform CI must prove parser execution
+and packaging before the symbol MCP tools switch to native dispatch.
 
 ## Durable data and validation still required
 
