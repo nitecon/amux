@@ -764,3 +764,29 @@ func TestTextRegexDialectDoesNotSilentlyRewrite(t *testing.T) {
 		}
 	}
 }
+
+func TestTextPayloadPreservesBytesAndAcceptsAbsolutePaths(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "payload")
+	contents := "λ\r\nline\n\x00"
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"payload", path} {
+		got, err := TextPayload(t.Context(), dir, name)
+		if err != nil || got != contents {
+			t.Fatalf("payload %q=%q %v", name, got, err)
+		}
+	}
+	if err := os.WriteFile(path, []byte{0xff}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TextPayload(t.Context(), dir, "payload"); err == nil || !strings.Contains(err.Error(), "valid UTF-8") {
+		t.Fatalf("invalid UTF-8: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := TextPayload(ctx, dir, "payload"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation: %v", err)
+	}
+}

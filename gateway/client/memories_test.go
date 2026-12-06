@@ -76,6 +76,29 @@ func TestPushMemoriesUsesGatewayPushWire(t *testing.T) {
 	}
 }
 
+func TestPushMemoriesWithSourceSetsExistingGatewayHeaders(t *testing.T) {
+	source := memory.PushSource{AgentID: ptrString("agent"), Hostname: ptrString("host"), ClientID: ptrString("client"), ClientVersion: ptrString("1.2")}
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for name, want := range map[string]string{
+			"X-Agent-ID": "agent", "X-Agent-Hostname": "host",
+			"X-Memory-Client-ID": "client", "X-Memory-Client-Version": "1.2",
+		} {
+			if got := r.Header.Get(name); got != want {
+				t.Errorf("%s = %q, want %q", name, got, want)
+			}
+		}
+		_, _ = fmt.Fprint(w, `{"project_ident":"demo","server_revision":1,"results":[{"action":"created"}]}`)
+	}))
+	defer host.Close()
+	client, err := New(host.URL, "memory-key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.PushMemoriesWithSource(context.Background(), "demo", source, []memory.PushItem{{}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPullMemoriesUsesSnakeCaseRouteWireAndDecodesResponse(t *testing.T) {
 	since, pageSize := int64(4), uint64(5)
 	includeTombstones := false
@@ -86,6 +109,9 @@ func TestPullMemoriesUsesSnakeCaseRouteWireAndDecodesResponse(t *testing.T) {
 		}
 		if r.Header.Get("Authorization") != "Bearer memory-key" {
 			t.Errorf("Authorization = %q", r.Header.Get("Authorization"))
+		}
+		if got := r.Header.Get("X-Memory-Capabilities"); got != "okf-markdown-v1" {
+			t.Errorf("X-Memory-Capabilities = %q", got)
 		}
 		var body map[string]json.RawMessage
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {

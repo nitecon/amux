@@ -37,11 +37,15 @@ type KnowledgeDiagnostic struct{ Path, Level, Code, Message string }
 // ParseKnowledgeDocument parses one authored OKF document using the pinned
 // agent-tools syntax and limits. Empty string types are accepted by v2.0.0.
 func ParseKnowledgeDocument(id, text string) (KnowledgeDocument, error) {
+	return parseKnowledgeDocument(id, text, true)
+}
+
+func parseKnowledgeDocument(id, text string, authored bool) (KnowledgeDocument, error) {
 	var result KnowledgeDocument
 	if err := knowledgeValidatePath(id); err != nil {
 		return result, err
 	}
-	if len(text) > knowledgeMaxDocumentBytes {
+	if authored && len(text) > knowledgeMaxDocumentBytes {
 		return result, fmt.Errorf("OKF concept exceeds byte limit: %s", id)
 	}
 	if !utf8.ValidString(text) {

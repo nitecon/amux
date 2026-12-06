@@ -124,11 +124,19 @@ func (c *Client) do(ctx context.Context, method, path string, body any, origin *
 	return c.doTaskGoal(ctx, method, path, body, origin, nil, result)
 }
 
+func (c *Client) doWithHeaders(ctx context.Context, method, path string, body any, headers http.Header, result any) error {
+	return c.doTaskGoalLimitWithHeaders(ctx, method, path, body, nil, nil, result, 5<<20, headers)
+}
+
 func (c *Client) doTaskGoal(ctx context.Context, method, path string, body any, origin *agent.Origin, goal *string, result any) error {
 	return c.doTaskGoalLimit(ctx, method, path, body, origin, goal, result, 5<<20)
 }
 
 func (c *Client) doTaskGoalLimit(ctx context.Context, method, path string, body any, origin *agent.Origin, goal *string, result any, maxResponseBytes int64) error {
+	return c.doTaskGoalLimitWithHeaders(ctx, method, path, body, origin, goal, result, maxResponseBytes, nil)
+}
+
+func (c *Client) doTaskGoalLimitWithHeaders(ctx context.Context, method, path string, body any, origin *agent.Origin, goal *string, result any, maxResponseBytes int64, headers http.Header) error {
 	var selectedGoal string
 	if goal != nil {
 		normalized, err := storage.NormalizeTaskGoal(goal)
@@ -152,6 +160,11 @@ func (c *Client) doTaskGoalLimit(ctx context.Context, method, path string, body 
 		return fmt.Errorf("invalid gateway request")
 	}
 	req.Header = c.headers(origin)
+	for name, values := range headers {
+		for _, value := range values {
+			req.Header.Add(name, value)
+		}
+	}
 	if goal != nil {
 		req.Header.Set("X-Task-Goal", selectedGoal)
 	}

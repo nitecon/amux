@@ -197,6 +197,38 @@ func headings(text string) []heading {
 }
 
 func readFile(ctx context.Context, directory, file string, document bool) (string, error) {
+	text, err := readUTF8File(ctx, directory, file)
+	if err == nil {
+		return text, nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return "", err
+	}
+	if os.IsNotExist(err) {
+		if document {
+			return "", fmt.Errorf("Error: no file or knowledge resource at %s\n", file)
+		}
+		return "", fmt.Errorf("Error: no such file, and no knowledge resource matches that name\n\nCaused by:\n    failed to read UTF-8 file %s\n", file)
+	}
+	if errors.Is(err, errInvalidUTF8Stream) {
+		return "", fmt.Errorf("Error: failed to read UTF-8 file %s\n\nCaused by:\n    stream did not contain valid UTF-8\n", file)
+	}
+	if errno, ok := readErrorNumber(err); ok {
+		message := errno.Error()
+		if message != "" {
+			message = strings.ToUpper(message[:1]) + message[1:]
+		}
+		return "", fmt.Errorf("Error: failed to read UTF-8 file %s\n\nCaused by:\n    %s (os error %d)\n", file, message, errno)
+	}
+	return "", fmt.Errorf("Error: failed to read UTF-8 file %s\n\nCaused by:\n    %v\n", file, err)
+}
+
+var errInvalidUTF8Stream = errors.New("stream did not contain valid UTF-8")
+
+// readUTF8File is the shared path, I/O, cancellation, and encoding boundary
+// for tools that consume UTF-8 files. Callers keep their own user-facing
+// error formatting.
+func readUTF8File(ctx context.Context, directory, file string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -206,28 +238,31 @@ func readFile(ctx context.Context, directory, file string, document bool) (strin
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			if document {
-				return "", fmt.Errorf("Error: no file or knowledge resource at %s\n", file)
-			}
-			return "", fmt.Errorf("Error: no such file, and no knowledge resource matches that name\n\nCaused by:\n    failed to read UTF-8 file %s\n", file)
-		}
-		if errno, ok := readErrorNumber(err); ok {
-			message := errno.Error()
-			if message != "" {
-				message = strings.ToUpper(message[:1]) + message[1:]
-			}
-			return "", fmt.Errorf("Error: failed to read UTF-8 file %s\n\nCaused by:\n    %s (os error %d)\n", file, message, errno)
-		}
-		return "", fmt.Errorf("Error: failed to read UTF-8 file %s\n\nCaused by:\n    %v\n", file, err)
-	}
-	if !utf8.Valid(data) {
-		return "", fmt.Errorf("Error: failed to read UTF-8 file %s\n\nCaused by:\n    stream did not contain valid UTF-8\n", file)
+		return "", normalizedReadError(err)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	if !utf8.Valid(data) {
+		return "", errInvalidUTF8Stream
+	}
 	return string(data), nil
+}
+
+func normalizedReadError(err error) error {
+	var pathError *os.PathError
+	if !errors.As(err, &pathError) {
+		return err
+	}
+	var original syscall.Errno
+	if !errors.As(pathError.Err, &original) {
+		return err
+	}
+	normalized, ok := readErrorNumber(err)
+	if !ok || normalized == original {
+		return err
+	}
+	return &os.PathError{Op: pathError.Op, Path: pathError.Path, Err: normalized}
 }
 
 func readErrorNumber(err error) (syscall.Errno, bool) {

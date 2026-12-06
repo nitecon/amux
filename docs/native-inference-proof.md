@@ -5,8 +5,9 @@ and tokenizer. Its original proof passed native Linux x86_64, macOS ARM64 and
 Windows x86_64 CI, including an offline Linux scratch Docker run, at `f024f15`.
 The backend and its release packaging passed all three platforms at `5fc1ca3`,
 including both model tests in the isolated offline scratch image. Explicit
-provisioning, readiness commands and the production image test await their own
-CI results. Retrieval wiring remains incomplete. The existing product
+provisioning and readiness checks passed all three platforms at `6de6253`
+(CI run `47647070853`), including actual offline execution in the production
+Linux Docker image. Retrieval wiring remains incomplete. The existing product
 minimum remains macOS 12.0. These fixtures do not establish full retrieval parity.
 
 ## Backend and observed evidence
@@ -30,8 +31,8 @@ macOS library declares minimum macOS 11.0; the 1.20.1 library declares 13.3,
 and the 1.31.0 library declares 14.0. The app's
 [`Info.plist`](../packaging/macos/Info.plist) declares 12.0. The older pair is
 therefore a candidate for the existing floor, not proof that it runs on macOS
-12. Both models ran in the original three-platform proof, but the new backend
-still needs those platform runs and complete retrieval parity testing. ONNX Runtime documents the API version
+12. Both models and the backend passed the three-platform CI fixtures;
+complete retrieval parity testing remains outstanding. ONNX Runtime documents the API version
 negotiation through [`OrtApiBase.GetApi`](https://onnxruntime.ai/docs/api/c/struct_ort_api_base.html).
 
 `InferenceAssetDirectory()` resolves `$HOME/.amux/inference`. `OpenInference`
@@ -61,8 +62,9 @@ scores in input order. One process may hold one active inference environment;
 threads and one inter-op thread. Context cancellation is checked during asset
 verification, while waiting for ownership, and around inference calls. An
 in-flight native call itself cannot be interrupted; `Close` waits for it.
-The installer has no CLI/MCP wiring yet. Retrieval integration and a local
-offline memory store are also not implemented.
+The explicit CLI commands are `amux memory models install` and
+`amux memory models check`. Retrieval integration, MCP retrieval and a local
+offline memory store are not yet implemented.
 
 ## Reproducible artifact inventory
 

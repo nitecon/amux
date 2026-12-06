@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"strings"
+	"syscall"
 
 	"github.com/nitecon/amux/tools"
 	"github.com/urfave/cli/v3"
@@ -14,12 +18,14 @@ func textToolCommands() []*cli.Command {
 	return []*cli.Command{
 		{
 			Name: "grep", Usage: "Search checkout text",
-			Description:               regexLimits + " Pattern-file input is not yet supported.",
+			Description:               regexLimits,
 			DisableSliceFlagSeparator: true,
 			ArgsUsage:                 "PATTERN [PATH...]",
 			Flags: []cli.Flag{
 				&cli.BoolFlag{Name: "fixed", Usage: "Treat PATTERN as literal text"},
 				&cli.BoolFlag{Name: "regex", Usage: "Use regular-expression matching (the default)"},
+				&cli.StringFlag{Name: "pattern-file", Usage: "Read the pattern from a UTF-8 file"},
+				&cli.BoolFlag{Name: "pattern-stdin", Usage: "Reserved stdin payload mode"},
 				&cli.BoolFlag{Name: "ignore-case", Aliases: []string{"i"}, Usage: "Match without case sensitivity"},
 				&cli.BoolFlag{Name: "recursive", Aliases: []string{"R", "r", "dereference-recursive"}, Hidden: true},
 				&cli.BoolFlag{Name: "line-number", Aliases: []string{"n"}, Hidden: true},
@@ -41,12 +47,16 @@ func textToolCommands() []*cli.Command {
 		},
 		{
 			Name: "sed", Usage: "Preview or rewrite checkout text",
-			Description:               regexLimits + " Pattern/replacement files and stdin edit payloads are not yet supported.",
+			Description:               regexLimits,
 			DisableSliceFlagSeparator: true,
 			ArgsUsage:                 "[EXPRESSION] [PATH...]",
 			Flags: []cli.Flag{
 				&cli.StringFlag{Name: "regex", Usage: "Use this regex pattern (requires --replace)"},
 				&cli.StringFlag{Name: "replace", Usage: "Replacement text for --regex"},
+				&cli.StringFlag{Name: "pattern-file", Usage: "Read the pattern from a UTF-8 file"},
+				&cli.StringFlag{Name: "replacement-file", Usage: "Read the replacement from a UTF-8 file"},
+				&cli.BoolFlag{Name: "pattern-stdin", Usage: "Reserved stdin payload mode"},
+				&cli.BoolFlag{Name: "replacement-stdin", Usage: "Reserved stdin payload mode"},
 				&cli.BoolFlag{Name: "fixed", Usage: "Use the first two operands as literal OLD and NEW, followed by paths"},
 				&cli.BoolFlag{Name: "ignore-case", Aliases: []string{"i"}, Usage: "Match without case sensitivity"},
 				&cli.BoolFlag{Name: "global", Aliases: []string{"g"}, Usage: "Replace every match per line"},
@@ -67,11 +77,28 @@ func textToolCommands() []*cli.Command {
 
 func runToolsGrep(ctx context.Context, cmd *cli.Command) error {
 	args := cmd.Args().Slice()
-	if len(args) == 0 {
-		return writeTextOperationError(cmd, fmt.Errorf("error: invalid-input: missing pattern"))
-	}
 	if cmd.Bool("fixed") && cmd.Bool("regex") {
 		return writeTextOperationError(cmd, fmt.Errorf("error: invalid-input: --fixed and --regex conflict"))
+	}
+	if cmd.IsSet("pattern-file") && len(args) > 0 {
+		return writeTextOperationError(cmd, fmt.Errorf("error: the argument '--pattern-file <FILE>' cannot be used with '[PATTERN]'\n\nUsage: agent-tools grep --pattern-file <FILE> [PATTERN] [PATHS]...\n\nFor more information, try '--help'."))
+	}
+	if cmd.Bool("pattern-stdin") {
+		return writeTextOperationError(cmd, fmt.Errorf("error: unsupported: stdin payload modes are deferred"))
+	}
+	var pattern string
+	var paths []string
+	if cmd.IsSet("pattern-file") {
+		var err error
+		pattern, err = readTextPayload(ctx, cmd, "pattern-file", false)
+		if err != nil {
+			return writeTextOperationError(cmd, err)
+		}
+	} else {
+		if len(args) == 0 {
+			return writeTextOperationError(cmd, fmt.Errorf("error: invalid-input: missing pattern"))
+		}
+		pattern, paths = args[0], args[1:]
 	}
 	include := append([]string(nil), cmd.StringSlice("include")...)
 	include = append(include, cmd.StringSlice("glob")...)
@@ -82,9 +109,9 @@ func runToolsGrep(ctx context.Context, cmd *cli.Command) error {
 	if cmd.IsSet("after-context") {
 		after = cmd.Int("after-context")
 	}
-	result, err := tools.Grep(ctx, cmd.String("directory"), args[0], tools.GrepOptions{
+	result, err := tools.Grep(ctx, cmd.String("directory"), pattern, tools.GrepOptions{
 		TextTargets: tools.TextTargets{
-			Paths: args[1:], Include: include, Exclude: cmd.StringSlice("exclude"),
+			Paths: paths, Include: include, Exclude: cmd.StringSlice("exclude"),
 			Limit: cmd.Int("limit"), Skip: cmd.Int("skip"),
 		},
 		Input: cmd.Reader, Fixed: cmd.Bool("fixed"), IgnoreCase: cmd.Bool("ignore-case"),
@@ -100,6 +127,27 @@ func runToolsGrep(ctx context.Context, cmd *cli.Command) error {
 
 func runToolsSed(ctx context.Context, cmd *cli.Command) error {
 	args := cmd.Args().Slice()
+	if cmd.IsSet("replace") && cmd.IsSet("replacement-file") {
+		usage := "Usage: agent-tools sed"
+		if cmd.IsSet("regex") {
+			usage += " --regex <PATTERN>"
+		}
+		if cmd.IsSet("pattern-file") {
+			usage += " --pattern-file <FILE>"
+		}
+		usage += " --replace <REPLACEMENT>"
+		if len(args) > 0 {
+			usage += " <EXPRESSION>"
+		} else {
+			usage += " [EXPRESSION]"
+		}
+		if len(args) > 1 {
+			usage += " <PATHS>..."
+		} else {
+			usage += " [PATHS]..."
+		}
+		return writeTextOperationError(cmd, fmt.Errorf("error: the argument '--replace <REPLACEMENT>' cannot be used with '--replacement-file <FILE>'\n\n%s\n\nFor more information, try '--help'.", usage))
+	}
 	if cmd.Bool("preview") && cmd.Bool("write") {
 		return writeTextOperationError(cmd, fmt.Errorf("error: invalid-input: --preview conflicts with --write"))
 	}
@@ -113,13 +161,44 @@ func runToolsSed(ctx context.Context, cmd *cli.Command) error {
 		}
 		return writeTextResult(cmd, result)
 	}
+	line := cmd.String("line")
+	if line != "" && !cmd.Bool("write") && !cmd.Bool("fixed") && !cmd.IsSet("regex") && !cmd.IsSet("pattern-file") && !cmd.Bool("pattern-stdin") && (len(args) == 0 || !tools.LooksLikeSedExpression(args[0])) {
+		result, err := tools.SedRead(ctx, cmd.String("directory"), args, line)
+		if err != nil {
+			return writeTextOperationError(cmd, err)
+		}
+		return writeTextResult(cmd, result)
+	}
+	if cmd.Bool("write") {
+		paths := args
+		if cmd.Bool("fixed") {
+			if len(paths) >= 2 {
+				paths = paths[2:]
+			} else {
+				paths = nil
+			}
+		} else if !cmd.IsSet("regex") && !cmd.IsSet("pattern-file") && !cmd.Bool("pattern-stdin") && len(paths) > 0 {
+			paths = paths[1:]
+		}
+		for _, path := range paths {
+			if path == "-" {
+				return writeTextOperationError(cmd, fmt.Errorf("error: invalid-input: --write cannot target stdin"))
+			}
+		}
+	}
+	if cmd.Bool("pattern-stdin") || cmd.Bool("replacement-stdin") {
+		return writeTextOperationError(cmd, fmt.Errorf("error: unsupported: stdin payload modes are deferred"))
+	}
 
 	targets := tools.TextTargets{
 		Include: append(append([]string(nil), cmd.StringSlice("include")...), cmd.StringSlice("glob")...),
 		Exclude: cmd.StringSlice("exclude"), Limit: cmd.Int("limit"), Skip: cmd.Int("skip"),
 	}
 	if cmd.Bool("fixed") {
-		if cmd.String("regex") != "" || cmd.IsSet("replace") {
+		if cmd.IsSet("pattern-file") {
+			return writeTextOperationError(cmd, fmt.Errorf("error: invalid-input: --pattern-file conflicts with other payload channels"))
+		}
+		if cmd.IsSet("regex") || cmd.IsSet("replace") {
 			return writeTextOperationError(cmd, fmt.Errorf("error: invalid-input: --fixed conflicts with --regex/--replace"))
 		}
 		if len(args) < 2 {
@@ -128,22 +207,42 @@ func runToolsSed(ctx context.Context, cmd *cli.Command) error {
 		targets.Paths = args[2:]
 		return runSedReplacement(ctx, cmd, targets, args[0], args[1], true, false, false)
 	}
-	if cmd.String("regex") != "" || cmd.IsSet("replace") {
-		if cmd.String("regex") == "" || !cmd.IsSet("replace") {
-			return writeTextOperationError(cmd, fmt.Errorf("error: invalid-input: --regex requires --replace"))
+	if cmd.IsSet("regex") || cmd.IsSet("pattern-file") {
+		var pattern, replacement string
+		if cmd.IsSet("regex") {
+			if !cmd.IsSet("replace") && !cmd.IsSet("replacement-file") {
+				return writeTextOperationError(cmd, fmt.Errorf("error: invalid-input: --regex requires --replace or --replacement-file"))
+			}
+			pattern = cmd.String("regex")
+		} else {
+			var err error
+			pattern, err = readTextPayload(ctx, cmd, "pattern-file", true)
+			if err != nil {
+				return writeTextOperationError(cmd, err)
+			}
+			if !cmd.IsSet("replace") && !cmd.IsSet("replacement-file") {
+				return writeTextOperationError(cmd, fmt.Errorf("error: invalid-input: --pattern-file requires --replace or --replacement-file"))
+			}
+		}
+		if cmd.IsSet("replace") && cmd.IsSet("replacement-file") {
+			return writeTextOperationError(cmd, fmt.Errorf("error: invalid-input: --replace and --replacement-file conflict"))
+		}
+		if cmd.IsSet("replacement-file") {
+			var err error
+			replacement, err = readTextPayload(ctx, cmd, "replacement-file", true)
+			if err != nil {
+				return writeTextOperationError(cmd, err)
+			}
+		} else {
+			replacement = cmd.String("replace")
+		}
+		if cmd.IsSet("regex") && cmd.IsSet("pattern-file") {
+			return writeTextOperationError(cmd, fmt.Errorf("error: invalid-input: --pattern-file conflicts with other payload channels"))
 		}
 		targets.Paths = args
-		return runSedReplacement(ctx, cmd, targets, cmd.String("regex"), cmd.String("replace"), false, false, false)
+		return runSedReplacement(ctx, cmd, targets, pattern, replacement, false, false, false)
 	}
 
-	line := cmd.String("line")
-	if line != "" && (len(args) == 0 || !tools.LooksLikeSedExpression(args[0])) {
-		result, err := tools.SedRead(ctx, cmd.String("directory"), args, line)
-		if err != nil {
-			return writeTextOperationError(cmd, err)
-		}
-		return writeTextResult(cmd, result)
-	}
 	if len(args) == 0 {
 		return writeTextOperationError(cmd, fmt.Errorf("error: invalid-expression: missing expression"))
 	}
@@ -153,6 +252,31 @@ func runToolsSed(ctx context.Context, cmd *cli.Command) error {
 	}
 	targets.Paths = args[1:]
 	return runSedReplacement(ctx, cmd, targets, pattern, replacement, false, expressionGlobal, expressionIgnoreCase)
+}
+
+func readTextPayload(ctx context.Context, cmd *cli.Command, field string, detailed bool) (string, error) {
+	path := cmd.String(field)
+	value, err := tools.TextPayload(ctx, cmd.String("directory"), path)
+	if err == nil {
+		return value, nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return "", err
+	}
+	message := fmt.Sprintf("error: invalid-input: %s is not valid UTF-8: %s", field, path)
+	if detailed {
+		reason := err.Error()
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			reason = pathErr.Err.Error()
+			var number syscall.Errno
+			if errors.As(pathErr.Err, &number) {
+				reason = fmt.Sprintf("%s (os error %d)", strings.ToUpper(reason[:1])+reason[1:], number)
+			}
+		}
+		message += " (" + reason + ")"
+	}
+	return "", errors.New(message)
 }
 
 func runSedReplacement(ctx context.Context, cmd *cli.Command, targets tools.TextTargets, pattern, replacement string, fixed, expressionGlobal, expressionIgnoreCase bool) error {

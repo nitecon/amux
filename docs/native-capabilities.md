@@ -219,8 +219,10 @@ Selected pinned CLI and package fixtures compare output and exit codes,
 including Unicode, literal comma globs, CRLF, binary files, no matches and
 partial failures. Full regex parity remains incomplete: Unicode boundaries on
 non-ASCII input, nested/set-operation classes, and some complemented Unicode
-classes are rejected. Pattern/replacement files and stdin edit payloads are
-not exposed yet; MCP text adapters are pending. The original helper is retained.
+classes are rejected. Pattern and replacement files are supported. The
+reference defers stdin-sourced pattern and replacement payloads, and the native
+flags report the same unsupported mode. MCP text adapters are pending. The
+original helper is retained.
 
 ## Durable data and validation still required
 
@@ -241,3 +243,34 @@ packaging. For tools, test parser language coverage on supported targets and
 two checkouts at different revisions. For CLI and skills, compare clean
 install generated files and hook startup behavior. None of those execution or
 cross-platform acceptance gates has been established by this inventory.
+
+## Native current gateway-memory CLI slice
+
+The current CLI now has `amux memory list`, `get`, `store`, `update`, and
+`forget`, plus the separate `memory models install/check` commands. Record
+commands use the normal authenticated client configuration and gateway
+project IDs; callers must select `--project ID` or explicitly choose
+`--scope global`. They emit JSON. IDs are exact canonical gateway UUIDs, not
+legacy local IDs or prefixes. Listing and lookup follow revision pages; writes
+use the existing push route and a fetched base revision. A stale update returns
+a conflict result and nonzero status. `forget` creates a retained tombstone.
+Listing coalesces the highest observed revision per ID across pages, but the
+gateway does not provide a snapshot cursor: concurrent writes can move rows
+across page boundaries, and continuous writes can delay completion.
+When records are updated, the existing provenance and source metadata are
+carried forward; forwarded source metadata still identifies the stored origin,
+not the CLI user as a new editor.
+
+This is current-record CRUD only. It does not implement semantic or BM25
+search, offline memory state, local-database migration/history, or helper/MCP
+retirement. The MCP memory tools still launch the pinned helper. The project
+store defaults to `user`; global store requires explicit gateway type
+(`global`, `preference`, or `user_preference`). The legacy mapping from global
+user/reference memories to gateway global type is not yet implemented. Updating
+document-backed content, type, or tags is rejected until the OKF document can
+be edited coherently; no-op updates are allowed. Project IDs select the
+gateway route; a valid gateway credential may explicitly select another
+existing project. Real gateway/SQLite tests cover pagination beyond 500
+records, interleaved revisions and tombstones across pages, concurrent revision
+conflicts, metadata retention, bad credentials, missing projects, and
+document-backed edit guards.

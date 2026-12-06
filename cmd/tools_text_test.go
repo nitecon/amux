@@ -257,3 +257,138 @@ func runPinnedAgentTools(t *testing.T, binary, directory string, args []string) 
 	}
 	return stdout.String(), stderr.String(), code
 }
+
+func TestToolsTextPayloadFilesAndDeferredStdin(t *testing.T) {
+	dir := t.TempDir()
+	for name, value := range map[string][]byte{"p": []byte("cat"), "r": []byte("dog\nnext"), "data.txt": []byte("cat cat\n"), "bad": {0xff}} {
+		if err := os.WriteFile(filepath.Join(dir, name), value, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		contains string
+		fail     bool
+	}{
+		{"grep file", []string{"grep", "--pattern-file", "p", "--include", "data.txt"}, "cat cat", false},
+		{"sed files", []string{"sed", "--pattern-file", "p", "--replacement-file", "r", "data.txt"}, "cat => dog", false},
+		{"regex replacement file", []string{"sed", "--regex", "cat", "--replacement-file", "r", "data.txt"}, "cat => dog", false},
+		{"invalid utf8", []string{"sed", "--pattern-file", "bad", "--replace", "x", "data.txt"}, "stream did not contain valid UTF-8", true},
+		{"missing grep file", []string{"grep", "--pattern-file", "missing"}, "pattern-file is not valid UTF-8: missing", true},
+		{"missing replacement", []string{"sed", "--pattern-file", "p", "data.txt"}, "--pattern-file requires --replace or --replacement-file", true},
+		{"deferred grep", []string{"grep", "--pattern-stdin"}, "stdin payload modes are deferred", true},
+		{"deferred sed", []string{"sed", "--replacement-stdin", "data.txt"}, "stdin payload modes are deferred", true},
+		{"write stdin precedence", []string{"sed", "--replacement-stdin", "--write", "s/a/b/", "-"}, "--write cannot target stdin", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"tools", "--directory", dir}, tc.args...)
+			out, stderr, err := runTextCommand(t, args, "stdin must not be consumed")
+			if tc.fail {
+				if code, ok := textExitCode(err); !ok || code != 2 || out != "" || !strings.Contains(stderr, tc.contains) {
+					t.Fatalf("got %q %q %v", out, stderr, err)
+				}
+			} else if err != nil || stderr != "" || !strings.Contains(out, tc.contains) {
+				t.Fatalf("got %q %q %v", out, stderr, err)
+			}
+		})
+	}
+}
+
+func TestToolsTextPayloadPinnedParity(t *testing.T) {
+	binary := os.Getenv("AMUX_REFERENCE_AGENT_TOOLS")
+	if binary == "" {
+		t.Skip("AMUX_REFERENCE_AGENT_TOOLS not set")
+	}
+	dir := t.TempDir()
+	for name, value := range map[string][]byte{"p": []byte("cat"), "r": []byte("dog\nnext"), "data.txt": []byte("cat cat\n"), "bad": {0xff}} {
+		if err := os.WriteFile(filepath.Join(dir, name), value, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "directory"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"grep", "--pattern-file", "p", "--include", "data.txt"},
+		{"grep", "--pattern-file", "p", "data.txt"},
+		{"grep", "--pattern-file", "bad"},
+		{"grep", "--pattern-file", "missing"},
+		{"grep", "--pattern-file", "directory", "data.txt"},
+		{"grep", "--pattern-stdin", "cat", "data.txt"},
+		{"sed", "--pattern-file", "p", "--replacement-file", "r", "data.txt"},
+		{"sed", "--regex", "cat", "--replacement-file", "r", "data.txt"},
+		{"sed", "--pattern-file", "p", "--replace", "dog", "data.txt"},
+		{"sed", "--pattern-file", "bad", "--replace", "dog", "data.txt"},
+		{"sed", "--pattern-file", "missing", "--replace", "dog", "data.txt"},
+		{"sed", "--pattern-file", "directory", "--replace", "dog", "data.txt"},
+		{"sed", "--pattern-file", "p", "data.txt"},
+		{"sed", "--pattern-file", "p", "--regex", "cat", "--replace", "dog", "data.txt"},
+		{"sed", "--regex", "cat", "--pattern-file", "p", "--replacement-file", "missing", "data.txt"},
+		{"sed", "--regex", "cat", "--replacement-file", "directory", "data.txt"},
+		{"sed", "--fixed", "cat", "dog", "--pattern-file", "p", "data.txt"},
+		{"sed", "--replacement-file", "r", "s/cat/dog/", "data.txt"},
+		{"sed", "--fixed", "-", "dog", "--write", "data.txt"},
+		{"sed", "--pattern-stdin", "data.txt"},
+		{"sed", "--replacement-stdin", "data.txt"},
+		{"sed", "--replacement-stdin", "--write", "s/a/b/", "-"},
+		{"sed", "--replacement-stdin", "--line", "1:1", "data.txt"},
+		{"sed", "--pattern-file", "p", "--replace", "dog", "--replacement-file", "r", "data.txt"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			wantOut, wantErr, wantCode := runPinnedAgentTools(t, binary, dir, args)
+			native := append([]string{"tools", "--directory", dir}, args...)
+			out, stderr, err := runTextCommand(t, native, "")
+			code := 0
+			if err != nil {
+				var ok bool
+				code, ok = textExitCode(err)
+				if !ok {
+					t.Fatal(err)
+				}
+			}
+			if out != wantOut || stderr != wantErr || code != wantCode {
+				t.Fatalf("native=(%q,%q,%d) reference=(%q,%q,%d)", out, stderr, code, wantOut, wantErr, wantCode)
+			}
+		})
+	}
+}
+
+func TestToolsSedPayloadWritePinnedParity(t *testing.T) {
+	binary := os.Getenv("AMUX_REFERENCE_AGENT_TOOLS")
+	if binary == "" {
+		t.Skip("AMUX_REFERENCE_AGENT_TOOLS not set")
+	}
+	dir := t.TempDir()
+	for name, content := range map[string]string{"p": "cat", "r": "dog\r\nnext", "data": "cat cat\r\nunchanged\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"sed", "--pattern-file", "p", "--replacement-file", "r", "--write", "--global", "data"}
+	out, stderr, code := runPinnedAgentTools(t, binary, dir, args)
+	reference, err := os.ReadFile(filepath.Join(dir, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "data"), []byte("cat cat\r\nunchanged\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	nativeArgs := append([]string{"tools", "--directory", dir}, args...)
+	actualOut, actualErr, runErr := runTextCommand(t, nativeArgs, "")
+	actualCode := 0
+	if runErr != nil {
+		var ok bool
+		actualCode, ok = textExitCode(runErr)
+		if !ok {
+			t.Fatal(runErr)
+		}
+	}
+	actual, err := os.ReadFile(filepath.Join(dir, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != actualOut || stderr != actualErr || code != actualCode || !bytes.Equal(reference, actual) {
+		t.Fatalf("reference (%q,%q,%d,%q), native (%q,%q,%d,%q)", out, stderr, code, reference, actualOut, actualErr, actualCode, actual)
+	}
+}

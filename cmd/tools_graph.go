@@ -35,7 +35,7 @@ func runCodeGraphCommand(ctx context.Context, cmd *cli.Command) error {
 	if err := exactArguments(cmd, 1); err != nil {
 		return err
 	}
-	gateway, err := toolsGateway()
+	gateway, err := configuredGateway()
 	if err != nil {
 		return err
 	}

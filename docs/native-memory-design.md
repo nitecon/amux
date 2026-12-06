@@ -3,7 +3,8 @@
 These notes compare agent-memory `v1.13.11`
 (`b8b609ba1ee7865f799fda8759a689377fd8ba89`) with amux's memory and gateway
 implementation. They describe the current inference backend, remaining
-retrieval work and migration questions; no database migration is implemented.
+retrieval work and migration questions. No legacy-memory import or derived
+search-index migration is implemented.
 
 ## Smallest faithful retrieval path
 
@@ -88,8 +89,9 @@ still macOS 12.
 
 `amux memory models install` explicitly provisions the verified assets, and
 `amux memory models check` exercises both models without downloading. The
-production scratch image uses a matched dynamic runtime; its actual image
-check is pending. Search, startup recall and MCP retrieval wiring remain
+production scratch image uses a matched dynamic runtime; its actual offline
+image check and all three platform inference jobs passed at `6de6253`
+(CI run `47647070853`). Search, startup recall and MCP retrieval wiring remain
 incomplete, and there is no local offline memory datastore yet.
 The reference preserves pre-rerank ordering when both scope boosts are disabled;
 native retrieval primitives retain that behavior. Broader tokenizer, reranker,
@@ -232,3 +234,106 @@ These choices precede an importer. A later import should be read-only at source,
 resumable/idempotent at destination, and reconcile source/destination counts,
 IDs/mappings, scopes, tags, timestamps, concepts/revisions/links, tombstones,
 working context, and representative hybrid result ordering.
+
+## Proposal for derived FTS5 and vector storage — discussion required
+
+This is a proposed gateway-only derived index, not a migration or an import
+plan. Canonical records remain `gateway_memories`; every derived row can be
+recreated from a current authorized record and the explicitly installed model.
+The decision about adding these tables and backfilling existing records must be
+reviewed with the user before schema work begins.
+
+A small schema candidate is:
+
+1. `gateway_memory_search_documents`: one row keyed by `memory_id` (foreign
+   key to `gateway_memories.id`, cascade on physical deletion). Store the
+   canonical `server_revision` that was projected, a projection-format version,
+   an embedding model identity, vector dimension and nullable vector bytes.
+   The model identity must cover the exact model and tokenizer asset SHA-256s,
+   preprocessing/pooling/normalization version, and dimension, not merely a
+   human-readable model name. Encode finite float32 values in little-endian
+   order; MiniLM's 384 values occupy 1,536 bytes. A missing, invalid, wrong-size
+   or wrong-model vector is not a usable semantic result.
+2. `gateway_memory_search_segments`: integer primary key used as FTS rowid,
+   `memory_id` foreign key, zero-based `segment_no`, optional heading path,
+   and a unique `(memory_id, segment_no)` constraint. It maps a memory to its
+   segment rows for atomic replacement and deletion.
+3. `gateway_memory_segments_fts`: an FTS5 table with `searchable`, using the
+   pinned `tokenize='porter unicode61'` setting and the segment table's rowid.
+   The ordinary FTS table owns its text; the mapping table owns identity.
+   Insert and delete matching rowids explicitly in the same transaction; do
+   not add a second index owner or let independent triggers choose projection
+   policy. Keep projection version distinct from embedding model identity.
+
+The memory package builds segments with `ProjectSearchSegments`, constructs
+and bounds FTS queries, chooses models, validates/decodes vectors and runs
+`VectorSearch`, RRF, reranking, visibility and scope policy. Storage exposes
+only transaction-scoped CRUD, a parameterized FTS candidate query, and bounded
+reads of derived vectors/current canonical rows; it does not tokenize, generate
+embeddings, fuse ranks, or choose a model. Gateway handlers authenticate and
+resolve the allowed project/global scopes before calling memory. Any metadata
+needed by the projection, including tags and OKF title, description, type and
+status, must be read from the same canonical revision as content. The current
+`content_hash` alone is insufficient: metadata and tombstones can change
+without changing content.
+
+For each canonical create, update, metadata change, or tombstone, the existing
+`WithGatewayMemoryTx` boundary can invalidate the old derived document and FTS
+rows in the same transaction as the canonical write. Domain code decides which
+projections are needed; storage executes the supplied CRUD. Compute model output
+outside the single-writer transaction. Then start a short transaction, re-read
+the record, and publish a complete replacement only if its project, ID,
+`server_revision`, and live/tombstone state still match the captured input.
+Otherwise discard the result and retry from the newer record. Atomically
+replace segment mappings, FTS rowids and the vector/document row. A stale or
+partial build must never become visible as current. Index rebuild scans stable,
+bounded pages of canonical IDs/revisions; a failed process can retry safely.
+The row-level guard also handles a metadata-only revision even when the content
+hash is unchanged. Existing records require an explicit rebuild/backfill plan;
+no legacy history or vectors are imported by this proposal.
+
+A search must use a consistent SQLite read snapshot and join each FTS/vector
+candidate to the current live canonical record and matching derived revision,
+projection version and model identity. Never return stale vectors or FTS rows.
+The project/global authorization filter must apply before candidate limits;
+no unauthorized document or identifier may be returned. Search must detect
+incomplete indexing for its authorized corpus and report the chosen explicit
+unavailable/incomplete state rather than silently presenting lexical-only
+results as hybrid. Concurrent updates after the snapshot must not attach old
+scores to a newly loaded revision. This requires a product decision on whether
+an explicit search waits for a bounded rebuild or returns an indexing error;
+startup recall may use its separately defined bounded fail-soft behavior.
+
+Pinned lexical behavior to reproduce in `memory/`: trim input; return no FTS
+hits for empty, NUL-containing, or over-4,096-code-point queries; retain at
+most 64 whitespace-delimited tokens, preserve the uppercase FTS operators and
+quote other non-alphanumeric/underscore tokens as the reference does. Query
+segments ordered by ascending `bm25`, memory ID and numeric segment ordinal,
+with the reference's eight-times segment overfetch. Convert the negated score
+to float32, collapse segments to the best score per memory, then order by score
+descending and ID. Malformed FTS expressions yield an empty lexical list; this
+does not permit skipping query embedding. Vector scan ordering and tie policy
+must be made explicit, since the pinned source has no SQL `ORDER BY` on its
+embedding read. Use the existing `memory/` vector and fusion code rather than
+introducing a database-specific vector extension before corpus size warrants it.
+
+The proposed shared FTS table follows the pinned whole-corpus BM25 statistics.
+Authorization filters apply to returned candidates before limits; other scopes
+can still influence document frequencies and ordering. This provides record
+access isolation, without promising independent per-scope ranking statistics.
+Keep one index rather than introducing partitions and another rank-combination
+policy. See the [SQLite FTS5 tokenizer and BM25 documentation](https://www.sqlite.org/fts5.html).
+
+Isolated feasibility evidence is in `target/native-fts-proof/` (ignored,
+rebuildable). The current `modernc.org/sqlite` v1.62.0 build reports SQLite
+3.54.1 and executes FTS5 with the pinned tokenizer. A synthetic fixture agrees
+with the local SQLite CLI on segment ordering and numeric BM25 output, including
+Porter stemming, Latin diacritic folding, OR and malformed MATCH. Separately,
+`memory 1.13.11` stored two isolated records using a copied local model cache;
+its actual generated segment rows were read from the isolated database and the
+pinned source's FTS SQL returned the same results through modernc and the local
+SQLite CLI. The pinned CLI's hybrid searches also returned the expected first
+record for `running` and `cafe`, with reranking disabled. Both SQL engines on
+this host report SQLite 3.54.1, so this is not independent proof of a different
+SQLite version or complete native-versus-reference hybrid ranking. No user
+memory or external state was opened or changed.

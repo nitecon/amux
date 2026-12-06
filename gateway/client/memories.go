@@ -57,12 +57,27 @@ type memoryPushRequest struct {
 
 // PushMemories submits a revision-aware batch to the gateway memory endpoint.
 func (c *Client) PushMemories(ctx context.Context, project string, items []memory.PushItem) (*memory.PushResponse, error) {
+	return c.PushMemoriesWithSource(ctx, project, memory.PushSource{}, items)
+}
+
+// PushMemoriesWithSource preserves the existing gateway source fields using
+// the headers already supported by the memory push route.
+func (c *Client) PushMemoriesWithSource(ctx context.Context, project string, source memory.PushSource, items []memory.PushItem) (*memory.PushResponse, error) {
 	if strings.TrimSpace(project) == "" {
 		return nil, ErrInvalidMemoryProject
 	}
 	var response memory.PushResponse
 	path := memoriesPath(project) + "/push"
-	if err := c.do(ctx, http.MethodPost, path, memoryPushRequest{Memories: items}, nil, &response); err != nil {
+	headers := make(http.Header)
+	for name, value := range map[string]*string{
+		"X-Agent-ID": source.AgentID, "X-Agent-Hostname": source.Hostname,
+		"X-Memory-Client-ID": source.ClientID, "X-Memory-Client-Version": source.ClientVersion,
+	} {
+		if value != nil && strings.TrimSpace(*value) != "" {
+			headers.Set(name, strings.TrimSpace(*value))
+		}
+	}
+	if err := c.doWithHeaders(ctx, http.MethodPost, path, memoryPushRequest{Memories: items}, headers, &response); err != nil {
 		return nil, err
 	}
 	return &response, nil
@@ -86,7 +101,9 @@ func (c *Client) PullMemories(ctx context.Context, project string, request memor
 		PageSize: request.PageSize, IncludeTombstones: request.IncludeTombstones,
 	}
 	var response memory.PullResponse
-	if err := c.do(ctx, http.MethodPost, memoriesPath(project)+"/pull", wire, nil, &response); err != nil {
+	if err := c.doWithHeaders(ctx, http.MethodPost, memoriesPath(project)+"/pull", wire, http.Header{
+		"X-Memory-Capabilities": {"okf-markdown-v1"},
+	}, &response); err != nil {
 		return nil, err
 	}
 	return &response, nil

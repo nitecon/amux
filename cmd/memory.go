@@ -11,8 +11,8 @@ import (
 func memoryCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "memory",
-		Usage: "Manage local memory inference assets",
-		Commands: []*cli.Command{{
+		Usage: "Manage current gateway memories and local inference models",
+		Commands: append(memoryRecordCommands(), &cli.Command{
 			Name:  "models",
 			Usage: "Install and check local inference models",
 			Commands: []*cli.Command{
@@ -41,6 +41,6 @@ func memoryCommand() *cli.Command {
 					},
 				},
 			},
-		}},
+		}),
 	}
 }

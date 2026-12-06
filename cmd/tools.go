@@ -126,7 +126,7 @@ func toolsCommand() *cli.Command {
 					if err := exactArguments(cmd, 1); err != nil {
 						return err
 					}
-					gateway, err := toolsGateway()
+					gateway, err := configuredGateway()
 					if err != nil {
 						return err
 					}
@@ -153,7 +153,7 @@ func toolsCommand() *cli.Command {
 						if cmd.String("project") == "" {
 							return fmt.Errorf("select a gateway project with --project for indexed symbol lookup")
 						}
-						gateway, connectionErr := toolsGateway()
+						gateway, connectionErr := configuredGateway()
 						if connectionErr != nil {
 							return connectionErr
 						}
@@ -173,7 +173,7 @@ func toolsCommand() *cli.Command {
 					if err := noArguments(cmd); err != nil {
 						return err
 					}
-					gateway, err := toolsGateway()
+					gateway, err := configuredGateway()
 					if err != nil {
 						return err
 					}
@@ -260,7 +260,7 @@ func toolsCommand() *cli.Command {
 	}
 }
 
-func toolsGateway() (*gatewayclient.Client, error) {
+func configuredGateway() (*gatewayclient.Client, error) {
 	path, err := config.DefaultClientPath()
 	if err != nil {
 		return nil, err

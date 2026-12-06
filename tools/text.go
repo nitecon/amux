@@ -35,6 +35,12 @@ type SedOptions struct {
 	Line                             string
 }
 
+// TextPayload reads an entire UTF-8 pattern or replacement file relative to
+// the selected checkout. Absolute paths follow the same policy as text inputs.
+func TextPayload(ctx context.Context, directory, path string) (string, error) {
+	return readUTF8File(ctx, directory, path)
+}
+
 // SedRead returns selected lines from explicit files without modifying them.
 func SedRead(ctx context.Context, directory string, paths []string, lines string) (TextResult, error) {
 	if len(paths) == 0 {

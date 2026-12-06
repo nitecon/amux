@@ -18,6 +18,7 @@ import (
 // https://github.com/nitecon/agent-memory/blob/b8b609ba1ee7865f799fda8759a689377fd8ba89/memory/src/search/vector.rs
 // https://github.com/nitecon/agent-memory/blob/b8b609ba1ee7865f799fda8759a689377fd8ba89/memory/src/search/fusion.rs
 // https://github.com/nitecon/agent-memory/blob/b8b609ba1ee7865f799fda8759a689377fd8ba89/memory/src/search/mod.rs
+// https://github.com/nitecon/agent-memory/blob/b8b609ba1ee7865f799fda8759a689377fd8ba89/memory/src/search/bm25.rs
 // The upstream project declares Apache-2.0; see
 // https://github.com/nitecon/agent-memory/blob/v1.13.11/LICENSE.
 // Equal-score fusion ties were unspecified by upstream HashMap iteration;
@@ -34,6 +35,34 @@ const (
 	GlobalBoost      = 1.25
 	StaleFactor      = 0.9
 )
+
+// PrepareFTSQuery returns the pinned lexical query, or false when the lexical
+// channel has no query. Callers still run semantic embedding in either case.
+// The result can be invalid FTS syntax (for example a lone AND); the search
+// caller must treat a MATCH syntax error as an empty lexical result.
+func PrepareFTSQuery(query string) (string, bool) {
+	query = strings.TrimSpace(query)
+	if query == "" || strings.ContainsRune(query, '\x00') || utf8.RuneCountInString(query) > 4096 {
+		return "", false
+	}
+	tokens := strings.Fields(query)
+	if len(tokens) > 64 {
+		tokens = tokens[:64]
+	}
+	for i, token := range tokens {
+		plain := true
+		for _, r := range token {
+			if r != '_' && !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.Is(unicode.Other_Alphabetic, r) {
+				plain = false
+				break
+			}
+		}
+		if !plain {
+			tokens[i] = "\"" + strings.ReplaceAll(token, "\"", "\"\"") + "\""
+		}
+	}
+	return strings.Join(tokens, " "), true
+}
 
 // IsStale reproduces the pinned RFC3339 lifecycle check. Empty, invalid, and
 // future timestamps are not stale; an expiry at now is stale.
