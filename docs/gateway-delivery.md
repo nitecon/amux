@@ -148,9 +148,13 @@ Reassignment revokes the old conversation's task-mutation and prompt authority.
 Native pools stop and join their provider before releasing the slot. Recovery
 excludes the old stable agent session only for work that actually started and
 stalled, including after its instance rotates.
-Amux currently does not track agent-created worktrees and cannot safely remove
-them on reassignment; their creator must clean them up until explicit ownership
-registration exists. Claims without a routable owner receive recovery messages
+Configured clients automatically reconcile managed worktrees on gateway
+broadcasts, startup, reconnect and every five minutes, even with no agents.
+Open tasks, User review tasks and parents with open descendants keep their
+worktrees; closed-task worktrees are removed only when unused, clean and
+remotely recoverable. Unmanaged worktrees remain outside automatic cleanup.
+See [worktree cleanup](worktrees.md#cleanup).
+Claims without a routable owner receive recovery messages
 on the task and
 use the same five-minute timers before returning to the queue.
 

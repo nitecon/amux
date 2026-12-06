@@ -21,6 +21,28 @@ import (
 const taskOne = "11111111-1111-4111-8111-111111111111"
 const taskTwo = "22222222-2222-4222-8222-222222222222"
 
+func TestCleanupPreservesOpenTasksAndDescendantsUnderPressure(t *testing.T) {
+	for _, status := range []string{"todo", "in_progress", "stalled", "user_review", "done"} {
+		t.Run(status, func(t *testing.T) {
+			project, root, path := managedFixture(t, taskOne)
+			client := testGateway(t, func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/subtasks") {
+					_ = json.NewEncoder(w).Encode([]storage.Task{{ID: taskTwo, ProjectIdent: "demo", Status: "todo"}})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(storage.Task{ID: taskOne, ProjectIdent: "demo", Status: status})
+			})
+			options := worktrees.CleanupOptions{Client: client, Root: root, Project: "demo", Slots: 1, ManagedCount: 2}
+			if err := worktrees.New(project).Cleanup(context.Background(), options); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("removed worktree for open task or descendant: %v", err)
+			}
+		})
+	}
+}
+
 func TestReconcileCatchesTaskClosedWhileHostWasOffline(t *testing.T) {
 	ctx := context.Background()
 	project, root, path := managedFixture(t, taskOne)
@@ -76,7 +98,7 @@ func TestCleanupThresholdAndQuestionDeduplication(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{}`))
 		default:
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": strings.TrimPrefix(strings.Split(r.URL.Path, "/tasks/")[1], "/questions"), "project_ident": "demo", "title": "occupied task", "status": "in_progress"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": strings.TrimPrefix(strings.Split(r.URL.Path, "/tasks/")[1], "/questions"), "project_ident": "demo", "title": "completed task", "status": "done"})
 		}
 	})
 	run := storage.WorkerRun{Project: "demo", ConversationID: taskTwo, Owner: agent.Origin{SessionID: "session", InstanceID: "instance"}}

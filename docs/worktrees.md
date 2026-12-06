@@ -3,15 +3,17 @@
 The [worktrees package](../worktrees/worktrees.go) owns the Git worktree
 lifecycle. Call `worktrees.New(checkoutDirectory)` to provision, inspect,
 lock, or clean up worktrees for that checkout. The worker runtime schedules
-cleanup on startup, on its timer, and around task execution.
+cleanup on startup, on gateway broadcasts, on its timer, and around task execution.
 
 Status: Release A implementation is complete. Task worktree provisioning,
 managed-worktree startup guidance, and cleanup are implemented. The configured
-client reconciles on startup and every five minutes, including while idle, and
-worker runs reconcile before and after execution. At twice the configured local
-pool slots, it removes unused clean worktrees whose exact HEAD is still
+client reconciles on startup, after gateway change broadcasts and reconnects,
+and every five minutes, including while idle. Worker runs reconcile before and
+after execution. It removes closed-task worktrees whose exact HEAD is still
 recoverable from the live remote branch, and asks the current task owner about
-retained candidates. Completion cleanup also retires a task branch after the
+retained candidates at twice the configured local pool slots. Open tasks,
+including User review, and parents with open descendants retain their worktrees
+regardless of that limit. Completion cleanup also retires a task branch after the
 source task is done, its merged commit is verified on the live target, and its
 descendants are closed; deletion is guarded against a moved remote tip. This
 document records the contract for Release A of the
@@ -196,19 +198,22 @@ remove its worktree. Worktrees created outside Amux remain outside the managed
 cleanup scope.
 
 When a task and all its subtasks close, Amux removes their worktrees, including
-review worktrees, on every machine that has the project. A reconciliation loop
-repeats the check, so a machine that was offline at close is cleaned up later.
+review worktrees, on every configured client that has the project. The gateway's
+authenticated change stream wakes cleanup on every connected client; startup,
+reconnect and five-minute reconciliation also cover machines that were offline
+at close. Cleanup runs without an agent or active pool slot.
 Remove a worktree only when it is no longer in use. Check that it
 has no uncommitted changes and that its commits are recoverable from a remote
 branch or the merged result. Retire the task branch only after a successful
 merge. Keep and report any worktree that still contains local-only work.
 
-An agent-run maintenance hook counts Amux-managed worktrees on the machine
+Automatic host reconciliation counts Amux-managed worktrees on the machine
 against the number of configured local agent slots, including idle slots. At
-two or more worktrees per slot, clean up unused worktrees whose changes are
+two or more worktrees per slot, clean up closed-task worktrees whose changes are
 committed and recoverable remotely. For worktrees that need a decision, ask a
 cleanup question identifying their tasks, paths, and unpublished changes. With
-zero configured slots, completion cleanup still applies.
+zero configured slots, completion cleanup still applies. Open tasks, User review
+tasks and parents with open descendants are preserved even under disk pressure.
 
 Use the same local checkout lock for startup and cleanup. Immediately before
 removal, recheck the task's completion conditions, execution leases, Git
