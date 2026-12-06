@@ -57,7 +57,8 @@ func TestQuestionsRefreshKeepsDraftAndSendsAnswerForItsQuestion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &Browser{ctx: context.Background(), client: client, dispatch: func(fn func()) { fn() }, questions: newQuestionsView()}
+	callbacks := newUICallbacks()
+	b := &Browser{ctx: context.Background(), client: client, dispatch: callbacks.dispatch, questions: newQuestionsView()}
 	q1 := storage.TaskQuestion{ID: "q1", TaskID: "t1", ProjectIdent: "demo", Question: "Which branch?"}
 	b.questions.items = []storage.TaskQuestion{q1}
 	b.renderQuestions()
@@ -82,7 +83,13 @@ func TestQuestionsRefreshKeepsDraftAndSendsAnswerForItsQuestion(t *testing.T) {
 		t.Fatal("answer was not sent")
 	}
 	b.wg.Wait()
+	callbacks.pump() // The answer callback starts the subsequent refresh.
+	b.wg.Wait()
+	callbacks.pump()
 	if status := b.questions.status.Text; strings.HasPrefix(status, "Answer not sent") {
 		t.Fatalf("acknowledged answer reported failure: %s", status)
+	}
+	if b.questions.loading || len(b.questions.items) != 0 {
+		t.Fatalf("question refresh did not settle: loading=%v items=%+v", b.questions.loading, b.questions.items)
 	}
 }
