@@ -118,7 +118,8 @@ func TestEnrolledTaskHandoffPreloadsHistoryAndFencesPreviousDevice(t *testing.T)
 	submissionFixtureGit(t, from, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "base")
 	submissionFixtureGit(t, from, "push", "origin", "main")
 	submissionFixtureGit(t, from, "checkout", "-b", branch)
-	const marker = "published task edit for receiver\n"
+	// Keep the marker byte-exact even when the recipient checks out CRLF text.
+	const marker = "published task edit for receiver"
 	if err := os.WriteFile(filepath.Join(from, "handoff-marker.txt"), []byte(marker), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +159,7 @@ func TestEnrolledTaskHandoffPreloadsHistoryAndFencesPreviousDevice(t *testing.T)
 	submissionFixtureGit(t, filepath.Dir(to), "clone", origin, to)
 	submissionFixtureGit(t, to, "config", "url."+filepath.ToSlash(origin)+".insteadOf", remoteURL)
 	submissionFixtureGit(t, to, "remote", "set-url", "origin", remoteURL)
+	submissionFixtureGit(t, to, "config", "core.autocrlf", "true")
 	journal, err := storage.Open(ctx, filepath.Join(t.TempDir(), "worker.sqlite"))
 	if err != nil {
 		t.Fatal(err)
