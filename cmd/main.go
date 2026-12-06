@@ -65,6 +65,7 @@ func newCommand() *cli.Command {
 		},
 		Action: startDesktop,
 		Commands: []*cli.Command{updateCommand(), fleetCommand(), conversationCommand(),
+			toolsCommand(),
 			{
 				Name:    "server",
 				Aliases: []string{"s"},

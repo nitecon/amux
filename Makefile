@@ -29,7 +29,7 @@ tools: | bin
 	@test -n "$(TOOL_TARGET)" || { echo "No pinned MCP tool bundle for this platform"; exit 1; }
 	@if [ ! -x bin/agent-tools$(EXE) ] || [ ! -x bin/memory$(EXE) ] || \
 		[ ! -f bin/.bundled-tools-$(TOOL_TARGET) ] || [ packaging/bundled-tools.json -nt bin/.bundled-tools-$(TOOL_TARGET) ]; then \
-		$(GO) run ./tools/amux-release tools --target $(TOOL_TARGET) --output bin && \
+		$(GO) run ./cmd/amux-release tools --target $(TOOL_TARGET) --output bin && \
 		touch bin/.bundled-tools-$(TOOL_TARGET); \
 	fi
 

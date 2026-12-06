@@ -76,6 +76,42 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 	if !errors.Is(err, opened) {
 		t.Fatalf("provider did not open: %v", err)
 	}
+	saved, err := local.WorkerRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := "Confirm this result."
+	if _, err := remote.UpdateTaskWorkflow(ctx, pool.Project, task.ID, storage.TaskWorkflowUpdate{Status: "user_review", ReviewAction: &review, Changeset: json.RawMessage("null")}, &saved.Owner); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"user_review", "done"} {
+		if status == "done" {
+			if _, err := remote.UpdateTaskWorkflow(ctx, pool.Project, task.ID, storage.TaskWorkflowUpdate{Status: "done", Policy: storage.TaskTransitionPolicy{HumanRequest: true}}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Run("follow-up in "+status, func(t *testing.T) {
+			attempt := *saved
+			lease, err := taskCheckout(ctx, client, &attempt, nil, true)
+			if err != nil {
+				t.Fatalf("follow-up cannot reopen task checkout: %v", err)
+			}
+			if lease != nil {
+				defer lease.Close()
+			}
+			if lease == nil || filepath.Base(attempt.Directory) != task.ID {
+				t.Fatalf("follow-up used main checkout: %+v", attempt)
+			}
+			if other, err := worktrees.New(attempt.Directory).LockCheckout(); err == nil {
+				_ = other.Close()
+				t.Fatal("follow-up did not retain checkout lease")
+			}
+			detail, err := client.Task(ctx, pool.Project, task.ID)
+			if err != nil || detail.Status != status {
+				t.Fatalf("follow-up changed task workflow: %+v, %v", detail, err)
+			}
+		})
+	}
 }
 
 func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {

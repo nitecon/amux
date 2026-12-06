@@ -165,8 +165,23 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 			tools = append(tools, tool)
 		}
 	}
-	tools = append(tools, runner.AvailableTools()...)
+	available := make(map[string]bool)
+	for _, tool := range runner.AvailableTools() {
+		available[tool.Name] = true
+	}
+	for _, spec := range bundledToolCatalog {
+		if isCheckoutTool(spec.Name) || available[spec.Name] {
+			tools = append(tools, bundledToolDefinition(spec))
+		}
+	}
 	return toolCatalog{tools: tools, instructions: instructions, call: func(callCtx context.Context, name string, args json.RawMessage) (storage.ToolResult, error) {
+		if isCheckoutTool(name) {
+			for _, spec := range bundledToolCatalog {
+				if spec.Name == name {
+					return callCheckoutTool(callCtx, runner.workingDirectory(), spec, args), nil
+				}
+			}
+		}
 		if name == "submit_work" && nativeRequested && !standalone {
 			preferencesPath, err := worksubmission.OptionalPreferencesPath(workPreferences, configuredWorkPreferences)
 			if err != nil {

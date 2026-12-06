@@ -227,7 +227,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 			return reportErr
 		}
 	}
-	checkoutLease, err = taskCheckout(parent, config.Client, r, config.checkoutReserved)
+	checkoutLease, err = taskCheckout(parent, config.Client, r, config.checkoutReserved, config.followUp)
 	if err != nil {
 		if parent.Err() != nil {
 			return nil

@@ -17,6 +17,9 @@ applications, including their CLI and skill workflows, beyond the twelve tools
 already exposed through MCP. Inventory those surfaces before removing either
 application. Stabilize providers and task checkouts before cutting over tools.
 
+Keep persistence in `storage/`, limited to CRUD. Domain validation, parsing,
+indexing, retrieval/ranking, and orchestration belong in `tools/` or `memory/`.
+
 Project identity comes from the authenticated gateway binding. Code lookups
 must use the selected execution checkout and identify the revision or content
 indexed there. Memory scope must survive a task worktree being moved or removed.

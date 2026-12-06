@@ -298,33 +298,24 @@ func (s *Store) NextWorkerPoolReport(ctx context.Context, poolID, slotID string)
 	return slot, nil
 }
 
-// RecoverMissingWorkerPoolRun releases a slot whose run is absent from the
-// current journal. Historical journals remain untouched. Rotate the execution
-// instance so a late report from the abandoned execution cannot claim new work.
-func (s *Store) RecoverMissingWorkerPoolRun(ctx context.Context, poolID, slotID string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+// ClearMissingWorkerPoolRun saves a replacement owner only while the expected
+// slot still references a run absent from the current journal.
+func (s *Store) ClearMissingWorkerPoolRun(ctx context.Context, poolID, slotID, runID string, owner agent.Origin) error {
+	encoded, err := json.Marshal(owner)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	slot, err := readWorkerPoolSlot(ctx, tx, poolID, slotID)
+	result, err := s.db.ExecContext(ctx, `UPDATE amux_worker_pool_slots SET run_id='',owner_json=?
+ WHERE pool_id=? AND id=? AND run_id=? AND run_id!=''
+ AND NOT EXISTS(SELECT 1 FROM amux_thread_worker_runs WHERE id=amux_worker_pool_slots.run_id)`, string(encoded), poolID, slotID, runID)
 	if err != nil {
 		return err
 	}
-	if slot.RunID != "" {
-		_, err := readWorkerRun(ctx, tx, slot.RunID)
-		if errors.Is(err, ErrConversationNotFound) {
-			slot.Owner.InstanceID = uuid.NewString()
-			owner, _ := json.Marshal(slot.Owner)
-			if _, err = tx.ExecContext(ctx, `UPDATE amux_worker_pool_slots SET run_id='',owner_json=?
- WHERE pool_id=? AND id=? AND run_id=?`, string(owner), poolID, slotID, slot.RunID); err != nil {
-				return err
-			}
-		} else if err != nil {
-			return err
-		}
+	changed, err := result.RowsAffected()
+	if err == nil && changed != 1 {
+		return ErrWorkerPoolConflict
 	}
-	return tx.Commit()
+	return err
 }
 
 func sameWorkerPoolRunConfig(pool *WorkerPool, run WorkerRun) bool {

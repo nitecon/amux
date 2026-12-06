@@ -10,6 +10,7 @@
 
 - Use clearly named packages outside `internal/` and avoid stuttering names. Put the public entry point in `<package>/<package>.go` by default. The CLI uses `cmd/main.go` and the provider interface and registry live in `providers/provider.go`.
 - Keep agent-tools functionality in the single `tools/` package and memory functionality in the single `memory/` package. CLI, MCP, and gateway handlers are thin adapters to those packages. Do not split ownership into packages such as `tools-client` or `tools-runtime`.
+- Keep persistence in `storage/`, limited to saving and loading data (CRUD). Domain decisions, parsing, ranking, and runtime orchestration belong in the owning packages.
 - Define commands with urfave/cli v3 under `cmd`. Commands parse invocation arguments, load configuration as needed, and call the owning package's entry point. Use zerolog for application logging.
 - Keep function inputs unambiguous. The owning package reads active configuration from `config` and environment values with `os.Getenv`. Callers pass inputs they own, such as context, streams, or a typed session binding.
 

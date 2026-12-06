@@ -37,6 +37,7 @@ jobs:
       CGO_ENABLED: '1'
       AMUX_BUNDLED_DIR: ${{ github.workspace }}/target/bundled
       AMUX_BUNDLED_CONTRACT_DIR: ${{ github.workspace }}/target/bundled
+      AMUX_REFERENCE_AGENT_TOOLS: ${{ github.workspace }}/target/bundled/agent-tools${{ matrix.ext }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,7 +71,7 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev libwayland-dev libxkbcommon-dev xorg-dev
       - name: Fetch pinned bundled tools
-        run: go run ./tools/amux-release tools --target ${{ matrix.target }} --output target/bundled
+        run: go run ./cmd/amux-release tools --target ${{ matrix.target }} --output target/bundled
       - name: Test Go packages
         # Windows Git subprocess fixtures can exceed the default package timeout.
         run: go test -timeout 20m ./...
@@ -87,7 +88,7 @@ jobs:
           else
             tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*')"
           fi
-          go run ./tools/amux-release check-tag "$tag"
+          go run ./cmd/amux-release check-tag "$tag"
           printf 'RELEASE_TAG=%s\n' "$tag" >> "$GITHUB_ENV"
           mkdir -p bin
       - name: Build Amux
@@ -125,8 +126,8 @@ jobs:
             version_args+=(--candidate-only)
           fi
           package_name="amux-${{ matrix.platform }}-$package_id.${{ matrix.archive }}"
-          go run ./tools/amux-release package --bundle dist/install --target "${{ matrix.target }}" --revision "$GITHUB_SHA" --output "dist/$package_name" "${version_args[@]}"
-          go run ./tools/amux-release smoke --bundle "dist/$package_name" --target "${{ matrix.target }}" --revision "$GITHUB_SHA" --output dist/installed
+          go run ./cmd/amux-release package --bundle dist/install --target "${{ matrix.target }}" --revision "$GITHUB_SHA" --output "dist/$package_name" "${version_args[@]}"
+          go run ./cmd/amux-release smoke --bundle "dist/$package_name" --target "${{ matrix.target }}" --revision "$GITHUB_SHA" --output dist/installed
       - name: Verify upgrade with the shipped updater
         shell: bash
         run: |
@@ -134,7 +135,7 @@ jobs:
           directory=dist
           if [ "$GITHUB_REF_TYPE" != tag ]; then
             directory=dist/handoff
-            go run ./tools/amux-release package --bundle dist/install --target "${{ matrix.target }}" --revision "$GITHUB_SHA" \
+            go run ./cmd/amux-release package --bundle dist/install --target "${{ matrix.target }}" --revision "$GITHUB_SHA" \
               --version "$RELEASE_TAG" --output "$directory/amux-${{ matrix.platform }}-$RELEASE_TAG.${{ matrix.archive }}"
           fi
           python scripts/test_release_handoff.py "$directory/amux-${{ matrix.platform }}-$RELEASE_TAG.${{ matrix.archive }}" --source-bin bin
@@ -142,7 +143,7 @@ jobs:
         if: github.ref_type != 'tag' || github.ref == 'refs/tags/v0.12.0'
         shell: bash
         run: |
-          go build -trimpath -o "dist/amux-migrate-v0.12.0-${{ matrix.platform }}${{ matrix.ext }}" ./tools/migrate-v0.12.0
+          go build -trimpath -o "dist/amux-migrate-v0.12.0-${{ matrix.platform }}${{ matrix.ext }}" ./cmd/migrate-v0.12.0
           "dist/amux-migrate-v0.12.0-${{ matrix.platform }}${{ matrix.ext }}" -help
       - uses: actions/upload-artifact@v4
         with:
@@ -175,7 +176,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          go run ./tools/amux-release check-tag "$TAG"
+          go run ./cmd/amux-release check-tag "$TAG"
           mkdir -p dist
           for asset in "amux-linux-x86_64-$TAG.tar.gz" "amux-windows-x86_64-$TAG.zip" "amux-macos-aarch64-$TAG.zip"; do
             cp "artifacts/amux-"*/"$asset" dist/

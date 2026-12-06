@@ -202,7 +202,7 @@ func TestWorkerPoolRejectsInvalidAndConflictingAttachments(t *testing.T) {
 	}
 }
 
-func TestRecoverMissingWorkerPoolRunPreservesHistoryAndActiveRuns(t *testing.T) {
+func TestClearMissingWorkerPoolRunPreservesHistoryAndActiveRuns(t *testing.T) {
 	ctx := context.Background()
 	s, pool, _ := workerPoolFixture(t, 2)
 	createWorkerPool(t, s, pool)
@@ -222,12 +222,16 @@ func TestRecoverMissingWorkerPoolRunPreservesHistoryAndActiveRuns(t *testing.T) 
 	if err := s.AttachWorkerPoolRun(ctx, pool.ID, slots[1].ID, run); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		for _, slot := range slots {
-			if err := s.RecoverMissingWorkerPoolRun(ctx, pool.ID, slot.ID); err != nil {
-				t.Fatal(err)
-			}
-		}
+	replacement := slots[0].Owner
+	replacement.InstanceID = uuid.NewString()
+	if err := s.ClearMissingWorkerPoolRun(ctx, pool.ID, slots[0].ID, missing, replacement); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearMissingWorkerPoolRun(ctx, pool.ID, slots[0].ID, missing, replacement); !errors.Is(err, ErrWorkerPoolConflict) {
+		t.Fatalf("stale clear was accepted: %v", err)
+	}
+	if err := s.ClearMissingWorkerPoolRun(ctx, pool.ID, slots[1].ID, run.ID, replacement); !errors.Is(err, ErrWorkerPoolConflict) {
+		t.Fatalf("active run was cleared: %v", err)
 	}
 	recovered, err := s.WorkerPoolSlots(ctx, pool.ID)
 	if err != nil {

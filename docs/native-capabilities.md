@@ -1,0 +1,143 @@
+# Native tools and memory capability inventory
+
+This inventory records the compatibility surface to retire the helper
+applications. It is a source and repository inspection, not an implementation
+or parity claim. Detailed acceptance requirements remain in
+[`tools_memory_incorporation.md`](tools_memory_incorporation.md) and
+the local native execution checklist tracked outside the repository.
+
+## Pinned references
+
+| Reference | Pinned release and artifact evidence | Source and license evidence |
+|---|---|---|
+| `agent-tools` | `nitecon/agent-tools` `v2.0.0`; release asset names and supported targets in [`packaging/bundled-tools.json`](../packaging/bundled-tools.json). The fetcher validates the release checksum file; this manifest does not inline individual checksums. | Apache-2.0 [`LICENSE`](https://github.com/nitecon/agent-tools/blob/v2.0.0/LICENSE). Local source tag resolves to `80ae028975c3bb5d074aa455a0d1861cb1bc54c7`; working checkout is dirty and HEAD differs from the tag. Use the pinned release binary for parity, and inspect tagged source for release-specific contracts. |
+| `memory` | `nitecon/agent-memory` `v1.13.11`; artifact filenames and SHA-256 values are pinned in [`packaging/bundled-tools.json`](../packaging/bundled-tools.json) for Linux x86_64, Windows x86_64, and macOS ARM64. | Apache-2.0 [`LICENSE`](https://github.com/nitecon/agent-memory/blob/v1.13.11/LICENSE). Local source tag resolves to `b8b609ba1ee7865f799fda8759a689377fd8ba89`; working checkout is dirty and HEAD differs from the tag. Use the pinned release binary for parity. |
+
+Read-only verification of `bin/agent-tools --version` and `bin/memory --version`
+reported `2.0.0` and `1.13.11`. Their top-level `--help` output was also read;
+the command inventory below reflects those binaries, checked against the
+tagged source CLI definitions. The source checkouts have unrelated dirty
+changes, so their mutable HEADs are not evidence of release behavior. No source
+has been copied into amux. Any future copied code, grammar, or model artifact
+needs its own license and notice review. The semantic model/runtime and its
+distributable license/size/platform support still need explicit verification
+before choosing a native implementation.
+
+## Current amux ownership and reusable APIs
+
+At the initial inventory baseline, the twelve non-task MCP tools in
+`mcp/bundled_catalog.go` were thin argv adapters to the bundled `agent-tools`
+and `memory` executables. `bundledtools/` owns process discovery/launch and
+startup recall. The package-ownership observation is a baseline, not a claim
+about concurrent native implementation work; re-check the current tree before
+using it as a completion status.
+
+Amux already has useful native ownership to reuse:
+
+- `gateway/gateway_memories.go`, `storage/gateway_memories.go`, and
+  `gateway/client/` provide gateway-backed memory CRUD and synchronization
+  transport. These are persistence/transport and authorization foundations;
+  they are not a full memory domain/search implementation.
+- `mcp/` and `cmd/` expose task and agent operations. Existing task, delegation,
+  identity, project messaging/comms, artifacts, reviews, specifications,
+  patterns, checkout management, and work submission should be reused by the
+  corresponding adapters, not reimplemented in `tools/`.
+- `worker/` and `startupguidance/` deliver session guidance and recall through
+  bundled helper execution. `docs/agent-instructions.md` documents current
+  memory and code hints, but does not replace the helper skill/setup workflows.
+- `storage/` contains durable task, artifact, review, specification, pattern,
+  and memory records. Keep it CRUD-focused; parsing, retrieval, indexing,
+  validation, domain orchestration, and import logic belong in `tools/` or
+  `memory/` under the stated package boundaries.
+
+The development executables formerly under `tools/` have been moved to
+`cmd/amux-release/` and `cmd/migrate-v0.12.0/` in the current worktree. They are
+CLI entry points, not tool-domain implementations. This inventory does not
+propose moving or porting the self-updater in either original helper.
+
+## Capability map
+
+This table is the initial inventory baseline, not a live implementation status
+report. Reconcile it with the current worktree before using statuses to plan or
+close milestones.
+
+| Reference capability | Current implementation / native equivalent | Intended owner and status |
+|---|---|---|
+| `tree`, `list`, `read`, `grep`, `sed`, `cp`, `mv`, `mkdir`, `rm` | At baseline MCP exposed only `code_read`; the other operations remained agent-tools CLI behavior. Amux has checkout/worktree resolution and policy to reuse. | `tools/` filesystem operations; baseline gap. Capture path, ignore, symlink, binary, bounds, preview/write, and error contracts. |
+| `symbol`, `symbols`, `search`, `refs`, `imports`, `impls`, `index`, `summary` | At baseline MCP exposed `code_symbols`, `code_symbol`, and `code_search` through the helper. No native code parser/index package was identified in that baseline. | `tools/`; baseline gap. Index identity must include repository, checkout content/revision, parser version; verify cross-platform grammar/runtime and stale-index invalidation. |
+| `doc outline`, `doc section` | At baseline MCP exposed `doc_outline` and `doc_section` through the helper; no native Markdown domain package was identified. | `tools/`; baseline gap. Reuse an existing Markdown dependency only after source-contract fixtures cover headings, boundaries, and positions. |
+| `get`, `graph`, `okf validate/import/export` | At baseline MCP exposed `knowledge_get` and `knowledge_graph` through the helper; no native OKF domain package was identified. Source-backed OKF can be read from checkout. | `tools/`; baseline gap. File-backed graph should work disconnected; durable records/edges use gateway CRUD. Determine exact import/export and graph contracts. |
+| `comms`, `session`, `artifacts`, `reviews`, `specs`, `patterns`, identity and hooks; retired `tasks` command | These CLI workflows are broader than MCP. The pinned `agent-tools tasks` command explicitly reports retirement and directs users to amux. Amux already has gateway/client, task, messaging, artifact, review, specification, pattern, and identity APIs and MCP/CLI routes. | Reuse owning amux APIs; mostly native equivalents exist, but parity of the reference CLI workflow/schema and skill setup is unverified. Provider/session hooks need separate ownership and acceptance checks. |
+| Memory `store`, `get`, `update`, `search` (the four memory MCP tools) | At baseline MCP adapters launched `memory`; gateway has CRUD, project scope, authorization and sync primitives. Search is not equivalent to the local hybrid engine. | `memory/` domain layer over gateway APIs; partially supported foundations at baseline, not native MCP implementation. Preserve IDs, revisions, tags, scope, tombstones, prefix ambiguity, error/output shape. |
+| Memory `recall`, `forget`, `list`, project scope `move`/`copy` | Not in MCP catalog; available in memory CLI. Gateway record access/authorization can support portions; these workflows were not native in the baseline. | `memory/`; baseline gaps. Inventory exact defaults, filters, confirmation behavior, and project identity semantics. |
+| Memory `context`, `working get/set/append/clear`, `hook` | Not in MCP catalog. `worker` startup guidance currently calls durable search via bundled memory; this is not working-context parity. | `memory/` plus thin CLI/MCP/provider adapters; missing native behavior. One retrieval path should power explicit search and startup recall, with bounded latency and fail-soft semantics. |
+| Memory `okf validate/get/put/read/list/index/log/history/diff/graph/export/import` | Not in MCP catalog; gateway memory/OKF storage APIs exist in part. | `memory/` domain behavior and gateway CRUD; missing parity mapping. Inventory durable IDs, revisions, links, graph semantics and import/export formats before migrations. |
+| Memory `push`, `pull` and sync/conflict workflows | Not exposed by amux MCP. Existing gateway memory push/pull transport and revisions/tombstones are reusable. | `memory/` orchestration over enrolled gateway APIs; partial transport foundation, end-to-end CLI parity and offline/conflict behavior unverified. |
+| Memory `projects`, `enrich`, `prune`, `update`, `setup` and updater | CLI lists projects and counts, offers enrichment/maintenance, installer/setup generation for hooks/rules/skills, gateway config, and self-update commands. | Inventory list/count and `enrich`/`prune` effects and setup outputs for replacement guidance. Do not port helper self-updaters; amux owns its own update path. |
+| Agent-tools `setup` rules/skill/perms/hooks/gateway and `update` | Existing amux agent instructions and provider setup are distinct and do not reproduce all legacy generated files or setup menus. | Retire/update shipped amux guidance after deciding the supported entry points. Changes to original app repos remain their owners' responsibility. Do not port agent-tools self-updater. |
+| Agent-tools `validate`, `import`, `export` and helper data/index stores | These CLI/data operations are outside current MCP. Amux has a separate historical `migrate-v0.12.0` utility, not a legacy agent-tools importer. | `tools/` for domain parsing; migration orchestration in owning runtime/CLI. Missing. Inventory durable knowledge separately from rebuildable indexes; design idempotent imports only after migration choices are discussed. |
+
+## CLI and skill inventory from pinned binaries and tagged definitions
+
+The agent-tools CLI includes filesystem commands (`tree`, `list`, `read`,
+`grep`, `sed`, `cp`, `mv`, `mkdir`, `rm`), symbols/index/search (`symbol`,
+`symbols`, `search`, `refs`, `imports`, `impls`, `index`, `summary`), documents
+and knowledge (`doc`, `get`, `graph`, `okf`), workflow commands (`comms`,
+`session`, `artifacts`, `reviews`, `specs`, `patterns`, `hook`), `setup`,
+`init`, `serve`, `version`, and `update`. The pinned binary also lists `tasks`,
+but its help identifies the command as retired and directs users to amux. The
+memory CLI includes
+`store`, `search`, `recall`, `forget`, `enrich`, `prune`, `context`, `get`,
+`list`, `projects`, `move`, `copy`, `working`, `push`, `pull`, `hook`, `update`,
+`setup`, and `okf`. `validate` is a subcommand of `okf`; version is exposed by
+the global `--version` option. The command names and descriptions were checked
+against the staged helper binaries reporting the pinned versions above. This
+is not a substitute for capturing per-command argument help, stdout/stderr,
+exit codes, effects, or execution fixtures.
+
+Memory source ships `skills/recall/SKILL.md` and `skills/remember/SKILL.md` plus
+setup code for Codex/Claude rules, skills, and hooks. Agent-tools source also
+has setup generation and hook/session integration. Exact installed skill and
+hook files, configuration variants, trigger conditions, and startup timing
+remain to be inventoried from clean installations. The pinned binaries and
+their generated outputs, not mutable source checkouts, are the acceptance
+reference. `update`/self-updater is retired from port scope because amux owns
+packaging and updates.
+
+## First native checkout tools: preflight and evidence
+
+The immediate need is to keep file and Markdown reads working in task worktrees
+without a helper process or a repository-directory index. `tools.Read`,
+`tools.Outline`, and `tools.Section` share checkout file reading and heading
+handling; CLI and MCP call those functions. There is no new parser dependency,
+index schema, transport, or persistent cache for these three tools.
+
+The pinned binary's Markdown contract ignores Setext headings, excludes fenced
+headings, and selects the first ASCII-case-insensitive heading match. Native
+fixtures preserve those behaviors, including CRLF handling and repeated
+headings. Reference execution compares stdout, stderr, and error status from
+isolated environments. CI enables it for the pinned binary on each platform.
+The production-MCP test removes helper discovery, selects a checkout explicitly,
+and verifies the three tools, literal filenames, CRLF ranges, and tool errors.
+Indexed knowledge fallback for missing filenames remains pending with the
+knowledge milestone; empty-index missing-file behavior is covered.
+
+## Durable data and validation still required
+
+Before cutover, snapshot and count local memory records, working context,
+project/global scopes, IDs, tags, revisions, links, tombstones, OKF resources,
+graph edges, and derived indexes. Establish which data can be reconstructed
+from checkout files and which requires an import. Existing gateway records are
+not proof that installed local databases or indexes were migrated. Import
+mapping, source selection, conflict handling, and rollback evidence are open.
+
+For every capability above, a parity fixture still needs the pinned release
+binary and the relevant amux adapter executed against equivalent isolated
+state. Record tool discovery/schema, argument conversion, `isError`, content and ordering,
+exit/error text, side effects, cancellation/bounds, and checkout/project scope.
+For memory search, use a fixed corpus/model/configuration and compare result
+IDs/rank order; verify inference/model license and Linux/macOS/Windows
+packaging. For tools, test parser language coverage on supported targets and
+two checkouts at different revisions. For CLI and skills, compare clean
+install generated files and hook startup behavior. None of those execution or
+cross-platform acceptance gates has been established by this inventory.

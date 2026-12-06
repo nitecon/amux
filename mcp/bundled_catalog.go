@@ -100,11 +100,39 @@ func bundledToolDefinition(spec bundledToolSpec) storage.TaskTool {
 }
 
 func bundledToolArgv(spec bundledToolSpec, raw json.RawMessage) ([]string, error) {
+	args, err := toolArguments(spec, raw)
+	if err != nil {
+		return nil, err
+	}
+	var options, positionals []string
+	for _, arg := range spec.Args {
+		text, ok := args[arg.Name]
+		if !ok {
+			continue
+		}
+		switch arg.Kind {
+		case bundledPositional:
+			positionals = append(positionals, text)
+		case bundledWords:
+			positionals = append(positionals, strings.Fields(text)...)
+		case bundledOption:
+			options = append(options, arg.Flag+"="+text)
+		}
+	}
+	argv := append([]string(nil), spec.Command...)
+	argv = append(argv, options...)
+	argv = append(argv, "--")
+	return append(argv, positionals...), nil
+}
+
+// toolArguments keeps argument validation identical as tools move from bundled
+// commands into their native owning packages.
+func toolArguments(spec bundledToolSpec, raw json.RawMessage) (map[string]string, error) {
 	var args map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &args); err != nil || args == nil {
 		return nil, fmt.Errorf("arguments must be an object")
 	}
-	var options, positionals []string
+	values := make(map[string]string, len(spec.Args))
 	for _, arg := range spec.Args {
 		value, ok := args[arg.Name]
 		if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
@@ -123,20 +151,9 @@ func bundledToolArgv(spec bundledToolSpec, raw json.RawMessage) ([]string, error
 			}
 			continue
 		}
-		switch arg.Kind {
-		case bundledPositional:
-			positionals = append(positionals, text)
-		case bundledWords:
-			positionals = append(positionals, strings.Fields(text)...)
-		case bundledOption:
-			options = append(options, arg.Flag+"="+text)
-		}
+		values[arg.Name] = text
 	}
-	argv := append([]string(nil), spec.Command...)
-	argv = append(argv, options...)
-	argv = append(argv, "--")
-	argv = append(argv, positionals...)
-	return argv, nil
+	return values, nil
 }
 
 func bundledJSONValue(raw json.RawMessage) string {
