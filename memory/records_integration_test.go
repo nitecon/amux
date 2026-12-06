@@ -252,6 +252,20 @@ func TestCurrentMemoryUpdateRequiresOKFWhenDocumentChanges(t *testing.T) {
 	if err != nil || current.Content != content || len(current.OKF) == 0 || current.ConceptHash == nil || *current.ConceptHash != conceptHash {
 		t.Fatalf("document-backed record changed on rejected update: record=%+v err=%v", current, err)
 	}
+	malformed := &invalidEnvelopeTransport{RecordTransport: client}
+	if document, err := memory.CurrentOKFDocument(ctx, malformed, "documents", id); err == nil || document != "" {
+		t.Fatalf("invalid stored envelope returned document=%q err=%v", document, err)
+	}
+}
+
+type invalidEnvelopeTransport struct{ memory.RecordTransport }
+
+func (t *invalidEnvelopeTransport) PullMemories(ctx context.Context, project string, req memory.PullRequest) (*memory.PullResponse, error) {
+	page, err := t.RecordTransport.PullMemories(ctx, project, req)
+	if err == nil && page != nil && len(page.Memories) > 0 {
+		page.Memories[0].ConceptHash = stringPointer(strings.Repeat("b", 64))
+	}
+	return page, err
 }
 
 func TestCurrentRecordRequiresCanonicalUUID(t *testing.T) {

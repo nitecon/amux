@@ -274,6 +274,14 @@ omits projects without memory records. Unlike the legacy local command, it
 does not include unsynced local or unscoped records, infer a project from the
 current checkout, or mark a current project.
 
+`amux memory okf get --project ID MEMORY_ID` (or `--scope global`) returns the
+stored gateway OKF document snapshot verbatim for an exact gateway UUID. Its
+embedded source ID, scope, and relationship references describe the producer's
+snapshot and are not rewritten to gateway IDs. The envelope's semantic hash is
+the producer's revision-snapshot hash, not the OKF codec hash or proof of the
+document's origin. This does not provide the legacy getter's live local graph,
+local IDs or paths, unsynced records, or offline access.
+
 This is current-record CRUD only. It does not implement semantic or BM25
 search, offline memory state, local-database migration/history, or helper/MCP
 retirement. The MCP memory tools still launch the pinned helper. The project
@@ -297,8 +305,9 @@ floating-point values, CRLF bodies and retained relationship edges. It renders
 only relationships supplied in the document; the legacy store can add edges
 from persisted source relationships. Full record rendering, history import and
 gateway-envelope hash ownership remain separate unfinished work. Validation and
-normalization do not edit a stored record, and native `memory okf get` has not
-been cut over.
+normalization do not edit a stored record. The snapshot getter above prints the
+stored document without normalization; legacy virtual-target and history reads
+remain incomplete.
 
 `amux tools okf validate PATH` validates an explicitly selected authored knowledge
 bundle without configuration, a gateway, an index, or helper execution. It uses

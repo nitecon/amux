@@ -21,6 +21,7 @@ var (
 	ErrRecordConflict         = errors.New("gateway memory changed during the operation")
 	ErrDocumentUpdateNeedsOKF = errors.New("changing this document-backed memory requires a coordinated OKF document update")
 	ErrRecordPageTooLarge     = errors.New("gateway response exceeds wire limit")
+	ErrRecordNoOKF            = errors.New("gateway memory has no stored OKF document snapshot")
 )
 
 type RecordScope string
@@ -60,6 +61,29 @@ func RecordProject(project string, scope RecordScope) (string, error) {
 	default:
 		return "", fmt.Errorf("unknown memory scope %q", scope)
 	}
+}
+
+// CurrentOKFDocument returns the stored document snapshot without changing its
+// source identifiers or interpreting its relationships.
+func CurrentOKFDocument(ctx context.Context, gateway RecordTransport, project, id string) (string, error) {
+	record, err := CurrentRecord(ctx, gateway, project, id)
+	if err != nil {
+		return "", err
+	}
+	item := PushItem{OKF: record.OKF, ConceptHash: record.ConceptHash}
+	if !item.okfPresent() {
+		return "", ErrRecordNoOKF
+	}
+	if err := validateGatewayMemoryOKF(item); err != nil {
+		return "", fmt.Errorf("invalid stored OKF envelope: %w", err)
+	}
+	var envelope struct {
+		Document string `json:"document"`
+	}
+	if err := json.Unmarshal(record.OKF, &envelope); err != nil {
+		return "", fmt.Errorf("invalid stored OKF envelope: %w", err)
+	}
+	return envelope.Document, nil
 }
 
 // CurrentRecords returns all active current records using revision pages.

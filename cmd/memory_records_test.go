@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -18,6 +19,7 @@ import (
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/storage"
+	"github.com/urfave/cli/v3"
 )
 
 func TestMemoryRecordCommandsUseAuthenticatedGatewayAndEmitJSON(t *testing.T) {
@@ -125,6 +127,67 @@ func TestMemoryRecordCommandsUseAuthenticatedGatewayAndEmitJSON(t *testing.T) {
 	}
 	if err != nil || decodeErr != nil || !reflect.DeepEqual(projects.Projects, want) {
 		t.Fatalf("projects output=%q result=%+v err=%v decode=%v want=%+v", output, projects, err, decodeErr, want)
+	}
+
+	client, err := gatewayclient.New(host.URL, "memory-cli-test-key", host.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := "---\r\nx-unknown: preserved\r\nx-agent-memory:\r\n  id: source-local-id\r\n  project: source-project\r\n  scope: project\r\n  edges:\r\n    - target: source-other-id\r\n      relation: cites\r\n---\r\nDocument body without final newline"
+	conceptHash := strings.Repeat("a", 64)
+	envelope, err := json.Marshal(map[string]any{"version": 1, "format": "okf-markdown", "revision": 5, "semantic_hash": conceptHash, "document": document})
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, memoryType := "separate gateway content", "reference"
+	response, err := client.PushMemories(ctx, "live-project", []memory.PushItem{{Content: &content, MemoryType: &memoryType, ConceptHash: &conceptHash, OKF: envelope}})
+	if err != nil || response == nil || len(response.Results) != 1 || response.Results[0].GatewayMemoryID == nil {
+		t.Fatalf("seed document response=%+v err=%v", response, err)
+	}
+	documentID := *response.Results[0].GatewayMemoryID
+	output, err = runMemoryCLI(ctx, "memory", "okf", "get", "--project", "live-project", documentID)
+	if err != nil || output != document {
+		t.Fatalf("document output=%q err=%v want=%q", output, err, document)
+	}
+	current, err := memory.CurrentRecord(ctx, client, "live-project", documentID)
+	if err != nil || current.Content != content || current.MemoryType != memoryType || current.ConceptHash == nil || *current.ConceptHash != conceptHash {
+		t.Fatalf("snapshot read changed record: %+v err=%v", current, err)
+	}
+	if output, err = runMemoryCLI(ctx, "memory", "okf", "get", "--project", "cli-project", documentID); !errors.Is(err, memory.ErrRecordNotFound) || output != "" {
+		t.Fatalf("wrong scope output=%q err=%v", output, err)
+	}
+	if _, err := memory.ForgetCurrent(ctx, client, "live-project", documentID); err != nil {
+		t.Fatal(err)
+	}
+	if output, err = runMemoryCLI(ctx, "memory", "okf", "get", "--project", "live-project", documentID); !errors.Is(err, memory.ErrRecordNotFound) || output != "" {
+		t.Fatalf("tombstone output=%q err=%v", output, err)
+	}
+	plain, err := memory.StoreCurrent(ctx, client, "live-project", "ordinary memory", "reference", nil)
+	if err != nil || plain.GatewayMemoryID == nil {
+		t.Fatalf("seed plain memory=%+v err=%v", plain, err)
+	}
+	if output, err = runMemoryCLI(ctx, "memory", "okf", "get", "--project", "live-project", *plain.GatewayMemoryID); !errors.Is(err, memory.ErrRecordNoOKF) || output != "" {
+		t.Fatalf("missing envelope output=%q err=%v", output, err)
+	}
+	globalType := "preference"
+	global, err := client.PushMemories(ctx, memory.GlobalScopeIdent, []memory.PushItem{{Content: &content, MemoryType: &globalType, ConceptHash: &conceptHash, OKF: envelope}})
+	if err != nil || global == nil || len(global.Results) != 1 || global.Results[0].GatewayMemoryID == nil {
+		t.Fatalf("seed global document=%+v err=%v", global, err)
+	}
+	if output, err = runMemoryCLI(ctx, "memory", "okf", "get", "--scope", "global", *global.Results[0].GatewayMemoryID); err != nil || output != document {
+		t.Fatalf("global document output=%q err=%v", output, err)
+	}
+	host.Close()
+	for _, args := range [][]string{{"memory", "okf", "get"}, {"memory", "okf", "get", "first", "extra"}} {
+		command := newCommand()
+		command.ExitErrHandler = func(context.Context, *cli.Command, error) {}
+		var out, stderr bytes.Buffer
+		command.Writer, command.ErrWriter = &out, &stderr
+		err := command.Run(ctx, append([]string{"amux"}, args...))
+		var exit cli.ExitCoder
+		if !errors.As(err, &exit) || exit.ExitCode() != 2 || out.Len() != 0 {
+			t.Fatalf("invalid arguments %v output=%q err=%v", args, out.String(), err)
+		}
 	}
 }
 
