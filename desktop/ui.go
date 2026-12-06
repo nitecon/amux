@@ -29,6 +29,7 @@ type conversationClient interface {
 	Task(context.Context, string, string) (*storage.Task, error)
 	Stream(context.Context, string, string, gatewayclient.Cursor, func(gatewayclient.Frame) error) error
 	Enqueue(context.Context, string, string, string, conversation.Command) error
+	UploadAttachment(context.Context, []byte) (string, error)
 }
 
 type Config struct {
@@ -111,7 +112,7 @@ func New(config Config) (*UI, error) {
 	u.ctx, u.cancel = context.WithCancel(context.Background())
 	u.heading.TextStyle = fyne.TextStyle{Bold: true}
 	u.heading.Wrapping = fyne.TextWrapWord
-	u.composer = &conversationComposer{Entry: widget.Entry{MultiLine: true}, submit: u.Submit}
+	u.composer = &conversationComposer{pasteEntry: pasteEntry{Entry: widget.Entry{MultiLine: true}, attach: u.attachPastedImage}, submit: u.Submit}
 	u.composer.ExtendBaseWidget(u.composer)
 	u.composer.SetPlaceHolder("Message the agent…")
 	u.composer.Wrapping = fyne.TextWrapWord
@@ -336,7 +337,7 @@ func (u *UI) resetTranscript(generation int64) {
 }
 
 type conversationComposer struct {
-	widget.Entry
+	pasteEntry
 	submit func()
 }
 
@@ -379,7 +380,23 @@ func (u *UI) Submit() {
 	u.mu.Unlock()
 	u.setStatus("Sending prompt…")
 	u.dispatch(u.updateButtons)
-	u.launch(func(ctx context.Context) { u.enqueue(ctx, id, conversation.Command{Kind: "prompt", Text: draft}, true) })
+	text := u.composer.withAttachments(draft)
+	u.launch(func(ctx context.Context) { u.enqueue(ctx, id, conversation.Command{Kind: "prompt", Text: text}, true) })
+}
+
+func (u *UI) attachPastedImage(image []byte) {
+	u.setStatus("Attaching pasted image…")
+	u.launch(func(ctx context.Context) {
+		id, err := uploadPastedImage(ctx, u.client, image)
+		u.dispatch(func() {
+			if err != nil {
+				u.status.SetText("Pasted image was not attached: " + err.Error())
+				return
+			}
+			u.status.SetText("")
+			u.composer.insertAttachment(id)
+		})
+	})
 }
 
 func (u *UI) CancelPrompt() {

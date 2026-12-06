@@ -484,7 +484,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 						mu.Lock()
 						replayingPrompt = prior != ""
 						mu.Unlock()
-						_, err = session.Prompt(turnCtx, prior+text)
+						_, err = session.Prompt(turnCtx, config.Client.LocalizeAttachments(turnCtx, prior+text))
 						mu.Lock()
 						replayingPrompt = false
 						mu.Unlock()

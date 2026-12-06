@@ -154,6 +154,7 @@ func New(store *storage.Store, apiKey string, config HandlerConfig) (*Gateway, e
 	api.registerCheckoutRoutes(mux)
 	api.registerProjectMessageRoutes(mux)
 	api.registerProjectLinkRoutes(mux)
+	api.registerAttachmentRoutes(mux)
 	api.registerGatewayMemoryReadRoutes(mux)
 	api.registerPatternRoutes(mux)
 	api.registerSelfServiceUserRoutes(mux)

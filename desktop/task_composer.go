@@ -71,7 +71,8 @@ type taskCommentDraft struct {
 type taskComposer struct {
 	browser *Browser
 
-	createTitle, createSpec, createGoal *widget.Entry
+	createTitle, createGoal             *widget.Entry
+	createSpec                          *pasteEntry
 	createSubmit                        *widget.Button
 	releasePrepare                      *widget.Button
 	createStatus                        *widget.Label
@@ -82,7 +83,7 @@ type taskComposer struct {
 	routingSelect                       *widget.Select
 	routingRefresh                      *widget.Button
 	routingStatus                       *widget.Label
-	commentEntry                        *widget.Entry
+	commentEntry                        *pasteEntry
 	commentSubmit                       *widget.Button
 	commentRefresh                      *widget.Button
 	commentStatus                       *widget.Label
@@ -108,9 +109,8 @@ func newTaskComposer(browser *Browser) *taskComposer {
 func (c *taskComposer) buildNewTaskAccordion() *widget.Accordion {
 	c.createTitle = widget.NewEntry()
 	c.createTitle.SetPlaceHolder("Task title")
-	c.createSpec = widget.NewMultiLineEntry()
+	c.createSpec = newPasteEntry(c.attachSpecImage)
 	c.createSpec.SetPlaceHolder("Specification")
-	c.createSpec.Wrapping = fyne.TextWrapWord
 	c.createGoal = widget.NewEntry()
 	c.createGoal.SetPlaceHolder("Optional goal")
 	c.createStatus = widget.NewLabel("")
@@ -128,7 +128,7 @@ func (c *taskComposer) buildNewTaskAccordion() *widget.Accordion {
 	c.createdNotice = container.NewVBox(c.createdLabel, c.submitAnother)
 	c.createdNotice.Hide()
 	c.createTitle.OnChanged = c.captureCreateTitle
-	for _, entry := range []*widget.Entry{c.createSpec, c.createGoal} {
+	for _, entry := range []*widget.Entry{&c.createSpec.Entry, c.createGoal} {
 		entry.OnChanged = func(string) { c.captureCreateDraft() }
 	}
 	form := container.NewVBox(
@@ -143,9 +143,8 @@ func (c *taskComposer) buildNewTaskAccordion() *widget.Accordion {
 }
 
 func (c *taskComposer) buildCommentComposer() fyne.CanvasObject {
-	c.commentEntry = widget.NewMultiLineEntry()
+	c.commentEntry = newPasteEntry(c.attachCommentImage)
 	c.commentEntry.SetPlaceHolder("Write a task comment")
-	c.commentEntry.Wrapping = fyne.TextWrapWord
 	c.commentEntry.SetMinRowsVisible(2)
 	c.commentStatus = widget.NewLabel("")
 	c.commentStatus.Wrapping = fyne.TextWrapWord
@@ -156,6 +155,44 @@ func (c *taskComposer) buildCommentComposer() fyne.CanvasObject {
 	c.commentEntry.OnChanged = func(string) { c.captureCommentDraft() }
 	c.refreshWidgets()
 	return container.NewVBox(container.NewBorder(nil, nil, nil, container.NewVBox(c.commentSubmit, c.commentRefresh), c.commentEntry), c.commentStatus)
+}
+
+// attachSpecImage uploads a pasted image for the specification being edited.
+func (c *taskComposer) attachSpecImage(image []byte) {
+	project := c.activeProject
+	c.attachImage(image, c.createSpec, func() bool { return c.activeProject == project }, func(status string) {
+		c.createDraft(project).status = status
+	})
+}
+
+// attachCommentImage uploads a pasted image for the comment being edited.
+func (c *taskComposer) attachCommentImage(image []byte) {
+	project, task := c.activeProject, c.activeTask
+	c.attachImage(image, c.commentEntry, func() bool { return c.activeProject == project && c.activeTask == task }, func(status string) {
+		c.commentDraft(project, task).status = status
+	})
+}
+
+// attachImage inserts the placeholder only while the draft that received the
+// paste is still shown.
+func (c *taskComposer) attachImage(image []byte, entry *pasteEntry, current func() bool, setStatus func(string)) {
+	b := c.browser
+	setStatus("Attaching pasted image…")
+	c.refreshWidgets()
+	b.launch(func(ctx context.Context) {
+		id, err := uploadPastedImage(ctx, b.client, image)
+		b.dispatch(func() {
+			if err != nil {
+				setStatus("Pasted image was not attached: " + err.Error())
+			} else {
+				setStatus("")
+				if current() {
+					entry.insertAttachment(id)
+				}
+			}
+			c.refreshWidgets()
+		})
+	})
 }
 
 func (c *taskComposer) createDraft(project string) *taskCreateDraft {
@@ -724,7 +761,7 @@ func (c *taskComposer) submitCreate() {
 		return
 	}
 	input := gatewayclient.TaskCreateInput{Title: strings.TrimSpace(draft.title)}
-	if specification := strings.TrimSpace(draft.specification); specification != "" {
+	if specification := c.createSpec.withAttachments(strings.TrimSpace(draft.specification)); specification != "" {
 		input.Specification = &specification
 	}
 	if goal := strings.TrimSpace(draft.goal); goal != "" {
@@ -852,7 +889,7 @@ func (c *taskComposer) submitComment() {
 		return
 	}
 	b.mu.Unlock()
-	content := draft.content
+	content := c.commentEntry.withAttachments(draft.content)
 	draft.inFlight = true
 	draft.status = "Posting comment…"
 	draft.submittedRevision = draft.revision
