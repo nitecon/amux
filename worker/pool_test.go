@@ -34,7 +34,11 @@ type poolFixtureSession struct {
 
 func (s *poolFixtureSession) Prompt(ctx context.Context, text string) (string, error) {
 	s.promptCount.Add(1)
-	s.started <- text
+	select {
+	case s.started <- text:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 	select {
 	case <-ctx.Done():
 		return "", ctx.Err()
