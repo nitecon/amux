@@ -222,6 +222,24 @@ func walkCheckoutWithOptions(ctx context.Context, root string, maxDepth int, opt
 			git.AddFromFile(filepath.Join(dir, ".gitignore"), scope(dir))
 		}
 	}
+	// The selected root is traversed even if an ancestor ignore rule excludes
+	// it. MatchDetail checks every ancestor, so explicitly allow those paths;
+	// rules matching entries below the selected root remain in force.
+	rootScope := scope(root)
+	if strings.ContainsAny(rootScope, "\r\n") {
+		return fmt.Errorf("checkout path contains a newline")
+	}
+	escape := strings.NewReplacer("\\", "\\\\", "*", "\\*", "?", "\\?", "[", "\\[", "]", "\\]", " ", "\\ ")
+	var allowed strings.Builder
+	parts := strings.Split(rootScope, "/")
+	for i := range parts {
+		if parts[i] != "" {
+			fmt.Fprintf(&allowed, "!/%s/\n", escape.Replace(strings.Join(parts[:i+1], "/")))
+		}
+	}
+	for _, matcher := range []*gitignore.Matcher{ignore, git, global} {
+		matcher.AddPatterns([]byte(allowed.String()), "")
+	}
 	var walk func(string, string, int, *gitignore.Matcher, bool) error
 	walk = func(dir, relative string, level int, git *gitignore.Matcher, inGit bool) error {
 		if err := ctx.Err(); err != nil {

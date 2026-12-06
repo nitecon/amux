@@ -165,6 +165,9 @@ destinations: the pinned helper truncates a file copied onto itself or a
 hardlink. Native summary reads current checkout metadata without a stored-index
 notice; it excludes file symlinks outside the selected checkout and counts
 internal aliases deterministically. These operations still need MCP adapters.
+Explicitly selected ignored directories remain traversable while their
+descendant ignore rules apply. Directory roots containing newlines are
+rejected because they cannot be safely encoded in the ignore matcher.
 
 Pinned-binary tests explicitly isolate `AGENT_TOOLS_STATE_DIR` as well as
 HOME/XDG configuration. The helper otherwise may select its shared global
