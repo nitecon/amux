@@ -312,7 +312,6 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 	if task.Handoff != nil && binding.Published {
 		request.HandoffID = task.Handoff.OperationID
 		request.HandoffCommit = task.Handoff.PublishedCommit
-		request.ForcedHandoff = task.Handoff.Forced
 	}
 	if task.MergePending && task.Submission != nil && !binding.LargeRepository {
 		request.IntegrationCommit = task.Submission.Commit

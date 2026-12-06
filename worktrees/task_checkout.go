@@ -22,7 +22,6 @@ type TaskCheckoutRequest struct {
 	IntegrationCommit, IntegrationTarget string
 	Published, LargeRepository           bool
 	HandoffID, HandoffCommit             string
-	ForcedHandoff                        bool
 	ExactBase                            bool
 	BaseFallback                         string
 	RecoveryBranch, RecoveryCommit       string
@@ -353,7 +352,6 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 	if err != nil {
 		return err
 	}
-	discardUnpublished := handoffMarker != "" && request.ForcedHandoff && !request.LargeRepository
 	ref := "refs/heads/" + branch
 	_, statErr := os.Lstat(path)
 	exists := statErr == nil
@@ -362,7 +360,7 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 	}
 	var head string
 	if exists {
-		head, err = inspectTaskCheckout(ctx, directory, path, branch, request.LargeRepository, discardUnpublished)
+		head, err = validateTaskCheckout(ctx, directory, path, branch, request.LargeRepository)
 		if err != nil {
 			return err
 		}
@@ -444,7 +442,7 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 		local, localErr := gitValue(ctx, directory, "rev-parse", "--verify", ref)
 		command := []string{"worktree", "add"}
 		if localErr == nil {
-			if local != base && local != tip && !discardUnpublished {
+			if local != base && local != tip {
 				return fmt.Errorf("local branch %q has unpublished commits", branch)
 			}
 			command = append(command, "--", path, branch)
@@ -457,23 +455,6 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 			return fmt.Errorf("create task worktree at %s: %w", path, err)
 		}
 		head, err = gitValue(ctx, path, "rev-parse", "--verify", "HEAD")
-		if err != nil {
-			return err
-		}
-	}
-	if discardUnpublished {
-		if _, err := gitValue(ctx, path, "reset", "--hard", base); err != nil {
-			return fmt.Errorf("restore the fenced task worktree to its published commit: %w", err)
-		}
-		if _, err := gitValue(ctx, path, "clean", "-fd"); err != nil {
-			return fmt.Errorf("clear unpublished files from the fenced task worktree: %w", err)
-		}
-		if !exists {
-			if err := markManagedWorktree(ctx, path); err != nil {
-				return err
-			}
-		}
-		head, err = validateTaskCheckout(ctx, directory, path, branch, false)
 		if err != nil {
 			return err
 		}
@@ -585,10 +566,6 @@ func (w *Worktrees) VerifyIntegrationHead(ctx context.Context, submitted, target
 }
 
 func validateTaskCheckout(ctx context.Context, directory, path, branch string, large bool) (string, error) {
-	return inspectTaskCheckout(ctx, directory, path, branch, large, false)
-}
-
-func inspectTaskCheckout(ctx context.Context, directory, path, branch string, large, allowUnpublished bool) (string, error) {
 	canonical, err := projectid.CanonicalDirectory(path)
 	if err != nil {
 		return "", err
@@ -614,9 +591,6 @@ func inspectTaskCheckout(ctx context.Context, directory, path, branch string, la
 	current, err := gitValue(ctx, path, "symbolic-ref", "--short", "HEAD")
 	if err != nil || current != branch {
 		return "", fmt.Errorf("checkout at %s must be on branch %q", path, branch)
-	}
-	if allowUnpublished {
-		return gitValue(ctx, path, "rev-parse", "--verify", "HEAD")
 	}
 	status, err := gitValue(ctx, path, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=all")
 	if err != nil || status != "" {

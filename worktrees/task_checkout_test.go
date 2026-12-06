@@ -90,13 +90,17 @@ func TestRepositoryLimitIncludesExternalLFSAndExcludesCheckout(t *testing.T) {
 	}
 }
 
-func TestCheckoutDiscardsUnpublishedManagedWorkOnceAfterForcedHandoff(t *testing.T) {
+func TestForcedHandoffPreservesUnpublishedWork(t *testing.T) {
 	ctx := t.Context()
 	origin, directory := t.TempDir(), t.TempDir()
 	fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
 	fixtureGit(t, directory, "init", "--initial-branch=main")
 	fixtureGit(t, directory, "remote", "add", "origin", origin)
-	fixtureGit(t, directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "base")
+	if err := os.WriteFile(filepath.Join(directory, "tracked"), []byte("base\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, directory, "add", "tracked")
+	fixtureGit(t, directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "base")
 	fixtureGit(t, directory, "push", "origin", "main")
 	path, err := TaskWorktreePath(t.TempDir(), "demo", uuid.NewString())
 	if err != nil {
@@ -109,32 +113,70 @@ func TestCheckoutDiscardsUnpublishedManagedWorkOnceAfterForcedHandoff(t *testing
 	}
 	request.Published = true
 	request.HandoffID = uuid.NewString()
-	request.ForcedHandoff = true
-	unpublished := filepath.Join(path, "unpublished")
-	if err := os.WriteFile(unpublished, []byte("work from the fenced writer"), 0600); err != nil {
+	request.HandoffCommit, err = gitValue(ctx, path, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracked, unpublished := filepath.Join(path, "tracked"), filepath.Join(path, "unpublished")
+	if err := os.WriteFile(tracked, []byte("staged\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, path, "add", "tracked")
+	if err := os.WriteFile(tracked, []byte("unstaged\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unpublished, []byte("untracked\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil {
 		t.Fatal("handoff reached a worktree while its original writer still held the lease")
 	}
 	lease.Close()
-	lease, err = New(directory).EnsureTaskCheckout(ctx, request)
+	for i := 0; i < 2; i++ {
+		if _, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "pending changes") {
+			t.Fatalf("dirty forced handoff attempt %d: %v", i, err)
+		}
+		if content, err := os.ReadFile(tracked); err != nil || string(content) != "unstaged\n" {
+			t.Fatalf("unstaged work lost: %q %v", content, err)
+		}
+		if content, err := os.ReadFile(unpublished); err != nil || string(content) != "untracked\n" {
+			t.Fatalf("untracked work lost: %q %v", content, err)
+		}
+		if staged, err := gitValue(ctx, path, "show", ":tracked"); err != nil || staged != "staged" {
+			t.Fatalf("staged work lost: %q %v", staged, err)
+		}
+	}
+	// Reconcile the fixture's local work explicitly, then show an unpushed
+	// commit remains intact and blocks handoff as well.
+	fixtureGit(t, path, "add", "tracked", "unpublished")
+	fixtureGit(t, path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "local work")
+	local, err := gitValue(ctx, path, "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease.Close()
-	if _, err := os.Stat(unpublished); !os.IsNotExist(err) {
-		t.Fatalf("forced checkout retained unpublished work: %v", err)
+	if _, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "unpublished or divergent commits") {
+		t.Fatalf("unpushed commit did not block handoff: %v", err)
 	}
-	if err := os.WriteFile(unpublished, []byte("work from the successor"), 0600); err != nil {
-		t.Fatal(err)
+	if head, err := gitValue(ctx, path, "rev-parse", "HEAD"); err != nil || head != local {
+		t.Fatalf("local commit lost: %s %v", head, err)
 	}
-	if _, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "pending changes") {
-		t.Fatalf("a retry of the same handoff erased successor changes: %v", err)
+	// Publishing is the user's explicit reconciliation; a clean handoff and
+	// retry must now succeed without changing the published commit.
+	fixtureGit(t, path, "push", "origin", request.Branch)
+	if _, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "does not match handoff commit") {
+		t.Fatalf("stale handoff receipt accepted an advanced branch: %v", err)
 	}
-	content, err := os.ReadFile(unpublished)
-	if err != nil || string(content) != "work from the successor" {
-		t.Fatalf("successor changes were lost: %q %v", content, err)
+	request.HandoffID = uuid.NewString()
+	request.HandoffCommit = local // A new receipt identifies the reconciled branch.
+	for i := 0; i < 2; i++ {
+		lease, err := New(directory).EnsureTaskCheckout(ctx, request)
+		if err != nil {
+			t.Fatalf("clean forced handoff attempt %d: %v", i, err)
+		}
+		lease.Close()
+		if head, err := gitValue(ctx, path, "rev-parse", "HEAD"); err != nil || head != local {
+			t.Fatalf("clean handoff changed head: %s %v", head, err)
+		}
 	}
 }
 
