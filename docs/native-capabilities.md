@@ -134,8 +134,10 @@ recursive copies, directory removal and Markdown reads; recursive-copy safety
 checks still resolve existing symlink ancestors. Windows rooted paths and
 same-drive relative paths use the selected checkout's volume and directory.
 Different-drive relative paths use the inherited per-drive directory, or the
-drive root when no entry exists; malformed entries fail explicitly. Windows
-runtime parity for this handling remains pending CI. List, tree, summary,
+drive root when no entry exists; malformed entries fail explicitly. Native and
+pinned-helper Windows checks for this handling passed at `edad0f8` in
+[cross-platform packaging CI](https://github.com/nitecon/amux/actions/runs/47701067638).
+List, tree, summary,
 grep and sed also preserve
 selected targets and text output paths. Pinned fixtures cover parent and local
 ignore rules, preview and write operations. Symbol extraction and explicitly
@@ -143,7 +145,8 @@ selected OKF bundles use the same path boundary, with pinned regressions for
 symlink parents. Windows physical-target checks use
 a metadata handle rather than Go's component-by-component symlink walk, so they
 follow Win32 path normalization; drive, long and verbatim paths have dedicated
-tests. Actual Windows results remain a CI gate, not a Linux test claim.
+tests. The same CI run supplies actual Windows execution evidence for these
+path contracts; Linux execution alone does not establish Windows behavior.
 
 Selected-directory binding also preserves filesystem resolution before deriving
 the checkout identity. Unix regressions cover symlink parents, missing path

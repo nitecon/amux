@@ -21,6 +21,25 @@ import (
 	"github.com/nitecon/amux/testfixture"
 )
 
+func isolateIntegrationGit(t *testing.T) {
+	t.Helper()
+	for _, entry := range os.Environ() {
+		key, value, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(strings.ToUpper(key), "GIT_") {
+			t.Setenv(key, value)
+			if err := os.Unsetenv(key); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+}
+
 func integrationFixture(t *testing.T) (fixture, *repo, storage.TaskSubmission) {
 	t.Helper()
 	f := newFixture(t)
@@ -31,6 +50,48 @@ func integrationFixture(t *testing.T) (fixture, *repo, storage.TaskSubmission) {
 	f.git(t, f.root, "commit", "-m", "Task work")
 	f.git(t, f.root, "push", "-u", "origin", branch)
 	return f, &repo{root: f.root}, storage.TaskSubmission{Commit: f.head(t), Remote: "origin", Branch: branch, Target: "main"}
+}
+
+func integrationGateway(t *testing.T, f fixture) (*storage.Store, *gatewayclient.Client, string, string) {
+	t.Helper()
+	ctx := t.Context()
+	f.git(t, f.remote, "config", "http.receivepack", "true")
+	binary, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitServer := httptest.NewServer(&cgi.Handler{Path: binary, Args: []string{"http-backend"},
+		Env: []string{"GIT_PROJECT_ROOT=" + filepath.Dir(f.remote), "GIT_HTTP_EXPORT_ALL=1"}})
+	t.Cleanup(gitServer.Close)
+	remote := gitServer.URL + "/" + filepath.Base(f.remote)
+	f.git(t, f.root, "remote", "set-url", "origin", remote)
+	repository, err := projectid.CanonicalRemote(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "gateway.db")
+	store, err := storage.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.InsertProject(ctx, storage.Project{Ident: "demo", ChannelName: "demo", Kind: "repo", CanonicalRemote: &repository}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetPluginEnabled(ctx, "review", false); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := server.NewHandler(store, "integration-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway := httptest.NewServer(handler)
+	t.Cleanup(gateway.Close)
+	client, err := gatewayclient.New(gateway.URL, "integration-test-key", gateway.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store, client, repository, dbPath
 }
 
 func TestIntegrationUsesTheCurrentTargetAndReconcilesPublishedResult(t *testing.T) {
@@ -90,21 +151,7 @@ func TestIntegrationRejectsMissingOrMovedSubmissionAndDirtyCheckout(t *testing.T
 }
 
 func TestProtectedIntegrationUsesPullRequestAndVerifiesSquash(t *testing.T) {
-	for _, entry := range os.Environ() {
-		key, value, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(strings.ToUpper(key), "GIT_") {
-			t.Setenv(key, value)
-			if err := os.Unsetenv(key); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("XDG_CONFIG_HOME", home)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	isolateIntegrationGit(t)
 	f, repository, submission := integrationFixture(t)
 	ctx := t.Context()
 	before := f.remoteHead(t)
@@ -187,32 +234,7 @@ func TestLargeIntegrationVerifiesDefaultWithoutPullRequest(t *testing.T) {
 func TestGatewayIntegrationRecoversAfterPublishedMergeAndSQLiteFailure(t *testing.T) {
 	ctx := t.Context()
 	f := newFixture(t)
-	f.git(t, f.remote, "config", "http.receivepack", "true")
-	binary, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	gitServer := httptest.NewServer(&cgi.Handler{Path: binary, Args: []string{"http-backend"},
-		Env: []string{"GIT_PROJECT_ROOT=" + filepath.Dir(f.remote), "GIT_HTTP_EXPORT_ALL=1"}})
-	t.Cleanup(gitServer.Close)
-	remote := gitServer.URL + "/" + filepath.Base(f.remote)
-	f.git(t, f.root, "remote", "set-url", "origin", remote)
-	repository, err := projectid.CanonicalRemote(remote)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dbPath := filepath.Join(t.TempDir(), "gateway.db")
-	store, err := storage.Open(ctx, dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.InsertProject(ctx, storage.Project{Ident: "demo", ChannelName: "demo", Kind: "repo", CanonicalRemote: &repository}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetPluginEnabled(ctx, "review", false); err != nil {
-		t.Fatal(err)
-	}
+	store, client, repository, dbPath := integrationGateway(t, f)
 	author := agent.Origin{SessionID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", InstanceID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", Provider: "codex", OS: "linux"}
 	task, err := store.InsertTask(ctx, storage.TaskInsert{Project: "demo", Title: "Test integration", Reporter: "test"}, &author)
 	if err != nil {
@@ -227,16 +249,6 @@ func TestGatewayIntegrationRecoversAfterPublishedMergeAndSQLiteFailure(t *testin
 	if _, err := store.BindTaskCheckout(ctx, "demo", task.ID, storage.TaskCheckoutBinding{
 		Repository: repository, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true,
 	}, &author); err != nil {
-		t.Fatal(err)
-	}
-	handler, err := server.NewHandler(store, "integration-test-key")
-	if err != nil {
-		t.Fatal(err)
-	}
-	gateway := httptest.NewServer(handler)
-	t.Cleanup(gateway.Close)
-	client, err := gatewayclient.New(gateway.URL, "integration-test-key", gateway.Client())
-	if err != nil {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(f.root, "task.txt"), "change\n")
@@ -321,5 +333,126 @@ func TestGatewayIntegrationRecoversAfterPublishedMergeAndSQLiteFailure(t *testin
 	complete, err := client.Task(ctx, "demo", task.ID)
 	if err != nil || complete.Status != "done" {
 		t.Fatalf("expected correction and evaluation to complete the source task: %+v %v", complete, err)
+	}
+}
+
+func TestGatewayLargeCheckoutSubmitsAndIntegratesOnDefaultBranch(t *testing.T) {
+	ctx := t.Context()
+	isolateIntegrationGit(t)
+	f := newFixture(t)
+	f.git(t, f.root, "config", "core.hooksPath", t.TempDir())
+	f.git(t, f.remote, "config", "core.hooksPath", filepath.Join(f.remote, "hooks"))
+	store, client, repository, _ := integrationGateway(t, f)
+	author := agent.Origin{SessionID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", InstanceID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", Provider: "codex", OS: "linux"}
+	task, err := store.InsertTask(ctx, storage.TaskInsert{Project: "demo", Title: "Large checkout submission", Reporter: "test"}, &author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.TransitionTask(ctx, "demo", task.ID, "in_progress", &author); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ObserveLargeRepository(ctx, "demo", repository, author); err != nil {
+		t.Fatal(err)
+	}
+	projects, err := client.Projects(ctx)
+	if err != nil || len(projects) != 1 || !projects[0].LargeRepository {
+		t.Fatalf("large repository observation=%+v error=%v", projects, err)
+	}
+	binding := storage.TaskCheckoutBinding{Repository: repository, Remote: "origin", Branch: "main", Prefix: "amux/", DefaultBranch: "main", LargeRepository: true, Published: true}
+	if _, err := client.BindTaskCheckout(ctx, "demo", task.ID, binding, author); err != nil {
+		t.Fatal(err)
+	}
+	preferences := DefaultPreferences()
+	preferences.Mode = PullRequestMode
+	preferencesPath := filepath.Join(t.TempDir(), "preferences.json")
+	if err := SavePreferences(preferencesPath, preferences); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := LoadPreferences(preferencesPath); err != nil || saved.Mode != PullRequestMode {
+		t.Fatalf("saved PR preference=%+v error=%v", saved, err)
+	}
+	calls := testfixture.InstallGH(t, repository, "[]", "")
+	write(t, filepath.Join(f.root, "task.txt"), "large checkout change\n")
+	unrelated := filepath.Join(f.root, "unrelated.txt")
+	write(t, unrelated, "keep unrelated work\n")
+	submitted, err := SubmitTask(ctx, client, Input{Project: "demo", TaskID: task.ID, Root: f.root, Message: "Submit large checkout work", Paths: []string{"task.txt"}, Origin: &author}, preferencesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if submitted.TaskID != task.ID || submitted.CommentID == "" || !slices.Equal(submitted.Files, []string{"task.txt"}) || submitted.Reference != f.remoteHead(t) {
+		t.Fatalf("submission receipt=%+v remote=%s", submitted, f.remoteHead(t))
+	}
+	if content, err := os.ReadFile(unrelated); err != nil || string(content) != "keep unrelated work\n" {
+		t.Fatalf("unrelated checkout work changed: %q %v", content, err)
+	}
+	pending, err := client.Task(ctx, "demo", task.ID)
+	if err != nil || pending.Status != "user_review" || pending.Submission == nil || !pending.Submission.Large || pending.Submission.Branch != "main" || pending.Submission.Target != "main" || pending.Submission.Commit != submitted.Reference {
+		t.Fatalf("submitted task=%+v error=%v", pending, err)
+	}
+	// Integration requires a clean checkout. Move this test-owned unrelated
+	// file aside only after verifying submission preserved its contents.
+	preserved := filepath.Join(t.TempDir(), "unrelated.txt")
+	if err := os.Rename(unrelated, preserved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.TaskUpdate(ctx, "demo", task.ID, storage.TaskWorkflowUpdate{Status: "done"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.TransitionTask(ctx, "demo", task.ID, "in_progress", &author); err != nil {
+		t.Fatal(err)
+	}
+	integrated, err := SubmitTask(ctx, client, Input{Project: "demo", TaskID: task.ID, Root: f.root, Integrate: true, Origin: &author}, preferencesPath)
+	if err != nil || integrated.TaskID != task.ID || integrated.Reference != submitted.Reference || f.remoteHead(t) != submitted.Reference {
+		t.Fatalf("integration=%+v submission=%+v remote=%s error=%v", integrated, submitted, f.remoteHead(t), err)
+	}
+	settled, err := client.Task(ctx, "demo", task.ID)
+	if err != nil || settled.Status != "user_review" || settled.MergePending || settled.MergedCommit != submitted.Reference {
+		t.Fatalf("integrated task=%+v error=%v", settled, err)
+	}
+	if content := f.git(t, f.remote, "show", "refs/heads/main:task.txt"); content != "large checkout change" {
+		t.Fatalf("default branch task file = %q", content)
+	}
+	if entry := f.git(t, f.remote, "ls-tree", "--name-only", "refs/heads/main", "--", "unrelated.txt"); entry != "" {
+		t.Fatalf("unrelated file appeared in default branch: %q", entry)
+	}
+	if _, err := client.TaskUpdate(ctx, "demo", task.ID, storage.TaskWorkflowUpdate{Status: "done"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	awaitingEvaluation, err := client.Task(ctx, "demo", task.ID)
+	if err != nil || awaitingEvaluation.Status != "user_review" || awaitingEvaluation.MergePending {
+		t.Fatalf("human approval bypassed independent evaluation: %+v %v", awaitingEvaluation, err)
+	}
+	reviews, err := store.TaskReviewChildren(ctx, "demo", task.ID)
+	if err != nil || len(reviews) != 1 || !reviews[0].IntegrationEvaluation || reviews[0].CheckoutCommit != submitted.Reference || reviews[0].CheckoutBaseBranch != "main" {
+		t.Fatalf("integrated evaluation=%+v error=%v", reviews, err)
+	}
+	evaluator := agent.Origin{SessionID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", InstanceID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", Provider: "claude", OS: "linux"}
+	if _, err := store.TransitionTask(ctx, "demo", reviews[0].ID, "in_progress", &evaluator); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.FinishSubmissionReview(ctx, "demo", reviews[0].ID, "approved", "Verified the integrated default-branch commit.", nil, &evaluator); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.TaskUpdate(ctx, "demo", task.ID, storage.TaskWorkflowUpdate{Status: "done"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := client.Task(ctx, "demo", task.ID)
+	if err != nil || completed.Status != "done" || completed.MergePending || completed.MergedCommit != submitted.Reference || f.remoteHead(t) != submitted.Reference {
+		t.Fatalf("approved task=%+v remote=%s error=%v", completed, f.remoteHead(t), err)
+	}
+	if content, err := os.ReadFile(preserved); err != nil || string(content) != "keep unrelated work\n" {
+		t.Fatalf("unrelated file not preserved: %q %v", content, err)
+	}
+	if branch := f.git(t, f.root, "branch", "--show-current"); branch != "main" {
+		t.Fatalf("default checkout switched to %q", branch)
+	}
+	if branches := f.git(t, f.remote, "for-each-ref", "--format=%(refname:short)", "refs/heads"); branches != "main" {
+		t.Fatalf("unexpected remote task branch: %q", branches)
+	}
+	if branches := f.git(t, f.root, "for-each-ref", "--format=%(refname:short)", "refs/heads"); branches != "main" {
+		t.Fatalf("unexpected local task branch: %q", branches)
+	}
+	if data, err := os.ReadFile(calls); !os.IsNotExist(err) {
+		t.Fatalf("unexpected GitHub CLI invocation: %q %v", data, err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -18,8 +19,10 @@ import (
 	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 	"github.com/nitecon/amux/worker"
 )
 
@@ -115,6 +118,13 @@ func TestEnrolledTaskHandoffPreloadsHistoryAndFencesPreviousDevice(t *testing.T)
 	submissionFixtureGit(t, from, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "base")
 	submissionFixtureGit(t, from, "push", "origin", "main")
 	submissionFixtureGit(t, from, "checkout", "-b", branch)
+	const marker = "published task edit for receiver\n"
+	if err := os.WriteFile(filepath.Join(from, "handoff-marker.txt"), []byte(marker), 0600); err != nil {
+		t.Fatal(err)
+	}
+	submissionFixtureGit(t, from, "add", "handoff-marker.txt")
+	submissionFixtureGit(t, from, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "Publish handoff edit")
+	publishedCommit := submissionFixtureGit(t, from, "rev-parse", "HEAD")
 	submissionFixtureGit(t, from, "push", "--set-upstream", "origin", branch)
 	binding := storage.TaskCheckoutBinding{Repository: repository, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true}
 	if _, err := sender.BindTaskCheckout(ctx, project, task.ID, binding, source); err != nil {
@@ -170,6 +180,27 @@ func TestEnrolledTaskHandoffPreloadsHistoryAndFencesPreviousDevice(t *testing.T)
 			Open: func(ctx context.Context, run storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
 				if filepath.Base(run.Directory) != task.ID || run.Owner.InstanceID == target.InstanceID || run.NativeSessionID != "" {
 					return nil, errors.New("handoff did not open a fresh provider in the managed task checkout")
+				}
+				for _, expected := range []struct {
+					args []string
+					want string
+				}{
+					{[]string{"symbolic-ref", "--short", "HEAD"}, branch},
+					{[]string{"rev-parse", "HEAD"}, publishedCommit},
+				} {
+					value, err := projectid.ObserveGit(ctx, run.Directory, expected.args...)
+					if err != nil || strings.TrimSpace(value) != expected.want {
+						return nil, fmt.Errorf("receiver Git %v = %q, want %q: %v", expected.args, value, expected.want, err)
+					}
+				}
+				common, err := projectid.ObserveGit(ctx, run.Directory, "rev-parse", "--path-format=absolute", "--git-common-dir")
+				common = strings.TrimSpace(common)
+				if err != nil || !testfixture.SameDirectory(common, filepath.Join(to, ".git")) || testfixture.SameDirectory(common, filepath.Join(from, ".git")) {
+					return nil, fmt.Errorf("receiver task checkout belongs to the wrong clone: %q: %v", common, err)
+				}
+				contents, err := os.ReadFile(filepath.Join(run.Directory, "handoff-marker.txt"))
+				if err != nil || string(contents) != marker {
+					return nil, fmt.Errorf("receiver task edit = %q: %v", contents, err)
 				}
 				if err := sink(ctx, conversation.Event{Kind: "session_ready", SessionID: "receiver-provider-thread"}); err != nil {
 					return nil, err
