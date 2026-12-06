@@ -334,8 +334,27 @@ the producer's revision-snapshot hash, not the OKF codec hash or proof of the
 document's origin. This does not provide the legacy getter's live local graph,
 local IDs or paths, unsynced records, or offline access.
 
-This is current-record CRUD only. It does not implement semantic or BM25
-search, offline memory state, local-database migration/history, or helper/MCP
+`amux memory rebuild-search --project ID` builds revision-checked FTS segments
+and model-identified vectors for existing gateway records. Use `--scope global`
+to select global records instead. Models must already be installed on the
+gateway with `amux memory models install`; a rebuild never downloads them.
+The explicit rebuild respects caller cancellation and commits complete
+projections independently, so retrying after interruption preserves progress.
+Its JSON receipt distinguishes indexed, already-current, and concurrently
+changed records; conflicts require another rebuild before search can be ready.
+
+`amux memory search --project ID QUERY` uses BM25 and semantic vector search,
+RRF, optional reranking (default on), parsed OKF lifecycle metadata and scope
+boosts. `--limit`, `--concept-type`, `--tag`, and `--rerank=false` select search
+behavior. Missing/stale projections fail explicitly and require a rebuild;
+embedding failures do not silently become keyword-only results. Reranker
+failure retains RRF order. Search returns canonical records from the same
+snapshot as the scores, and returns an explicit error if the response exceeds
+the client wire limit. It searches only the selected gateway scope and does not
+combine local-project stores or automatically include global records.
+
+This slice does not implement offline memory state, local-database migration
+or history, graph expansion, supersession/access-count history, or helper/MCP
 retirement. The MCP memory tools still launch the pinned helper. The project
 store defaults to `user`; global store requires explicit gateway type
 (`global`, `preference`, or `user_preference`). The legacy mapping from global

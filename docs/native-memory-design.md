@@ -3,8 +3,9 @@
 These notes compare agent-memory `v1.13.11`
 (`b8b609ba1ee7865f799fda8759a689377fd8ba89`) with amux's memory and gateway
 implementation. They describe the current inference backend, remaining
-retrieval work and migration questions. No legacy-memory import or derived
-search-index migration is implemented.
+retrieval work and migration questions. On 2026-12-06 the user approved the
+three derived search tables and native retrieval for existing amux records.
+Legacy-memory import remains separate and unapproved.
 
 ## Existing sync identity must be reconciled before import
 
@@ -289,13 +290,24 @@ resumable/idempotent at destination, and reconcile source/destination counts,
 IDs/mappings, scopes, tags, timestamps, concepts/revisions/links, tombstones,
 working context, and representative hybrid result ordering.
 
-## Proposal for derived FTS5 and vector storage — discussion required
+## Approved derived FTS5 and vector storage
 
-This is a proposed gateway-only derived index, not a migration or an import
-plan. Canonical records remain `gateway_memories`; every derived row can be
+The user approved this gateway-only derived index and retrieval path on
+2026-12-06. This does not approve legacy-data import. Canonical records remain
+`gateway_memories`; every derived row can be
 recreated from a current authorized record and the explicitly installed model.
-The decision about adding these tables and backfilling existing records must be
-reviewed with the user before schema work begins.
+
+The implementation provides explicit scope rebuilds and returns an incomplete
+index error from search until all live records in that scope have usable current
+projections. Neither search nor rebuild downloads models. These commands use
+one explicitly selected gateway project or global scope; they do not replace
+the legacy all-local-project MCP/startup corpus while its identity and
+authorization mapping remain unresolved. Current amux record content and tags
+remain authoritative even when a retained OKF snapshot has older body or tags;
+OKF supplies title, description, concept type, status, and stale-after metadata.
+Optional reranker failure retains RRF results; embedding failure is an explicit
+unavailable error. Graph expansion, supersession, access-count history, and
+legacy-data migration are not established by this current-record slice.
 
 A small schema candidate is:
 
@@ -354,9 +366,9 @@ no unauthorized document or identifier may be returned. Search must detect
 incomplete indexing for its authorized corpus and report the chosen explicit
 unavailable/incomplete state rather than silently presenting lexical-only
 results as hybrid. Concurrent updates after the snapshot must not attach old
-scores to a newly loaded revision. This requires a product decision on whether
-an explicit search waits for a bounded rebuild or returns an indexing error;
-startup recall may use its separately defined bounded fail-soft behavior.
+scores to a newly loaded revision. The approved current-record implementation
+returns an explicit indexing error instead of rebuilding within a search;
+startup recall still needs its separately defined bounded fail-soft cutover.
 
 Pinned lexical behavior to reproduce in `memory/`: trim input; return no FTS
 hits for empty, NUL-containing, or over-4,096-code-point queries; retain at

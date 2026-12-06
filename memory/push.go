@@ -580,6 +580,9 @@ func updateGatewayMemory(ctx context.Context, tx *storage.GatewayMemoryTx, proje
 	if err := tx.UpdateMemory(ctx, record); err != nil {
 		return storage.GatewayMemory{}, err
 	}
+	if err := tx.InvalidateMemorySearch(ctx, record.ID); err != nil {
+		return storage.GatewayMemory{}, err
+	}
 	if err := upsertGatewayMemoryLink(ctx, tx, project, client, local, record.ID); err != nil {
 		return storage.GatewayMemory{}, err
 	}
@@ -600,6 +603,9 @@ func tombstoneGatewayMemory(ctx context.Context, tx *storage.GatewayMemoryTx, pr
 	record.TombstonedAt = &now
 	record.Tombstone = true
 	if err := tx.UpdateMemoryState(ctx, record); err != nil {
+		return storage.GatewayMemory{}, err
+	}
+	if err := tx.InvalidateMemorySearch(ctx, record.ID); err != nil {
 		return storage.GatewayMemory{}, err
 	}
 	if err := upsertGatewayMemoryLink(ctx, tx, project, client, local, record.ID); err != nil {

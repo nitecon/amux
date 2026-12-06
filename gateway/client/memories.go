@@ -15,6 +15,38 @@ func memoriesPath(project string) string {
 	return "/v1/projects/" + url.PathEscape(project) + "/memories"
 }
 
+// RetrieveMemories searches one explicitly selected gateway memory scope.
+func (c *Client) RetrieveMemories(ctx context.Context, project string, request memory.RetrievalRequest) (*memory.RetrievalResponse, error) {
+	if strings.TrimSpace(project) == "" {
+		return nil, ErrInvalidMemoryProject
+	}
+	if err := memory.ValidateRetrievalRequest(request); err != nil {
+		return nil, err
+	}
+	var response memory.RetrievalResponse
+	if err := c.do(ctx, http.MethodPost, memoriesPath(project)+"/search", request, nil, &response); err != nil {
+		return nil, err
+	}
+	return &response, nil
+}
+
+// RebuildMemorySearch rebuilds the derived index for one selected scope. Its
+// potentially long duration is controlled by ctx, not the normal HTTP timeout.
+func (c *Client) RebuildMemorySearch(ctx context.Context, project string) (*memory.RebuildResult, error) {
+	if strings.TrimSpace(project) == "" {
+		return nil, ErrInvalidMemoryProject
+	}
+	longClient := *c
+	longHTTP := *c.http
+	longHTTP.Timeout = 0
+	longClient.http = &longHTTP
+	var response memory.RebuildResult
+	if err := longClient.do(ctx, http.MethodPost, memoriesPath(project)+"/rebuild", struct{}{}, nil, &response); err != nil {
+		return nil, err
+	}
+	return &response, nil
+}
+
 // SearchMemories reads gateway memories using the server's supported filters.
 // An empty filter lists the first page of memories for the project.
 func (c *Client) SearchMemories(ctx context.Context, project string, filters memory.SearchFilters) (*memory.SearchResponse, error) {

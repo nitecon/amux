@@ -5,12 +5,14 @@ package memory
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -109,16 +111,40 @@ func TestInferenceRuntime(t *testing.T) {
 		t.Fatalf("canceled environment wait: %v", err)
 	}
 	var wg sync.WaitGroup
-	errors := make(chan error, 4)
+	workerErrors := make(chan error, 4)
 	for j := 0; j < 4; j++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); _, err := engine.Embed(ctx, "concurrent sample"); errors <- err }()
+		go func() { defer wg.Done(); _, err := engine.Embed(ctx, "concurrent sample"); workerErrors <- err }()
 	}
 	wg.Wait()
-	close(errors)
-	for err := range errors {
+	close(workerErrors)
+	for err := range workerErrors {
 		if err != nil {
 			t.Fatal(err)
+		}
+	}
+	store := searchFixtureStore(t)
+	insertSearchFixture(t, store, "feline", "alpha", "A feline rests comfortably on a warm bed.", 1)
+	insertSearchFixture(t, store, "train", "alpha", "A train crosses the bridge at sunrise.", 2)
+	insertSearchFixture(t, store, "kittens", "alpha", "Kittens often nap for many hours each day.", 3)
+	if rebuilt, err := rebuildSearchWithModel(ctx, store, "alpha", engine); err != nil || rebuilt.Indexed != 3 {
+		t.Fatalf("real-model rebuild: %+v %v", rebuilt, err)
+	}
+	for _, enabled := range []bool{false, true} {
+		response, err := hybridSearchWithModel(ctx, store, "alpha", RetrievalRequest{Query: "cats sleep", Limit: 3, Rerank: &enabled}, engine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, result := range response.Results {
+			ids = append(ids, result.Memory.ID)
+		}
+		want := []string{"kittens", "feline", "train"}
+		if enabled {
+			want = []string{"feline", "kittens", "train"}
+		}
+		if !reflect.DeepEqual(ids, want) {
+			t.Errorf("real-model search rerank=%v: %v", enabled, ids)
 		}
 	}
 	if err := engine.Close(); err != nil {
@@ -129,5 +155,50 @@ func TestInferenceRuntime(t *testing.T) {
 	}
 	if err := checkInference(ctx, root); err != nil {
 		t.Fatalf("check installed inference: %v", err)
+	}
+	// Remove only this fixture's link, leaving the verified shared cache intact.
+	if err := os.Remove(filepath.Join(root, "jina", "tokenizer.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openInference(ctx, root); err == nil {
+		t.Fatal("strict inference accepted missing reranker")
+	}
+	if err := checkInference(ctx, root); err == nil {
+		t.Fatal("strict readiness accepted missing reranker")
+	}
+	search, err := openInferenceMode(ctx, root, false)
+	if err != nil {
+		t.Fatalf("open search without reranker: %v", err)
+	}
+	v, err := search.Embed(ctx, "A feline rests comfortably on a warm bed.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proofGolden(t, "reference-embedding.hex", v)
+	if _, err := search.Rerank(ctx, "query", []string{"document"}); !errors.Is(err, ErrRerankUnavailable) {
+		t.Fatalf("missing reranker error: %v", err)
+	}
+	enabled := true
+	response, err := hybridSearchWithModel(ctx, store, "alpha", RetrievalRequest{Query: "cats sleep", Limit: 3, Rerank: &enabled}, search)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fallbackIDs []string
+	for _, result := range response.Results {
+		fallbackIDs = append(fallbackIDs, result.Memory.ID)
+	}
+	if !reflect.DeepEqual(fallbackIDs, []string{"kittens", "feline", "train"}) {
+		t.Fatalf("search without reranker: %v", fallbackIDs)
+	}
+	if err := search.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The optional instance must release the process-global environment.
+	search, err = openInferenceMode(ctx, root, false)
+	if err != nil {
+		t.Fatalf("reopen search inference: %v", err)
+	}
+	if err := search.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

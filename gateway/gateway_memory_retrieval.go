@@ -1,0 +1,86 @@
+package gateway
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+
+	"github.com/nitecon/amux/memory"
+)
+
+func (a *Gateway) retrieveGatewayMemories(w http.ResponseWriter, r *http.Request) {
+	var request memory.RetrievalRequest
+	if !readMemoryRetrievalRequest(w, r, &request) {
+		return
+	}
+	if err := memory.ValidateRetrievalRequest(request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	project, ok := a.gatewayMemoryProject(w, r)
+	if !ok {
+		return
+	}
+	result, err := memory.HybridSearch(r.Context(), a.store, project, request)
+	if err != nil {
+		memoryRetrievalError(w, err)
+		return
+	}
+	writeMemoryRetrievalResponse(w, result)
+}
+
+func writeMemoryRetrievalResponse(w http.ResponseWriter, result any) {
+	body, err := json.Marshal(result)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "memory retrieval failed")
+		return
+	}
+	// Match the gateway client's 5 MiB response bound without truncating results.
+	if len(body) > 5<<20 {
+		writeError(w, http.StatusBadRequest, "memory search response exceeds the wire limit; reduce the result limit")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(body)
+}
+
+func (a *Gateway) rebuildGatewayMemorySearch(w http.ResponseWriter, r *http.Request) {
+	var request struct{}
+	if !readMemoryRetrievalRequest(w, r, &request) {
+		return
+	}
+	project, ok := a.gatewayMemoryProject(w, r)
+	if !ok {
+		return
+	}
+	result, err := memory.RebuildSearch(r.Context(), a.store, project)
+	if err != nil {
+		memoryRetrievalError(w, err)
+		return
+	}
+	writeJSON(w, result)
+}
+
+func readMemoryRetrievalRequest(w http.ResponseWriter, r *http.Request, request any) bool {
+	const maxBody = 512 << 10
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil || len(bytes.TrimSpace(body)) == 0 || bytes.TrimSpace(body)[0] != '{' {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return readJSONRequest(w, r, request, maxBody)
+}
+
+func memoryRetrievalError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, memory.ErrSearchRequest):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, memory.ErrSearchIndexIncomplete), errors.Is(err, memory.ErrSearchUnavailable):
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "memory retrieval failed")
+	}
+}
