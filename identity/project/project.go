@@ -83,7 +83,19 @@ func (i Identity) SessionID(agentName string) string {
 
 // FromParts canonicalizes filesystem aliases and repository URLs before hashing.
 func FromParts(directory, upstream string) (Identity, error) {
-	directory, err := filepath.Abs(directory)
+	var err error
+	// Win32 normalizes paths before resolving symlinks. On Unix, the
+	// filesystem must resolve symlink/.. in order before lexical cleanup.
+	if runtime.GOOS == "windows" {
+		directory, err = filepath.Abs(directory)
+	} else if !filepath.IsAbs(directory) {
+		var cwd string
+		cwd, err = os.Getwd()
+		if err == nil {
+			// Preserve components in both the caller's path and a PWD alias.
+			directory = cwd + string(filepath.Separator) + directory
+		}
+	}
 	if err != nil {
 		return Identity{}, fmt.Errorf("resolve checkout directory: %w", err)
 	}

@@ -143,6 +143,12 @@ a metadata handle rather than Go's component-by-component symlink walk, so they
 follow Win32 path normalization; drive, long and verbatim paths have dedicated
 tests. Actual Windows results remain a CI gate, not a Linux test claim.
 
+Selected-directory binding also preserves filesystem resolution before deriving
+the checkout identity. Unix regressions cover symlink parents, missing path
+components, an aliased `PWD`, and distinct Git origins. An actual MCP process
+reads the selected target through a symlink-parent directory with helpers
+absent. Existing ordinary-path UUID fixtures remain the identity contract.
+
 ## Native symbols and checkout index: preflight and evidence
 
 The pinned Tree-sitter runtime and six grammar versions compile through the

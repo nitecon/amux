@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/google/uuid"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,6 +14,7 @@ import (
 	"github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/startupguidance"
 	"github.com/nitecon/amux/storage"
 	checkouttools "github.com/nitecon/amux/tools"
@@ -42,15 +42,11 @@ func Start(ctx context.Context, transport sdk.Transport, binding Binding) error 
 		if *binding.Directory == "" {
 			return fmt.Errorf("--directory must name an existing directory")
 		}
-		absolute, err := filepath.Abs(*binding.Directory)
+		checkout, err := projectid.FromParts(*binding.Directory, "")
 		if err != nil {
 			return fmt.Errorf("resolve bundled-tool directory: %w", err)
 		}
-		info, err := os.Stat(absolute)
-		if err != nil || !info.IsDir() {
-			return fmt.Errorf("--directory must name an existing directory")
-		}
-		workingDirectory = absolute
+		workingDirectory = checkout.Directory
 	}
 	var (
 		client       *gatewayclient.Client
@@ -98,10 +94,7 @@ func Start(ctx context.Context, transport sdk.Transport, binding Binding) error 
 			return err
 		}
 	}
-	directory := ""
-	if binding.Directory != nil {
-		directory = *binding.Directory
-	}
+	directory := workingDirectory
 	// MCP initialization and local bundled tools must work without a live
 	// gateway. Server-backed calls still carry the bound conversation and actor,
 	// and the gateway validates ownership when those calls are made.
