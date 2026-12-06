@@ -135,3 +135,76 @@ func TestWorkSubmissionSettingsStaleDraftKeepsFieldChangedElsewhere(t *testing.T
 		t.Fatalf("panel did not adopt the saved value: draft=%+v confirmed=%+v mode=%q", p.draft, p.confirmed, p.mode.Selected)
 	}
 }
+
+func TestWorkSubmissionSettingsListsEditsAndRemovesAlwaysAllowRules(t *testing.T) {
+	app := fynetest.NewApp()
+	defer app.Quit()
+	path := filepath.Join(t.TempDir(), "work-preferences.json")
+	project := filepath.Join(t.TempDir(), "project")
+	if err := worksubmission.AddToolApproval(path, "bash *"); err != nil {
+		t.Fatal(err)
+	}
+	if err := worksubmission.AddDirectoryToolApproval(path, project, "git log *"); err != nil {
+		t.Fatal(err)
+	}
+	p := newWorkSubmissionSettingsPanel(path, nil)
+	window := fynetest.NewWindow(p.accordion)
+	defer window.Close()
+	window.Show()
+	p.accordion.Open(0)
+	// Each scope is a heading followed by one row per rule.
+	row := func(index int) (*widget.Entry, *widget.Button, *widget.Button) {
+		t.Helper()
+		border := p.rules.Objects[index].(*fyne.Container)
+		var entry *widget.Entry
+		var buttons []*widget.Button
+		for _, object := range border.Objects {
+			switch value := object.(type) {
+			case *widget.Entry:
+				entry = value
+			case *fyne.Container:
+				for _, button := range value.Objects {
+					buttons = append(buttons, button.(*widget.Button))
+				}
+			}
+		}
+		return entry, buttons[0], buttons[1]
+	}
+	if got := len(p.rules.Objects); got != 4 || p.rules.Objects[0].(*widget.Label).Text != "All directories" || p.rules.Objects[2].(*widget.Label).Text != project {
+		t.Fatalf("rule list has %d objects, want two headed scopes", got)
+	}
+	entry, update, _ := row(1)
+	if entry.Text != "bash *" || !update.Disabled() {
+		t.Fatalf("global row = %q, update disabled = %v", entry.Text, update.Disabled())
+	}
+	entry.SetText("  ")
+	update.OnTapped()
+	if rules, _ := worksubmission.LoadToolApprovals(path); len(rules) != 1 || !strings.Contains(p.status.Text, "use Remove") {
+		t.Fatalf("blank edit changed rules %v, status=%q", rules, p.status.Text)
+	}
+	entry.SetText("bash -n *")
+	update.OnTapped()
+	if rules, _ := worksubmission.LoadToolApprovals(path); len(rules) != 1 || rules[0] != "bash -n *" || !strings.Contains(p.status.Text, "updated") {
+		t.Fatalf("edited global rules = %v, status=%q", rules, p.status.Text)
+	}
+	_, _, remove := row(3)
+	remove.OnTapped()
+	saved, err := worksubmission.SavedToolApprovals(path)
+	if err != nil || len(saved) != 1 || saved[0].Directory != "" || len(p.rules.Objects) != 2 || !strings.Contains(p.status.Text, "removed") {
+		t.Fatalf("after removing the directory rule: saved=%+v err=%v rows=%d status=%q", saved, err, len(p.rules.Objects), p.status.Text)
+	}
+	// A rule saved elsewhere appears after Reload rules.
+	if err := worksubmission.AddToolApproval(path, "git status"); err != nil {
+		t.Fatal(err)
+	}
+	p.reload.OnTapped()
+	if len(p.rules.Objects) != 3 {
+		t.Fatalf("reload shows %d objects, want heading and two rules", len(p.rules.Objects))
+	}
+	_, _, remove = row(1)
+	p.close()
+	remove.OnTapped()
+	if rules, _ := worksubmission.LoadToolApprovals(path); len(rules) != 2 {
+		t.Fatalf("closed panel removed a rule: %v", rules)
+	}
+}
