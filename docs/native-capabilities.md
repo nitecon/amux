@@ -206,6 +206,22 @@ Pinned-binary tests explicitly isolate `AGENT_TOOLS_STATE_DIR` as well as
 HOME/XDG configuration. The helper otherwise may select its shared global
 index even with a temporary home directory.
 
+## Native text commands
+
+`amux tools grep` supports checkout files, stdin, literal or regex matching,
+context lines, ignore/include/exclude rules, counts, path modes and pagination.
+`amux tools sed` previews replacements by default, writes only with `--write`,
+and supports substitution expressions and read-only line selection. Preview and
+write retain BOM and line endings. Writes check file identity, content drift,
+and symlink targets before replacing the file atomically.
+
+Selected pinned CLI and package fixtures compare output and exit codes,
+including Unicode, literal comma globs, CRLF, binary files, no matches and
+partial failures. Full regex parity remains incomplete: Unicode boundaries on
+non-ASCII input, nested/set-operation classes, and some complemented Unicode
+classes are rejected. Pattern/replacement files and stdin edit payloads are
+not exposed yet; MCP text adapters are pending. The original helper is retained.
+
 ## Durable data and validation still required
 
 Before cutover, snapshot and count local memory records, working context,
