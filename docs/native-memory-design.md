@@ -6,6 +6,33 @@ implementation. They describe the current inference backend, remaining
 retrieval work and migration questions. No legacy-memory import or derived
 search-index migration is implemented.
 
+## Existing sync identity must be reconciled before import
+
+A read-only SQLite transaction on 2026-12-06 at 16:06 UTC observed 3,159
+current source memories and 2,971 sync links. All linked local IDs differ from
+their gateway IDs; 188 current records have no sync link. No link lacks its
+local current record, no linked project differs from that record's project,
+and no project has duplicate linked gateway IDs. Seven links retain a deleted
+flag although their local current rows still exist. These flags and mappings
+must be retained and reconciled rather than blindly importing current rows.
+
+The source's recorded sync endpoint differs from the effective configured
+native client's endpoint. That does not prove whether they represent different
+gateways or aliases for one gateway. The audit stopped before gateway record
+queries rather than treating those links as authorized destination mappings;
+it did not contact the source endpoint with native client credentials. No
+source or destination records were changed. Before import, verify endpoint
+identity and explicit project/ID mappings, then compare destination revisions,
+hashes, deletion state and history. Equal aggregate counts cannot establish
+that memories were transferred.
+
+The metadata-only audit and SQL are local under
+`target/native-memory-reconcile/` and `target/native-gateway-inventory/`.
+An earlier immutable read was invalidated when its surrounding source digests
+changed. The figures above come from a subsequent normal read-only transaction
+and do not reuse that invalid observation. No bodies, individual IDs, endpoint
+values, hashes or credentials were exported.
+
 ## Smallest faithful retrieval path
 
 The pinned search path is genuinely hybrid. It runs SQLite FTS5 BM25 over
