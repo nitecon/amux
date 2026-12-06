@@ -213,6 +213,12 @@ Other migration facts:
 
 ## Questions requiring user discussion before import
 
+The shared gateway client now exposes typed record search/list, revision-aware
+push, and paginated pull over the existing authenticated routes. A real temporary
+gateway regression covers creation, updates, stale-base conflicts, pagination,
+and tombstones. These are record transport methods, not hybrid retrieval or an
+offline memory store, and do not implement an import.
+
 1. Should imported IDs remain the original UUIDs or use an explicit mapping
    when a gateway already has that ID? The current gateway ID is global across
    records, while revisions are scoped by project.

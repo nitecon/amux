@@ -2,10 +2,95 @@ package client
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 
 	"github.com/nitecon/amux/memory"
 )
+
+func memoriesPath(project string) string {
+	return "/v1/projects/" + url.PathEscape(project) + "/memories"
+}
+
+// SearchMemories reads gateway memories using the server's supported filters.
+// An empty filter lists the first page of memories for the project.
+func (c *Client) SearchMemories(ctx context.Context, project string, filters memory.SearchFilters) (*memory.SearchResponse, error) {
+	if strings.TrimSpace(project) == "" {
+		return nil, ErrInvalidMemoryProject
+	}
+	query := make(url.Values)
+	if filters.Query != "" {
+		query.Set("q", filters.Query)
+	}
+	if filters.MemoryType != "" {
+		query.Set("type", filters.MemoryType)
+	}
+	if filters.Tag != "" {
+		query.Set("tag", filters.Tag)
+	}
+	if filters.SinceRevision != nil {
+		query.Set("since_revision", strconv.FormatInt(*filters.SinceRevision, 10))
+	}
+	if filters.Limit != nil {
+		query.Set("limit", strconv.FormatUint(*filters.Limit, 10))
+	}
+	if filters.IncludeTombstones {
+		query.Set("include_tombstones", "true")
+	}
+	path := memoriesPath(project)
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var response memory.SearchResponse
+	if err := c.do(ctx, http.MethodGet, path, nil, nil, &response); err != nil {
+		return nil, err
+	}
+	return &response, nil
+}
+
+type memoryPushRequest struct {
+	Memories []memory.PushItem `json:"memories"`
+}
+
+// PushMemories submits a revision-aware batch to the gateway memory endpoint.
+func (c *Client) PushMemories(ctx context.Context, project string, items []memory.PushItem) (*memory.PushResponse, error) {
+	if strings.TrimSpace(project) == "" {
+		return nil, ErrInvalidMemoryProject
+	}
+	var response memory.PushResponse
+	path := memoriesPath(project) + "/push"
+	if err := c.do(ctx, http.MethodPost, path, memoryPushRequest{Memories: items}, nil, &response); err != nil {
+		return nil, err
+	}
+	return &response, nil
+}
+
+type memoryPullRequest struct {
+	SinceRevision     *int64                 `json:"since_revision,omitempty"`
+	Known             []memory.KnownRevision `json:"known,omitempty"`
+	PageSize          *uint64                `json:"page_size,omitempty"`
+	IncludeTombstones bool                   `json:"include_tombstones"`
+}
+
+// PullMemories reads a revision page and reports conflicts against known local
+// revisions. IncludeTombstones is sent explicitly, including false.
+func (c *Client) PullMemories(ctx context.Context, project string, request memory.PullRequest) (*memory.PullResponse, error) {
+	if strings.TrimSpace(project) == "" {
+		return nil, ErrInvalidMemoryProject
+	}
+	wire := memoryPullRequest{
+		SinceRevision: request.SinceRevision, Known: request.Known,
+		PageSize: request.PageSize, IncludeTombstones: request.IncludeTombstones,
+	}
+	var response memory.PullResponse
+	if err := c.do(ctx, http.MethodPost, memoriesPath(project)+"/pull", wire, nil, &response); err != nil {
+		return nil, err
+	}
+	return &response, nil
+}
 
 // MemoryProjects reads the gateway's durable-memory scope inventory.
 func (c *Client) MemoryProjects(ctx context.Context) (*memory.ProjectsResponse, error) {
@@ -13,3 +98,5 @@ func (c *Client) MemoryProjects(ctx context.Context) (*memory.ProjectsResponse, 
 	err := c.do(ctx, http.MethodGet, "/v1/memories/projects", nil, nil, &response)
 	return &response, err
 }
+
+var ErrInvalidMemoryProject = errors.New("memory project is required")

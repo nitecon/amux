@@ -148,11 +148,23 @@ actual loaded module paths; selecting that policy is part of the backend gate.
 The Linux x64 runtime depends on the dynamic loader, glibc through 2.27,
 `libstdc++.so.6` through GLIBCXX_3.4.22, `libgcc_s`, `libm`, `libdl`, `librt`
 and pthread libraries. The current static `scratch` server has none of these.
-For any server-inference candidate, add a separate isolated image test that
-loads and runs both models in the actual packaged container using matching
-native libraries and checks the runtime loader and notices. Do not assume the
-existing static CLI Docker smoke test proves dynamic loading. Whether to ship a
-non-scratch image or a verified minimal compatible runtime layer remains open.
+The Linux proof workflow compiles the tagged test dynamically, collects the
+loader and libraries resolved by `ldd` for both the test and the verified ORT
+library, and runs the same MiniLM and Jina assertions as a non-root user in a
+separate `FROM scratch` image with `--network none`. Its model and runtime
+assets come from the verified proof cache and are reverified inside the image.
+This experimental image does not modify the production Dockerfile or establish
+that an actual packaged server has the right dependencies or notices.
+On the development Linux host, the assembled filesystem also passed the same
+assertions under an unprivileged Bubblewrap sandbox with a separate network
+namespace and non-root UID. Docker daemon access was denied there, so that run
+does not establish a successful Docker build or container run; CI runs those.
+
+A host experiment built the older proof with the current Dockerfile's static
+linker flags. The linker warned about `dlopen` in static glibc binaries, and
+ONNX Runtime initialization segfaulted on that host. The dynamically linked
+scratch proof is therefore a separate approach, not evidence that the current
+static server can load ONNX Runtime. Verify a future packaged server separately.
 
 ## Deployment boundary to evaluate
 

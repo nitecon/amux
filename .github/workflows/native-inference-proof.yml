@@ -7,6 +7,7 @@ on:
       - 'memory/**'
       - 'go.mod'
       - 'go.sum'
+      - 'scripts/inference-proof-scratch.sh'
       - '.github/workflows/native-inference-proof.yml'
   push:
     branches: [main, go-rebuild, 'mvp/**']
@@ -14,6 +15,7 @@ on:
       - 'memory/**'
       - 'go.mod'
       - 'go.sum'
+      - 'scripts/inference-proof-scratch.sh'
       - '.github/workflows/native-inference-proof.yml'
 
 permissions:
@@ -61,3 +63,7 @@ jobs:
           cp go.sum target/proof.sum
           go mod edit -modfile=target/proof.mod -require=github.com/yalue/onnxruntime_go@v1.11.0 -require=github.com/sugarme/tokenizer@v0.3.0
           go test -modfile=target/proof.mod -mod=mod -tags inferenceproof -timeout 30m ./memory -run '^TestInferenceProof$' -v
+      - name: Run inference proof in an offline scratch image
+        if: runner.os == 'Linux'
+        shell: bash
+        run: scripts/inference-proof-scratch.sh
