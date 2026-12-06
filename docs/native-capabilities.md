@@ -173,9 +173,17 @@ and Windows Go suites; release packaging passed on Windows and macOS at
 ## Native code relationships
 
 `amux tools graph`, `refs`, `imports`, and `impls` traverse the selected
-checkout's current gateway snapshot. They currently accept canonical `repo://`
+checkout's current gateway snapshot. They currently accept `repo://`
 and `symbol://` code URIs. Authored knowledge resources and name lookup remain
 incomplete; these commands do not establish full knowledge-tool parity.
+
+Public code URIs follow the pinned tool's origin spelling, including case and
+the `.git` suffix, using Git's resolved origin URL (including `insteadOf`).
+Credentials, query strings, and fragments are removed before rendering a URI.
+Authorization still uses the canonical repository and selected checkout binding;
+public URI spelling is not an authorization identity. Real-Git pinned fixtures
+cover HTTPS, SSH, URL rewriting, and rejected repository bindings. This does not
+rewrite stored resource IDs or add native indexing for non-repository projects.
 
 The same syntax tree supplies symbols and raw call, import, inheritance, and
 implementation sites. Resolution and traversal live in `tools/`; storage only

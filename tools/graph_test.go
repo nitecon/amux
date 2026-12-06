@@ -186,3 +186,141 @@ func TestGraphParentRelativeImportAmbiguity(t *testing.T) {
 		}
 	}
 }
+
+func TestCodeGraphPublicOriginReferenceParity(t *testing.T) {
+	binary := os.Getenv("AMUX_REFERENCE_AGENT_TOOLS")
+	if binary == "" {
+		t.Skip("AMUX_REFERENCE_AGENT_TOOLS not set")
+	}
+	binary, err := filepath.Abs(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ name, origin, public, replace string }{
+		{"https", "https://github.com/Example/Mixed.git", "github.com/Example/Mixed.git", ""},
+		{"scp", "git@github.com:Example/Mixed.git", "github.com/Example/Mixed.git", ""},
+		{"ssh user", "ssh://alice@github.com/Example/Mixed.git", "github.com/Example/Mixed.git", ""},
+		{"insteadOf", "https://github.com/Example/Mixed.git", "github.com/Rewritten/Repo.git", "https://github.com/Rewritten/Repo.git"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := graphFixture(t)
+			env := referenceAgentToolsEnv(t)
+			git := func(args ...string) {
+				t.Helper()
+				cmd := exec.Command("git", args...)
+				cmd.Dir = dir
+				cmd.Env = env
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %s %v", args, out, err)
+				}
+			}
+			git("remote", "set-url", "origin", tc.origin)
+			if tc.replace != "" {
+				git("config", "--local", "url."+tc.replace+".insteadOf", tc.origin)
+			}
+			ctx := t.Context()
+			gateway := &graphTestGateway{}
+			foo := "symbol://" + tc.public + "/main.go#Foo:fn"
+			main := "repo://" + tc.public + "/main.go"
+			for _, c := range []struct {
+				name string
+				args []string
+				call func() (string, error)
+			}{
+				{"refs", []string{"refs", foo, "--all"}, func() (string, error) { return Refs(ctx, gateway, "demo", dir, foo, 20, true) }},
+				{"graph", []string{"graph", foo, "--relation", "calls", "--depth", "2"}, func() (string, error) {
+					return Graph(ctx, gateway, "demo", dir, foo, GraphOptions{Relation: "calls", Direction: "both", Depth: 2, Limit: 20})
+				}},
+				{"imports", []string{"imports", main}, func() (string, error) { return Imports(ctx, gateway, "demo", dir, main, 20) }},
+			} {
+				cmd := exec.Command(binary, c.args...)
+				cmd.Dir, cmd.Env = dir, env
+				want, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("%s reference=%q err=%v", c.name, want, err)
+				}
+				got, err := c.call()
+				if err != nil || got != string(want) {
+					t.Fatalf("%s native=%q err=%v reference=%q", c.name, got, err, want)
+				}
+			}
+			canonicalQuery := "symbol://github.com/example/mixed/main.go#Foo:fn"
+			if _, err := Refs(ctx, gateway, "demo", dir, canonicalQuery, 20, true); err == nil {
+				t.Fatal("canonical binding spelling unexpectedly resolved as public resource")
+			}
+		})
+	}
+}
+
+func TestGraphPublicOriginSanitizesSecrets(t *testing.T) {
+	for _, tc := range []struct{ origin, want string }{
+		{"https://http://example.com/Repo.git", "http///example.com/Repo.git"},
+		{"https://alice:password@github.com/Example/Mixed.git?token=secret#hidden", "github.com/Example/Mixed.git"},
+		{"ssh://alice@github.com/Example/Mixed.git?token=secret#hidden", "github.com/Example/Mixed.git"},
+		{"alice@github.com:Example/Mixed.git?token=secret#hidden", "github.com/Example/Mixed.git"},
+	} {
+		got, err := graphPublicRepository(tc.origin)
+		if err != nil || got != tc.want {
+			t.Fatalf("safe namespace got=%q err=%v want=%q", got, err, tc.want)
+		}
+		for _, secret := range []string{"alice", "password", "secret", "hidden"} {
+			if strings.Contains(got, secret) {
+				t.Fatalf("namespace leaked %q", secret)
+			}
+		}
+	}
+	if got, err := graphPublicRepository("ssh://alice:password@/bad?secret=token"); err == nil || strings.Contains(fmt.Sprint(err), "password") || got != "" {
+		t.Fatalf("unsafe origin got=%q err=%v", got, err)
+	}
+}
+
+func TestCodeGraphRewrittenOriginNeverLeaksSecrets(t *testing.T) {
+	dir := graphFixture(t)
+	env := referenceAgentToolsEnv(t)
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git config failed: %s %v", out, err)
+		}
+	}
+	git("config", "--local", "url.https://alice:password@github.com/Example/Mixed.git?token=secret#hidden.insteadOf", "https://github.com/example/demo")
+	query := "symbol://github.com/Example/Mixed.git/main.go#Foo:fn"
+	output, err := Refs(t.Context(), &graphTestGateway{}, "demo", dir, query, 20, true)
+	if err != nil || !strings.Contains(output, "github.com/Example/Mixed.git") {
+		t.Fatalf("safe graph output=%q err=%v", output, err)
+	}
+	for _, secret := range []string{"alice", "password", "secret", "hidden", "token"} {
+		if strings.Contains(output, secret) || strings.Contains(fmt.Sprint(err), secret) {
+			t.Fatalf("origin leaked %q", secret)
+		}
+	}
+}
+
+type graphOriginChangeGateway struct {
+	graphTestGateway
+	directory string
+}
+
+func (g *graphOriginChangeGateway) CodeIndex(ctx context.Context, project, checkout string) (*storage.CodeIndex, error) {
+	saved, err := g.graphTestGateway.CodeIndex(ctx, project, checkout)
+	if err != nil {
+		return nil, err
+	}
+	command := exec.CommandContext(ctx, "git", "-C", g.directory, "remote", "set-url", "origin", "https://github.com/Other/Repo.git")
+	if err := command.Run(); err != nil {
+		return nil, err
+	}
+	return saved, nil
+}
+func TestCodeGraphRejectsOriginChangeAfterIndexing(t *testing.T) {
+	dir := graphFixture(t)
+	gateway := &graphOriginChangeGateway{directory: dir}
+	_, err := Refs(t.Context(), gateway, "demo", dir, "symbol://github.com/example/demo/main.go#Foo:fn", 20, true)
+	if err == nil || !strings.Contains(err.Error(), "checkout repository changed after indexing") {
+		t.Fatalf("origin change error=%v", err)
+	}
+}

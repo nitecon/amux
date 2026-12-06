@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -161,7 +163,22 @@ func loadCodeGraph(ctx context.Context, gateway IndexGateway, project, directory
 	if err != nil {
 		return nil, err
 	}
-	g, err := buildCodeGraph(ctx, index)
+	checkout, err := projectid.ResolveCheckout(ctx, directory)
+	if err != nil {
+		return nil, err
+	}
+	if checkout.ID != index.CheckoutID || checkout.Upstream != index.Repository {
+		return nil, fmt.Errorf("checkout repository changed after indexing")
+	}
+	origin, err := projectid.ObserveGit(ctx, checkout.Directory, "remote", "get-url", "origin")
+	if err != nil {
+		return nil, fmt.Errorf("observe checkout origin: %w", err)
+	}
+	publicRepository, err := graphPublicRepository(strings.TrimSpace(origin))
+	if err != nil {
+		return nil, err
+	}
+	g, err := buildCodeGraph(ctx, index, publicRepository)
 	if err != nil {
 		return nil, err
 	}
@@ -171,21 +188,78 @@ func loadCodeGraph(ctx context.Context, gateway IndexGateway, project, directory
 	return g, nil
 }
 
-func buildCodeGraph(ctx context.Context, index *storage.CodeIndex) (*codeGraph, error) {
+// graphPublicRepository reproduces the pinned URI spelling independently of
+// the authenticated canonical binding, while removing URL credentials and
+// query/fragment data before they can enter a public resource identifier.
+func graphPublicRepository(origin string) (string, error) {
+	invalid := func() (string, error) { return "", fmt.Errorf("checkout origin cannot be represented safely") }
+	if marker := strings.Index(origin, "://"); marker >= 0 {
+		parsed, err := url.Parse(origin)
+		if err != nil || parsed.Host == "" {
+			return invalid()
+		}
+		switch strings.ToLower(parsed.Scheme) {
+		case "http", "https", "ssh", "git":
+		default:
+			return invalid()
+		}
+		authorityStart := marker + 3
+		authorityEnd := len(origin)
+		if end := strings.IndexAny(origin[authorityStart:], "/?#"); end >= 0 {
+			authorityEnd = authorityStart + end
+		}
+		authority := origin[authorityStart:authorityEnd]
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			authority = authority[at+1:]
+		}
+		origin = origin[:authorityStart] + authority + origin[authorityEnd:]
+		var safe bool
+		origin, safe = projectid.SanitizeCloneOriginURL(origin)
+		if !safe {
+			return invalid()
+		}
+	} else {
+		if end := strings.IndexAny(origin, "?#"); end >= 0 {
+			origin = origin[:end]
+		}
+		colon := strings.IndexByte(origin, ':')
+		if at := strings.IndexByte(origin, '@'); at >= 0 && colon > at {
+			origin = origin[at+1:]
+		}
+	}
+	if _, err := projectid.CanonicalRemote(origin); err != nil {
+		return invalid()
+	}
+	for _, scheme := range []string{"https://", "http://", "ssh://"} {
+		if rest, found := strings.CutPrefix(origin, scheme); found {
+			origin = rest
+			break
+		}
+	}
+	if colon := strings.IndexByte(origin, ':'); colon >= 0 {
+		slash := strings.IndexByte(origin, '/')
+		if slash < 0 || colon < slash {
+			origin = origin[:colon] + "/" + origin[colon+1:]
+		}
+	}
+	return origin, nil
+}
+
+func buildCodeGraph(ctx context.Context, index *storage.CodeIndex, publicRepository string) (*codeGraph, error) {
 	g := &codeGraph{resources: make(map[string]struct{}), outgoing: make(map[string][]int), incoming: make(map[string][]int)}
 	var snapshots []relationshipSnapshot
 	for _, file := range index.Files {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		g.resources["repo://"+index.Repository+"/"+file.Path] = struct{}{}
+		g.resources["repo://"+publicRepository+"/"+file.Path] = struct{}{}
 		var symbols []SymbolRecord
 		if err := json.Unmarshal(file.Symbols, &symbols); err != nil {
 			return nil, fmt.Errorf("decode symbols for %s: %w", file.Path, err)
 		}
 		keys := stableSymbolKeys(symbols)
 		for _, key := range keys {
-			g.resources["symbol://"+index.Repository+"/"+file.Path+"#"+key] = struct{}{}
+			g.resources["symbol://"+publicRepository+"/"+file.Path+"#"+key] = struct{}{}
 		}
 		var rels []relationship
 		if err := json.Unmarshal(file.Relationships, &rels); err != nil {
@@ -202,15 +276,15 @@ func buildCodeGraph(ctx context.Context, index *storage.CodeIndex) (*codeGraph, 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		source := "repo://" + index.Repository + "/" + match.SourcePath
+		source := "repo://" + publicRepository + "/" + match.SourcePath
 		if rel.SourceStableKey != "" {
-			source = "symbol://" + index.Repository + "/" + match.SourcePath + "#" + rel.SourceStableKey
+			source = "symbol://" + publicRepository + "/" + match.SourcePath + "#" + rel.SourceStableKey
 		}
 		edge := graphEdge{source: source, rawTarget: rel.Target, kind: rel.Kind, confidence: match.Confidence, file: match.SourcePath, line: rel.StartLine, ordinal: len(g.edges)}
 		if match.TargetPath != "" {
-			edge.target = "repo://" + index.Repository + "/" + match.TargetPath
+			edge.target = "repo://" + publicRepository + "/" + match.TargetPath
 			if match.TargetKind != "file" {
-				edge.target = "symbol://" + index.Repository + "/" + match.TargetPath + "#" + match.TargetStableKey
+				edge.target = "symbol://" + publicRepository + "/" + match.TargetPath + "#" + match.TargetStableKey
 			}
 		}
 		g.edges = append(g.edges, edge)
