@@ -38,6 +38,7 @@ jobs:
       AMUX_BUNDLED_DIR: ${{ github.workspace }}/target/bundled
       AMUX_BUNDLED_CONTRACT_DIR: ${{ github.workspace }}/target/bundled
       AMUX_REFERENCE_AGENT_TOOLS: ${{ github.workspace }}/target/bundled/agent-tools${{ matrix.ext }}
+      AMUX_REFERENCE_MEMORY: ${{ github.workspace }}/target/bundled/memory${{ matrix.ext }}
     steps:
       - uses: actions/checkout@v4
         with:

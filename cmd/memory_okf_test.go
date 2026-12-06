@@ -161,7 +161,10 @@ func TestMemoryOKFValidatePinnedNegativeCases(t *testing.T) {
 			if nativeExit.ExitCode() != refExit.ExitCode() {
 				t.Fatalf("native status %d, reference %d", nativeExit.ExitCode(), refExit.ExitCode())
 			}
-			expected := strings.ReplaceAll(string(want), "Usage: memory okf validate <FILE>", "Usage: amux memory okf validate <FILE>")
+			expected := string(want)
+			for _, executable := range []string{"memory", "memory.exe"} {
+				expected = strings.ReplaceAll(expected, "Usage: "+executable+" okf validate <FILE>", "Usage: amux memory okf validate <FILE>")
+			}
 			if stderr.String() != expected || out.Len() != 0 {
 				t.Fatalf("native stdout=%q stderr=%q, reference=%q", out.String(), stderr.String(), expected)
 			}

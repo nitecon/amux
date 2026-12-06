@@ -56,8 +56,8 @@ var bundledToolCatalog = []bundledToolSpec{
 		Args: []bundledArg{{Name: "file", Description: "File path", Required: true}},
 	},
 	{
-		Name: "code_symbol", Description: "Extract one symbol's source by name.", Binary: "agent-tools", Command: []string{"symbol"},
-		Args: []bundledArg{{Name: "name", Description: "Symbol name", Required: true}, {Name: "file", Description: "File to search (default: the project index)", Flag: "--file", Kind: bundledOption}},
+		Name: "code_symbol", Description: "Extract a symbol's source by name. In a gateway-bound session, omit file to search the selected checkout; in local MCP, provide file.", Binary: "agent-tools", Command: []string{"symbol"},
+		Args: []bundledArg{{Name: "name", Description: "Symbol name", Required: true}, {Name: "file", Description: "Optional file to search directly; required in local MCP without a gateway-bound checkout", Flag: "--file", Kind: bundledOption}},
 	},
 	{
 		Name: "code_search", Description: "Search the project index for symbols, files or knowledge concepts.", Binary: "agent-tools", Command: []string{"search"},

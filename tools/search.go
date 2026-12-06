@@ -155,7 +155,7 @@ func SymbolLookup(ctx context.Context, gateway IndexGateway, project, directory,
 		return "", err
 	}
 	if len(matches) == 0 {
-		return "", fmt.Errorf("Symbol '%s' not found in index. Run `agent-tools index` first.\n", name)
+		return "", fmt.Errorf("Symbol '%s' not found in current checkout.\n", name)
 	}
 	first := matches[0]
 	for _, file := range index.Files {

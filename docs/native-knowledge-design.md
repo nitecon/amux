@@ -70,4 +70,3 @@ No choice about a user-facing history format or archival export is made here.
 | Active code view | Stale legacy file/symbol positions are not returned as current. Fresh index results are compared against the selected checkout's content fingerprint, parser version, and per-file hashes. |
 | Retrieval | Once native hybrid retrieval is wired, compare result IDs and order on fixed observation/concept fixtures with lexical-only, semantic-only, scope, stale, and historical-edge cases. Do not count keyword-only CRUD search as retrieval parity. |
 | Cutover | All preservation decisions are documented, aggregate counts reconcile, representative IDs/content/edges are verified, and backup/rollback has been exercised before legacy stores or helper behavior are removed. |
-

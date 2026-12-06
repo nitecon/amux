@@ -130,7 +130,7 @@ func TestNativeMCPRunsBundledToolsLocallyWithoutGatewayRequest(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"code_symbol","arguments":{"name":"Example","file":"README.md"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"code_search","arguments":{"query":"-literal $(touch should-not-exist) Î»","type":"symbol"}}}`,
 		"",
 	}, "\n")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -163,7 +163,7 @@ func TestNativeMCPRunsBundledToolsLocallyWithoutGatewayRequest(t *testing.T) {
 	for _, tool := range listed.Result.Tools {
 		toolNames[tool.Name] = true
 	}
-	if !toolNames["task_list"] || !toolNames["submit_work"] || !toolNames["code_read"] {
+	if !toolNames["task_list"] || !toolNames["submit_work"] || !toolNames["code_read"] || !toolNames["code_symbol"] {
 		t.Fatalf("native catalog lost task, submission, or bundled tools: %v", toolNames)
 	}
 	var called struct {

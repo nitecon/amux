@@ -182,7 +182,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		if isCheckoutTool(name) {
 			for _, spec := range bundledToolCatalog {
 				if spec.Name == name {
-					return callCheckoutTool(callCtx, runner.workingDirectory(), spec, args), nil
+					return callCheckoutTool(callCtx, client, project, runner.workingDirectory(), spec, args), nil
 				}
 			}
 		}

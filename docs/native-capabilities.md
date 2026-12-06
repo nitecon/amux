@@ -147,10 +147,14 @@ regression covers two different worktrees, uncommitted edits, nested files,
 ignored files, rename/removal, retained data after worktree removal, and
 cross-project writes. Native CLI symbol/file search and indexed name lookup
 verify the stored snapshot against current checkout content before reading
-positions. MCP `code_symbols` now uses the same native file parser. A production
-stdio test with both helper binaries absent verifies that it selects the bound
-task checkout over a conflicting environment directory. Knowledge integration
-and the MCP project-wide symbol/search cutover remain pending.
+positions. MCP `code_symbols` and `code_symbol` use native parsing. `code_symbol`
+reads an explicit file directly; when `file` is omitted in a gateway-bound
+session it searches and auto-indexes the selected checkout using the bound
+gateway project. Local/unbound MCP requires `file`, with no inferred project
+mapping or helper fallback. A production stdio regression with both helper
+binaries absent covers conflicting worktrees, checkout edits, and the
+current-checkout miss message. Knowledge integration and MCP `code_search`
+cutover remain pending.
 
 The CLI now requires a C compiler. A host-built static executable with the
 native parser ran symbol extraction; the Docker build retains a static
