@@ -253,7 +253,13 @@ func TestPresenceClockWakeDrainsCausalRowsBeyondAtomicBatch(t *testing.T) {
 	awaitRouterSignal(t, probe.begun)
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_presence_outbox", int64(201))
 	close(probe.released)
-	awaitRouterSignal(t, probe.finished)
+	completionCtx, cancelCompletion := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancelCompletion()
+	select {
+	case <-probe.finished:
+	case <-completionCtx.Done():
+		t.Fatalf("presence source did not settle the causal batch: %v", completionCtx.Err())
+	}
 	stop()
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_presence_outbox", int64(0))
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM router_events WHERE id='agent.idle'", int64(201))

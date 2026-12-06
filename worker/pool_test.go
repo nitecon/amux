@@ -210,21 +210,20 @@ func TestRunPoolFinishesTaskBeforeReusingSlotAndSurvivesOfflinePrompt(t *testing
 func testRunPoolFollowUps(t *testing.T, streamed bool) {
 	t.Helper()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
+	setupCtx := t.Context()
+	remote, err := storage.Open(setupCtx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer remote.Close()
-	if err = remote.InsertProject(ctx, storage.Project{Ident: "pool-flow", ChannelName: "pool-flow", Kind: "adhoc"}); err != nil {
+	if err = remote.InsertProject(setupCtx, storage.Project{Ident: "pool-flow", ChannelName: "pool-flow", Kind: "adhoc"}); err != nil {
 		t.Fatal(err)
 	}
-	first, err := remote.InsertTask(ctx, storage.TaskInsert{Project: "pool-flow", Title: "First assigned task", Reporter: "test"}, nil)
+	first, err := remote.InsertTask(setupCtx, storage.TaskInsert{Project: "pool-flow", Title: "First assigned task", Reporter: "test"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := remote.InsertTask(ctx, storage.TaskInsert{Project: "pool-flow", Title: "Second assigned task", Reporter: "test"}, nil)
+	second, err := remote.InsertTask(setupCtx, storage.TaskInsert{Project: "pool-flow", Title: "Second assigned task", Reporter: "test"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +239,7 @@ func testRunPoolFollowUps(t *testing.T, streamed bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, err := storage.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := storage.Open(setupCtx, filepath.Join(t.TempDir(), "local.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,14 +248,18 @@ func testRunPoolFollowUps(t *testing.T, streamed bool) {
 	if osName == "darwin" {
 		osName = "macos"
 	}
-	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "pool-flow", Directory: t.TempDir(), Provider: "codex", OS: osName, SlotCount: 1})
+	pool, err := local.CreateWorkerPool(setupCtx, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "pool-flow", Directory: t.TempDir(), Provider: "codex", OS: osName, SlotCount: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	slots, err := local.WorkerPoolSlots(ctx, pool.ID)
+	slots, err := local.WorkerPoolSlots(setupCtx, pool.ID)
 	if err != nil || len(slots) != 1 {
 		t.Fatalf("slots = %+v, err = %v", slots, err)
 	}
+	// Start the fixed action deadline after fixture setup so Windows database and
+	// server startup time does not reduce the time allowed for pool behavior.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
 	firstRelease := make(chan struct{})
 	secondRelease := make(chan struct{})
 	close(secondRelease)

@@ -21,12 +21,30 @@ import (
 )
 
 // taskCheckout opens the checkout shared by all native worker entry points.
-func taskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, reserved *os.File) (*os.File, error) {
+func taskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, reserved *os.File, followUp bool) (*os.File, error) {
 	conversation, err := retryValue(ctx, func() (*storage.Conversation, error) {
 		return client.Conversation(ctx, run.Project, run.ConversationID)
 	})
 	if err != nil || conversation == nil || conversation.TaskID == "" {
 		return nil, err
+	}
+	if followUp {
+		if conversation.Owner != run.Owner || conversation.Generation != run.ThreadGeneration {
+			return nil, storage.ErrTaskOwnership
+		}
+		task, err := client.Task(ctx, run.Project, conversation.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		if !storage.IsActiveTaskStatus(task.Status) {
+			// A follow-up continues the authenticated conversation without
+			// reclaiming its task. It still needs the same execution checkout.
+			project, err := checkoutProject(ctx, client, run.Project)
+			if err != nil || project == nil {
+				return nil, err
+			}
+			return provisionTaskCheckout(ctx, client, run, project, task, reserved)
+		}
 	}
 	return waitForTaskCheckout(ctx, client, run, conversation.TaskID, reserved)
 }
@@ -120,7 +138,7 @@ func waitForTaskCheckout(ctx context.Context, client *gatewayclient.Client, run 
 			return nil, fmt.Errorf("worker checkout task does not match its conversation")
 		}
 		if task.Status == "done" || task.Status == "cancelled" {
-			return nil, nil
+			return nil, errPoolTaskFinished
 		}
 		inspection := task.Kind == "delegated" && task.DelegationReady
 		var project *storage.ProjectOverview
@@ -294,7 +312,6 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 	if task.Handoff != nil && binding.Published {
 		request.HandoffID = task.Handoff.OperationID
 		request.HandoffCommit = task.Handoff.PublishedCommit
-		request.ForcedHandoff = task.Handoff.Forced
 	}
 	if task.MergePending && task.Submission != nil && !binding.LargeRepository {
 		request.IntegrationCommit = task.Submission.Commit

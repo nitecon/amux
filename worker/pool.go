@@ -82,27 +82,24 @@ func RunPool(parent context.Context, config PoolConfig) error {
 		go func() {
 			defer group.Done()
 			if err := runPoolSlot(ctx, config, *pool, slot); err != nil && ctx.Err() == nil {
-				select {
-				case results <- fmt.Errorf("worker pool slot %s: %w", slot.ID, err):
-				default:
-				}
-				cancel()
+				result := fmt.Errorf("worker pool slot %s: %w", slot.ID, err)
+				log.Error().Err(result).Msg("worker pool slot stopped")
+				results <- result
 			}
 		}()
 	}
 	go func() { group.Wait(); close(poolDone) }()
-	var result error
 	select {
-	case result = <-results:
 	case <-parent.Done():
 	case <-poolDone:
-		select {
-		case result = <-results:
-		default:
-		}
 	}
 	cancel()
 	group.Wait()
+	close(results)
+	var result error
+	for err := range results {
+		result = errors.Join(result, err)
+	}
 	return result
 }
 
@@ -138,13 +135,30 @@ func poolMachineMetadata() (string, *string) {
 }
 
 func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool, initial storage.WorkerPoolSlot) error {
-	slot := initial
+	slot, err := poolSlot(ctx, config.Store, pool.ID, initial.ID)
+	if err != nil {
+		return err
+	}
+	if slot.RunID != "" {
+		if _, err := config.Store.WorkerRun(ctx, slot.RunID); errors.Is(err, storage.ErrConversationNotFound) {
+			replacement := slot.Owner
+			replacement.InstanceID = uuid.NewString()
+			if err := config.Store.ClearMissingWorkerPoolRun(ctx, pool.ID, slot.ID, slot.RunID, replacement); err != nil {
+				return err
+			}
+			log.Warn().Str("project", pool.Project).Str("slot", slot.ID).Str("run", slot.RunID).Msg("released worker slot with missing recovery run")
+			slot.RunID, slot.Owner = "", replacement
+		} else if err != nil {
+			return err
+		}
+	}
 	var activeCancel context.CancelFunc
 	var activeDone chan error
 	activeTask := ""
 	var followUpDone chan error
 	var followUpCancel context.CancelFunc
-	checkoutWaiting := false
+	var followUpRetryAt time.Time
+	var followUpDelay time.Duration
 	defer func() {
 		if activeCancel != nil {
 			activeCancel()
@@ -186,6 +200,30 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		scan = ready
 		changes = config.Store.WorkerTaskChanges()
 	}
+	startFollowUp := func(polled bool) error {
+		if !polled || time.Now().Before(followUpRetryAt) {
+			return nil
+		}
+		id, err := pendingPoolFollowUp(ctx, config, pool, slot)
+		if err != nil {
+			log.Warn().Str("project", pool.Project).Err(err).Msg("could not check task conversation follow-ups")
+			return nil
+		}
+		if id == "" {
+			return nil
+		}
+		if err := poolPresence(ctx, config, pool, slot, true); err != nil {
+			return err
+		}
+		runCtx, stop := context.WithCancel(ctx)
+		followUpCancel = stop
+		followUpDone = make(chan error, 1)
+		done := followUpDone
+		go func() {
+			done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true})
+		}()
+		return nil
+	}
 	drain := config.Drain
 	for {
 		polled := false
@@ -221,6 +259,15 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			}
 			if err != nil {
 				log.Warn().Str("project", pool.Project).Str("session", slot.Owner.SessionID).Err(err).Msg("task conversation follow-up stopped")
+				if followUpDelay == 0 {
+					followUpDelay = time.Second
+				} else {
+					followUpDelay = min(2*followUpDelay, 30*time.Second)
+				}
+				followUpRetryAt = time.Now().Add(followUpDelay)
+			} else {
+				followUpDelay = 0
+				followUpRetryAt = time.Time{}
 			}
 			select {
 			case <-config.Drain:
@@ -330,8 +377,9 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				activeCtx, stop := context.WithCancel(ctx)
 				activeCancel = stop
 				activeDone = make(chan error, 1)
+				done := activeDone
 				go func() {
-					activeDone <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance})
+					done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance})
 				}()
 				continue
 			}
@@ -340,28 +388,6 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				return nil
 			default:
 			}
-			if polled {
-				id, err := pendingPoolFollowUp(ctx, config, pool, slot)
-				if err != nil {
-					log.Warn().Str("project", pool.Project).Err(err).Msg("could not check task conversation follow-ups")
-				}
-				if id != "" {
-					if err := poolPresence(ctx, config, pool, slot, true); err != nil {
-						return err
-					}
-					runCtx, stop := context.WithCancel(ctx)
-					followUpCancel = stop
-					followUpDone = make(chan error, 1)
-					done := followUpDone
-					go func() {
-						done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true})
-					}()
-					continue
-				}
-				if config.StreamAssignments && !checkoutWaiting {
-					continue
-				}
-			}
 			var pending storage.PendingWorkerTask
 			if config.StreamAssignments {
 				pending, err = config.Store.PendingWorkerTask(ctx, pool.Server, pool.Project, slot.Owner)
@@ -369,16 +395,17 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 					return err
 				}
 				if pending.TaskID == "" {
+					if err := startFollowUp(polled); err != nil {
+						return err
+					}
 					continue
 				}
 			}
 			reserved, err := reserveLargeCheckout(ctx, config.Client, pool.Project, pool.Directory, pending.TaskID, slot.Owner)
 			if err != nil {
-				checkoutWaiting = true
 				log.Debug().Str("project", pool.Project).Err(err).Msg("worker assignment is waiting for an available checkout")
 				continue
 			}
-			checkoutWaiting = false
 			adopt := func() (*storage.WorkerAssignment, error) {
 				return config.Client.AdoptWorkerTask(ctx, pool.Project, pending.TaskID, slot.Owner, pool.Goal)
 			}
@@ -406,6 +433,10 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 						return err
 					}
 					scan = ready
+					continue
+				}
+				if err := startFollowUp(polled); err != nil {
+					return err
 				}
 				continue
 			}
@@ -435,8 +466,9 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			activeCtx, stop := context.WithCancel(ctx)
 			activeCancel = stop
 			activeDone = make(chan error, 1)
+			done := activeDone
 			go func() {
-				activeDone <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, checkoutReserved: reserved})
+				done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, checkoutReserved: reserved})
 			}()
 		}
 	}

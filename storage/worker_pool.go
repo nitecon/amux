@@ -298,6 +298,26 @@ func (s *Store) NextWorkerPoolReport(ctx context.Context, poolID, slotID string)
 	return slot, nil
 }
 
+// ClearMissingWorkerPoolRun saves a replacement owner only while the expected
+// slot still references a run absent from the current journal.
+func (s *Store) ClearMissingWorkerPoolRun(ctx context.Context, poolID, slotID, runID string, owner agent.Origin) error {
+	encoded, err := json.Marshal(owner)
+	if err != nil {
+		return err
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE amux_worker_pool_slots SET run_id='',owner_json=?
+ WHERE pool_id=? AND id=? AND run_id=? AND run_id!=''
+ AND NOT EXISTS(SELECT 1 FROM amux_thread_worker_runs WHERE id=amux_worker_pool_slots.run_id)`, string(encoded), poolID, slotID, runID)
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err == nil && changed != 1 {
+		return ErrWorkerPoolConflict
+	}
+	return err
+}
+
 func sameWorkerPoolRunConfig(pool *WorkerPool, run WorkerRun) bool {
 	return run.Server == pool.Server && run.Project == pool.Project && run.Directory == pool.Directory && run.Owner.Provider == pool.Provider && run.Owner.OS == pool.OS && slices.Equal(run.Command, pool.Command) && sameOptionalString(run.Goal, pool.Goal)
 }
@@ -344,7 +364,10 @@ func (s *Store) AttachWorkerPoolRun(ctx context.Context, poolID, slotID string, 
 	if run.Owner != slot.Owner {
 		return ErrWorkerPoolConflict
 	}
-	if run.NativeSessionID != "" || run.PendingInstanceID != "" || run.CommandCursor != 0 || run.EventCursor != 0 || run.OutboxCursor != 0 {
+	// The gateway can reassign the same conversation to this stable session
+	// after a completed turn, retaining its provider session. Progress remains
+	// local to the new run and must start empty.
+	if run.PendingInstanceID != "" || run.CommandCursor != 0 || run.EventCursor != 0 || run.OutboxCursor != 0 {
 		return ErrWorkerPoolInput
 	}
 	if _, err = readWorkerRun(ctx, tx, run.ID); err == nil {

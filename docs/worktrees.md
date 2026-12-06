@@ -52,6 +52,8 @@ agent opens its own worktree for that commit on the existing branch. In the
 confirmation saves the request locally. The worker checks the clean checkout
 and remote branch again after draining the current turn, before transferring
 ownership. Forced handoff uses published Git without waiting on the sender.
+It does not authorize deleting local work. A dirty or divergent receiving
+checkout blocks execution until its unpublished work is reconciled.
 Record the repository identity, remote, branch, and prefix when the branch is
 first published. Confirm that the receiving checkout belongs to the same
 repository and can fetch the recorded commit.
@@ -116,10 +118,8 @@ uses a worktree. Large repositories use the assigned existing checkout.
 
 1. **The folder exists.** Fetch the task branch and fast-forward. If the folder
    has uncommitted changes or has diverged from the remote branch, stop and
-   report on the task. Never reset. The exception is a folder left by an
-   execution that was fenced by forced reassignment: after verifying the old
-   worker has stopped and the checkout lock is held, its unpublished changes
-   are discarded and the folder is brought to the published branch.
+   report on the task. Preserve unpublished work, including after forced
+   reassignment; never reset or discard it.
 2. **The folder is missing and the branch is on the remote.** Fetch the branch
    and add the worktree from it.
 3. **Neither exists on first checkout.** Create the branch, add the worktree,
@@ -141,8 +141,12 @@ Only pushed commits reach another machine. Handoff therefore means pushed:
   review.
 - Ignored and untracked files, including build output, do not travel. A fresh
   worktree needs its own build.
-- Forced reassignment discards the failed execution's unpublished work. The
-  successor starts from the last published commit. See
+- Forced reassignment preserves unpublished work in existing checkouts. A
+  clean successor checkout starts from the last published commit; dirty or
+  divergent checkouts block. Once the old writer has stopped, an operator can
+  reconcile and publish the recovered work to the bound task branch; the
+  waiting worker retries. Timed forced handoffs do not pin a commit. A voluntary
+  handoff pins its verified commit and blocks if the branch has since advanced. See
   [delegation and recovery](goals/tasks.md#delegation-and-recovery).
 
 One agent writes in a task folder at a time. The author, each subtask, and the
@@ -249,8 +253,9 @@ checkout and use its existing task branch. Do not create another worktree.”
   subtask uses its recorded base according to the parent’s integration state.
   A review gets its own worktree at the submitted commit.
 - **Handoff and cleanup.** Same-project delegation requires a verified published
-  commit. Forced reassignment discards unpublished work, and the successor
-  starts from the last published commit. The successor preloads the existing
+  commit. Forced reassignment preserves unpublished local work and blocks a
+  dirty or divergent checkout. A clean successor starts from the last published
+  commit. The successor preloads the existing
   server conversation before execution. When a task and its subtasks close,
   Amux removes their worktrees on every machine with the project, and a
   reconciliation loop catches any that were missed. The maintenance hook

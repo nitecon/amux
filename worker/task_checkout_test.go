@@ -19,8 +19,7 @@ import (
 )
 
 func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -55,7 +54,9 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	opened := errors.New("provider fixture has opened")
-	err = Run(ctx, Config{Store: local, Client: client, RunID: run.ID, Open: func(ctx context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
+	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	err = Run(runCtx, Config{Store: local, Client: client, RunID: run.ID, Open: func(ctx context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
 		if filepath.Base(run.Directory) != task.ID || !worktrees.New(run.Directory).IsManagedWorktree(ctx) {
 			t.Fatalf("provider opened in the wrong directory: %s", run.Directory)
 		}
@@ -75,6 +76,44 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 	}})
 	if !errors.Is(err, opened) {
 		t.Fatalf("provider did not open: %v", err)
+	}
+	saved, err := local.WorkerRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := "Confirm this result."
+	if _, err := remote.UpdateTaskWorkflow(ctx, pool.Project, task.ID, storage.TaskWorkflowUpdate{Status: "user_review", ReviewAction: &review, Changeset: json.RawMessage("null")}, &saved.Owner); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"user_review", "done"} {
+		if status == "done" {
+			if _, err := remote.UpdateTaskWorkflow(ctx, pool.Project, task.ID, storage.TaskWorkflowUpdate{Status: "done", Policy: storage.TaskTransitionPolicy{HumanRequest: true}}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Run("follow-up in "+status, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			attempt := *saved
+			lease, err := taskCheckout(ctx, client, &attempt, nil, true)
+			if err != nil {
+				t.Fatalf("follow-up cannot reopen task checkout: %v", err)
+			}
+			if lease != nil {
+				defer lease.Close()
+			}
+			if lease == nil || filepath.Base(attempt.Directory) != task.ID {
+				t.Fatalf("follow-up used main checkout: %+v", attempt)
+			}
+			if other, err := worktrees.New(attempt.Directory).LockCheckout(); err == nil {
+				_ = other.Close()
+				t.Fatal("follow-up did not retain checkout lease")
+			}
+			detail, err := client.Task(ctx, pool.Project, task.ID)
+			if err != nil || detail.Status != status {
+				t.Fatalf("follow-up changed task workflow: %+v, %v", detail, err)
+			}
+		})
 	}
 }
 
@@ -134,7 +173,9 @@ func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {
 }
 
 func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// This fixture starts many Git processes; Windows CI can spend most of a
+	// short deadline creating the two repositories under package-level load.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", true, http.DefaultTransport)
 	defer remote.Close()

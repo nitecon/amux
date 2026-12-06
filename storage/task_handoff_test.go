@@ -112,7 +112,7 @@ func TestTimedHandoffSettlesTheFourthQuietInterval(t *testing.T) {
 			}
 			tick(final)
 			detail, err = s.Task(ctx, "demo", task.ID)
-			if err != nil || detail.Task.Status != "todo" || detail.Task.Handoff == nil || !detail.Task.Handoff.Forced {
+			if err != nil || detail.Task.Status != "todo" || detail.Task.Handoff == nil || !detail.Task.Handoff.Forced || detail.Task.Handoff.PublishedCommit != "" {
 				t.Fatalf("inactivity did not settle ownership: %+v %v", detail, err)
 			}
 			if hasTarget && (detail.Task.OwnerOrigin == nil || *detail.Task.OwnerOrigin != recipient) || !hasTarget && detail.Task.OwnerOrigin != nil {
