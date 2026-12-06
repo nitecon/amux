@@ -13,6 +13,26 @@ import (
 	"testing"
 )
 
+func TestEmptyMutationPathsPreserveCheckout(t *testing.T) {
+	for name, operation := range map[string]func(context.Context, string) error{
+		"copy source":      func(ctx context.Context, dir string) error { return Copy(ctx, dir, "", "copy") },
+		"copy destination": func(ctx context.Context, dir string) error { return Copy(ctx, dir, "source", "") },
+		"move source":      func(ctx context.Context, dir string) error { return Move(ctx, dir, "", "moved") },
+		"move destination": func(ctx context.Context, dir string) error { return Move(ctx, dir, "source", "") },
+		"mkdir":            func(ctx context.Context, dir string) error { return Mkdir(ctx, dir, "") },
+		"remove":           func(ctx context.Context, dir string) error { return Remove(ctx, dir, "") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFixture(t, dir, "source", "preserved")
+			if err := operation(t.Context(), dir); err == nil {
+				t.Error("empty mutation path was accepted")
+			}
+			assertFile(t, dir, "source", "preserved")
+		})
+	}
+}
+
 func TestCopyProtectsSourceAliases(t *testing.T) {
 	for _, name := range []string{"same", "hardlink", "symlink"} {
 		t.Run(name, func(t *testing.T) {

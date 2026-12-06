@@ -25,6 +25,9 @@ func Copy(ctx context.Context, directory, src, dst string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := validateMutationPaths(src, dst); err != nil {
+		return err
+	}
 	info, err := os.Stat(source)
 	if err == nil && info.IsDir() {
 		if err := rejectCopyIntoSource(source, destination); err != nil {
@@ -41,6 +44,9 @@ func Move(ctx context.Context, directory, src, dst string) error {
 	source := resolveMutationPath(directory, src)
 	destination := resolveMutationPath(directory, dst)
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := validateMutationPaths(src, dst); err != nil {
 		return err
 	}
 	if filepath.Clean(source) == filepath.Clean(destination) {
@@ -74,6 +80,9 @@ func Mkdir(ctx context.Context, directory, path string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := validateMutationPaths(path); err != nil {
+		return err
+	}
 	target := resolveMutationPath(directory, path)
 	if err := mkdirAllLikeRust(target); err != nil {
 		return mutationError("Failed to create directory "+path, err)
@@ -87,6 +96,9 @@ func Remove(ctx context.Context, directory, path string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := validateMutationPaths(path); err != nil {
+		return err
+	}
 	target := resolveMutationPath(directory, path)
 	info, err := os.Stat(target)
 	if err == nil && info.IsDir() {
@@ -97,6 +109,15 @@ func Remove(ctx context.Context, directory, path string) error {
 	}
 	if err := os.Remove(target); err != nil {
 		return mutationError("Failed to remove file "+path, err)
+	}
+	return nil
+}
+
+func validateMutationPaths(paths ...string) error {
+	for _, path := range paths {
+		if path == "" {
+			return fmt.Errorf("file operation paths must not be empty")
+		}
 	}
 	return nil
 }

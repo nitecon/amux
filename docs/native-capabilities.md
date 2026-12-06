@@ -186,7 +186,9 @@ Native `amux tools cp`, `mv`, `mkdir`, and `rm` use the same checkout filesystem
 implementation as the package APIs. Ordinary mutations retain the reference's
 messages and effects. Copy deliberately rejects source aliases and recursive
 destinations: the pinned helper truncates a file copied onto itself or a
-hardlink. Native summary reads current checkout metadata without a stored-index
+hardlink. Empty mutation operands are rejected before filesystem changes; they
+must not resolve to the selected checkout directory. Native summary reads
+current checkout metadata without a stored-index
 notice; it excludes file symlinks outside the selected checkout and counts
 internal aliases deterministically. MCP now exposes native `tree`, `list`,
 `file_ops`, and `project_summary`, using the separately shipped agent-tools

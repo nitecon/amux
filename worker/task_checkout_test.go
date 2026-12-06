@@ -19,8 +19,7 @@ import (
 )
 
 func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -55,7 +54,9 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	opened := errors.New("provider fixture has opened")
-	err = Run(ctx, Config{Store: local, Client: client, RunID: run.ID, Open: func(ctx context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
+	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	err = Run(runCtx, Config{Store: local, Client: client, RunID: run.ID, Open: func(ctx context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
 		if filepath.Base(run.Directory) != task.ID || !worktrees.New(run.Directory).IsManagedWorktree(ctx) {
 			t.Fatalf("provider opened in the wrong directory: %s", run.Directory)
 		}
@@ -91,6 +92,8 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 			}
 		}
 		t.Run("follow-up in "+status, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
 			attempt := *saved
 			lease, err := taskCheckout(ctx, client, &attempt, nil, true)
 			if err != nil {

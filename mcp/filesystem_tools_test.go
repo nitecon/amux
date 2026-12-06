@@ -34,10 +34,15 @@ func TestFilesystemToolArgumentsAndDefaults(t *testing.T) {
 		{"file_ops", `{}`, true, ""},
 		{"file_ops", `{"operation":"copy","src":"visible"}`, true, ""},
 		{"file_ops", `{"operation":"bad","src":"visible"}`, true, ""},
+		{"file_ops", `{"operation":"remove","src":""}`, true, ""},
+		{"file_ops", `{"operation":"copy","src":"visible","dst":""}`, true, ""},
 	} {
 		got := callFilesystemTool(context.Background(), dir, tc.name, json.RawMessage(tc.args))
 		if got.IsError != tc.fail || len(got.Content) != 1 || !strings.Contains(got.Content[0].Text, tc.contains) {
 			t.Errorf("%s %s: %+v", tc.name, tc.args, got)
 		}
+	}
+	if content, err := os.ReadFile(filepath.Join(dir, "visible")); err != nil || string(content) != "data" {
+		t.Fatalf("invalid mutation changed checkout content: %q %v", content, err)
 	}
 }
