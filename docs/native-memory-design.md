@@ -122,23 +122,19 @@ Reusable server infrastructure is already present:
   authenticated list, push, pull, project discovery, and OKF capability routes.
   The route checks project existence and strips OKF fields unless the client
   requests the advertised `okf-markdown-v1` capability.
-- [`storage/gateway_memory_push.go`](../storage/gateway_memory_push.go) already
-  implements atomic per-project revisions, client/local-to-gateway ID links,
-  content hashes, idempotent duplicate recognition, base-revision conflict
-  results, tombstones, provenance, and bounded OKF envelopes/documents/depth
-  and node counts. These are important contracts to retain.
-
-However, `storage/gateway_memory_push.go` currently contains domain decisions
-that the native package boundary assigns to `memory/`: memory-type/scope
-validation (including `working_context` restrictions), tag normalization,
-content hashing, tombstone payload interpretation, OKF envelope/document
-validation, duplicate/equivalence policy, and the create/update/conflict choice
-inside `pushGatewayMemoryItem`. `storage/gateway_memories.go` also owns query
-filter interpretation and limit clamping. Move those policies into
-`memory/`; retain SQL transactions, identity/revision uniqueness, guarded
-mutations, foreign keys, and atomic result persistence as storage operations.
-Keep gateway authentication, project authorization, HTTP decoding, and wire
-compatibility in the gateway adapter.
+- [`memory/push.go`](../memory/push.go) owns memory-type/scope validation,
+  tag normalization, content hashing, tombstone interpretation, OKF validation,
+  duplicate recognition, and create/update/conflict decisions. Existing wire
+  responses, client links, and per-project revisions are preserved.
+- [`memory/query.go`](../memory/query.go) owns scope resolution, search pattern
+  construction, pagination, pull conflicts, and discovery response shaping.
+  This preserves existing filtered record reads; semantic retrieval is still
+  a separate unfinished gate.
+- [`storage/gateway_memory_records.go`](../storage/gateway_memory_records.go)
+  exposes a transaction with record, revision, project, and client-link CRUD.
+  Storage retains SQL, foreign keys, serialization, and atomic commits. The
+  memory package supplies complete records and domain choices. HTTP decoding,
+  authentication, and capability negotiation remain in the gateway adapter.
 
 There is no Go `gateway/client` memory transport wrapper in the inspected tree.
 The routes are reusable server-side APIs, but enrolled clients need a thin

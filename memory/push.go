@@ -1,9 +1,8 @@
-package storage
+package memory
 
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -15,22 +14,23 @@ import (
 
 	"github.com/google/uuid"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/storage"
 )
 
-const GatewayMemoryBatchLimit = 500
+const PushBatchLimit = 500
 
 const (
-	GatewayMemoryOKFMaxEnvelopeBytes = 1 << 20
-	GatewayMemoryOKFMaxDocumentBytes = 512 << 10
-	GatewayMemoryOKFMaxDepth         = 16
-	GatewayMemoryOKFMaxNodes         = 16384
+	OKFMaxEnvelopeBytes = 1 << 20
+	OKFMaxDocumentBytes = 512 << 10
+	OKFMaxDepth         = 16
+	OKFMaxNodes         = 16384
 )
 
-type GatewayMemoryPushSource struct {
+type PushSource struct {
 	AgentID, Hostname, ClientID, ClientVersion *string
 }
 
-type GatewayMemoryPushItem struct {
+type PushItem struct {
 	LocalMemoryID   *string         `json:"local_memory_id"`
 	ClientID        *string         `json:"client_id"`
 	GatewayMemoryID *string         `json:"gateway_memory_id"`
@@ -51,18 +51,18 @@ type GatewayMemoryPushItem struct {
 	Deleted         bool            `json:"deleted"`
 }
 
-func (item GatewayMemoryPushItem) memoryType() *string {
+func (item PushItem) memoryType() *string {
 	if item.MemoryType != nil {
 		return item.MemoryType
 	}
 	return item.Type
 }
 
-func (item GatewayMemoryPushItem) okfPresent() bool {
+func (item PushItem) okfPresent() bool {
 	return len(item.OKF) != 0 && !strings.EqualFold(strings.TrimSpace(string(item.OKF)), "null")
 }
 
-func memoryOKFMatches(item GatewayMemoryPushItem, record GatewayMemory) bool {
+func memoryOKFMatches(item PushItem, record storage.GatewayMemory) bool {
 	if !item.okfPresent() {
 		return true
 	}
@@ -84,7 +84,7 @@ func memoryOKFMatches(item GatewayMemoryPushItem, record GatewayMemory) bool {
 	return err == nil && reflect.DeepEqual(want, have)
 }
 
-func (item *GatewayMemoryPushItem) tombstoneRequested() bool {
+func (item *PushItem) tombstoneRequested() bool {
 	if item.Deleted {
 		return true
 	}
@@ -103,7 +103,7 @@ func (item *GatewayMemoryPushItem) tombstoneRequested() bool {
 	return false
 }
 
-type GatewayMemoryPushConflict struct {
+type PushConflict struct {
 	GatewayMemoryID      string `json:"gateway_memory_id"`
 	BaseGatewayRevision  *int64 `json:"base_gateway_revision"`
 	RemoteServerRevision int64  `json:"remote_server_revision"`
@@ -112,21 +112,21 @@ type GatewayMemoryPushConflict struct {
 	Reason               string `json:"reason"`
 }
 
-type GatewayMemoryPushResult struct {
-	Action          string                     `json:"action"`
-	LocalMemoryID   *string                    `json:"local_memory_id,omitempty"`
-	ClientID        *string                    `json:"client_id,omitempty"`
-	GatewayMemoryID *string                    `json:"gateway_memory_id,omitempty"`
-	ServerRevision  *int64                     `json:"server_revision,omitempty"`
-	ContentHash     *string                    `json:"content_hash,omitempty"`
-	Conflict        *GatewayMemoryPushConflict `json:"conflict,omitempty"`
-	Error           *string                    `json:"error,omitempty"`
+type PushResult struct {
+	Action          string        `json:"action"`
+	LocalMemoryID   *string       `json:"local_memory_id,omitempty"`
+	ClientID        *string       `json:"client_id,omitempty"`
+	GatewayMemoryID *string       `json:"gateway_memory_id,omitempty"`
+	ServerRevision  *int64        `json:"server_revision,omitempty"`
+	ContentHash     *string       `json:"content_hash,omitempty"`
+	Conflict        *PushConflict `json:"conflict,omitempty"`
+	Error           *string       `json:"error,omitempty"`
 }
 
-type GatewayMemoryPushResponse struct {
-	ProjectIdent   string                    `json:"project_ident"`
-	ServerRevision int64                     `json:"server_revision"`
-	Results        []GatewayMemoryPushResult `json:"results"`
+type PushResponse struct {
+	ProjectIdent   string       `json:"project_ident"`
+	ServerRevision int64        `json:"server_revision"`
+	Results        []PushResult `json:"results"`
 }
 
 func cleanMemoryString(value *string) *string {
@@ -165,61 +165,62 @@ func normalizedGatewayMemoryType(value string, global bool) (string, error) {
 	return value, nil
 }
 
-func pushResult(action string, item GatewayMemoryPushItem, clientID *string) GatewayMemoryPushResult {
-	return GatewayMemoryPushResult{Action: action, LocalMemoryID: cleanMemoryString(item.LocalMemoryID), ClientID: clientID, GatewayMemoryID: cleanMemoryString(item.GatewayMemoryID)}
+func pushResult(action string, item PushItem, clientID *string) PushResult {
+	return PushResult{Action: action, LocalMemoryID: cleanMemoryString(item.LocalMemoryID), ClientID: clientID, GatewayMemoryID: cleanMemoryString(item.GatewayMemoryID)}
 }
 
-func rejectedMemoryPush(item GatewayMemoryPushItem, clientID *string, message string) GatewayMemoryPushResult {
+func rejectedMemoryPush(item PushItem, clientID *string, message string) PushResult {
 	result := pushResult("rejected", item, clientID)
 	result.Error = &message
 	return result
 }
 
-func (s *Store) PushGatewayMemories(ctx context.Context, projectIdent string, source GatewayMemoryPushSource, items []GatewayMemoryPushItem) (*GatewayMemoryPushResponse, error) {
+// Push applies a durable-memory batch atomically, including client links and
+// revisions. Validation and conflict decisions precede the storage CRUD calls.
+func Push(ctx context.Context, s *storage.Store, projectIdent string, source PushSource, items []PushItem) (*PushResponse, error) {
 	projectIdent = projectid.NormalizeIdent(projectIdent)
-	if len(items) > GatewayMemoryBatchLimit {
-		return nil, fmt.Errorf("memory push batch exceeds %d records", GatewayMemoryBatchLimit)
+	if len(items) > PushBatchLimit {
+		return nil, fmt.Errorf("memory push batch exceeds %d records", PushBatchLimit)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	var response *PushResponse
+	err := s.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+		global := projectIdent == GlobalScopeIdent
+		if global {
+			if err := tx.InsertProjectIfMissing(ctx, storage.Project{Ident: projectIdent, ChannelName: projectIdent, RoomID: projectIdent, Kind: "adhoc", CreatedAt: gatewayMemoryNow()}); err != nil {
+				return err
+			}
+		} else {
+			exists, err := tx.ProjectExists(ctx, projectIdent)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				rejected := rejectMissingGatewayMemoryProject(projectIdent, source, items)
+				response = &rejected
+				return nil
+			}
+		}
+		response = &PushResponse{ProjectIdent: projectIdent, Results: make([]PushResult, 0, len(items))}
+		for _, item := range items {
+			result, err := pushGatewayMemoryItem(ctx, tx, projectIdent, source, item, global)
+			if err != nil {
+				return err
+			}
+			response.Results = append(response.Results, result)
+		}
+		var err error
+		response.ServerRevision, err = tx.Revision(ctx, projectIdent)
+		return err
+	})
 	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	global := projectIdent == GatewayGlobalMemoryProjectIdent
-	if global {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO projects(ident,channel_name,room_id,created_at,kind) VALUES(?,?,?,?,'adhoc') ON CONFLICT(ident) DO NOTHING`, projectIdent, projectIdent, projectIdent, gatewayMemoryNow()); err != nil {
-			return nil, err
-		}
-	} else {
-		var exists int
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM projects WHERE ident=?)", projectIdent).Scan(&exists); err != nil {
-			return nil, err
-		}
-		if exists == 0 {
-			response := rejectMissingGatewayMemoryProject(projectIdent, source, items)
-			return &response, nil
-		}
-	}
-	response := &GatewayMemoryPushResponse{ProjectIdent: projectIdent, Results: make([]GatewayMemoryPushResult, 0, len(items))}
-	for _, item := range items {
-		result, err := pushGatewayMemoryItem(ctx, tx, projectIdent, source, item, global)
-		if err != nil {
-			return nil, err
-		}
-		response.Results = append(response.Results, result)
-	}
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(server_revision),0) FROM gateway_memories WHERE project_ident=?", projectIdent).Scan(&response.ServerRevision); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return response, nil
 }
 
-func rejectMissingGatewayMemoryProject(project string, source GatewayMemoryPushSource, items []GatewayMemoryPushItem) GatewayMemoryPushResponse {
+func rejectMissingGatewayMemoryProject(project string, source PushSource, items []PushItem) PushResponse {
 	message := fmt.Sprintf("project '%s' not found on gateway", project)
-	response := GatewayMemoryPushResponse{ProjectIdent: project, Results: make([]GatewayMemoryPushResult, 0, len(items))}
+	response := PushResponse{ProjectIdent: project, Results: make([]PushResult, 0, len(items))}
 	for _, item := range items {
 		clientID := cleanMemoryString(item.ClientID)
 		if clientID == nil {
@@ -230,14 +231,14 @@ func rejectMissingGatewayMemoryProject(project string, source GatewayMemoryPushS
 	return response
 }
 
-func pushGatewayMemoryItem(ctx context.Context, tx *sql.Tx, project string, source GatewayMemoryPushSource, item GatewayMemoryPushItem, global bool) (GatewayMemoryPushResult, error) {
+func pushGatewayMemoryItem(ctx context.Context, tx *storage.GatewayMemoryTx, project string, source PushSource, item PushItem, global bool) (PushResult, error) {
 	var err error
 	clientID := cleanMemoryString(item.ClientID)
 	if clientID == nil {
 		clientID = cleanMemoryString(source.ClientID)
 	}
 	localID, gatewayID := cleanMemoryString(item.LocalMemoryID), cleanMemoryString(item.GatewayMemoryID)
-	reject := func(message string) (GatewayMemoryPushResult, error) {
+	reject := func(message string) (PushResult, error) {
 		return rejectedMemoryPush(item, clientID, message), nil
 	}
 	if item.Scope != nil {
@@ -252,18 +253,18 @@ func pushGatewayMemoryItem(ctx context.Context, tx *sql.Tx, project string, sour
 	if err := validateGatewayMemoryOKF(item); err != nil {
 		return reject(err.Error())
 	}
-	var record GatewayMemory
+	var record storage.GatewayMemory
 	exists := false
 	if gatewayID != nil {
-		record, exists, err = readGatewayMemory(ctx, tx, project, *gatewayID)
+		record, exists, err = tx.Memory(ctx, project, *gatewayID)
 		if err != nil {
-			return GatewayMemoryPushResult{}, err
+			return PushResult{}, err
 		}
 		if !exists {
 			if item.tombstoneRequested() {
-				revision, err := gatewayMemoryRevision(ctx, tx, project)
+				revision, err := tx.Revision(ctx, project)
 				if err != nil {
-					return GatewayMemoryPushResult{}, err
+					return PushResult{}, err
 				}
 				hash := cleanMemoryString(item.ContentHash)
 				result := pushResult("tombstoned", item, clientID)
@@ -274,13 +275,15 @@ func pushGatewayMemoryItem(ctx context.Context, tx *sql.Tx, project string, sour
 			return reject("gateway_memory_id was not found for this project")
 		}
 	} else if clientID != nil && localID != nil {
-		var linkedID string
-		err = tx.QueryRowContext(ctx, `SELECT gateway_memory_id FROM gateway_memory_client_links WHERE project_ident=? AND client_id=? AND local_memory_id=?`, project, *clientID, *localID).Scan(&linkedID)
-		if err == nil {
-			record, exists, err = readGatewayMemory(ctx, tx, project, linkedID)
+		linkedID, lookupErr := tx.LinkedMemoryID(ctx, project, *clientID, *localID)
+		if lookupErr != nil {
+			return PushResult{}, lookupErr
 		}
-		if err != nil && err != sql.ErrNoRows {
-			return GatewayMemoryPushResult{}, err
+		if linkedID != "" {
+			record, exists, err = tx.Memory(ctx, project, linkedID)
+		}
+		if err != nil {
+			return PushResult{}, err
 		}
 	}
 	if item.tombstoneRequested() {
@@ -292,13 +295,13 @@ func pushGatewayMemoryItem(ctx context.Context, tx *sql.Tx, project string, sour
 		}
 		if record.TombstonedAt != nil {
 			if err := upsertGatewayMemoryLink(ctx, tx, project, clientID, localID, record.ID); err != nil {
-				return GatewayMemoryPushResult{}, err
+				return PushResult{}, err
 			}
 			return gatewayMemoryResult("linked", item, clientID, record), nil
 		}
 		record, err = tombstoneGatewayMemory(ctx, tx, project, record, source, clientID, localID)
 		if err != nil {
-			return GatewayMemoryPushResult{}, err
+			return PushResult{}, err
 		}
 		return gatewayMemoryResult("tombstoned", item, clientID, record), nil
 	}
@@ -315,7 +318,7 @@ func pushGatewayMemoryItem(ctx context.Context, tx *sql.Tx, project string, sour
 		if item.BaseRevision != nil && *item.BaseRevision != record.ServerRevision {
 			if record.ContentHash == hash && record.TombstonedAt == nil && matches {
 				if err := upsertGatewayMemoryLink(ctx, tx, project, clientID, localID, record.ID); err != nil {
-					return GatewayMemoryPushResult{}, err
+					return PushResult{}, err
 				}
 				return gatewayMemoryResult("linked", item, clientID, record), nil
 			}
@@ -338,20 +341,20 @@ func pushGatewayMemoryItem(ctx context.Context, tx *sql.Tx, project string, sour
 		newTags, _ := json.Marshal(tags)
 		if record.ContentHash == hash && record.MemoryType == typ && matches && string(oldTags) == string(newTags) && record.TombstonedAt == nil {
 			if err := upsertGatewayMemoryLink(ctx, tx, project, clientID, localID, record.ID); err != nil {
-				return GatewayMemoryPushResult{}, err
+				return PushResult{}, err
 			}
 			return gatewayMemoryResult("linked", item, clientID, record), nil
 		}
 		record, err = updateGatewayMemory(ctx, tx, project, record, item, source, clientID, localID, content, typ, tags, hash)
 		if err != nil {
-			return GatewayMemoryPushResult{}, err
+			return PushResult{}, err
 		}
 		return gatewayMemoryResult("updated", item, clientID, record), nil
 	}
-	var duplicate GatewayMemory
-	duplicate, exists, err = readActiveMemoryByHash(ctx, tx, project, hash)
+	var duplicate storage.GatewayMemory
+	duplicate, exists, err = tx.ActiveMemoryByHash(ctx, project, hash)
 	if err != nil {
-		return GatewayMemoryPushResult{}, err
+		return PushResult{}, err
 	}
 	if exists {
 		matches := (item.ConceptHash == nil || (duplicate.ConceptHash != nil && *item.ConceptHash == *duplicate.ConceptHash)) && memoryOKFMatches(item, duplicate)
@@ -359,7 +362,7 @@ func pushGatewayMemoryItem(ctx context.Context, tx *sql.Tx, project string, sour
 			return memoryConflictResult(item, clientID, duplicate), nil
 		}
 		if err := upsertGatewayMemoryLink(ctx, tx, project, clientID, localID, duplicate.ID); err != nil {
-			return GatewayMemoryPushResult{}, err
+			return PushResult{}, err
 		}
 		return gatewayMemoryResult("linked", item, clientID, duplicate), nil
 	}
@@ -377,12 +380,12 @@ func pushGatewayMemoryItem(ctx context.Context, tx *sql.Tx, project string, sour
 	}
 	record, err = createGatewayMemory(ctx, tx, project, item, source, clientID, localID, content, typ, tags, hash)
 	if err != nil {
-		return GatewayMemoryPushResult{}, err
+		return PushResult{}, err
 	}
 	return gatewayMemoryResult("created", item, clientID, record), nil
 }
 
-func validateGatewayMemoryOKF(item GatewayMemoryPushItem) error {
+func validateGatewayMemoryOKF(item PushItem) error {
 	if item.ConceptHash != nil && !validMemoryHash(*item.ConceptHash) {
 		return fmt.Errorf("concept_hash must be a lowercase SHA-256 hex digest")
 	}
@@ -403,7 +406,7 @@ func validateGatewayMemoryOKF(item GatewayMemoryPushItem) error {
 	var visit func(any, int) error
 	visit = func(current any, depth int) error {
 		nodes++
-		if depth > GatewayMemoryOKFMaxDepth || nodes > GatewayMemoryOKFMaxNodes {
+		if depth > OKFMaxDepth || nodes > OKFMaxNodes {
 			return fmt.Errorf("okf exceeds nesting or node limit")
 		}
 		switch v := current.(type) {
@@ -432,7 +435,7 @@ func validateGatewayMemoryOKF(item GatewayMemoryPushItem) error {
 	if err := visit(value, 1); err != nil {
 		return err
 	}
-	if len(item.OKF) > GatewayMemoryOKFMaxEnvelopeBytes {
+	if len(item.OKF) > OKFMaxEnvelopeBytes {
 		return fmt.Errorf("okf exceeds envelope byte limit")
 	}
 	object, ok := value.(map[string]any)
@@ -464,7 +467,7 @@ func validateGatewayMemoryOKF(item GatewayMemoryPushItem) error {
 	if !ok {
 		return fmt.Errorf("okf document must be a string")
 	}
-	if len(document) > GatewayMemoryOKFMaxDocumentBytes {
+	if len(document) > OKFMaxDocumentBytes {
 		return fmt.Errorf("okf document exceeds byte limit")
 	}
 	return nil
@@ -482,30 +485,8 @@ func validMemoryHash(value string) bool {
 	return true
 }
 
-func readGatewayMemory(ctx context.Context, q queryer, project, id string) (GatewayMemory, bool, error) {
-	item, err := readGatewayMemoryByID(ctx, q, project, id)
-	if err == sql.ErrNoRows {
-		return GatewayMemory{}, false, nil
-	}
-	return item, err == nil, err
-}
-func readGatewayMemoryByID(ctx context.Context, q queryer, project, id string) (GatewayMemory, error) {
-	return scanGatewayMemory(q.QueryRowContext(ctx, gatewayMemorySelect+` WHERE project_ident=? AND id=?`, project, id))
-}
-func readActiveMemoryByHash(ctx context.Context, q queryer, project, hash string) (GatewayMemory, bool, error) {
-	item, err := scanGatewayMemory(q.QueryRowContext(ctx, gatewayMemorySelect+` WHERE project_ident=? AND content_hash=? AND tombstoned_at IS NULL ORDER BY server_revision LIMIT 1`, project, hash))
-	if err == sql.ErrNoRows {
-		return GatewayMemory{}, false, nil
-	}
-	return item, err == nil, err
-}
-func gatewayMemoryRevision(ctx context.Context, q queryer, project string) (int64, error) {
-	var revision int64
-	err := q.QueryRowContext(ctx, "SELECT COALESCE(MAX(server_revision),0) FROM gateway_memories WHERE project_ident=?", project).Scan(&revision)
-	return revision, err
-}
-func nextGatewayMemoryRevision(ctx context.Context, q queryer, project string) (int64, error) {
-	revision, err := gatewayMemoryRevision(ctx, q, project)
+func nextGatewayMemoryRevision(ctx context.Context, tx *storage.GatewayMemoryTx, project string) (int64, error) {
+	revision, err := tx.Revision(ctx, project)
 	return revision + 1, err
 }
 func cleanGatewayMemoryTags(tags []string) []string {
@@ -520,95 +501,109 @@ func cleanGatewayMemoryTags(tags []string) []string {
 	}
 	return out
 }
-func upsertGatewayMemoryLink(ctx context.Context, tx *sql.Tx, project string, client, local *string, gatewayID string) error {
+func upsertGatewayMemoryLink(ctx context.Context, tx *storage.GatewayMemoryTx, project string, client, local *string, gatewayID string) error {
 	if client == nil || local == nil {
 		return nil
 	}
-	now := gatewayMemoryNow()
-	_, err := tx.ExecContext(ctx, `INSERT INTO gateway_memory_client_links(project_ident,client_id,local_memory_id,gateway_memory_id,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(project_ident,client_id,local_memory_id) DO UPDATE SET gateway_memory_id=excluded.gateway_memory_id,updated_at=excluded.updated_at`, project, *client, *local, gatewayID, now, now)
-	return err
+	return tx.SaveLink(ctx, project, *client, *local, gatewayID, gatewayMemoryNow())
 }
-func gatewayMemoryResult(action string, item GatewayMemoryPushItem, client *string, record GatewayMemory) GatewayMemoryPushResult {
+func gatewayMemoryResult(action string, item PushItem, client *string, record storage.GatewayMemory) PushResult {
 	revision, hash, id := record.ServerRevision, record.ContentHash, record.ID
-	return GatewayMemoryPushResult{Action: action, LocalMemoryID: cleanMemoryString(item.LocalMemoryID), ClientID: client, GatewayMemoryID: &id, ServerRevision: &revision, ContentHash: &hash}
+	return PushResult{Action: action, LocalMemoryID: cleanMemoryString(item.LocalMemoryID), ClientID: client, GatewayMemoryID: &id, ServerRevision: &revision, ContentHash: &hash}
 }
-func memoryConflictResult(item GatewayMemoryPushItem, client *string, record GatewayMemory) GatewayMemoryPushResult {
+func memoryConflictResult(item PushItem, client *string, record storage.GatewayMemory) PushResult {
 	result := gatewayMemoryResult("conflict", item, client, record)
-	result.Conflict = &GatewayMemoryPushConflict{GatewayMemoryID: record.ID, BaseGatewayRevision: item.BaseRevision, RemoteServerRevision: record.ServerRevision, RemoteContentHash: record.ContentHash, RemoteUpdatedAt: record.UpdatedAt, Reason: "remote revision moved since base"}
+	result.Conflict = &PushConflict{GatewayMemoryID: record.ID, BaseGatewayRevision: item.BaseRevision, RemoteServerRevision: record.ServerRevision, RemoteContentHash: record.ContentHash, RemoteUpdatedAt: record.UpdatedAt, Reason: "remote revision moved since base"}
 	return result
 }
 
-func createGatewayMemory(ctx context.Context, tx *sql.Tx, project string, item GatewayMemoryPushItem, source GatewayMemoryPushSource, client, local *string, content, typ string, tags []string, hash string) (GatewayMemory, error) {
+func createGatewayMemory(ctx context.Context, tx *storage.GatewayMemoryTx, project string, item PushItem, source PushSource, client, local *string, content, typ string, tags []string, hash string) (storage.GatewayMemory, error) {
 	revision, err := nextGatewayMemoryRevision(ctx, tx, project)
 	if err != nil {
-		return GatewayMemory{}, err
+		return storage.GatewayMemory{}, err
 	}
-	id := uuid.NewString()
 	now := gatewayMemoryNow()
-	tagsJSON, _ := json.Marshal(tags)
-	var provenance any
-	if len(item.Provenance) > 0 {
-		provenance = string(item.Provenance)
-	}
-	var okf any
+	record := storage.GatewayMemory{ID: uuid.NewString(), ProjectIdent: project, ServerRevision: revision, Content: content, MemoryType: typ, Tags: tags, ContentHash: hash, ConceptHash: item.ConceptHash, SourceAgentID: source.AgentID, SourceHostname: source.Hostname, SourceClient: client, SourceClientVersion: source.ClientVersion, ClientCreatedAt: item.ClientCreatedAt, ClientUpdatedAt: item.ClientUpdatedAt, CreatedAt: now, UpdatedAt: now}
 	if item.okfPresent() {
-		okf = string(item.OKF)
+		record.OKF = item.OKF
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO gateway_memories(id,project_ident,server_revision,content,memory_type,tags,content_hash,concept_hash,okf_json,source_agent_id,source_hostname,source_client,source_client_version,provenance_json,client_created_at,client_updated_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, project, revision, content, typ, string(tagsJSON), hash, item.ConceptHash, okf, source.AgentID, source.Hostname, client, source.ClientVersion, provenance, item.ClientCreatedAt, item.ClientUpdatedAt, now, now)
-	if err != nil {
-		return GatewayMemory{}, err
+	if len(item.Provenance) > 0 {
+		record.Provenance = item.Provenance
 	}
-	if err = upsertGatewayMemoryLink(ctx, tx, project, client, local, id); err != nil {
-		return GatewayMemory{}, err
+	if err := tx.InsertMemory(ctx, record); err != nil {
+		return storage.GatewayMemory{}, err
 	}
-	return readGatewayMemoryByID(ctx, tx, project, id)
+	if err := upsertGatewayMemoryLink(ctx, tx, project, client, local, record.ID); err != nil {
+		return storage.GatewayMemory{}, err
+	}
+	return record, nil
 }
-func updateGatewayMemory(ctx context.Context, tx *sql.Tx, project string, record GatewayMemory, item GatewayMemoryPushItem, source GatewayMemoryPushSource, client, local *string, content, typ string, tags []string, hash string) (GatewayMemory, error) {
+func updateGatewayMemory(ctx context.Context, tx *storage.GatewayMemoryTx, project string, record storage.GatewayMemory, item PushItem, source PushSource, client, local *string, content, typ string, tags []string, hash string) (storage.GatewayMemory, error) {
 	revision, err := nextGatewayMemoryRevision(ctx, tx, project)
 	if err != nil {
-		return GatewayMemory{}, err
-	}
-	now := gatewayMemoryNow()
-	tagsJSON, _ := json.Marshal(tags)
-	var provenance any
-	if len(item.Provenance) > 0 {
-		provenance = string(item.Provenance)
+		return storage.GatewayMemory{}, err
 	}
 	concept := item.ConceptHash
 	if concept == nil && hash == record.ContentHash && !item.okfPresent() {
 		concept = record.ConceptHash
 	}
-	var okf any
+	var okf json.RawMessage
 	if item.okfPresent() {
-		okf = string(item.OKF)
+		okf = item.OKF
 	} else if hash == record.ContentHash && item.ConceptHash == nil && len(record.OKF) > 0 {
-		okf = string(record.OKF)
+		okf = record.OKF
 	}
 	created := item.ClientCreatedAt
 	if created == nil {
 		created = record.ClientCreatedAt
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE gateway_memories SET server_revision=?,content=?,memory_type=?,tags=?,content_hash=?,concept_hash=?,okf_json=?,source_agent_id=?,source_hostname=?,source_client=?,source_client_version=?,provenance_json=?,client_created_at=?,client_updated_at=?,updated_at=?,tombstoned_at=NULL WHERE project_ident=? AND id=?`, revision, content, typ, string(tagsJSON), hash, concept, okf, source.AgentID, source.Hostname, client, source.ClientVersion, provenance, created, item.ClientUpdatedAt, now, project, record.ID)
-	if err != nil {
-		return GatewayMemory{}, err
+	record.ServerRevision = revision
+	record.Content = content
+	record.MemoryType = typ
+	record.Tags = tags
+	record.ContentHash = hash
+	record.ConceptHash = concept
+	record.OKF = okf
+	record.SourceAgentID = source.AgentID
+	record.SourceHostname = source.Hostname
+	record.SourceClient = client
+	record.SourceClientVersion = source.ClientVersion
+	record.Provenance = nil
+	if len(item.Provenance) > 0 {
+		record.Provenance = item.Provenance
 	}
-	if err = upsertGatewayMemoryLink(ctx, tx, project, client, local, record.ID); err != nil {
-		return GatewayMemory{}, err
+	record.ClientCreatedAt = created
+	record.ClientUpdatedAt = item.ClientUpdatedAt
+	record.UpdatedAt = gatewayMemoryNow()
+	record.TombstonedAt = nil
+	record.Tombstone = false
+	if err := tx.UpdateMemory(ctx, record); err != nil {
+		return storage.GatewayMemory{}, err
 	}
-	return readGatewayMemoryByID(ctx, tx, project, record.ID)
+	if err := upsertGatewayMemoryLink(ctx, tx, project, client, local, record.ID); err != nil {
+		return storage.GatewayMemory{}, err
+	}
+	return record, nil
 }
-func tombstoneGatewayMemory(ctx context.Context, tx *sql.Tx, project string, record GatewayMemory, source GatewayMemoryPushSource, client, local *string) (GatewayMemory, error) {
+func tombstoneGatewayMemory(ctx context.Context, tx *storage.GatewayMemoryTx, project string, record storage.GatewayMemory, source PushSource, client, local *string) (storage.GatewayMemory, error) {
 	revision, err := nextGatewayMemoryRevision(ctx, tx, project)
 	if err != nil {
-		return GatewayMemory{}, err
+		return storage.GatewayMemory{}, err
 	}
 	now := gatewayMemoryNow()
-	_, err = tx.ExecContext(ctx, `UPDATE gateway_memories SET server_revision=?,source_agent_id=?,source_hostname=?,source_client=?,source_client_version=?,updated_at=?,tombstoned_at=? WHERE project_ident=? AND id=?`, revision, source.AgentID, source.Hostname, client, source.ClientVersion, now, now, project, record.ID)
-	if err != nil {
-		return GatewayMemory{}, err
+	record.ServerRevision = revision
+	record.SourceAgentID = source.AgentID
+	record.SourceHostname = source.Hostname
+	record.SourceClient = client
+	record.SourceClientVersion = source.ClientVersion
+	record.UpdatedAt = now
+	record.TombstonedAt = &now
+	record.Tombstone = true
+	if err := tx.UpdateMemoryState(ctx, record); err != nil {
+		return storage.GatewayMemory{}, err
 	}
-	if err = upsertGatewayMemoryLink(ctx, tx, project, client, local, record.ID); err != nil {
-		return GatewayMemory{}, err
+	if err := upsertGatewayMemoryLink(ctx, tx, project, client, local, record.ID); err != nil {
+		return storage.GatewayMemory{}, err
 	}
-	return readGatewayMemoryByID(ctx, tx, project, record.ID)
+	return record, nil
 }

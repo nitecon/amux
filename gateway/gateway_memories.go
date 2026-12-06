@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/memory"
 )
 
 const gatewayMemoryOKFCapability = "okf-markdown-v1"
@@ -26,7 +26,7 @@ func (a *Gateway) registerGatewayMemoryReadRoutes(mux *http.ServeMux) {
 }
 
 type gatewayMemoryPushWireRequest struct {
-	Memories []storage.GatewayMemoryPushItem `json:"memories"`
+	Memories []memory.PushItem `json:"memories"`
 }
 
 func gatewayMemoryCapabilities(w http.ResponseWriter, _ *http.Request) {
@@ -35,10 +35,10 @@ func gatewayMemoryCapabilities(w http.ResponseWriter, _ *http.Request) {
 		"capabilities": []map[string]any{{
 			"id": gatewayMemoryOKFCapability, "version": 1, "format": "okf-markdown",
 			"request_header":     "X-Memory-Capabilities",
-			"max_envelope_bytes": storage.GatewayMemoryOKFMaxEnvelopeBytes,
-			"max_document_bytes": storage.GatewayMemoryOKFMaxDocumentBytes,
-			"max_depth":          storage.GatewayMemoryOKFMaxDepth,
-			"max_nodes":          storage.GatewayMemoryOKFMaxNodes,
+			"max_envelope_bytes": memory.OKFMaxEnvelopeBytes,
+			"max_document_bytes": memory.OKFMaxDocumentBytes,
+			"max_depth":          memory.OKFMaxDepth,
+			"max_nodes":          memory.OKFMaxNodes,
 		}},
 	})
 }
@@ -48,19 +48,19 @@ func (a *Gateway) pushGatewayMemories(w http.ResponseWriter, r *http.Request) {
 	if !decodeGatewayMemoryPushRequest(w, r, &request) {
 		return
 	}
-	if len(request.Memories) > storage.GatewayMemoryBatchLimit {
-		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("memory push batch exceeds %d records", storage.GatewayMemoryBatchLimit))
+	if len(request.Memories) > memory.PushBatchLimit {
+		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("memory push batch exceeds %d records", memory.PushBatchLimit))
 		return
 	}
 	ident := projectid.NormalizeIdent(r.PathValue("ident"))
-	source := storage.GatewayMemoryPushSource{
+	source := memory.PushSource{
 		AgentID: optionalMemoryHeader(r, "X-Agent-ID"), Hostname: optionalMemoryHeader(r, "X-Agent-Hostname"),
 		ClientID: optionalMemoryHeader(r, "X-Memory-Client-ID"), ClientVersion: optionalMemoryHeader(r, "X-Memory-Client-Version"),
 	}
 	if source.ClientID == nil {
 		source.ClientID = source.AgentID
 	}
-	response, err := a.store.PushGatewayMemories(r.Context(), ident, source, request.Memories)
+	response, err := memory.Push(r.Context(), a.store, ident, source, request.Memories)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "memory push failed")
 		return
@@ -99,7 +99,7 @@ func decodeGatewayMemoryPushRequest(w http.ResponseWriter, r *http.Request, requ
 		return false
 	}
 	if request.Memories == nil {
-		request.Memories = []storage.GatewayMemoryPushItem{}
+		request.Memories = []memory.PushItem{}
 	}
 	return true
 }
@@ -114,7 +114,7 @@ func (a *Gateway) listGatewayMemories(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	response, err := a.store.SearchGatewayMemories(r.Context(), projectIdent, filters)
+	response, err := memory.Search(r.Context(), a.store, projectIdent, filters)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "memory search failed")
 		return
@@ -137,7 +137,7 @@ func (a *Gateway) pullGatewayMemories(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	response, err := a.store.PullGatewayMemories(r.Context(), projectIdent, request)
+	response, err := memory.Pull(r.Context(), a.store, projectIdent, request)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "memory pull failed")
 		return
@@ -152,24 +152,20 @@ func (a *Gateway) pullGatewayMemories(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Gateway) gatewayMemoryProject(w http.ResponseWriter, r *http.Request) (string, bool) {
-	projectIdent := projectid.NormalizeIdent(r.PathValue("ident"))
-	if projectIdent == storage.GatewayGlobalMemoryProjectIdent {
-		return projectIdent, true
-	}
-	project, err := a.store.Project(r.Context(), projectIdent)
+	project, found, err := memory.ResolveProject(r.Context(), a.store, r.PathValue("ident"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "project lookup failed")
 		return "", false
 	}
-	if project == nil {
+	if !found {
 		writeError(w, http.StatusNotFound, "project not found")
 		return "", false
 	}
-	return project.Ident, true
+	return project, true
 }
 
 func (a *Gateway) discoverGatewayMemoryProjects(w http.ResponseWriter, r *http.Request) {
-	response, err := a.store.DiscoverGatewayMemoryProjects(r.Context())
+	response, err := memory.Projects(r.Context(), a.store)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "memory project discovery failed")
 		return
@@ -177,16 +173,16 @@ func (a *Gateway) discoverGatewayMemoryProjects(w http.ResponseWriter, r *http.R
 	writeJSON(w, response)
 }
 
-func gatewayMemoryFilters(query url.Values) (storage.GatewayMemoryFilters, error) {
+func gatewayMemoryFilters(query url.Values) (memory.SearchFilters, error) {
 	for _, key := range []string{"q", "type", "memory_type", "tag", "since_revision", "limit", "include_tombstones"} {
 		if len(query[key]) > 1 {
-			return storage.GatewayMemoryFilters{}, fmt.Errorf("duplicate memory query parameter")
+			return memory.SearchFilters{}, fmt.Errorf("duplicate memory query parameter")
 		}
 	}
 	if len(query["type"]) != 0 && len(query["memory_type"]) != 0 {
-		return storage.GatewayMemoryFilters{}, fmt.Errorf("duplicate memory query parameter")
+		return memory.SearchFilters{}, fmt.Errorf("duplicate memory query parameter")
 	}
-	filters := storage.GatewayMemoryFilters{Query: query.Get("q"), Tag: query.Get("tag")}
+	filters := memory.SearchFilters{Query: query.Get("q"), Tag: query.Get("tag")}
 	filters.MemoryType = query.Get("type")
 	if filters.MemoryType == "" {
 		filters.MemoryType = query.Get("memory_type")
@@ -194,14 +190,14 @@ func gatewayMemoryFilters(query url.Values) (storage.GatewayMemoryFilters, error
 	if value, ok := query["since_revision"]; ok {
 		revision, err := strconv.ParseInt(value[0], 10, 64)
 		if err != nil {
-			return storage.GatewayMemoryFilters{}, fmt.Errorf("invalid since_revision")
+			return memory.SearchFilters{}, fmt.Errorf("invalid since_revision")
 		}
 		filters.SinceRevision = &revision
 	}
 	if value, ok := query["limit"]; ok {
 		limit, err := strconv.ParseUint(value[0], 10, 64)
 		if err != nil {
-			return storage.GatewayMemoryFilters{}, fmt.Errorf("invalid limit")
+			return memory.SearchFilters{}, fmt.Errorf("invalid limit")
 		}
 		filters.Limit = &limit
 	}
@@ -211,7 +207,7 @@ func gatewayMemoryFilters(query url.Values) (storage.GatewayMemoryFilters, error
 			filters.IncludeTombstones = true
 		case "false":
 		default:
-			return storage.GatewayMemoryFilters{}, fmt.Errorf("invalid include_tombstones")
+			return memory.SearchFilters{}, fmt.Errorf("invalid include_tombstones")
 		}
 	}
 	return filters, nil
@@ -227,40 +223,40 @@ func gatewayMemoryOKFRequested(r *http.Request) bool {
 }
 
 type gatewayMemoryPullWireRequest struct {
-	SinceRevision     *int64                               `json:"since_revision"`
-	Known             []storage.GatewayMemoryKnownRevision `json:"known"`
-	PageSize          *uint64                              `json:"page_size"`
-	IncludeTombstones *bool                                `json:"include_tombstones"`
+	SinceRevision     *int64                 `json:"since_revision"`
+	Known             []memory.KnownRevision `json:"known"`
+	PageSize          *uint64                `json:"page_size"`
+	IncludeTombstones *bool                  `json:"include_tombstones"`
 }
 
-func decodeGatewayMemoryPullRequest(w http.ResponseWriter, r *http.Request) (storage.GatewayMemoryPullRequest, bool) {
+func decodeGatewayMemoryPullRequest(w http.ResponseWriter, r *http.Request) (memory.PullRequest, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request")
-		return storage.GatewayMemoryPullRequest{}, false
+		return memory.PullRequest{}, false
 	}
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		writeError(w, http.StatusBadRequest, "invalid request")
-		return storage.GatewayMemoryPullRequest{}, false
+		return memory.PullRequest{}, false
 	}
 	var wire gatewayMemoryPullWireRequest
 	decoder := json.NewDecoder(bytes.NewReader(trimmed))
 	if err := decoder.Decode(&wire); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request")
-		return storage.GatewayMemoryPullRequest{}, false
+		return memory.PullRequest{}, false
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
 		writeError(w, http.StatusBadRequest, "request must contain one JSON object")
-		return storage.GatewayMemoryPullRequest{}, false
+		return memory.PullRequest{}, false
 	}
 	includeTombstones := true
 	if wire.IncludeTombstones != nil {
 		includeTombstones = *wire.IncludeTombstones
 	}
-	return storage.GatewayMemoryPullRequest{
+	return memory.PullRequest{
 		SinceRevision: wire.SinceRevision, Known: wire.Known, PageSize: wire.PageSize,
 		IncludeTombstones: includeTombstones,
 	}, true

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	memorydomain "github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -21,7 +22,7 @@ func TestGatewayMemoryReadRoutesFilterAndDiscoverRetainedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	for _, ident := range []string{"memory-demo", "retired-memory", storage.GatewayGlobalMemoryProjectIdent} {
+	for _, ident := range []string{"memory-demo", "retired-memory", memorydomain.GlobalScopeIdent} {
 		if err := store.InsertProject(ctx, storage.Project{Ident: ident, ChannelName: "internal", Kind: "adhoc"}); err != nil {
 			t.Fatal(err)
 		}
@@ -46,7 +47,7 @@ func TestGatewayMemoryReadRoutesFilterAndDiscoverRetainedRows(t *testing.T) {
 	seed("live-3", "memory-demo", "newest agent notes", "project", `["go"]`, 3, 300, nil, "concept-3", `{"format":"okf3"}`)
 	seed("deleted-4", "memory-demo", "deleted notes", "project", `["go"]`, 4, 400, int64(450), "concept-4", `{"format":"okf4"}`)
 	seed("retired-6", "retired-memory", "gone", "feedback", `["old"]`, 6, 600, int64(650), "concept-6", `{"format":"okf6"}`)
-	seed("global-2", storage.GatewayGlobalMemoryProjectIdent, "global preference", "user", `["favorite"]`, 2, 200, nil, "concept-g", `{"format":"okfg"}`)
+	seed("global-2", memorydomain.GlobalScopeIdent, "global preference", "user", `["favorite"]`, 2, 200, nil, "concept-g", `{"format":"okfg"}`)
 	handler, err := NewHandler(store, "memory-key")
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +108,7 @@ func TestGatewayMemoryReadRoutesFilterAndDiscoverRetainedRows(t *testing.T) {
 	pullRequest.Header.Set("X-Memory-Capabilities", "okf-markdown-v1")
 	pullResponse := httptest.NewRecorder()
 	handler.ServeHTTP(pullResponse, pullRequest)
-	var pulled storage.GatewayMemoryPullResponse
+	var pulled memorydomain.PullResponse
 	if pullResponse.Code != http.StatusOK || json.Unmarshal(pullResponse.Body.Bytes(), &pulled) != nil {
 		t.Fatalf("pull status=%d body=%s", pullResponse.Code, pullResponse.Body.String())
 	}
@@ -126,12 +127,12 @@ func TestGatewayMemoryReadRoutesFilterAndDiscoverRetainedRows(t *testing.T) {
 	if discovery.Code != http.StatusOK {
 		t.Fatalf("discovery status=%d body=%s", discovery.Code, discovery.Body.String())
 	}
-	var projects storage.GatewayMemoryProjectsResponse
+	var projects memorydomain.ProjectsResponse
 	if err := json.Unmarshal(discovery.Body.Bytes(), &projects); err != nil {
 		t.Fatal(err)
 	}
-	want := []storage.GatewayMemoryProject{
-		{ProjectIdent: storage.GatewayGlobalMemoryProjectIdent, MemoryCount: 1, ServerRevision: 2},
+	want := []memorydomain.Project{
+		{ProjectIdent: memorydomain.GlobalScopeIdent, MemoryCount: 1, ServerRevision: 2},
 		{ProjectIdent: "memory-demo", MemoryCount: 2, ServerRevision: 4},
 		{ProjectIdent: "retired-memory", MemoryCount: 0, ServerRevision: 6},
 	}
@@ -158,15 +159,15 @@ func TestGatewayMemoryReadRoutesSupportFreshProfiles(t *testing.T) {
 	pullRequest.Header.Set("Authorization", "Bearer task-key")
 	pullResponse := httptest.NewRecorder()
 	handler.ServeHTTP(pullResponse, pullRequest)
-	var pulled storage.GatewayMemoryPullResponse
-	if pullResponse.Code != http.StatusOK || json.Unmarshal(pullResponse.Body.Bytes(), &pulled) != nil || pulled.ProjectIdent != storage.GatewayGlobalMemoryProjectIdent || pulled.ServerRevision != 0 || pulled.Memories == nil || pulled.Tombstones == nil || pulled.Conflicts == nil {
+	var pulled memorydomain.PullResponse
+	if pullResponse.Code != http.StatusOK || json.Unmarshal(pullResponse.Body.Bytes(), &pulled) != nil || pulled.ProjectIdent != memorydomain.GlobalScopeIdent || pulled.ServerRevision != 0 || pulled.Memories == nil || pulled.Tombstones == nil || pulled.Conflicts == nil {
 		t.Fatalf("fresh global pull status=%d response=%+v body=%s", pullResponse.Code, pulled, pullResponse.Body.String())
 	}
 	request = httptest.NewRequest(http.MethodGet, "/v1/memories/projects", nil)
 	request.Header.Set("Authorization", "Bearer task-key")
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	var discovery storage.GatewayMemoryProjectsResponse
+	var discovery memorydomain.ProjectsResponse
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &discovery) != nil || discovery.Projects == nil || len(discovery.Projects) != 0 {
 		t.Fatalf("fresh memory discovery status=%d response=%+v body=%s", response.Code, discovery, response.Body.String())
 	}
@@ -186,7 +187,7 @@ func TestGatewayMemoryPushRouteBoundsAndStructuredRejections(t *testing.T) {
 		return res
 	}
 	missing := post("/v1/projects/no-such-project/memories", `{"memories":[{"local_memory_id":"local","content":"x","type":"project"}]}`)
-	var rejected storage.GatewayMemoryPushResponse
+	var rejected memorydomain.PushResponse
 	if missing.Code != http.StatusOK || json.Unmarshal(missing.Body.Bytes(), &rejected) != nil || rejected.ProjectIdent != "no-such-project" || rejected.ServerRevision != 0 || len(rejected.Results) != 1 || rejected.Results[0].Action != "rejected" || rejected.Results[0].ClientID == nil || *rejected.Results[0].ClientID != "memory-client" {
 		t.Fatalf("missing project push status=%d response=%+v body=%s", missing.Code, rejected, missing.Body.String())
 	}
@@ -198,11 +199,11 @@ func TestGatewayMemoryPushRouteBoundsAndStructuredRejections(t *testing.T) {
 	if err != nil || project != nil {
 		t.Fatalf("missing push created a project: %+v err=%v", project, err)
 	}
-	memory, err := store.SearchGatewayMemories(context.Background(), "no-such-project", storage.GatewayMemoryFilters{})
+	memory, err := memorydomain.Search(context.Background(), store, "no-such-project", memorydomain.SearchFilters{})
 	if err != nil || memory.ServerRevision != 0 || len(memory.Memories) != 0 {
 		t.Fatalf("missing push wrote history: %+v err=%v", memory, err)
 	}
-	tooMany := make([]string, storage.GatewayMemoryBatchLimit+1)
+	tooMany := make([]string, memorydomain.PushBatchLimit+1)
 	for i := range tooMany {
 		tooMany[i] = `{}`
 	}
@@ -211,13 +212,13 @@ func TestGatewayMemoryPushRouteBoundsAndStructuredRejections(t *testing.T) {
 		t.Fatalf("oversized batch status=%d body=%s", oversized.Code, oversized.Body.String())
 	}
 	created := post("/v1/projects/tasks/memories", `{"memories":[{"local_memory_id":"local","project_ident":"  ","content":"retained","type":"project"}]}`)
-	var pushed storage.GatewayMemoryPushResponse
+	var pushed memorydomain.PushResponse
 	if created.Code != http.StatusOK || json.Unmarshal(created.Body.Bytes(), &pushed) != nil || pushed.ServerRevision != 1 || len(pushed.Results) != 1 || pushed.Results[0].Action != "created" {
 		t.Fatalf("valid push status=%d response=%+v body=%s", created.Code, pushed, created.Body.String())
 	}
 
 	replay := post("/v1/projects/tasks/memories/push", `{"memories":[{"local_memory_id":"local","content":"retained","type":"project"}]}`)
-	var linked storage.GatewayMemoryPushResponse
+	var linked memorydomain.PushResponse
 	if replay.Code != http.StatusOK || json.Unmarshal(replay.Body.Bytes(), &linked) != nil || linked.ServerRevision != 1 || len(linked.Results) != 1 || linked.Results[0].Action != "linked" {
 		t.Fatalf("push alias did not reuse the existing record: status=%d body=%s", replay.Code, replay.Body.String())
 	}
@@ -237,11 +238,11 @@ func TestGlobalMemoryPullOnFreshProfileReturnsEmptyArrays(t *testing.T) {
 		t.Fatalf("missing project pull status=%d body=%s", missing.Code, missing.Body.String())
 	}
 	response := taskRequest(handler, http.MethodPost, globalPull, "{}", nil)
-	var pull storage.GatewayMemoryPullResponse
+	var pull memorydomain.PullResponse
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &pull) != nil {
 		t.Fatalf("fresh global pull status=%d body=%s", response.Code, response.Body.String())
 	}
-	if pull.ProjectIdent != storage.GatewayGlobalMemoryProjectIdent || pull.ServerRevision != 0 || pull.SinceRevision != 0 || pull.NextSinceRevision != 0 || pull.HasMore {
+	if pull.ProjectIdent != memorydomain.GlobalScopeIdent || pull.ServerRevision != 0 || pull.SinceRevision != 0 || pull.NextSinceRevision != 0 || pull.HasMore {
 		t.Fatalf("fresh global pull paging: %+v", pull)
 	}
 	if pull.Memories == nil || pull.Tombstones == nil || pull.Conflicts == nil || len(pull.Memories)+len(pull.Tombstones)+len(pull.Conflicts) != 0 {
@@ -287,14 +288,14 @@ func TestGatewayMemoryOKFRoundTripAndValidation(t *testing.T) {
 	}
 	batch := map[string]any{"memories": []any{item}}
 	rejected := artifactWriteRequest(handler, http.MethodPost, path+"/push", batch, nil)
-	var rejection storage.GatewayMemoryPushResponse
+	var rejection memorydomain.PushResponse
 	if rejected.Code != http.StatusOK || json.Unmarshal(rejected.Body.Bytes(), &rejection) != nil ||
 		rejection.ServerRevision != 0 || len(rejection.Results) != 1 || rejection.Results[0].Action != "rejected" {
 		t.Fatalf("invalid OKF should reject without allocating a revision: %d %s", rejected.Code, rejected.Body.String())
 	}
 	item["concept_hash"] = hash
 	accepted := artifactWriteRequest(handler, http.MethodPost, path+"/push", batch, nil)
-	var pushed storage.GatewayMemoryPushResponse
+	var pushed memorydomain.PushResponse
 	if accepted.Code != http.StatusOK || json.Unmarshal(accepted.Body.Bytes(), &pushed) != nil ||
 		pushed.ServerRevision != 1 || len(pushed.Results) != 1 || pushed.Results[0].Action != "created" {
 		t.Fatalf("valid OKF should create a memory: %d %s", accepted.Code, accepted.Body.String())
@@ -302,7 +303,7 @@ func TestGatewayMemoryOKFRoundTripAndValidation(t *testing.T) {
 	pull := func(headers map[string]string) storage.GatewayMemory {
 		t.Helper()
 		response := artifactWriteRequest(handler, http.MethodPost, path+"/pull", map[string]any{}, headers)
-		var data storage.GatewayMemoryPullResponse
+		var data memorydomain.PullResponse
 		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &data) != nil || len(data.Memories) != 1 {
 			t.Fatalf("OKF pull status=%d body=%s", response.Code, response.Body.String())
 		}
@@ -322,7 +323,7 @@ func TestGatewayMemoryOKFRoundTripAndValidation(t *testing.T) {
 	checkPush := func(action string, revision int64) {
 		t.Helper()
 		response := artifactWriteRequest(handler, http.MethodPost, path+"/push", batch, nil)
-		var result storage.GatewayMemoryPushResponse
+		var result memorydomain.PushResponse
 		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &result) != nil ||
 			result.ServerRevision != revision || len(result.Results) != 1 || result.Results[0].Action != action {
 			t.Fatalf("expected %s at revision %d: status=%d body=%s", action, revision, response.Code, response.Body.String())
@@ -350,7 +351,7 @@ func TestGatewayMemoryOKFRoundTripAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	foreign := artifactWriteRequest(handler, http.MethodPost, "/v1/projects/other-memory/memories/push", batch, nil)
-	var foreignResult storage.GatewayMemoryPushResponse
+	var foreignResult memorydomain.PushResponse
 	if foreign.Code != http.StatusOK || json.Unmarshal(foreign.Body.Bytes(), &foreignResult) != nil ||
 		foreignResult.ServerRevision != 0 || len(foreignResult.Results) != 1 || foreignResult.Results[0].Action != "rejected" {
 		t.Fatalf("foreign project accessed explicit ID: status=%d body=%s", foreign.Code, foreign.Body.String())
@@ -379,7 +380,7 @@ func TestGatewayMemoryOKFRoundTripAndValidation(t *testing.T) {
 	item["base_gateway_revision"] = 5
 	checkPush("linked", 5)
 	response := artifactWriteRequest(handler, http.MethodPost, path+"/pull", map[string]any{}, capabilities)
-	var deleted storage.GatewayMemoryPullResponse
+	var deleted memorydomain.PullResponse
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &deleted) != nil || deleted.ServerRevision != 5 ||
 		len(deleted.Memories) != 0 || len(deleted.Tombstones) != 1 || deleted.Tombstones[0].GatewayMemoryID != withOKF.ID {
 		t.Fatalf("unexpected tombstone after replay: status=%d body=%s", response.Code, response.Body.String())

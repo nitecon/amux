@@ -1,4 +1,4 @@
-package storage
+package memory
 
 import (
 	"context"
@@ -7,33 +7,35 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nitecon/amux/storage"
 )
 
 func TestGatewayMemoryPushRetainsRecordsLinksAndRevisionOrder(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "gateway-memory-push.sqlite")
-	store, err := Open(ctx, path)
+	store, err := storage.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.InsertProject(ctx, Project{Ident: "push-demo", ChannelName: "internal", Kind: "adhoc"}); err != nil {
+	if err := store.InsertProject(ctx, storage.Project{Ident: "push-demo", ChannelName: "internal", Kind: "adhoc"}); err != nil {
 		t.Fatal(err)
 	}
-	source := GatewayMemoryPushSource{AgentID: strPtr("agent-a"), Hostname: strPtr("host-a"), ClientID: strPtr("client-a"), ClientVersion: strPtr("1.2")}
-	push := func(items ...GatewayMemoryPushItem) *GatewayMemoryPushResponse {
+	source := PushSource{AgentID: strPtr("agent-a"), Hostname: strPtr("host-a"), ClientID: strPtr("client-a"), ClientVersion: strPtr("1.2")}
+	push := func(items ...PushItem) *PushResponse {
 		t.Helper()
-		got, err := store.PushGatewayMemories(ctx, "push-demo", source, items)
+		got, err := Push(ctx, store, "push-demo", source, items)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
-	item := GatewayMemoryPushItem{LocalMemoryID: strPtr("local-1"), ProjectIdent: strPtr("  "), Content: strPtr("retain this memory"), MemoryType: strPtr("project"), Tags: &[]string{"first", "first", " second "}}
+	item := PushItem{LocalMemoryID: strPtr("local-1"), ProjectIdent: strPtr("  "), Content: strPtr("retain this memory"), MemoryType: strPtr("project"), Tags: &[]string{"first", "first", " second "}}
 	created := push(item)
 	if created.ServerRevision != 1 || created.Results[0].Action != "created" {
 		t.Fatalf("create=%+v", created)
 	}
-	absentDelete := GatewayMemoryPushItem{
+	absentDelete := PushItem{
 		LocalMemoryID: strPtr("missing-local"), GatewayMemoryID: strPtr("already-absent"),
 		BaseRevision: int64Ptr(99), ContentHash: strPtr("local-content-hash"), Tombstone: []byte(`true`),
 	}
@@ -48,7 +50,7 @@ func TestGatewayMemoryPushRetainsRecordsLinksAndRevisionOrder(t *testing.T) {
 			t.Fatalf("absent tombstone receipt: %+v", response)
 		}
 	}
-	unknownWrite := push(GatewayMemoryPushItem{GatewayMemoryID: strPtr("already-absent"), Content: strPtr("must not create"), MemoryType: strPtr("project")})
+	unknownWrite := push(PushItem{GatewayMemoryID: strPtr("already-absent"), Content: strPtr("must not create"), MemoryType: strPtr("project")})
 	result := unknownWrite.Results[0]
 	if unknownWrite.ServerRevision != 1 || result.Action != "rejected" || result.Error == nil || *result.Error != "gateway_memory_id was not found for this project" {
 		t.Fatalf("ordinary push to missing ID: %+v", unknownWrite)
@@ -77,12 +79,12 @@ func TestGatewayMemoryPushRetainsRecordsLinksAndRevisionOrder(t *testing.T) {
 	badScope.Scope = strPtr("global")
 	badProject := item
 	badProject.ProjectIdent = strPtr("other")
-	for _, bad := range []GatewayMemoryPushItem{badScope, badProject} {
+	for _, bad := range []PushItem{badScope, badProject} {
 		if got := push(bad); got.Results[0].Action != "rejected" {
 			t.Fatalf("invalid item result=%+v", got.Results[0])
 		}
 	}
-	deleted := GatewayMemoryPushItem{GatewayMemoryID: &id, LocalMemoryID: strPtr("local-1"), BaseRevision: int64Ptr(2), Tombstone: []byte(`{"deleted":true,"deleted_at":123,"reason":"forget"}`)}
+	deleted := PushItem{GatewayMemoryID: &id, LocalMemoryID: strPtr("local-1"), BaseRevision: int64Ptr(2), Tombstone: []byte(`{"deleted":true,"deleted_at":123,"reason":"forget"}`)}
 	tombstoned := push(deleted)
 	if tombstoned.ServerRevision != 3 || tombstoned.Results[0].Action != "tombstoned" {
 		t.Fatalf("tombstone=%+v", tombstoned)
@@ -96,7 +98,7 @@ func TestGatewayMemoryPushRetainsRecordsLinksAndRevisionOrder(t *testing.T) {
 	if linkedDelete.ServerRevision != 3 || linkedDelete.Results[0].Action != "linked" {
 		t.Fatalf("repeat tombstone=%+v", linkedDelete)
 	}
-	pulled, err := store.PullGatewayMemories(ctx, "push-demo", GatewayMemoryPullRequest{IncludeTombstones: true})
+	pulled, err := Pull(ctx, store, "push-demo", PullRequest{IncludeTombstones: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,12 +108,12 @@ func TestGatewayMemoryPushRetainsRecordsLinksAndRevisionOrder(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	store, err = Open(ctx, path)
+	store, err = storage.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	replayed, err := store.PushGatewayMemories(ctx, "push-demo", source, []GatewayMemoryPushItem{item})
+	replayed, err := Push(ctx, store, "push-demo", source, []PushItem{item})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,20 +124,20 @@ func TestGatewayMemoryPushRetainsRecordsLinksAndRevisionOrder(t *testing.T) {
 
 func TestGatewayMemoryPushGlobalAndMissingProjectResults(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "gateway-memory-global.sqlite"))
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway-memory-global.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	item := GatewayMemoryPushItem{LocalMemoryID: strPtr("global-local"), Scope: strPtr("global"), Content: strPtr("user preference"), MemoryType: strPtr("preference")}
-	response, err := store.PushGatewayMemories(ctx, GatewayGlobalMemoryProjectIdent, GatewayMemoryPushSource{}, []GatewayMemoryPushItem{item})
+	item := PushItem{LocalMemoryID: strPtr("global-local"), Scope: strPtr("global"), Content: strPtr("user preference"), MemoryType: strPtr("preference")}
+	response, err := Push(ctx, store, GlobalScopeIdent, PushSource{}, []PushItem{item})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if response.ServerRevision != 1 || response.Results[0].Action != "created" {
 		t.Fatalf("global push=%+v", response)
 	}
-	missing, err := store.PushGatewayMemories(ctx, "not-present", GatewayMemoryPushSource{ClientID: strPtr("source-client")}, []GatewayMemoryPushItem{{LocalMemoryID: strPtr("local")}})
+	missing, err := Push(ctx, store, "not-present", PushSource{ClientID: strPtr("source-client")}, []PushItem{{LocalMemoryID: strPtr("local")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +156,7 @@ func TestGatewayMemoryPushAcceptsBooleanAndObjectTombstones(t *testing.T) {
 		{`{"tombstone":false}`, false},
 		{`{}`, false},
 	} {
-		var item GatewayMemoryPushItem
+		var item PushItem
 		if err := json.Unmarshal([]byte(fixture.body), &item); err != nil || item.tombstoneRequested() != fixture.deleted {
 			t.Fatalf("tombstone %s decoded=%+v err=%v", fixture.body, item, err)
 		}
@@ -163,12 +165,12 @@ func TestGatewayMemoryPushAcceptsBooleanAndObjectTombstones(t *testing.T) {
 
 func TestGatewayMemoryPushRejectsMalformedOKFBatchWithoutWrites(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "gateway-memory-invalid-okf.sqlite"))
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway-memory-invalid-okf.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := store.InsertProject(ctx, Project{Ident: "okf-invalid", ChannelName: "internal", Kind: "adhoc"}); err != nil {
+	if err := store.InsertProject(ctx, storage.Project{Ident: "okf-invalid", ChannelName: "internal", Kind: "adhoc"}); err != nil {
 		t.Fatal(err)
 	}
 	hash := strings.Repeat("a", 64)
@@ -200,25 +202,25 @@ func TestGatewayMemoryPushRejectsMalformedOKFBatchWithoutWrites(t *testing.T) {
 		deep = append(append([]byte{'['}, deep...), ']')
 	}
 	add(func(v map[string]any) { v["extension"] = json.RawMessage(deep) })
-	items := make([]GatewayMemoryPushItem, 0, len(bad)+4)
+	items := make([]PushItem, 0, len(bad)+4)
 	for i, envelope := range bad {
 		raw, err := json.Marshal(envelope)
 		if err != nil {
 			t.Fatal(err)
 		}
-		items = append(items, GatewayMemoryPushItem{LocalMemoryID: strPtr(fmt.Sprintf("invalid-%d", i)), Content: strPtr("fixture"), MemoryType: strPtr("project"), ConceptHash: &hash, OKF: raw})
+		items = append(items, PushItem{LocalMemoryID: strPtr(fmt.Sprintf("invalid-%d", i)), Content: strPtr("fixture"), MemoryType: strPtr("project"), ConceptHash: &hash, OKF: raw})
 	}
 	validEnvelope, err := json.Marshal(base)
 	if err != nil {
 		t.Fatal(err)
 	}
 	items = append(items,
-		GatewayMemoryPushItem{LocalMemoryID: strPtr("wrong-concept"), Content: strPtr("fixture"), MemoryType: strPtr("project"), ConceptHash: strPtr(strings.Repeat("b", 64)), OKF: validEnvelope},
-		GatewayMemoryPushItem{LocalMemoryID: strPtr("wrong-root"), Content: strPtr("fixture"), MemoryType: strPtr("project"), OKF: json.RawMessage(`[]`)},
-		GatewayMemoryPushItem{LocalMemoryID: strPtr("wrong-scope"), Content: strPtr("fixture"), MemoryType: strPtr("project"), Scope: strPtr("global"), ConceptHash: &hash, OKF: validEnvelope},
-		GatewayMemoryPushItem{LocalMemoryID: strPtr("working-context"), Content: strPtr("fixture"), MemoryType: strPtr("working_context"), ConceptHash: &hash, OKF: validEnvelope},
+		PushItem{LocalMemoryID: strPtr("wrong-concept"), Content: strPtr("fixture"), MemoryType: strPtr("project"), ConceptHash: strPtr(strings.Repeat("b", 64)), OKF: validEnvelope},
+		PushItem{LocalMemoryID: strPtr("wrong-root"), Content: strPtr("fixture"), MemoryType: strPtr("project"), OKF: json.RawMessage(`[]`)},
+		PushItem{LocalMemoryID: strPtr("wrong-scope"), Content: strPtr("fixture"), MemoryType: strPtr("project"), Scope: strPtr("global"), ConceptHash: &hash, OKF: validEnvelope},
+		PushItem{LocalMemoryID: strPtr("working-context"), Content: strPtr("fixture"), MemoryType: strPtr("working_context"), ConceptHash: &hash, OKF: validEnvelope},
 	)
-	response, err := store.PushGatewayMemories(ctx, "okf-invalid", GatewayMemoryPushSource{ClientID: strPtr("client")}, items)
+	response, err := Push(ctx, store, "okf-invalid", PushSource{ClientID: strPtr("client")}, items)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,16 +232,111 @@ func TestGatewayMemoryPushRejectsMalformedOKFBatchWithoutWrites(t *testing.T) {
 			t.Errorf("item %d accepted: %+v", i, result)
 		}
 	}
-	for table, want := range map[string]int{"gateway_memories": 0, "gateway_memory_client_links": 0} {
-		var count int
-		if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil {
-			t.Fatal(err)
+	if err := store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+		for i := range bad {
+			id, err := tx.LinkedMemoryID(ctx, "okf-invalid", "client", fmt.Sprintf("invalid-%d", i))
+			if err != nil {
+				return err
+			}
+			if id != "" {
+				t.Errorf("rejected item has client link %s", id)
+			}
 		}
-		if count != want {
-			t.Errorf("%s count=%d want=%d", table, count, want)
-		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func strPtr(value string) *string { return &value }
 func int64Ptr(value int64) *int64 { return &value }
+func TestGatewayMemoryPushTreatsBlankItemProjectAsOmitted(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "memory-push-project.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.InsertProject(ctx, storage.Project{Ident: "alpha", ChannelName: "alpha", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	blankProject, foreignProject := "  ", "beta"
+	content, memoryType := "fixture memory", "project"
+	response, err := Push(ctx, store, "alpha", PushSource{}, []PushItem{
+		{ProjectIdent: &blankProject, Content: &content, MemoryType: &memoryType},
+		{ProjectIdent: &foreignProject, Content: &content, MemoryType: &memoryType},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Results) != 2 || response.Results[0].GatewayMemoryID == nil || response.Results[1].Action != "rejected" || response.ServerRevision != 1 {
+		t.Fatalf("blank project should permit one write, foreign project should reject: %+v", response)
+	}
+}
+
+func TestGatewayMemoryOKFRequiresExactUnsignedIntegers(t *testing.T) {
+	for _, tc := range []struct {
+		name, version, revision string
+		valid                   bool
+	}{
+		{"max unsigned revision", "1", "18446744073709551615", true},
+		{"overflowing revision", "1", "18446744073709551616", false},
+		{"decimal revision", "1", "1.0", false},
+		{"exponent revision", "1", "1e0", false},
+		{"zero revision", "1", "0", false},
+		{"negative revision", "1", "-1", false},
+		{"decimal version", "1.0", "1", false},
+		{"unsupported version", "2", "1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			envelope := `{"version":` + tc.version + `,"revision":` + tc.revision +
+				`,"format":"okf-markdown","semantic_hash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","document":"# Fixture"}`
+			err := validateGatewayMemoryOKF(PushItem{OKF: []byte(envelope)})
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%t, got %v", tc.valid, err)
+			}
+		})
+	}
+	null := PushItem{OKF: []byte(`null`)}
+	if err := validateGatewayMemoryOKF(null); err != nil || null.okfPresent() {
+		t.Fatalf("explicit null should behave as an absent optional envelope: %v", err)
+	}
+}
+
+func TestPushConcurrentBatchesKeepDistinctRevisions(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "concurrent.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.InsertProject(ctx, storage.Project{Ident: "p", ChannelName: "p", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	const count = 12
+	results := make(chan error, count)
+	for i := range count {
+		go func() {
+			value := fmt.Sprintf("memory-%d", i)
+			_, err := Push(ctx, store, "p", PushSource{}, []PushItem{{Content: &value, MemoryType: strPtr("project")}})
+			results <- err
+		}()
+	}
+	for range count {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	pulled, err := Pull(ctx, store, "p", PullRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pulled.ServerRevision != count || len(pulled.Memories) != count {
+		t.Fatalf("concurrent revision = %d, records = %d", pulled.ServerRevision, len(pulled.Memories))
+	}
+	for i, record := range pulled.Memories {
+		if record.ServerRevision != int64(i+1) {
+			t.Fatalf("record %d revision = %d", i, record.ServerRevision)
+		}
+	}
+}

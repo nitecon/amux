@@ -5,13 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
-
-	projectid "github.com/nitecon/amux/identity/project"
 )
 
 const gatewayMemoryMigration = 45
-const GatewayGlobalMemoryProjectIdent = "__global__"
 
 type GatewayMemory struct {
 	ID                  string          `json:"gateway_memory_id"`
@@ -34,77 +30,6 @@ type GatewayMemory struct {
 	UpdatedAt           int64           `json:"updated_at"`
 	TombstonedAt        *int64          `json:"tombstoned_at"`
 	Tombstone           bool            `json:"tombstone"`
-}
-
-type GatewayMemoryFilters struct {
-	Query             string
-	MemoryType        string
-	Tag               string
-	SinceRevision     *int64
-	IncludeTombstones bool
-	Limit             *uint64
-}
-
-type GatewayMemorySearchResponse struct {
-	ProjectIdent   string          `json:"project_ident"`
-	ServerRevision int64           `json:"server_revision"`
-	Memories       []GatewayMemory `json:"memories"`
-}
-
-type GatewayMemoryProject struct {
-	ProjectIdent   string `json:"project_ident"`
-	MemoryCount    int64  `json:"memory_count"`
-	ServerRevision int64  `json:"server_revision"`
-}
-
-type GatewayMemoryProjectsResponse struct {
-	Projects []GatewayMemoryProject `json:"projects"`
-}
-
-type GatewayMemoryKnownRevision struct {
-	GatewayMemoryID string  `json:"gateway_memory_id"`
-	ServerRevision  int64   `json:"server_revision"`
-	ContentHash     *string `json:"content_hash"`
-}
-
-type GatewayMemoryConflict struct {
-	GatewayMemoryID      string `json:"gateway_memory_id"`
-	BaseGatewayRevision  int64  `json:"base_gateway_revision"`
-	RemoteServerRevision int64  `json:"remote_server_revision"`
-	RemoteContentHash    string `json:"remote_content_hash"`
-	RemoteUpdatedAt      int64  `json:"remote_updated_at"`
-	Reason               string `json:"reason"`
-}
-
-type GatewayMemoryTombstone struct {
-	GatewayMemoryID     string  `json:"gateway_memory_id"`
-	ServerRevision      int64   `json:"server_revision"`
-	ProjectIdent        string  `json:"project_ident"`
-	ContentHash         string  `json:"content_hash"`
-	TombstonedAt        int64   `json:"tombstoned_at"`
-	UpdatedAt           int64   `json:"updated_at"`
-	SourceAgentID       *string `json:"source_agent_id"`
-	SourceHostname      *string `json:"source_hostname"`
-	SourceClient        *string `json:"source_client"`
-	SourceClientVersion *string `json:"source_client_version"`
-}
-
-type GatewayMemoryPullRequest struct {
-	SinceRevision     *int64
-	Known             []GatewayMemoryKnownRevision
-	PageSize          *uint64
-	IncludeTombstones bool
-}
-
-type GatewayMemoryPullResponse struct {
-	ProjectIdent      string                   `json:"project_ident"`
-	ServerRevision    int64                    `json:"server_revision"`
-	SinceRevision     int64                    `json:"since_revision"`
-	NextSinceRevision int64                    `json:"next_since_revision"`
-	HasMore           bool                     `json:"has_more"`
-	Memories          []GatewayMemory          `json:"memories"`
-	Tombstones        []GatewayMemoryTombstone `json:"tombstones"`
-	Conflicts         []GatewayMemoryConflict  `json:"conflicts"`
 }
 
 func migrateGatewayMemories(ctx context.Context, tx *sql.Tx) error {
@@ -184,77 +109,6 @@ const gatewayMemorySelect = `SELECT id,project_ident,server_revision,content,mem
 	provenance_json,client_created_at,client_updated_at,created_at,updated_at,tombstoned_at
 	FROM gateway_memories`
 
-func (s *Store) SearchGatewayMemories(ctx context.Context, projectIdent string, filters GatewayMemoryFilters) (*GatewayMemorySearchResponse, error) {
-	projectIdent = projectid.NormalizeIdent(projectIdent)
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	var revision int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(server_revision),0) FROM gateway_memories WHERE project_ident=?`, projectIdent).Scan(&revision); err != nil {
-		return nil, err
-	}
-	query := gatewayMemorySelect + ` WHERE project_ident=?`
-	args := []any{projectIdent}
-	if !filters.IncludeTombstones {
-		query += ` AND tombstoned_at IS NULL`
-	}
-	if filters.SinceRevision != nil {
-		query += ` AND server_revision>?`
-		args = append(args, *filters.SinceRevision)
-	}
-	if memoryType := strings.ToLower(strings.TrimSpace(filters.MemoryType)); memoryType != "" {
-		query += ` AND memory_type=?`
-		args = append(args, memoryType)
-	}
-	if tag := strings.TrimSpace(filters.Tag); tag != "" {
-		needle, err := json.Marshal(tag)
-		if err != nil {
-			return nil, err
-		}
-		query += ` AND tags LIKE ?`
-		args = append(args, "%"+string(needle)+"%")
-	}
-	if q := strings.TrimSpace(filters.Query); q != "" {
-		query += ` AND (id LIKE ? OR content LIKE ? OR memory_type LIKE ? OR tags LIKE ? OR content_hash LIKE ? OR COALESCE(source_agent_id,'') LIKE ? OR COALESCE(source_hostname,'') LIKE ? OR COALESCE(source_client,'') LIKE ? OR COALESCE(provenance_json,'') LIKE ?)`
-		needle := "%" + q + "%"
-		for range 9 {
-			args = append(args, needle)
-		}
-	}
-	limit := uint64(100)
-	if filters.Limit != nil {
-		limit = min(500, max(1, *filters.Limit))
-	}
-	query += ` ORDER BY updated_at DESC,server_revision DESC LIMIT ?`
-	args = append(args, limit)
-	rows, err := tx.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	response := &GatewayMemorySearchResponse{ProjectIdent: projectIdent, ServerRevision: revision, Memories: make([]GatewayMemory, 0)}
-	for rows.Next() {
-		memory, err := scanGatewayMemory(rows)
-		if err != nil {
-			return nil, err
-		}
-		response.Memories = append(response.Memories, memory)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return response, nil
-}
-
 func scanGatewayMemory(row interface{ Scan(...any) error }) (GatewayMemory, error) {
 	var item GatewayMemory
 	var tags, okf, provenance sql.NullString
@@ -288,117 +142,112 @@ func scanGatewayMemory(row interface{ Scan(...any) error }) (GatewayMemory, erro
 	return item, nil
 }
 
-func (s *Store) DiscoverGatewayMemoryProjects(ctx context.Context) (*GatewayMemoryProjectsResponse, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT project_ident,COUNT(*) FILTER (WHERE tombstoned_at IS NULL),COALESCE(MAX(server_revision),0)
-		FROM gateway_memories GROUP BY project_ident ORDER BY project_ident ASC`)
+// GatewayMemoryCriteria specifies caller-selected filters and result bound.
+type GatewayMemoryCriteria struct {
+	TextPattern, MemoryType, TagPattern string
+	SinceRevision                       *int64
+	IncludeTombstones                   bool
+	Limit                               uint64
+}
+
+// SearchRecords reads the selected records in updated-time order.
+func (t *GatewayMemoryTx) SearchRecords(ctx context.Context, project string, criteria GatewayMemoryCriteria) ([]GatewayMemory, error) {
+	query := gatewayMemorySelect + ` WHERE project_ident=?`
+	args := []any{project}
+	if !criteria.IncludeTombstones {
+		query += ` AND tombstoned_at IS NULL`
+	}
+	if criteria.SinceRevision != nil {
+		query += ` AND server_revision>?`
+		args = append(args, *criteria.SinceRevision)
+	}
+	if criteria.MemoryType != "" {
+		query += ` AND memory_type=?`
+		args = append(args, criteria.MemoryType)
+	}
+	if criteria.TagPattern != "" {
+		query += ` AND tags LIKE ?`
+		args = append(args, criteria.TagPattern)
+	}
+	if criteria.TextPattern != "" {
+		query += ` AND (id LIKE ? OR content LIKE ? OR memory_type LIKE ? OR tags LIKE ? OR content_hash LIKE ? OR COALESCE(source_agent_id,'') LIKE ? OR COALESCE(source_hostname,'') LIKE ? OR COALESCE(source_client,'') LIKE ? OR COALESCE(provenance_json,'') LIKE ?)`
+		for range 9 {
+			args = append(args, criteria.TextPattern)
+		}
+	}
+	query += ` ORDER BY updated_at DESC,server_revision DESC LIMIT ?`
+	args = append(args, criteria.Limit)
+	return t.memoryRecords(ctx, query, args...)
+}
+
+// RecordsAfterRevision reads a bounded page in revision order.
+func (t *GatewayMemoryTx) RecordsAfterRevision(ctx context.Context, project string, since int64, tombstones bool, limit uint64) ([]GatewayMemory, error) {
+	query := gatewayMemorySelect + ` WHERE project_ident=? AND server_revision>?`
+	if !tombstones {
+		query += ` AND tombstoned_at IS NULL`
+	}
+	query += ` ORDER BY server_revision ASC LIMIT ?`
+	return t.memoryRecords(ctx, query, project, since, limit)
+}
+func (t *GatewayMemoryTx) memoryRecords(ctx context.Context, query string, args ...any) ([]GatewayMemory, error) {
+	rows, err := t.tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	response := &GatewayMemoryProjectsResponse{Projects: make([]GatewayMemoryProject, 0)}
+	records := []GatewayMemory{}
 	for rows.Next() {
-		var item GatewayMemoryProject
-		if err := rows.Scan(&item.ProjectIdent, &item.MemoryCount, &item.ServerRevision); err != nil {
-			return nil, err
-		}
-		response.Projects = append(response.Projects, item)
-	}
-	return response, rows.Err()
-}
-
-func (s *Store) PullGatewayMemories(ctx context.Context, projectIdent string, request GatewayMemoryPullRequest) (*GatewayMemoryPullResponse, error) {
-	projectIdent = projectid.NormalizeIdent(projectIdent)
-	since := int64(0)
-	if request.SinceRevision != nil && *request.SinceRevision > 0 {
-		since = *request.SinceRevision
-	}
-	pageSize := uint64(100)
-	if request.PageSize != nil {
-		pageSize = *request.PageSize
-	}
-	if pageSize == 0 {
-		pageSize = 1
-	}
-	if pageSize > 500 {
-		pageSize = 500
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	query := gatewayMemorySelect + ` WHERE project_ident=? AND server_revision>?`
-	if !request.IncludeTombstones {
-		query += ` AND tombstoned_at IS NULL`
-	}
-	query += ` ORDER BY server_revision ASC LIMIT ?`
-	rows, err := tx.QueryContext(ctx, query, projectIdent, since, pageSize+1)
-	if err != nil {
-		return nil, err
-	}
-	records := make([]GatewayMemory, 0)
-	for rows.Next() {
-		item, err := scanGatewayMemory(rows)
+		record, err := scanGatewayMemory(rows)
 		if err != nil {
-			rows.Close()
 			return nil, err
 		}
-		records = append(records, item)
+		records = append(records, record)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
 		return nil, err
 	}
-	if err := rows.Close(); err != nil {
+	return records, nil
+}
+
+// GatewayMemoryVersion contains the persisted fields needed to compare revisions.
+type GatewayMemoryVersion struct {
+	Revision    int64
+	ContentHash string
+	UpdatedAt   int64
+}
+
+func (t *GatewayMemoryTx) MemoryVersion(ctx context.Context, project, id string) (GatewayMemoryVersion, bool, error) {
+	var version GatewayMemoryVersion
+	err := t.tx.QueryRowContext(ctx, `SELECT server_revision,content_hash,updated_at FROM gateway_memories WHERE project_ident=? AND id=?`, project, id).Scan(&version.Revision, &version.ContentHash, &version.UpdatedAt)
+	if err == sql.ErrNoRows {
+		return GatewayMemoryVersion{}, false, nil
+	}
+	return version, err == nil, err
+}
+
+// GatewayMemoryProjectRow contains fields used for project-level discovery.
+type GatewayMemoryProjectRow struct {
+	ProjectIdent   string
+	MemoryCount    int64
+	ServerRevision int64
+}
+
+func (s *Store) GatewayMemoryProjectRows(ctx context.Context) ([]GatewayMemoryProjectRow, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT project_ident,COUNT(*) FILTER (WHERE tombstoned_at IS NULL),COALESCE(MAX(server_revision),0) FROM gateway_memories GROUP BY project_ident ORDER BY project_ident ASC`)
+	if err != nil {
 		return nil, err
 	}
-	hasMore := uint64(len(records)) > pageSize
-	if hasMore {
-		records = records[:pageSize]
-	}
-	nextRevision := since
-	if len(records) != 0 {
-		nextRevision = records[len(records)-1].ServerRevision
-	}
-	response := &GatewayMemoryPullResponse{
-		ProjectIdent: projectIdent, SinceRevision: since, NextSinceRevision: nextRevision,
-		HasMore: hasMore, Memories: make([]GatewayMemory, 0), Tombstones: make([]GatewayMemoryTombstone, 0),
-		Conflicts: make([]GatewayMemoryConflict, 0),
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(server_revision),0) FROM gateway_memories WHERE project_ident=?`, projectIdent).Scan(&response.ServerRevision); err != nil {
-		return nil, err
-	}
-	for _, record := range records {
-		if record.TombstonedAt != nil {
-			response.Tombstones = append(response.Tombstones, GatewayMemoryTombstone{
-				GatewayMemoryID: record.ID, ServerRevision: record.ServerRevision, ProjectIdent: record.ProjectIdent,
-				ContentHash: record.ContentHash, TombstonedAt: *record.TombstonedAt, UpdatedAt: record.UpdatedAt,
-				SourceAgentID: record.SourceAgentID, SourceHostname: record.SourceHostname,
-				SourceClient: record.SourceClient, SourceClientVersion: record.SourceClientVersion,
-			})
-		} else {
-			response.Memories = append(response.Memories, record)
-		}
-	}
-	for _, known := range request.Known {
-		var current GatewayMemoryConflict
-		current.GatewayMemoryID = known.GatewayMemoryID
-		current.BaseGatewayRevision = known.ServerRevision
-		err := tx.QueryRowContext(ctx, `SELECT server_revision,content_hash,updated_at FROM gateway_memories WHERE project_ident=? AND id=?`, projectIdent, known.GatewayMemoryID).Scan(
-			&current.RemoteServerRevision, &current.RemoteContentHash, &current.RemoteUpdatedAt)
-		if err == sql.ErrNoRows {
-			continue
-		}
-		if err != nil {
+	defer rows.Close()
+	projects := []GatewayMemoryProjectRow{}
+	for rows.Next() {
+		var row GatewayMemoryProjectRow
+		if err := rows.Scan(&row.ProjectIdent, &row.MemoryCount, &row.ServerRevision); err != nil {
 			return nil, err
 		}
-		if current.RemoteServerRevision > known.ServerRevision {
-			current.Reason = "remote revision moved since base"
-			response.Conflicts = append(response.Conflicts, current)
-		}
+		projects = append(projects, row)
 	}
-	if err := tx.Commit(); err != nil {
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return response, nil
+	return projects, nil
 }
