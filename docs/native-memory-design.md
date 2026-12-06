@@ -33,6 +33,18 @@ changed. The figures above come from a subsequent normal read-only transaction
 and do not reuse that invalid observation. No bodies, individual IDs, endpoint
 values, hashes or credentials were exported.
 
+A later diagnostic at 16:55 UTC queried only the configured authenticated native
+gateway and compared source links in the 32 exact-label matching scopes. All
+scope revisions stayed unchanged during the read. Of 2,971 linked gateway IDs,
+2,646 were present and 325 absent; 72 present records differed from the last-sync
+hash and five had a different deletion flag. Another 188 current source records
+have no sync link and were not reconciled by this comparison. The diagnostic did
+not contact the source endpoint or infer approved project/ID mappings. Until
+endpoint identity is verified, differing revision counters cannot establish
+which record is newer. These figures do not verify current source bodies,
+revision history, or import completeness. The separate diagnostic receipt is
+`target/native-memory-reconcile/diagnostic-evidence.json`; no data was written.
+
 ## Smallest faithful retrieval path
 
 The pinned search path is genuinely hybrid. It runs SQLite FTS5 BM25 over
