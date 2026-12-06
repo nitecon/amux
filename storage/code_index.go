@@ -8,6 +8,7 @@ import (
 )
 
 const codeIndexMigration = 51
+const codeIndexRelationshipsMigration = 52
 
 // CodeIndex is one checkout's current persisted source index.
 type CodeIndex struct {
@@ -29,11 +30,12 @@ type CodeIndexKey struct {
 }
 
 type CodeIndexFile struct {
-	Path        string          `json:"path"`
-	ContentHash string          `json:"content_hash"`
-	Language    string          `json:"language"`
-	ModifiedAt  int64           `json:"modified_at"`
-	Symbols     json.RawMessage `json:"symbols"`
+	Path          string          `json:"path"`
+	ContentHash   string          `json:"content_hash"`
+	Language      string          `json:"language"`
+	ModifiedAt    int64           `json:"modified_at"`
+	Symbols       json.RawMessage `json:"symbols"`
+	Relationships json.RawMessage `json:"relationships"`
 }
 
 func migrateCodeIndex(ctx context.Context, tx *sql.Tx) error {
@@ -49,6 +51,27 @@ func migrateCodeIndex(ctx context.Context, tx *sql.Tx) error {
  PRIMARY KEY(project_ident, owner_scope, checkout_id, path),
  FOREIGN KEY(project_ident, owner_scope, checkout_id) REFERENCES code_indexes(project_ident, owner_scope, checkout_id) ON DELETE CASCADE);
  INSERT OR IGNORE INTO amux_go_migrations(version) VALUES(?)`, codeIndexMigration)
+	return err
+}
+
+func migrateCodeIndexRelationships(ctx context.Context, tx *sql.Tx) error {
+	var applied bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_go_migrations WHERE version=?)`, codeIndexRelationshipsMigration).Scan(&applied); err != nil {
+		return err
+	}
+	if applied {
+		return nil
+	}
+	found, err := sqliteTableHasColumn(ctx, tx, "code_index_files", "relationships")
+	if err != nil {
+		return err
+	}
+	if !found {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE code_index_files ADD COLUMN relationships BLOB`); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO amux_go_migrations(version) VALUES(?)`, codeIndexRelationshipsMigration)
 	return err
 }
 
@@ -70,8 +93,8 @@ func (s *Store) SaveCodeIndex(ctx context.Context, index CodeIndex) error {
 		return err
 	}
 	for _, file := range index.Files {
-		_, err = tx.ExecContext(ctx, `INSERT INTO code_index_files(project_ident, owner_scope, checkout_id, path, content_hash, language, modified_at, symbols) VALUES(?,?,?,?,?,?,?,?)`,
-			index.ProjectIdent, index.OwnerScope, index.CheckoutID, file.Path, file.ContentHash, file.Language, file.ModifiedAt, []byte(file.Symbols))
+		_, err = tx.ExecContext(ctx, `INSERT INTO code_index_files(project_ident, owner_scope, checkout_id, path, content_hash, language, modified_at, symbols, relationships) VALUES(?,?,?,?,?,?,?,?,?)`,
+			index.ProjectIdent, index.OwnerScope, index.CheckoutID, file.Path, file.ContentHash, file.Language, file.ModifiedAt, []byte(file.Symbols), []byte(file.Relationships))
 		if err != nil {
 			return err
 		}
@@ -94,16 +117,18 @@ func (s *Store) CodeIndex(ctx context.Context, key CodeIndexKey) (*CodeIndex, er
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT path, content_hash, language, modified_at, symbols FROM code_index_files WHERE project_ident=? AND owner_scope=? AND checkout_id=? ORDER BY path`, key.ProjectIdent, key.OwnerScope, key.CheckoutID)
+	rows, err := tx.QueryContext(ctx, `SELECT path, content_hash, language, modified_at, symbols, relationships FROM code_index_files WHERE project_ident=? AND owner_scope=? AND checkout_id=? ORDER BY path`, key.ProjectIdent, key.OwnerScope, key.CheckoutID)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var file CodeIndexFile
-		if err = rows.Scan(&file.Path, &file.ContentHash, &file.Language, &file.ModifiedAt, &file.Symbols); err != nil {
+		var relationships []byte
+		if err = rows.Scan(&file.Path, &file.ContentHash, &file.Language, &file.ModifiedAt, &file.Symbols, &relationships); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		file.Relationships = json.RawMessage(relationships)
 		index.Files = append(index.Files, file)
 	}
 	if err = rows.Err(); err != nil {

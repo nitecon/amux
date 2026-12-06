@@ -175,4 +175,25 @@ func TestCodeIndexTracksWorktreeContentThroughGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSymbol(retained, "nested/code.go", "FromTask")
+	t.Run("relationship snapshot exceeds old request bound", func(t *testing.T) {
+		write(root, "large.go", "package example\nfunc Many() {\n"+strings.Repeat("FromMain()\n", 40000)+"}\n")
+		index, err := tools.BuildIndex(ctx, "index", root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(data) <= 5<<20 {
+			t.Fatalf("fixture is below the old request bound: %d bytes", len(data))
+		}
+		if err := remote.SaveCodeIndex(ctx, *index); err != nil {
+			t.Fatal(err)
+		}
+		got, err := remote.CodeIndex(ctx, "index", index.CheckoutID)
+		if err != nil || !reflect.DeepEqual(index, got) {
+			t.Fatalf("large snapshot roundtrip differs: %v", err)
+		}
+	})
 }

@@ -157,7 +157,28 @@ native parser ran symbol extraction; the Docker build retains a static
 executable and packages notices. Local Docker daemon access was denied, so
 image execution is unverified. Parser execution passed the Linux, macOS ARM64,
 and Windows Go suites; release packaging passed on Windows and macOS at
-`5f61353`. Its Linux packaging job remains in progress.
+`5f61353`; all three packaging jobs and the shipped-updater upgrade checks passed.
+
+## Native code relationships
+
+`amux tools graph`, `refs`, `imports`, and `impls` traverse the selected
+checkout's current gateway snapshot. They currently accept canonical `repo://`
+and `symbol://` code URIs. Authored knowledge resources and name lookup remain
+incomplete; these commands do not establish full knowledge-tool parity.
+
+The same syntax tree supplies symbols and raw call, import, inheritance, and
+implementation sites. Resolution and traversal live in `tools/`; storage only
+persists the per-file JSON alongside the existing owner-scoped snapshot. Parser
+identity invalidates snapshots built before relationship extraction. Schema 52
+adds a nullable relationship payload without backfilling historical positions.
+An existing version-51 database retains both owner namespaces on repeated open.
+
+Pinned v2.0.0 fixtures cover extraction in all seven supported language names,
+resolved and ambiguous edges, literal parent-relative import paths, direction,
+depth, limits, and unresolved references. Real-Git/gateway CLI tests cover all
+four commands. A payload larger than 5 MiB verifies upload and retrieval through
+the index-specific 64 MiB bounds; other gateway response bounds are unchanged.
+Cross-platform execution of these new relationship fixtures remains a CI gate.
 
 ## Native file mutations and summaries
 

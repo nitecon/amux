@@ -46,7 +46,9 @@ func (a *Gateway) codeIndex(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, index)
 	case http.MethodPut:
 		var index storage.CodeIndex
-		if !readJSONRequest(w, r, &index, 5<<20) {
+		// Relationship positions make full checkout snapshots substantially larger
+		// than symbol-only metadata (amux itself is about 21 MiB).
+		if !readJSONRequest(w, r, &index, 64<<20) {
 			return
 		}
 		if index.CheckoutID != checkout {

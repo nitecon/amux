@@ -14,7 +14,8 @@ func codeIndexPath(project, checkout string) string {
 
 func (c *Client) CodeIndex(ctx context.Context, project, checkout string) (*storage.CodeIndex, error) {
 	var result *storage.CodeIndex
-	err := c.do(ctx, http.MethodGet, codeIndexPath(project, checkout), nil, nil, &result)
+	// Match the index upload bound, plus the JSON encoder's trailing newline.
+	err := c.doTaskGoalLimit(ctx, http.MethodGet, codeIndexPath(project, checkout), nil, nil, nil, &result, (64<<20)+1)
 	return result, err
 }
 

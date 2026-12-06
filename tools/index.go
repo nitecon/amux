@@ -19,7 +19,7 @@ import (
 )
 
 // ParserVersion identifies the runtime and grammars behind persisted positions.
-const ParserVersion = "tree-sitter-go/0.24.0;cpp/0.23.4;go/0.23.4;rust/0.23.3;python/0.23.6;typescript/0.23.2;c-sharp/0.23.1"
+const ParserVersion = "tree-sitter-go/0.24.0;cpp/0.23.4;go/0.23.4;rust/0.23.3;python/0.23.6;typescript/0.23.2;c-sharp/0.23.1;relationships/1"
 
 // IndexWriter is the gateway persistence operation used by checkout indexing.
 // Keeping transport behind this boundary also lets gateway handlers use tools
@@ -80,14 +80,15 @@ func BuildIndex(ctx context.Context, project, directory string) (*storage.CodeIn
 			return nil, err
 		}
 		var symbols []SymbolRecord
+		var relationships []relationship
 		var languageName, contentHash string
 		if language, err := symbolLanguages(path); err == nil {
-			source, parsed, err := parseSymbols(ctx, checkout.Directory, path)
+			parsed, err := parseSyntax(ctx, checkout.Directory, path, true)
 			if err != nil {
 				return nil, fmt.Errorf("index %s: %w", path, err)
 			}
-			sum := sha256.Sum256([]byte(source))
-			contentHash, languageName, symbols = hex.EncodeToString(sum[:]), language.name, parsed
+			sum := sha256.Sum256([]byte(parsed.source))
+			contentHash, languageName, symbols, relationships = hex.EncodeToString(sum[:]), language.name, parsed.symbols, parsed.relationships
 		} else {
 			contentHash, err = hashIndexFile(ctx, filepath.Join(checkout.Directory, path))
 			if err != nil {
@@ -98,7 +99,11 @@ func BuildIndex(ctx context.Context, project, directory string) (*storage.CodeIn
 		if err != nil {
 			return nil, err
 		}
-		index.Files = append(index.Files, storage.CodeIndexFile{Path: path, ContentHash: contentHash, Language: languageName, ModifiedAt: info.ModTime().Unix(), Symbols: data})
+		edges, err := json.Marshal(relationships)
+		if err != nil {
+			return nil, err
+		}
+		index.Files = append(index.Files, storage.CodeIndexFile{Path: path, ContentHash: contentHash, Language: languageName, ModifiedAt: info.ModTime().Unix(), Symbols: data, Relationships: edges})
 	}
 	index.ContentFingerprint = codeIndexFingerprint(index.Files)
 	return index, nil
@@ -126,8 +131,12 @@ func ValidateCodeIndex(index storage.CodeIndex, project, repository string) erro
 		if err := json.Unmarshal(file.Symbols, &symbols); err != nil {
 			return fmt.Errorf("invalid code index symbols for %q", file.Path)
 		}
+		var relationships []relationship
+		if err := json.Unmarshal(file.Relationships, &relationships); err != nil {
+			return fmt.Errorf("invalid code index relationships for %q", file.Path)
+		}
 		if language, err := symbolLanguages(file.Path); err != nil {
-			if file.Language != "" || len(symbols) != 0 {
+			if file.Language != "" || len(symbols) != 0 || len(relationships) != 0 {
 				return fmt.Errorf("unexpected symbols in non-code file %q", file.Path)
 			}
 		} else if language.name != file.Language {
@@ -136,6 +145,25 @@ func ValidateCodeIndex(index storage.CodeIndex, project, repository string) erro
 		for _, symbol := range symbols {
 			if symbol.File != file.Path || symbol.Language != file.Language || symbol.StartLine < 1 || symbol.EndLine < symbol.StartLine || symbol.StartByte < 0 || symbol.EndByte < symbol.StartByte {
 				return fmt.Errorf("invalid code index source positions for %q", file.Path)
+			}
+		}
+		sources := make(map[string]string, len(symbols))
+		for i, key := range stableSymbolKeys(symbols) {
+			sources[key] = symbols[i].Name
+		}
+		for _, edge := range relationships {
+			switch edge.Kind {
+			case "calls", "imports", "inherits", "implements":
+			default:
+				return fmt.Errorf("invalid code index relationship kind for %q", file.Path)
+			}
+			if edge.Confidence != "extracted" && edge.Confidence != "ambiguous" || strings.TrimSpace(edge.Target) == "" || edge.StartLine < 1 || edge.EndLine < edge.StartLine || edge.StartByte < 0 || edge.EndByte < edge.StartByte {
+				return fmt.Errorf("invalid code index relationship for %q", file.Path)
+			}
+			if edge.SourceStableKey != "" {
+				if name, found := sources[edge.SourceStableKey]; !found || name != edge.SourceSymbol {
+					return fmt.Errorf("invalid code index relationship source for %q", file.Path)
+				}
 			}
 		}
 	}

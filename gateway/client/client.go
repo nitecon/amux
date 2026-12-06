@@ -125,6 +125,10 @@ func (c *Client) do(ctx context.Context, method, path string, body any, origin *
 }
 
 func (c *Client) doTaskGoal(ctx context.Context, method, path string, body any, origin *agent.Origin, goal *string, result any) error {
+	return c.doTaskGoalLimit(ctx, method, path, body, origin, goal, result, 5<<20)
+}
+
+func (c *Client) doTaskGoalLimit(ctx context.Context, method, path string, body any, origin *agent.Origin, goal *string, result any, maxResponseBytes int64) error {
 	var selectedGoal string
 	if goal != nil {
 		normalized, err := storage.NormalizeTaskGoal(goal)
@@ -191,11 +195,11 @@ func (c *Client) doTaskGoal(ctx context.Context, method, path string, body any, 
 	if result == nil {
 		return nil
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, (5<<20)+1))
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil {
 		return ErrUnavailable
 	}
-	if len(raw) > 5<<20 {
+	if int64(len(raw)) > maxResponseBytes {
 		return fmt.Errorf("gateway response exceeds wire limit")
 	}
 	if err = json.Unmarshal(raw, result); err != nil {

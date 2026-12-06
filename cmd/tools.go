@@ -18,7 +18,7 @@ func toolsCommand() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "directory", Value: ".", Usage: "Checkout directory"},
 		},
-		Commands: []*cli.Command{
+		Commands: append(codeGraphCommands(), []*cli.Command{
 			{
 				Name: "summary", Usage: "Summarize current checkout files", ArgsUsage: "[PATH]",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -256,7 +256,7 @@ func toolsCommand() *cli.Command {
 					},
 				},
 			},
-		},
+		}...),
 	}
 }
 

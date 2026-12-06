@@ -1,0 +1,188 @@
+package tools
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nitecon/amux/storage"
+)
+
+type graphTestGateway struct{ index *storage.CodeIndex }
+
+func (g *graphTestGateway) SaveCodeIndex(_ context.Context, index storage.CodeIndex) error {
+	g.index = &index
+	return nil
+}
+func (g *graphTestGateway) CodeIndex(_ context.Context, project, checkout string) (*storage.CodeIndex, error) {
+	if g.index == nil || g.index.ProjectIdent != project || g.index.CheckoutID != checkout {
+		return nil, nil
+	}
+	return g.index, nil
+}
+
+func graphFixture(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	dir := t.TempDir()
+	env := referenceAgentToolsEnv(t, "GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s %v", args, out, err)
+		}
+	}
+	git("init", "-q")
+	git("remote", "add", "origin", "https://github.com/example/demo")
+	writeFixture(t, dir, "main.go", "package demo\nimport \"./helper\"\nfunc Foo() { Bar(); Missing() }\n")
+	writeFixture(t, dir, "helper.go", "package demo\nfunc Bar() { Baz() }\nfunc Baz() {}\n")
+	writeFixture(t, dir, "service.ts", "interface ITask {}\nclass Worker implements ITask { run() {} }\nclass Base {}\nclass Child extends Base {}\n")
+	git("add", ".")
+	git("commit", "-qm", "fixture")
+	return dir
+}
+
+func TestCodeGraphReferenceParity(t *testing.T) {
+	binary := os.Getenv("AMUX_REFERENCE_AGENT_TOOLS")
+	if binary == "" {
+		t.Skip("AMUX_REFERENCE_AGENT_TOOLS not set")
+	}
+	binary, err := filepath.Abs(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := graphFixture(t)
+	env := referenceAgentToolsEnv(t)
+	cmd := exec.Command(binary, "--version")
+	cmd.Env = env
+	version, err := cmd.Output()
+	if err != nil || strings.TrimSpace(string(version)) != "agent-tools 2.0.0" {
+		t.Fatalf("version=%q %v", version, err)
+	}
+	gateway := &graphTestGateway{}
+	ctx := context.Background()
+	prefix := "symbol://github.com/example/demo/"
+	foo := prefix + "main.go#Foo:fn"
+	bar := prefix + "helper.go#Bar:fn"
+	itask := prefix + "service.ts#ITask:interface"
+	child := prefix + "service.ts#Child:class"
+	mainFile := "repo://github.com/example/demo/main.go"
+	tests := []struct {
+		name string
+		args []string
+		run  func() (string, error)
+	}{
+		{"refs all", []string{"refs", foo, "--all"}, func() (string, error) { return Refs(ctx, gateway, "demo", dir, foo, 20, true) }},
+		{"refs hidden", []string{"refs", foo}, func() (string, error) { return Refs(ctx, gateway, "demo", dir, foo, 20, false) }},
+		{"refs incoming", []string{"refs", bar}, func() (string, error) { return Refs(ctx, gateway, "demo", dir, bar, 20, false) }},
+		{"refs limit", []string{"refs", foo, "--all", "--limit", "1"}, func() (string, error) { return Refs(ctx, gateway, "demo", dir, foo, 1, true) }},
+		{"imports", []string{"imports", mainFile}, func() (string, error) { return Imports(ctx, gateway, "demo", dir, mainFile, 20) }},
+		{"imports incoming", []string{"imports", "repo://github.com/example/demo/helper.go"}, func() (string, error) {
+			return Imports(ctx, gateway, "demo", dir, "repo://github.com/example/demo/helper.go", 20)
+		}},
+		{"implements incoming", []string{"impls", itask}, func() (string, error) { return Implementations(ctx, gateway, "demo", dir, itask, 20) }},
+		{"inherits outgoing", []string{"impls", child}, func() (string, error) { return Implementations(ctx, gateway, "demo", dir, child, 20) }},
+		{"graph depth", []string{"graph", foo, "--relation", "calls", "--depth", "2"}, func() (string, error) {
+			return Graph(ctx, gateway, "demo", dir, foo, GraphOptions{Relation: "calls", Direction: "both", Depth: 2, Limit: 20})
+		}},
+		{"graph no edges", []string{"graph", foo, "--depth", "0"}, func() (string, error) {
+			return Graph(ctx, gateway, "demo", dir, foo, GraphOptions{Direction: "both", Depth: 0, Limit: 20})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := exec.Command(binary, tt.args...)
+			cmd.Dir = dir
+			cmd.Env = env
+			want, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("reference %q: %v", want, err)
+			}
+			got, err := tt.run()
+			if err != nil || got != string(want) {
+				t.Fatalf("native=%q err=%v\nreference=%q", got, err, want)
+			}
+		})
+	}
+}
+
+func TestCodeGraphUsesFreshCheckoutSnapshot(t *testing.T) {
+	dir := graphFixture(t)
+	gateway := &graphTestGateway{}
+	ctx := context.Background()
+	foo := "symbol://github.com/example/demo/main.go#Foo:fn"
+	before, err := Refs(ctx, gateway, "demo", dir, foo, 20, true)
+	if err != nil || !strings.Contains(before, "#Bar:fn [resolved]") {
+		t.Fatalf("initial graph=%q err=%v", before, err)
+	}
+	writeFixture(t, dir, "helper.go", "package demo\nfunc Baz() {}\n")
+	after, err := Refs(ctx, gateway, "demo", dir, foo, 20, true)
+	if err != nil || !strings.Contains(after, "-> ?Bar [extracted]") || strings.Contains(after, "#Bar:fn [resolved]") {
+		t.Fatalf("edited graph=%q err=%v", after, err)
+	}
+	if _, err := Graph(ctx, gateway, "demo", dir, "Foo", GraphOptions{Depth: 1, Limit: 20}); err == nil || !strings.Contains(err.Error(), "canonical") {
+		t.Fatalf("name lookup=%v", err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := Refs(canceled, gateway, "demo", dir, foo, 20, true); err != context.Canceled {
+		t.Fatalf("canceled=%v", err)
+	}
+}
+
+func TestCodeGraphAmbiguousTarget(t *testing.T) {
+	dir := graphFixture(t)
+	writeFixture(t, dir, "other.go", "package demo\nfunc Bar() {}\n")
+	gateway := &graphTestGateway{}
+	foo := "symbol://github.com/example/demo/main.go#Foo:fn"
+	got, err := Refs(context.Background(), gateway, "demo", dir, foo, 20, true)
+	if err != nil || !strings.Contains(got, "-> ?Bar [ambiguous]") {
+		t.Fatalf("graph=%s err=%v", fmt.Sprint(got), err)
+	}
+	if binary := os.Getenv("AMUX_REFERENCE_AGENT_TOOLS"); binary != "" {
+		binary, err = filepath.Abs(binary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(binary, "refs", foo, "--all")
+		cmd.Dir, cmd.Env = dir, referenceAgentToolsEnv(t)
+		want, err := cmd.CombinedOutput()
+		if err != nil || got != string(want) {
+			t.Fatalf("native=%q reference=%q err=%v", got, want, err)
+		}
+	}
+}
+
+func TestGraphParentRelativeImportAmbiguity(t *testing.T) {
+	dir := graphFixture(t)
+	writeFixture(t, dir, "app/caller.go", "package app\nimport \"../duplicate\"\n")
+	writeFixture(t, dir, "duplicate.go", "package root\n")
+	writeFixture(t, dir, "other/duplicate.go", "package other\n")
+	gateway := &graphTestGateway{}
+	uri := "repo://github.com/example/demo/app/caller.go"
+	got, err := Imports(context.Background(), gateway, "demo", dir, uri, 20)
+	if err != nil || !strings.Contains(got, "-> ?../duplicate [ambiguous]") {
+		t.Fatalf("graph=%q err=%v", got, err)
+	}
+	if binary := os.Getenv("AMUX_REFERENCE_AGENT_TOOLS"); binary != "" {
+		binary, err = filepath.Abs(binary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(binary, "imports", uri)
+		cmd.Dir, cmd.Env = dir, referenceAgentToolsEnv(t)
+		want, err := cmd.CombinedOutput()
+		if err != nil || got != string(want) {
+			t.Fatalf("native=%q reference=%q err=%v", got, want, err)
+		}
+	}
+}

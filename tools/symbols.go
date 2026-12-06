@@ -121,8 +121,23 @@ func renderSymbol(source string, symbol SymbolRecord) string {
 }
 
 func parseSymbols(ctx context.Context, directory, file string) (string, []SymbolRecord, error) {
-	if err := ctx.Err(); err != nil {
+	parsed, err := parseSyntax(ctx, directory, file, false)
+	if err != nil {
 		return "", nil, err
+	}
+	return parsed.source, parsed.symbols, nil
+}
+
+type parsedSyntax struct {
+	source        string
+	symbols       []SymbolRecord
+	relationships []relationship
+}
+
+// parseSyntax shares one syntax tree between symbol and relationship extraction.
+func parseSyntax(ctx context.Context, directory, file string, withRelationships bool) (*parsedSyntax, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	path := file
 	if !filepath.IsAbs(path) {
@@ -130,19 +145,19 @@ func parseSymbols(ctx context.Context, directory, file string) (string, []Symbol
 	}
 	source, err := os.ReadFile(path)
 	if err != nil {
-		return "", nil, symbolReadError(file, err)
+		return nil, symbolReadError(file, err)
 	}
 	if !utf8.Valid(source) {
-		return "", nil, fmt.Errorf("Error: Failed to read %s\n\nCaused by:\n    stream did not contain valid UTF-8\n", file)
+		return nil, fmt.Errorf("Error: Failed to read %s\n\nCaused by:\n    stream did not contain valid UTF-8\n", file)
 	}
 	language, err := symbolLanguages(file)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	parser := sitter.NewParser()
 	defer parser.Close()
 	if err := parser.SetLanguage(sitter.NewLanguage(language.grammar())); err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	// ParseCtx in go-tree-sitter v0.24.0 writes through a nil cancellation
 	// flag. Bounded input callbacks let cancellation stop further parsing.
@@ -154,19 +169,26 @@ func parseSymbols(ctx context.Context, directory, file string) (string, []Symbol
 	}, nil)
 	if tree == nil {
 		if err := ctx.Err(); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "", nil, errors.New("failed to parse source code")
+		return nil, errors.New("failed to parse source code")
 	}
 	defer tree.Close()
 	if err := ctx.Err(); err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	var records []SymbolRecord
 	if err := collectSymbols(ctx, tree.RootNode(), source, language, file, "", &records); err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	return string(source), records, nil
+	parsed := &parsedSyntax{source: string(source), symbols: records}
+	if withRelationships {
+		parsed.relationships, err = extractRelationships(ctx, tree.RootNode(), source, language, records)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return parsed, nil
 }
 
 func symbolReadError(file string, err error) error {
