@@ -19,6 +19,10 @@ type searchIndexGateway struct {
 	alter   bool
 }
 
+func (*searchIndexGateway) Projects(context.Context) ([]storage.ProjectOverview, error) {
+	return []storage.ProjectOverview{{Project: storage.Project{Ident: "project", Kind: "repo"}}}, nil
+}
+
 func (g *searchIndexGateway) SaveCodeIndex(_ context.Context, index storage.CodeIndex) error {
 	g.indexes[index.ProjectIdent+"/"+index.CheckoutID] = index
 	return nil

@@ -5,8 +5,11 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -163,18 +166,19 @@ func loadCodeGraph(ctx context.Context, gateway IndexGateway, project, directory
 	if err != nil {
 		return nil, err
 	}
-	checkout, err := projectid.ResolveCheckout(ctx, directory)
+	var checkout projectid.Identity
+	if index.Repository == "" {
+		checkout, err = projectid.FromParts(directory, "")
+	} else {
+		checkout, err = projectid.ResolveCheckout(ctx, directory)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if checkout.ID != index.CheckoutID || checkout.Upstream != index.Repository {
 		return nil, fmt.Errorf("checkout repository changed after indexing")
 	}
-	origin, err := projectid.ObserveGit(ctx, checkout.Directory, "remote", "get-url", "origin")
-	if err != nil {
-		return nil, fmt.Errorf("observe checkout origin: %w", err)
-	}
-	publicRepository, err := graphPublicRepository(strings.TrimSpace(origin))
+	publicRepository, err := graphPublicNamespace(ctx, checkout.Directory, index.Repository == "")
 	if err != nil {
 		return nil, err
 	}
@@ -186,6 +190,43 @@ func loadCodeGraph(ctx context.Context, gateway IndexGateway, project, directory
 		return nil, fmt.Errorf("Error: No graph resource found matching '%s'. Run `agent-tools index` first.\n", query)
 	}
 	return g, nil
+}
+
+// In explicit local mode only, an unsuccessful Git origin command uses the
+// canonical selected directory as the public namespace, as the pinned tool
+// does. This display identity does not affect the index's local binding.
+func graphPublicNamespace(ctx context.Context, directory string, local bool) (string, error) {
+	origin, err := projectid.ObserveGit(ctx, directory, "remote", "get-url", "origin")
+	if err != nil {
+		if !local || projectid.IsGitContextError(err) || errors.Is(err, projectid.ErrGitOutputLimit) {
+			return "", fmt.Errorf("observe checkout origin: %w", err)
+		}
+		return localGraphNamespace(directory)
+	}
+	origin = strings.TrimSpace(origin)
+	if local && origin == "" {
+		return localGraphNamespace(directory)
+	}
+	return graphPublicRepository(origin)
+}
+
+// Rust's Windows canonical paths use verbatim prefixes, while checkout IDs
+// deliberately use the ordinary drive or UNC spelling.
+func localGraphNamespace(directory string) (string, error) {
+	if runtime.GOOS != "windows" {
+		return directory, nil
+	}
+	if strings.HasPrefix(directory, `\\?\`) || strings.HasPrefix(directory, `\\.\`) {
+		return "", fmt.Errorf("local checkout path cannot be represented as a graph namespace")
+	}
+	if strings.HasPrefix(directory, `\\`) {
+		return `\\?\UNC\` + strings.TrimPrefix(directory, `\\`), nil
+	}
+	volume := filepath.VolumeName(directory)
+	if len(volume) == 2 && volume[1] == ':' && filepath.IsAbs(directory) {
+		return `\\?\` + directory, nil
+	}
+	return "", fmt.Errorf("local checkout path cannot be represented as a graph namespace")
 }
 
 // graphPublicRepository reproduces the pinned URI spelling independently of

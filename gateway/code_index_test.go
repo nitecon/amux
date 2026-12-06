@@ -127,3 +127,77 @@ func TestCodeIndexSnapshotsAreScopedToAuthenticatedOwner(t *testing.T) {
 		t.Fatalf("deleting machine A changed machine B snapshot: %+v", got)
 	}
 }
+
+type localCodeIndexWriter struct{}
+
+func (localCodeIndexWriter) Projects(context.Context) ([]storage.ProjectOverview, error) {
+	return []storage.ProjectOverview{{Project: storage.Project{Ident: "local", Kind: "adhoc"}}}, nil
+}
+func (localCodeIndexWriter) SaveCodeIndex(context.Context, storage.CodeIndex) error { return nil }
+
+func TestLocalCodeIndexRequiresAdhocBindingAndOwner(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "local.go"), []byte("package fixture\nfunc Local() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	index, err := tools.Index(ctx, localCodeIndexWriter{}, "local", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	remote := "github.com/example/repo"
+	empty := ""
+	for _, project := range []storage.Project{{Ident: "local", ChannelName: "local", Kind: "adhoc"}, {Ident: "repo", ChannelName: "repo", Kind: "repo", CanonicalRemote: &remote}, {Ident: "other", ChannelName: "other", Kind: "adhoc"}, {Ident: "invalid-binding", ChannelName: "invalid-binding", Kind: "repo", CanonicalRemote: &empty}} {
+		if err := store.InsertProject(ctx, project); err != nil {
+			t.Fatal(err)
+		}
+	}
+	api := &Gateway{store: store}
+	mux := http.NewServeMux()
+	api.registerCodeIndexRoutes(mux)
+	request := func(method, project, owner string, item *storage.CodeIndex) *httptest.ResponseRecorder {
+		t.Helper()
+		body := ""
+		if item != nil {
+			data, err := json.Marshal(item)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = string(data)
+		}
+		reqCtx := auth.WithPrincipal(ctx, owner)
+		reqCtx = auth.WithEnrolledMachine(reqCtx, owner)
+		req := httptest.NewRequestWithContext(reqCtx, method, "/v1/projects/"+project+"/tools/indexes/"+index.CheckoutID, strings.NewReader(body))
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, req)
+		return response
+	}
+	if r := request(http.MethodPut, "local", "machine-a", index); r.Code != http.StatusNoContent {
+		t.Fatalf("local put: %d %s", r.Code, r.Body.String())
+	}
+	if r := request(http.MethodGet, "local", "machine-b", nil); r.Code != http.StatusOK || strings.TrimSpace(r.Body.String()) != "null" {
+		t.Fatalf("owner isolation: %d %s", r.Code, r.Body.String())
+	}
+	forged := *index
+	forged.ProjectIdent = "repo"
+	if r := request(http.MethodPut, "repo", "machine-a", &forged); r.Code != http.StatusBadRequest {
+		t.Fatalf("empty repo accepted for bound project: %d %s", r.Code, r.Body.String())
+	}
+	forged.ProjectIdent = "invalid-binding"
+	if r := request(http.MethodPut, "invalid-binding", "machine-a", &forged); r.Code != http.StatusNotFound {
+		t.Fatalf("empty canonical binding accepted for repository project: %d %s", r.Code, r.Body.String())
+	}
+	if r := request(http.MethodPut, "other", "machine-a", index); r.Code != http.StatusBadRequest {
+		t.Fatalf("cross-project accepted: %d %s", r.Code, r.Body.String())
+	}
+	forged = *index
+	forged.Revision = strings.Repeat("0", 64)
+	if r := request(http.MethodPut, "local", "machine-a", &forged); r.Code != http.StatusBadRequest {
+		t.Fatalf("forged local revision accepted: %d %s", r.Code, r.Body.String())
+	}
+}

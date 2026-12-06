@@ -21,7 +21,7 @@ func (a *Gateway) codeIndex(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not load code index project")
 		return
 	}
-	if project == nil || project.CanonicalRemote == nil {
+	if project == nil || (project.CanonicalRemote == nil && project.Kind != "adhoc") || (project.CanonicalRemote != nil && *project.CanonicalRemote == "") {
 		writeError(w, http.StatusNotFound, "code index repository project not found")
 		return
 	}
@@ -56,7 +56,11 @@ func (a *Gateway) codeIndex(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		index.OwnerScope = ownerScope
-		if err := tools.ValidateCodeIndex(index, project.Ident, *project.CanonicalRemote); err != nil {
+		repository := ""
+		if project.CanonicalRemote != nil {
+			repository = *project.CanonicalRemote
+		}
+		if err := tools.ValidateCodeIndex(index, project.Ident, repository); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}

@@ -171,11 +171,17 @@ mapping or helper fallback. A production stdio regression with both helper
 binaries absent covers conflicting worktrees, checkout edits, and the
 current-checkout miss message. In gateway-bound MCP, `code_search` uses that
 same fresh selected-checkout index for symbol (the default) and file searches
-in repository-bound projects. Ad hoc projects without a canonical remote use
-the agent-tools helper because native non-repository indexing is unavailable;
-knowledge and all searches also require the helper. Local MCP
-continues to use the helper for `code_search`. Knowledge integration remains
-pending.
+in repository-bound projects and explicitly selected ad hoc projects without a
+canonical remote. Ad hoc indexing uses the exact selected directory as its
+local identity and does not infer a repository binding. Local code-graph URIs
+use Git's resolved origin as their public namespace when available, or the
+canonical selected directory when the origin command fails or returns no value.
+This display namespace is not an authorization binding; malformed nonempty
+origins, cancellation, and oversized Git output remain errors. Windows local
+graph URI spelling is covered by the pinned CI fixture but remains unverified
+until that platform runs it. Knowledge and all searches still require the
+helper. Local MCP continues to use the helper for `code_search`. Knowledge
+integration remains pending.
 
 The CLI now requires a C compiler. A host-built static executable with the
 native parser ran symbol extraction; the Docker build retains a static

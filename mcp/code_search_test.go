@@ -66,7 +66,7 @@ func TestNativeCodeSearchUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	for _, tool := range list.Tools {
 		if tool.Name == "code_search" {
 			found = true
-			if !strings.Contains(tool.Description, "knowledge, and all searches require") {
+			if !strings.Contains(tool.Description, "Knowledge and all searches require") {
 				t.Fatalf("description=%q", tool.Description)
 			}
 		}
@@ -132,7 +132,7 @@ func TestNativeCodeSearchUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	}
 }
 
-func TestAdhocCodeSearchUsesPinnedHelperWithoutGit(t *testing.T) {
+func TestAdhocCodeSearchMatchesPinnedWithoutHelperOrGit(t *testing.T) {
 	binaryDir := pinnedBundleContractDirectory(t)
 	binary := filepath.Join(binaryDir, bundledtools.FileName("agent-tools"))
 	root, home := t.TempDir(), t.TempDir()
@@ -176,7 +176,7 @@ func TestAdhocCodeSearchUsesPinnedHelperWithoutGit(t *testing.T) {
 	if !strings.Contains(expected, "AdhocNeedle") {
 		t.Fatalf("pinned helper failed to index fixture: %q", expected)
 	}
-	session, ctx := connectCodeSymbolMCP(t, home, binaryDir, root, true)
+	session, ctx := connectCodeSymbolMCP(t, home, t.TempDir(), root, true)
 	defer session.Close()
 	for _, tc := range []struct{ kind, query, want string }{{"symbol", "AdhocNeedle", expected}, {"file", "adhoc.go", run("search", "--type=file", "adhoc.go")}} {
 		raw, _ := json.Marshal(map[string]string{"query": tc.query, "type": tc.kind})
@@ -188,12 +188,26 @@ func TestAdhocCodeSearchUsesPinnedHelperWithoutGit(t *testing.T) {
 			t.Fatalf("adhoc %s error=%v text=%q want=%q", tc.kind, r.IsError, codeSymbolText(t, r), tc.want)
 		}
 	}
-	empty := t.TempDir()
-	without, withoutCtx := connectCodeSymbolMCP(t, home, empty, root, true)
-	defer without.Close()
-	r, err := without.CallTool(withoutCtx, &sdk.CallToolParams{Name: "code_search", Arguments: json.RawMessage(`{"query":"AdhocNeedle"}`)})
-	if err != nil || !r.IsError || !strings.Contains(codeSymbolText(t, r), "ad hoc project search requires") {
-		t.Fatalf("missing helper result=%+v err=%v", r, err)
+	lookup, err := session.CallTool(ctx, &sdk.CallToolParams{Name: "code_symbol", Arguments: json.RawMessage(`{"name":"AdhocNeedle"}`)})
+	if err != nil || lookup.IsError || !strings.Contains(codeSymbolText(t, lookup), "func AdhocNeedle()") {
+		t.Fatalf("local symbol lookup=%+v err=%v", lookup, err)
+	}
+	otherRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(otherRoot, "adhoc.go"), []byte("package fixture\nfunc OtherNeedle() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	other, otherCtx := connectCodeSymbolMCP(t, home, t.TempDir(), otherRoot, true)
+	defer other.Close()
+	otherResult, err := other.CallTool(otherCtx, &sdk.CallToolParams{Name: "code_search", Arguments: json.RawMessage(`{"query":"Needle"}`)})
+	if err != nil || otherResult.IsError || !strings.Contains(codeSymbolText(t, otherResult), "OtherNeedle") || strings.Contains(codeSymbolText(t, otherResult), "AdhocNeedle") {
+		t.Fatalf("other local checkout=%+v err=%v", otherResult, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "adhoc.go"), []byte("package fixture\nfunc ChangedNeedle() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := session.CallTool(ctx, &sdk.CallToolParams{Name: "code_search", Arguments: json.RawMessage(`{"query":"Needle"}`)})
+	if err != nil || changed.IsError || !strings.Contains(codeSymbolText(t, changed), "ChangedNeedle") || strings.Contains(codeSymbolText(t, changed), "OtherNeedle") {
+		t.Fatalf("changed local checkout=%+v err=%v", changed, err)
 	}
 }
 

@@ -1,0 +1,57 @@
+package main
+
+import (
+	"context"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nitecon/amux/config"
+	"github.com/nitecon/amux/gateway"
+	"github.com/nitecon/amux/storage"
+)
+
+func TestToolsLocalIndexAndSearchCLI(t *testing.T) {
+	ctx := t.Context()
+	home, root := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AMUX_LOCAL_INDEX_KEY", "local-cli-key")
+	if err := os.WriteFile(filepath.Join(root, "local.go"), []byte("package fixture\nfunc LocalNeedle() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err = store.InsertProject(ctx, storage.Project{Ident: "local", ChannelName: "local", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := gateway.NewHandler(store, "local-cli-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := httptest.NewServer(handler)
+	defer host.Close()
+	defer handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	if err = config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: host.URL, APIKeyEnv: "AMUX_LOCAL_INDEX_KEY"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"tools", "--directory", root, "index", "--project", "local"}, "Indexed 1 files"},
+		{[]string{"tools", "--directory", root, "search", "--project", "local", "LocalNeedle"}, "LocalNeedle"},
+		{[]string{"tools", "--directory", root, "search", "--project", "local", "--type", "file", "local.go"}, "local.go"},
+		{[]string{"tools", "--directory", root, "symbol", "--project", "local", "LocalNeedle"}, "func LocalNeedle()"},
+	} {
+		out, stderr, err := runTextCommand(t, tc.args, "")
+		if err != nil || stderr != "" || !strings.Contains(out, tc.want) {
+			t.Fatalf("%v stdout=%q stderr=%q err=%v", tc.args, out, stderr, err)
+		}
+	}
+}

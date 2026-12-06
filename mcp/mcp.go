@@ -174,7 +174,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		if isCheckoutTool(spec.Name) || (spec.Name == "code_search" && nativeRequested) || available[spec.Name] {
 			tool := bundledToolDefinition(spec)
 			if spec.Name == "code_search" && nativeRequested {
-				tool.Description = "Search the selected checkout's gateway index for symbols (default) or files. Ad hoc projects without a canonical remote, knowledge, and all searches require the agent-tools helper."
+				tool.Description = "Search the selected checkout's gateway index for symbols (default) or files. Knowledge and all searches require the agent-tools helper."
 			}
 			tools = append(tools, tool)
 		}

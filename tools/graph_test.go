@@ -2,17 +2,24 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 )
 
 type graphTestGateway struct{ index *storage.CodeIndex }
+
+func (*graphTestGateway) Projects(context.Context) ([]storage.ProjectOverview, error) {
+	return []storage.ProjectOverview{{Project: storage.Project{Ident: "demo", Kind: "repo"}}}, nil
+}
 
 func (g *graphTestGateway) SaveCodeIndex(_ context.Context, index storage.CodeIndex) error {
 	g.index = &index
@@ -323,4 +330,100 @@ func TestCodeGraphRejectsOriginChangeAfterIndexing(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "checkout repository changed after indexing") {
 		t.Fatalf("origin change error=%v", err)
 	}
+}
+
+func TestLocalGraphPublicNamespaceFallbackAndErrors(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	makeGit := func(t *testing.T) string {
+		t.Helper()
+		root := t.TempDir()
+		cmd := exec.Command("git", "-C", root, "init", "-q")
+		cmd.Env = referenceAgentToolsEnv(t)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git init %s %v", out, err)
+		}
+		identity, err := projectid.FromParts(root, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return identity.Directory
+	}
+	configure := func(t *testing.T, root, origin string) {
+		t.Helper()
+		cmd := exec.Command("git", "-C", root, "config", "--local", "remote.origin.url", origin)
+		cmd.Env = referenceAgentToolsEnv(t)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git config: %s %v", out, err)
+		}
+	}
+	t.Run("missing origin", func(t *testing.T) {
+		root := makeGit(t)
+		want, err := localGraphNamespace(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := graphPublicNamespace(t.Context(), root, true)
+		if err != nil || got != want {
+			t.Fatalf("namespace=%q err=%v", got, err)
+		}
+	})
+	t.Run("corrupt git", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, ".git"), []byte("invalid gitdir"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		identity, err := projectid.FromParts(root, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := localGraphNamespace(identity.Directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := graphPublicNamespace(t.Context(), identity.Directory, true)
+		if err != nil || got != want {
+			t.Fatalf("namespace=%q err=%v", got, err)
+		}
+	})
+	t.Run("malformed origin", func(t *testing.T) {
+		root := makeGit(t)
+		configure(t, root, "invalid-origin")
+		if got, err := graphPublicNamespace(t.Context(), root, true); err == nil || got != "" {
+			t.Fatalf("malformed origin accepted: %q %v", got, err)
+		}
+	})
+	t.Run("output limit", func(t *testing.T) {
+		root := makeGit(t)
+		configure(t, root, "https://github.com/"+strings.Repeat("a", 4100))
+		if got, err := graphPublicNamespace(t.Context(), root, true); !errors.Is(err, projectid.ErrGitOutputLimit) || got != "" {
+			t.Fatalf("oversized origin=%q err=%v", got, err)
+		}
+	})
+	t.Run("cancellation", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if got, err := graphPublicNamespace(ctx, t.TempDir(), true); !errors.Is(err, context.Canceled) || got != "" {
+			t.Fatalf("canceled namespace=%q err=%v", got, err)
+		}
+	})
+	t.Run("successful empty origin", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX synthetic Git executable")
+		}
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nprintf '  \\n'\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+		root := t.TempDir()
+		got, err := graphPublicNamespace(t.Context(), root, true)
+		if err != nil || got != root {
+			t.Fatalf("local empty origin=%q err=%v", got, err)
+		}
+		if got, err := graphPublicNamespace(t.Context(), root, false); err == nil || got != "" {
+			t.Fatalf("repository empty origin=%q err=%v", got, err)
+		}
+	})
 }

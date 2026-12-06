@@ -141,15 +141,23 @@ func findIndexedSymbols(ctx context.Context, index *storage.CodeIndex, query, fi
 
 // SymbolLookup extracts an exact symbol from the highest-ranked index result.
 func SymbolLookup(ctx context.Context, gateway IndexGateway, project, directory, name string) (string, error) {
-	checkout, err := projectid.ResolveCheckout(ctx, directory)
-	if err != nil {
-		return "", err
-	}
-	directory = checkout.Directory
 	index, err := currentIndex(ctx, gateway, project, directory)
 	if err != nil {
 		return "", err
 	}
+	var checkout projectid.Identity
+	if index.Repository == "" {
+		checkout, err = projectid.FromParts(directory, "")
+	} else {
+		checkout, err = projectid.ResolveCheckout(ctx, directory)
+	}
+	if err != nil {
+		return "", err
+	}
+	if checkout.ID != index.CheckoutID || checkout.Upstream != index.Repository {
+		return "", fmt.Errorf("checkout identity changed after indexing")
+	}
+	directory = checkout.Directory
 	matches, err := findIndexedSymbols(ctx, index, name, "", 10)
 	if err != nil {
 		return "", err
