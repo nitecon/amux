@@ -22,6 +22,8 @@ import (
 // partial provider resources; Run will not call methods on the failed result.
 type Open func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error)
 
+var errFollowUpNoProgress = errors.New("task conversation follow-up expired before a prompt started")
+
 // EventObserver receives journal events after the gateway acknowledges them.
 type EventObserver func(storage.WorkerRun, string, conversation.Event)
 
@@ -573,7 +575,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 			}
 			return fmt.Errorf("native provider session stopped")
 		case <-followUpDeadline:
-			return nil
+			return errFollowUpNoProgress
 		case result := <-turns:
 			if result.id == activeID {
 				activeID = ""
