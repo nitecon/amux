@@ -20,6 +20,76 @@ func toolsCommand() *cli.Command {
 		},
 		Commands: []*cli.Command{
 			{
+				Name: "summary", Usage: "Summarize current checkout files", ArgsUsage: "[PATH]",
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					if cmd.Args().Len() > 1 {
+						return fmt.Errorf("unexpected argument %q", cmd.Args().Get(1))
+					}
+					output, err := tools.Summary(ctx, cmd.String("directory"), cmd.Args().First())
+					if err != nil {
+						return err
+					}
+					_, err = io.WriteString(cmd.Writer, output)
+					return err
+				},
+			},
+			{
+				Name: "cp", Usage: "Copy a file or merge a directory", ArgsUsage: "SOURCE DESTINATION",
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					if err := exactArguments(cmd, 2); err != nil {
+						return err
+					}
+					source, destination := cmd.Args().Get(0), cmd.Args().Get(1)
+					if err := tools.Copy(ctx, cmd.String("directory"), source, destination); err != nil {
+						return err
+					}
+					_, err := fmt.Fprintf(cmd.Writer, "Copied %s -> %s\n", source, destination)
+					return err
+				},
+			},
+			{
+				Name: "mv", Usage: "Move a file or directory", ArgsUsage: "SOURCE DESTINATION",
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					if err := exactArguments(cmd, 2); err != nil {
+						return err
+					}
+					source, destination := cmd.Args().Get(0), cmd.Args().Get(1)
+					if err := tools.Move(ctx, cmd.String("directory"), source, destination); err != nil {
+						return err
+					}
+					_, err := fmt.Fprintf(cmd.Writer, "Moved %s -> %s\n", source, destination)
+					return err
+				},
+			},
+			{
+				Name: "mkdir", Usage: "Create a directory and its parents", ArgsUsage: "PATH",
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					if err := exactArguments(cmd, 1); err != nil {
+						return err
+					}
+					path := cmd.Args().First()
+					if err := tools.Mkdir(ctx, cmd.String("directory"), path); err != nil {
+						return err
+					}
+					_, err := fmt.Fprintf(cmd.Writer, "Created %s\n", path)
+					return err
+				},
+			},
+			{
+				Name: "rm", Usage: "Remove a file or directory", ArgsUsage: "PATH",
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					if err := exactArguments(cmd, 1); err != nil {
+						return err
+					}
+					path := cmd.Args().First()
+					if err := tools.Remove(ctx, cmd.String("directory"), path); err != nil {
+						return err
+					}
+					_, err := fmt.Fprintf(cmd.Writer, "Removed %s\n", path)
+					return err
+				},
+			},
+			{
 				Name: "tree", Usage: "Show the checkout directory tree", ArgsUsage: "[PATH]",
 				Flags: []cli.Flag{&cli.IntFlag{Name: "depth", Value: 3}, &cli.IntFlag{Name: "max-files", Value: 20}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {

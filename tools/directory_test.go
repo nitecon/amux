@@ -59,8 +59,7 @@ func TestReferenceDirectoryParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	home := t.TempDir()
-	env := append(os.Environ(), "HOME="+home, "USERPROFILE="+home, "XDG_DATA_HOME="+home, "XDG_CONFIG_HOME="+home, "XDG_CACHE_HOME="+home, "AGENT_TOOLS_NO_UPDATE=1", "AGENT_MEMORY_NO_UPDATE=1", "GIT_CONFIG_NOSYSTEM=1")
+	env := referenceAgentToolsEnv(t)
 	version := exec.Command(binary, "--version")
 	version.Env = env
 	output, err := version.Output()

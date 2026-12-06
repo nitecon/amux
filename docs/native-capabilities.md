@@ -156,6 +156,20 @@ executable and packages notices. Local Docker daemon access was denied, so
 image execution is unverified. Cross-platform CI must prove parser execution
 and packaging before the symbol MCP tools switch to native dispatch.
 
+## Native file mutations and summaries
+
+Native `amux tools cp`, `mv`, `mkdir`, and `rm` use the same checkout filesystem
+implementation as the package APIs. Ordinary mutations retain the reference's
+messages and effects. Copy deliberately rejects source aliases and recursive
+destinations: the pinned helper truncates a file copied onto itself or a
+hardlink. Native summary reads current checkout metadata without a stored-index
+notice; it excludes file symlinks outside the selected checkout and counts
+internal aliases deterministically. These operations still need MCP adapters.
+
+Pinned-binary tests explicitly isolate `AGENT_TOOLS_STATE_DIR` as well as
+HOME/XDG configuration. The helper otherwise may select its shared global
+index even with a temporary home directory.
+
 ## Durable data and validation still required
 
 Before cutover, snapshot and count local memory records, working context,
