@@ -40,6 +40,7 @@ func (t *blockConversationStreams) RoundTrip(request *http.Request) (*http.Respo
 }
 
 func TestSuccessfulIdleFollowUpBacksOffAndReleasesCapacity(t *testing.T) {
+	started := time.Now()
 	setupCtx := t.Context()
 	transport := &blockConversationStreams{base: http.DefaultTransport}
 	remote, local, client, host, pool, _ := poolRegistrationFixture(t, setupCtx, "", false, transport)
@@ -161,6 +162,8 @@ func TestSuccessfulIdleFollowUpBacksOffAndReleasesCapacity(t *testing.T) {
 		return err == nil && len(slots) == 1 && slots[0].RunID == "", err
 	})
 	transport.block.Store(true)
+	t.Logf("initial task and turn took %s", time.Since(started))
+	followUpStartedAt := time.Now()
 	followID := uuid.NewString()
 	if err := client.Enqueue(ctx, pool.Project, initial.ConversationID, followID, conversation.Command{Kind: "prompt", Text: "pending follow up"}); err != nil {
 		t.Fatal(err)
@@ -255,10 +258,17 @@ observedBackoff:
 	if err := remote.ReconcileAssignments(ctx, time.Now().Add(31*time.Second)); err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("follow-up timeout and backoff observation took %s", time.Since(followUpStartedAt))
 	var next storage.WorkerRun
 	select {
 	case next = <-secondRun:
 	case <-ctx.Done():
+		diagnostic, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		task, taskErr := remote.Task(diagnostic, pool.Project, second.ID)
+		presence, presenceErr := remote.Presence(diagnostic, pool.Project)
+		slots, slotsErr := local.WorkerPoolSlots(diagnostic, pool.ID)
+		t.Logf("later assignment after %s: task=%+v taskErr=%v presence=%+v presenceErr=%v slots=%+v slotsErr=%v followUpAttempts=%d nativeOpens=%d", time.Since(started), task, taskErr, presence, presenceErr, slots, slotsErr, followUpAttempts.Load(), nativeOpens.Load())
 		t.Fatal("later task did not run after follow-up timeout")
 	}
 	if next.ConversationID == initial.ConversationID {

@@ -132,6 +132,14 @@ func Tree(ctx context.Context, directory, path string, depth, maxFiles int) (str
 		name = "."
 	}
 	fmt.Fprintf(&out, "%s/\n", strings.ToValidUTF8(name, "\uFFFD"))
+	// The pinned walker does not attach children to the drive-relative dot
+	// root (for example, C:.), even when the directory has entries.
+	if runtime.GOOS == "windows" && filepath.VolumeName(path) != "" && path[len(filepath.VolumeName(path)):] == "." {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return out.String(), nil
+	}
 	children := make(map[string][]os.DirEntry)
 	if err := walkCheckout(ctx, root, depth, func(relative string, entry os.DirEntry) {
 		parent := filepath.Dir(relative)

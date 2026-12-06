@@ -123,6 +123,11 @@ func TestWindowsDriveNative(t *testing.T) {
 					t.Errorf("%s native=%q reference=%q", cmp.name, cmp.got, want)
 				}
 			}
+			if tc.name == "selected" {
+				if want := run("tree", tc.drive+".", "--depth", "1", "--max-files", "20"); got.TreeDot != want {
+					t.Errorf("selected drive dot tree native=%q reference=%q", got.TreeDot, want)
+				}
+			}
 			if tc.name == "other" {
 				folder := x + "folder"
 				for _, cmp := range []struct {
@@ -240,6 +245,9 @@ func nativeDriveChild(t *testing.T) {
 			result.Symbols, err = Symbols(ctx, directory, drive+"sample.go")
 		}
 		if err == nil {
+			result.TreeDot, err = Tree(ctx, directory, drive+".", 1, 20)
+		}
+		if err == nil {
 			folder := drive + "folder"
 			if _, statErr := os.Stat(filepath.Join(filepath.Dir(path), "folder")); statErr == nil {
 				var r TextResult
@@ -248,9 +256,6 @@ func nativeDriveChild(t *testing.T) {
 				if err == nil {
 					r, err = Sed(ctx, directory, "needle", "replacement", SedOptions{TextTargets: TextTargets{Paths: []string{folder}, Limit: 1000}, Fixed: true})
 					result.RecursiveSed = r.Output
-				}
-				if err == nil {
-					result.TreeDot, err = Tree(ctx, directory, drive+".", 1, 20)
 				}
 				if err == nil {
 					result.TreeFolderDot, err = Tree(ctx, directory, drive+`folder\.`, 1, 20)
