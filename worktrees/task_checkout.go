@@ -443,7 +443,12 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 		command := []string{"worktree", "add"}
 		if localErr == nil {
 			if local != base && local != tip {
-				return fmt.Errorf("local branch %q has unpublished commits", branch)
+				if _, err := gitValue(ctx, directory, "merge-base", "--is-ancestor", local, base); err != nil {
+					if projectid.IsGitContextError(err) {
+						return err
+					}
+					return fmt.Errorf("local branch %q has unpublished commits", branch)
+				}
 			}
 			command = append(command, "--", path, branch)
 		} else if projectid.IsGitContextError(localErr) {
