@@ -85,8 +85,8 @@ func (f *flakyTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return result, err
 }
 func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	setupStarted := time.Now()
+	ctx := t.Context()
 	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -138,6 +138,10 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	if err = local.SaveWorkerRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
+	setupElapsed := time.Since(setupStarted)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	executionStarted := time.Now()
 	provider := &fixtureSession{done: make(chan struct{}), entered: make(chan string, 2), resolved: make(chan struct{}, 1)}
 	workerCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
@@ -167,8 +171,10 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	}
 	select {
 	case <-claimCommitted:
+	case err := <-done:
+		t.Fatalf("worker exited before the reserved claim after setup %s and execution %s: %v", setupElapsed, time.Since(executionStarted), err)
 	case <-ctx.Done():
-		t.Fatal("worker never sent the reserved claim")
+		t.Fatalf("worker never sent the reserved claim after setup %s and execution %s: %v", setupElapsed, time.Since(executionStarted), ctx.Err())
 	}
 	canonical, err := remote.ConversationCommands(ctx, "demo", bound.ID, 0, 1)
 	if err != nil || len(canonical) != 1 || canonical[0].ID != promptID || canonical[0].State != "claimed" {
