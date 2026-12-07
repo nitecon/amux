@@ -22,7 +22,7 @@ func callCodeGraph(ctx context.Context, client *gatewayclient.Client, project st
 		return bundledToolError("arguments must be an object"), nil
 	}
 	for name := range supplied {
-		if name != "resource" && name != "relation" && name != "depth" {
+		if name != "resource" && name != "relation" && name != "depth" && name != "direction" && name != "limit" {
 			return bundledToolError("unknown argument: " + name), nil
 		}
 	}
@@ -37,11 +37,17 @@ func callCodeGraph(ctx context.Context, client *gatewayclient.Client, project st
 		}
 		return runner.Call(ctx, spec.Name, raw)
 	}
-	options := tools.GraphOptions{Relation: args["relation"], Direction: "both", Depth: 1, Limit: 20}
+	options := tools.GraphOptions{Relation: args["relation"], Direction: args["direction"], Depth: 1, Limit: 20}
 	if value := args["depth"]; value != "" {
 		options.Depth, err = strconv.Atoi(value)
 		if err != nil || options.Depth < 0 {
 			return bundledToolError("graph depth must be a nonnegative integer"), nil
+		}
+	}
+	if value := args["limit"]; value != "" {
+		options.Limit, err = strconv.Atoi(value)
+		if err != nil || options.Limit < 0 {
+			return bundledToolError("graph limit must be a nonnegative integer"), nil
 		}
 	}
 	output, err := tools.Graph(ctx, client, project, runner.workingDirectory(), resource, options)

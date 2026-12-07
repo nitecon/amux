@@ -30,7 +30,7 @@ func TestBundledCatalogHasExactUniqueSourceTools(t *testing.T) {
 		tool := bundledToolDefinition(spec)
 		var schema struct {
 			Properties map[string]struct {
-				Type string `json:"type"`
+				Type json.RawMessage `json:"type"`
 			} `json:"properties"`
 			Required []string `json:"required"`
 		}
@@ -38,8 +38,17 @@ func TestBundledCatalogHasExactUniqueSourceTools(t *testing.T) {
 			t.Fatalf("%s schema: %v", spec.Name, err)
 		}
 		for _, arg := range spec.Args {
-			if schema.Properties[arg.Name].Type != "string" {
-				t.Errorf("%s.%s schema type = %q, want string", spec.Name, arg.Name, schema.Properties[arg.Name].Type)
+			wantType := `"string"`
+			if spec.Name == "knowledge_graph" {
+				switch arg.Name {
+				case "depth", "limit":
+					wantType = `["string","integer","null"]`
+				case "relation", "direction":
+					wantType = `["string","null"]`
+				}
+			}
+			if string(schema.Properties[arg.Name].Type) != wantType {
+				t.Errorf("%s.%s schema type = %s, want %s", spec.Name, arg.Name, schema.Properties[arg.Name].Type, wantType)
 			}
 			contains := false
 			for _, required := range schema.Required {

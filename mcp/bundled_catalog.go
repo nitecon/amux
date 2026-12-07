@@ -22,6 +22,7 @@ type bundledArg struct {
 	Name, Description, Flag string
 	Required                bool
 	Kind                    bundledArgKind
+	JSONTypes               []string
 }
 
 type bundledToolSpec struct {
@@ -77,7 +78,7 @@ var bundledToolCatalog = []bundledToolSpec{
 	},
 	{
 		Name: "knowledge_graph", Description: "Traverse the project knowledge graph from a resource.", Binary: "agent-tools", Command: []string{"graph"},
-		Args: []bundledArg{{Name: "resource", Description: "Resource URI, title or symbol", Required: true}, {Name: "relation", Description: "Relationship to follow: calls, imports, inherits, implements, ...", Flag: "--relation", Kind: bundledOption}, {Name: "depth", Description: "Maximum depth (default 1)", Flag: "--depth", Kind: bundledOption}},
+		Args: []bundledArg{{Name: "resource", Description: "Resource URI, title or symbol", Required: true}, {Name: "relation", Description: "Relationship to follow: calls, imports, inherits, implements, ...", Flag: "--relation", Kind: bundledOption, JSONTypes: []string{"string", "null"}}, {Name: "depth", Description: "Maximum depth (default 1)", Flag: "--depth", Kind: bundledOption, JSONTypes: []string{"string", "integer", "null"}}, {Name: "direction", Description: "in, out or both (default both)", Flag: "--direction", Kind: bundledOption, JSONTypes: []string{"string", "null"}}, {Name: "limit", Description: "Maximum edges (default 20)", Flag: "--limit", Kind: bundledOption, JSONTypes: []string{"string", "integer", "null"}}},
 	},
 }
 
@@ -85,7 +86,11 @@ func bundledToolDefinition(spec bundledToolSpec) storage.TaskTool {
 	properties := make(map[string]any, len(spec.Args))
 	required := make([]string, 0, len(spec.Args))
 	for _, arg := range spec.Args {
-		properties[arg.Name] = map[string]string{"type": "string", "description": arg.Description}
+		var types any = "string"
+		if len(arg.JSONTypes) > 0 {
+			types = arg.JSONTypes
+		}
+		properties[arg.Name] = map[string]any{"type": types, "description": arg.Description}
 		if arg.Required {
 			required = append(required, arg.Name)
 		}

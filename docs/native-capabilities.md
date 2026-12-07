@@ -225,6 +225,10 @@ incomplete; these commands do not establish full knowledge-tool parity.
 Gateway-bound MCP `knowledge_graph` uses the same native graph for these code
 URIs, including when helpers are absent. Authored resources and name lookup
 continue to require the agent-tools helper; unbound MCP retains helper routing.
+The Amux alias accepts string or integer `depth` and `limit`, optional string
+`direction` and `relation`, and null for each option; it returns text. The
+standalone reference MCP uses numeric depth and limit and renders knowledge
+results as JSON. These are distinct protocol envelopes.
 
 Public code URIs follow the pinned tool's origin spelling, including case and
 the `.git` suffix, using Git's resolved origin URL (including `insteadOf`).
