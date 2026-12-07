@@ -63,8 +63,12 @@ func TestCombinedMCPToolCatalogNamesAreUnique(t *testing.T) {
 	}
 	tools = append(tools, filesystemTools...)
 	tools = append(tools, textTools...)
-	if len(tools) != 37 {
-		t.Fatalf("combined MCP catalog has %d tools, want 37", len(tools))
+	tools = append(tools, projectMessageMCPTools...)
+	tools = append(tools, artifactMCPTools...)
+	tools = append(tools, designReviewMCPTools...)
+	tools = append(tools, taskRoutingMCPTools...)
+	if len(tools) != 61 {
+		t.Fatalf("combined MCP catalog has %d tools, want 61", len(tools))
 	}
 	seen := make(map[string]struct{}, len(tools))
 	for _, tool := range tools {

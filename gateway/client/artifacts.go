@@ -59,13 +59,21 @@ type ArtifactMutationProvenance struct {
 		RequiredScopes []string `json:"required_scopes"`
 	} `json:"authorization"`
 	Generated struct {
-		CommentID string `json:"comment_id"`
+		CommentID         string  `json:"comment_id"`
+		ArtifactID        string  `json:"artifact_id"`
+		ArtifactVersionID *string `json:"artifact_version_id"`
+		WorkflowRunID     string  `json:"workflow_run_id"`
+		ContributionID    string  `json:"contribution_id"`
 	} `json:"generated_resources"`
 	Replay   *bool    `json:"replay"`
 	Warnings []string `json:"warnings"`
 }
 type ArtifactCommentMutation struct {
 	Data       storage.ArtifactComment    `json:"data"`
+	Provenance ArtifactMutationProvenance `json:"provenance"`
+}
+type ArtifactMutation[T any] struct {
+	Data       T                          `json:"data"`
 	Provenance ArtifactMutationProvenance `json:"provenance"`
 }
 type ArtifactCommentInput struct {
@@ -116,6 +124,38 @@ func (c *Client) artifactRead(ctx context.Context, project, path string, origin 
 		return err
 	}
 	return c.doTaskGoalLimitWithHeaders(ctx, http.MethodGet, path, nil, actor, nil, out, 5<<20, h)
+}
+
+func artifactMutationHeaders(project string, origin agent.Origin, scope string, options ArtifactMutationOptions) (*agent.Origin, http.Header, string, string, error) {
+	actor, h, err := artifactHeaders(project, origin, scope)
+	if err != nil {
+		return nil, nil, "", "", err
+	}
+	system := actor.Provider
+	if system == "antigravity" {
+		system = "other"
+	}
+	key := strings.TrimSpace(options.IdempotencyKey)
+	if key == "" {
+		key = uuid.NewString()
+	}
+	if len(key) > 255 {
+		return nil, nil, "", "", fmt.Errorf("idempotency key too long")
+	}
+	h.Set("Idempotency-Key", key)
+	h.Set("X-Actor-Type", "agent")
+	h.Set("X-Agent-System", system)
+	if _, host := agent.MachineMetadata(); host != nil {
+		h.Set("X-Host", *host)
+	}
+	if options.WorkflowRunID != "" {
+		h.Set("X-Workflow-Run-ID", options.WorkflowRunID)
+	}
+	return actor, h, key, system, nil
+}
+
+func validArtifactProvenance(p ArtifactMutationProvenance, actor *agent.Origin, key, system string) bool {
+	return p.IdempotencyKey == key && p.Replay != nil && p.RequestID != "" && p.Actor.ActorID != "" && p.Actor.ActorType == "agent" && p.Actor.AgentID != nil && *p.Actor.AgentID == actor.SessionID && p.Actor.AgentSystem != nil && *p.Actor.AgentSystem == system
 }
 func (c *Client) ListArtifacts(ctx context.Context, project string, origin agent.Origin, filter storage.ArtifactFilters) (*ArtifactRead[[]storage.Artifact], error) {
 	path, project, err := artifactPath(project)
@@ -253,29 +293,9 @@ func (c *Client) artifactCommentWrite(ctx context.Context, project, id, comment,
 	if op == "resolve" {
 		scope = "comment.resolve"
 	}
-	actor, h, err := artifactHeaders(project, origin, scope)
+	actor, h, key, system, err := artifactMutationHeaders(project, origin, scope, options)
 	if err != nil {
 		return nil, err
-	}
-	system := actor.Provider
-	if system == "antigravity" {
-		system = "other"
-	}
-	key := strings.TrimSpace(options.IdempotencyKey)
-	if key == "" {
-		key = uuid.NewString()
-	}
-	if len(key) > 255 {
-		return nil, fmt.Errorf("idempotency key too long")
-	}
-	h.Set("Idempotency-Key", key)
-	h.Set("X-Actor-Type", "agent")
-	h.Set("X-Agent-System", system)
-	if _, host := agent.MachineMetadata(); host != nil {
-		h.Set("X-Host", *host)
-	}
-	if options.WorkflowRunID != "" {
-		h.Set("X-Workflow-Run-ID", options.WorkflowRunID)
 	}
 	var out ArtifactCommentMutation
 	err = c.doTaskGoalLimitWithHeaders(ctx, http.MethodPost, path, body, actor, nil, &out, 5<<20, h)
@@ -283,7 +303,9 @@ func (c *Client) artifactCommentWrite(ctx context.Context, project, id, comment,
 		return nil, fmt.Errorf("artifact comment outcome not confirmed; inspect comments before retrying: %w", err)
 	}
 	p := out.Provenance
-	if out.Data.ArtifactID != id || out.Data.CommentID == "" || (op != "" && out.Data.CommentID != comment) || p.Generated.CommentID != out.Data.CommentID || p.IdempotencyKey != key || p.Replay == nil || p.RequestID == "" || p.Actor.ActorID == "" || p.Actor.ActorType != "agent" || p.Actor.AgentID == nil || *p.Actor.AgentID != actor.SessionID || p.Actor.AgentSystem == nil || *p.Actor.AgentSystem != system || (op == "resolve" && out.Data.State != "resolved") || (op == "reopen" && out.Data.State != "open") {
+	if out.Data.ArtifactID != id || out.Data.CommentID == "" || (op != "" && out.Data.CommentID != comment) ||
+		p.Generated.CommentID != out.Data.CommentID || !validArtifactProvenance(p, actor, key, system) ||
+		(op == "resolve" && out.Data.State != "resolved") || (op == "reopen" && out.Data.State != "open") {
 		return nil, fmt.Errorf("artifact comment outcome uncertain; inspect comments before retrying")
 	}
 	return &out, nil

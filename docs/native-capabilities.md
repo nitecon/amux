@@ -463,3 +463,18 @@ catalogs with pattern-slug markers; extensionless files use YAML. Preview
 supports the pinned metadata overrides, and retains categories in its local
 output. The gateway pattern schema does not currently expose categories; remote
 pattern operations and their schema mapping remain separate work.
+
+## Native design reviews over MCP
+
+Gateway-bound sessions expose `design_review_create`,
+`design_review_start_round`, `design_review_contribute`,
+`design_review_synthesize`, `design_review_state` and
+`design_review_contributions`. These are artifact design-review workflows,
+separate from task submission review. They use the bound project and native
+origin and the existing artifact scope-claim contract. Responses expose the
+server's actual replay state; a create is not deduplicated, and callers should
+inspect the review before retrying an uncertain write. The existing server does
+apply a newly supplied state even when the operation key replays an earlier
+state-transition contribution. The existing server does
+not establish participant membership or project ownership of every read-set
+reference through these adapters. Legacy CLI rendering is not covered here.
