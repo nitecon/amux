@@ -107,3 +107,40 @@ func TestPlainImportedSupersessionAndConflictingSources(t *testing.T) {
 		t.Fatalf("conflicting lifecycle %+v %v", r, err)
 	}
 }
+
+func TestImportedLifecycleIgnoresUnrecognizedCurrentMarker(t *testing.T) {
+	store := searchFixtureStore(t)
+	item := importFixture("a36b4afa-be55-4436-8449-a9bb94df2372")
+	item.SnapshotJSON, item.SemanticHash, item.SourceRevision = "", "", 0
+	item.SourceMetadata = json.RawMessage(`{"superseded_by":"replacement"}`)
+	result, err := ImportCurrent(t.Context(), store, "alpha", ImportCurrentRequest{SourceNamespace: "source", SourceSHA256: strings.Repeat("c", 64), Memories: []ImportCurrentItem{item}})
+	if err != nil || result.Results[0].Action != "created" {
+		t.Fatalf("import: %+v %v", result, err)
+	}
+	if err := store.WithGatewayMemoryTx(t.Context(), func(tx *storage.GatewayMemoryTx) error {
+		record, found, err := tx.Memory(t.Context(), "alpha", item.LegacyID)
+		if err != nil || !found {
+			return fmt.Errorf("record found=%v err=%v", found, err)
+		}
+		var root map[string]json.RawMessage
+		if err := json.Unmarshal(gatewayMemoryProvenance(record.Provenance), &root); err != nil {
+			return err
+		}
+		root[currentSnapshotKey] = json.RawMessage(`{"kind":"application-private-value","value":7}`)
+		provenance, err := json.Marshal(root)
+		if err != nil {
+			return err
+		}
+		record.Provenance = json.RawMessage(provenance)
+		if err := tx.UpdateMemory(t.Context(), record); err != nil {
+			return err
+		}
+		got, err := importedSuperseded(record)
+		if err != nil || !got {
+			return fmt.Errorf("opaque marker displaced source lifecycle: superseded=%v err=%v", got, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

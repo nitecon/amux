@@ -17,6 +17,7 @@ import (
 const gatewayMemoryOKFCapability = "okf-markdown-v1"
 
 func (a *Gateway) registerGatewayMemoryReadRoutes(mux *http.ServeMux) {
+	a.registerGatewayMemoryMoveRoutes(mux)
 	mux.HandleFunc("GET /v1/projects/{ident}/memories", a.listGatewayMemories)
 	mux.HandleFunc("GET /v1/projects/{ident}/memories/{id}", a.readGatewayMemory)
 	mux.HandleFunc("POST /v1/projects/{ident}/memories/pull", a.pullGatewayMemories)

@@ -58,6 +58,19 @@ No hidden per-ID ban list is retained to infer those cases.
 
 ## Current record operations
 
+`amux memory move --source-project SOURCE --target-project TARGET
+--base-revision REVISION MEMORY_ID` moves one current gateway ID atomically.
+Use `__global__` for the global scope. Both scope counters advance; access counts
+remain with the same live ID, and source client links and derived search data
+are cleared. A stale source revision is a conflict. Repeating a request whose
+ID is already in the requested destination reports `already_moved` without
+another write; an absent ID or a third scope is an error.
+
+Structured moves require a verified complete current snapshot. They preserve
+supersession and opaque source metadata, clear verification and add the source
+snapshot's canonical alias using the existing format. Source IDs can differ
+from the gateway ID. There is one current state and no old-scope deletion row.
+
 Managed worker dispatch retrieves bounded memory context using the original
 accepted prompt and bound project. It appends at most five results and 10,000
 UTF-8 bytes to the provider input, with a five-second retrieval deadline.

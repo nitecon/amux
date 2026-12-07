@@ -28,34 +28,15 @@ func updateStructuredCurrent(ctx context.Context, gateway RecordTransport, proje
 	if json.Unmarshal(gatewayMemoryProvenance(record.Provenance), &root) != nil || root == nil {
 		return PushResult{}, false, nil
 	}
-	var state currentSnapshot
-	if raw, found := root[currentSnapshotKey]; found {
-		if json.Unmarshal(raw, &state) != nil || state.Kind != "legacy-snapshot-v1" || state.GatewayID != record.ID || state.Project != project {
-			return PushResult{}, true, ErrDocumentUpdateNeedsOKF
-		}
-	} else {
-		var imported importProvenance
-		if json.Unmarshal(root[importProvenanceKey], &imported) != nil || imported.Kind != "agent-memory-import-v1" {
-			return PushResult{}, false, nil
-		}
-		found := false
-		for _, stamp := range imported.Sources {
-			if stamp.Revision != record.ServerRevision || stamp.SnapshotJSON == "" || record.ConceptHash == nil || stamp.SemanticHash != *record.ConceptHash {
-				continue
-			}
-			candidate := currentSnapshot{Kind: "legacy-snapshot-v1", GatewayID: record.ID, Project: project, SourceID: stamp.LegacyID, SnapshotJSON: stamp.SnapshotJSON, SemanticHash: stamp.SemanticHash, SemanticRevision: stamp.SourceRevision}
-			if found && candidate != state {
-				return PushResult{}, true, ErrDocumentUpdateNeedsOKF
-			}
-			state, found = candidate, true
-		}
-		if !found {
-			return PushResult{}, false, nil
-		}
-	}
-	snapshot, err := verifiedCurrentSnapshot(record, project, state)
+	state, snapshot, handled, err := currentSnapshotFromProvenance(record, project, root)
 	if err != nil {
 		return PushResult{}, true, fmt.Errorf("%w: %v", ErrDocumentUpdateNeedsOKF, err)
+	}
+	if !handled {
+		return PushResult{}, false, nil
+	}
+	if snapshot == nil {
+		return PushResult{}, true, ErrDocumentUpdateNeedsOKF
 	}
 	if memoryType != nil {
 		_, err := normalizedGatewayMemoryType(*memoryType, project == GlobalScopeIdent)
@@ -161,4 +142,38 @@ func verifiedCurrentSnapshot(record storage.GatewayMemory, project string, state
 		return nil, fmt.Errorf("stored OKF and snapshot differ")
 	}
 	return snapshot, nil
+}
+
+// currentSnapshotFromProvenance selects the verified current source snapshot
+// shared by structured edits, moves, and lifecycle projection. handled is
+// false for ordinary records that have no recognized imported snapshot.
+func currentSnapshotFromProvenance(record storage.GatewayMemory, project string, root map[string]json.RawMessage) (currentSnapshot, *LegacySnapshot, bool, error) {
+	var state currentSnapshot
+	if raw, found := root[currentSnapshotKey]; found {
+		if json.Unmarshal(raw, &state) != nil || state.Kind != "legacy-snapshot-v1" || state.GatewayID != record.ID || state.Project != project {
+			return currentSnapshot{}, nil, true, ErrDocumentUpdateNeedsOKF
+		}
+		snapshot, err := verifiedCurrentSnapshot(record, project, state)
+		return state, snapshot, true, err
+	}
+	var imported importProvenance
+	if json.Unmarshal(root[importProvenanceKey], &imported) != nil || imported.Kind != "agent-memory-import-v1" || imported.Sources == nil {
+		return currentSnapshot{}, nil, false, nil
+	}
+	found := false
+	for _, stamp := range imported.Sources {
+		if stamp.Revision != record.ServerRevision || stamp.SnapshotJSON == "" || record.ConceptHash == nil || stamp.SemanticHash != *record.ConceptHash {
+			continue
+		}
+		candidate := currentSnapshot{Kind: "legacy-snapshot-v1", GatewayID: record.ID, Project: project, SourceID: stamp.LegacyID, SnapshotJSON: stamp.SnapshotJSON, SemanticHash: stamp.SemanticHash, SemanticRevision: stamp.SourceRevision}
+		if found && candidate != state {
+			return currentSnapshot{}, nil, true, ErrDocumentUpdateNeedsOKF
+		}
+		state, found = candidate, true
+	}
+	if !found {
+		return currentSnapshot{}, nil, false, nil
+	}
+	snapshot, err := verifiedCurrentSnapshot(record, project, state)
+	return state, snapshot, true, err
 }
