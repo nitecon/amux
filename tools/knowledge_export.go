@@ -37,8 +37,8 @@ func ExportKnowledgeBundle(ctx context.Context, gateway IndexGateway, project, d
 		}
 		bundle, err = LoadKnowledgeBundle(ctx, name)
 	} else {
-		if gateway == nil || project == "" {
-			return "", fmt.Errorf("a gateway and project are required for synthesized export")
+		if (gateway == nil) != (project == "") {
+			return "", fmt.Errorf("synthesized export requires either a gateway project or a local checkout")
 		}
 		snapshot, e := LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
 		if e != nil {

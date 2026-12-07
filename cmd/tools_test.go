@@ -55,7 +55,7 @@ func TestToolsCommandsUseSelectedCheckout(t *testing.T) {
 
 func TestToolsCommandsRequireArguments(t *testing.T) {
 	for _, args := range [][]string{
-		{"tools", "index"},
+		{"tools", "index", "unexpected"},
 		{"tools", "symbols"},
 		{"tools", "read"},
 		{"tools", "doc", "outline"},

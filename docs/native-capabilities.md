@@ -304,11 +304,11 @@ and verifies the three tools, literal filenames, CRLF ranges, and tool errors.
 Bound MCP resolves missing filesystem targets through the composed native
 knowledge corpus, using exact-URI priority and explicit ambiguity errors.
 Existing filesystem targets keep native reads. CLI `tools read`, `tools doc
-outline`, and `tools doc section` accept `--project ID` to resolve missing
-paths as knowledge resources in the selected checkout. Existing files require
-no gateway configuration, including when that flag is supplied. Without the
-flag, missing paths retain filesystem errors. Unbound MCP resource lookup still
-uses the helper and is not claimed retired.
+outline`, and `tools doc section` resolve missing paths as knowledge resources
+in the selected checkout. Existing files require no gateway configuration,
+including when `--project ID` is supplied. Without that flag, virtual reads
+use the local checkout snapshot; with it, they use the bound gateway project.
+Unbound MCP uses the same local snapshot without a helper.
 
 Reads and file mutations preserve user path components during rebasing, so the
 filesystem resolves a symlink followed by `..` in its original order. Pinned
@@ -379,6 +379,11 @@ until that platform runs it. Bound and unbound knowledge and all searches use
 the composed native current corpus described below. An unbound checkout may
 read a verified tracked import's recorded destination scope as local data;
 inconsistent import scopes are rejected and never become gateway authority.
+CLI index, search, name-only symbol, knowledge and graph commands also use a
+fresh local snapshot when `--project` is omitted. Supplying a project selects
+the authenticated gateway path; an explicitly empty project is rejected. The
+explicit `knowledge --import-directory` view reads only that local import and
+uses a supplied project solely to check its recorded scope.
 
 MCP also exposes `build_index` and `search_symbols`; the latter
 filters by exact symbol kind and file pattern before applying its limit.
@@ -639,8 +644,9 @@ links, and missing/extra operand diagnostics. The CLI exits with status 2 for an
 invalid bundle; MCP reports a tool error. Filesystem errors use the native loader's wording.
 
 `amux tools okf export [PATH] --destination RELATIVE_PATH [--with-index]`
-exports a source bundle, or without PATH requires `--project` and exports the
-selected checkout's current synthesized code concepts. The destination is
+exports a source bundle, or without PATH exports the selected checkout's
+current synthesized code concepts, locally unless `--project` is supplied.
+The destination is
 relative to that checkout; existing files are never overwritten. Metadata
 values, document bodies and relative paths are preserved, with deterministic
 frontmatter formatting; cosmetic YAML formatting may differ from the helper.

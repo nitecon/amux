@@ -8,16 +8,18 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-// toolsDocument dispatches a selected existing path before consulting the
-// gateway. A virtual document requires an explicit stable project binding.
+// toolsDocument dispatches an existing path before resolving virtual knowledge.
 func toolsDocument(ctx context.Context, cmd *cli.Command, operation, target, option string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	directory, project := cmd.String("directory"), cmd.String("project")
+	if err := validateOptionalToolsProject(cmd); err != nil {
+		return err
+	}
 	var output string
 	var err error
-	if tools.CheckoutTargetExists(directory, target) || project == "" {
+	if tools.CheckoutTargetExists(directory, target) {
 		switch operation {
 		case "read":
 			output, err = tools.Read(ctx, directory, target, option)
@@ -28,7 +30,7 @@ func toolsDocument(ctx context.Context, cmd *cli.Command, operation, target, opt
 		}
 	} else {
 		var snapshot *tools.KnowledgeSnapshot
-		gateway, connectErr := configuredGateway()
+		gateway, connectErr := optionalToolsGateway(cmd)
 		if connectErr != nil {
 			return connectErr
 		}

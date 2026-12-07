@@ -70,6 +70,10 @@ func TestToolsKnowledgeImportedAndAuthoredCLI(t *testing.T) {
 	if err != nil || !strings.Contains(out, "uri: "+uri) || !strings.Contains(out, "current private body") {
 		t.Fatalf("import get=%q %v", out, err)
 	}
+	out, err = run("--import-directory", "knowledge/import", "get", uri)
+	if err != nil || !strings.Contains(out, "uri: "+uri) || !strings.Contains(out, "current private body") {
+		t.Fatalf("local import get=%q %v", out, err)
+	}
 	out, err = run("--project", "target", "--import-directory", "knowledge/import", "graph", uri)
 	if err != nil || !strings.Contains(out, "cites "+uri+" -> ?https://example.invalid/opaque") {
 		t.Fatalf("import graph=%q %v", out, err)
@@ -78,7 +82,7 @@ func TestToolsKnowledgeImportedAndAuthoredCLI(t *testing.T) {
 	if err != nil || !strings.Contains(out, "No matching relationships") {
 		t.Fatalf("zero-depth graph=%q %v", out, err)
 	}
-	for _, args := range [][]string{{"--project", "wrong", "--import-directory", "knowledge/import", "get", uri}, {"--project", "target", "--import-directory", "knowledge/import", "get", "missing"}, {"--project", "target", "--import-directory", "../escape", "get", uri}, {"--import-directory", "knowledge/import", "get", uri}} {
+	for _, args := range [][]string{{"--project", "wrong", "--import-directory", "knowledge/import", "get", uri}, {"--project", "target", "--import-directory", "knowledge/import", "get", "missing"}, {"--project", "target", "--import-directory", "../escape", "get", uri}, {"--project", "", "--import-directory", "knowledge/import", "get", uri}} {
 		if out, err := run(args...); err == nil {
 			t.Fatalf("accepted %v: %q", args, out)
 		}

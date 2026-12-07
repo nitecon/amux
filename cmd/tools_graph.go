@@ -12,13 +12,13 @@ import (
 // codeGraphCommands are thin CLI adapters over checkout-backed code graphs.
 func codeGraphCommands() []*cli.Command {
 	project := func() cli.Flag {
-		return &cli.StringFlag{Name: "project", Required: true, Usage: "Gateway project identifier"}
+		return &cli.StringFlag{Name: "project", Usage: "Gateway project; omitted uses a fresh local snapshot"}
 	}
 	limit := func() cli.Flag {
 		return &cli.IntFlag{Name: "limit", Aliases: []string{"l"}, Value: 20, Usage: "Maximum edges to return"}
 	}
-	const resource = "RESOURCE_URI"
-	const description = "Accepts a canonical repo:// or symbol:// code URI. Knowledge resources and name lookup are not yet supported."
+	const resource = "RESOURCE"
+	const description = "Accepts a current checkout resource URI or an unambiguous name."
 	return []*cli.Command{
 		{Name: "graph", Usage: "Traverse checkout code relationships", Description: description, ArgsUsage: resource,
 			Flags: []cli.Flag{project(), &cli.StringFlag{Name: "relation", Aliases: []string{"r"}, Usage: "Relationship type"}, &cli.StringFlag{Name: "direction", Aliases: []string{"d"}, Value: "both", Usage: "Direction: in, out, or both"}, &cli.IntFlag{Name: "depth", Aliases: []string{"D"}, Value: 1, Usage: "Maximum traversal depth"}, limit()}, Action: runCodeGraphCommand},
@@ -35,7 +35,7 @@ func runCodeGraphCommand(ctx context.Context, cmd *cli.Command) error {
 	if err := exactArguments(cmd, 1); err != nil {
 		return err
 	}
-	gateway, err := configuredGateway()
+	gateway, err := optionalToolsGateway(cmd)
 	if err != nil {
 		return err
 	}

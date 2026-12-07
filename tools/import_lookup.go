@@ -42,6 +42,12 @@ func LoadImportedKnowledge(ctx context.Context, checkout, directory, project str
 	return loadImportedKnowledge(ctx, checkout, directory, project, false)
 }
 
+// LoadLocalImportedKnowledge uses the verified manifest's recorded scope only
+// for this checkout-local view; it does not establish gateway authority.
+func LoadLocalImportedKnowledge(ctx context.Context, checkout, directory string) (*ImportedKnowledge, error) {
+	return loadImportedKnowledge(ctx, checkout, directory, "", true)
+}
+
 func loadImportedKnowledge(ctx context.Context, checkout, directory, project string, local bool) (*ImportedKnowledge, error) {
 	directory = filepath.FromSlash(directory)
 	if filepath.IsAbs(directory) || directory == "" || filepath.Clean(directory) != directory || directory == "." || directory == ".." || strings.HasPrefix(directory, ".."+string(filepath.Separator)) {

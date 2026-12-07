@@ -9,8 +9,8 @@ import (
 )
 
 func knowledgeCommand() *cli.Command {
-	return &cli.Command{Name: "knowledge", Usage: "Read knowledge from the selected checkout", Description: "Without --import-directory, reads the composed selected checkout using its gateway binding. With --import-directory, reads that completed Git-backed import only.", Flags: []cli.Flag{
-		&cli.StringFlag{Name: "project", Required: true, Usage: "Destination gateway project identifier"},
+	return &cli.Command{Name: "knowledge", Usage: "Read knowledge from the selected checkout", Description: "Without --import-directory, reads the composed checkout. With --import-directory, reads that completed Git-backed import only.", Flags: []cli.Flag{
+		&cli.StringFlag{Name: "project", Usage: "Gateway project; omitted uses a fresh local snapshot"},
 		&cli.StringFlag{Name: "import-directory", Usage: "Relative checkout path of a completed knowledge import"},
 	}, Commands: []*cli.Command{
 		{Name: "get", Usage: "Show a compact knowledge card", ArgsUsage: "RESOURCE", Action: runKnowledgeCommand},
@@ -28,10 +28,19 @@ func runKnowledgeCommand(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	project, directory, query := cmd.String("project"), cmd.String("directory"), cmd.Args().First()
+	if err := validateOptionalToolsProject(cmd); err != nil {
+		return err
+	}
 	var output string
 	var err error
 	if importDir := cmd.String("import-directory"); importDir != "" {
-		catalog, e := tools.LoadImportedKnowledge(ctx, directory, importDir, project)
+		var catalog *tools.ImportedKnowledge
+		var e error
+		if cmd.IsSet("project") {
+			catalog, e = tools.LoadImportedKnowledge(ctx, directory, importDir, project)
+		} else {
+			catalog, e = tools.LoadLocalImportedKnowledge(ctx, directory, importDir)
+		}
 		if e != nil {
 			return e
 		}
@@ -41,7 +50,7 @@ func runKnowledgeCommand(ctx context.Context, cmd *cli.Command) error {
 			output, err = catalog.Graph(ctx, query, tools.GraphOptions{Relation: cmd.String("relation"), Direction: cmd.String("direction"), Depth: cmd.Int("depth"), Limit: cmd.Int("limit")})
 		}
 	} else {
-		gateway, e := configuredGateway()
+		gateway, e := optionalToolsGateway(cmd)
 		if e != nil {
 			return e
 		}
