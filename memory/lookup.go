@@ -126,6 +126,37 @@ func GetCurrentIDs(ctx context.Context, gateway LookupTransport, ids []string) (
 // global scope. Duplicate aliases share a counted read; per-item lookup misses
 // remain in order. Read transport failures accompany the partial results.
 func GetScopedCurrentIDs(ctx context.Context, gateway ScopedLookupTransport, project string, ids []string) ([]LookupResult, error) {
+	results, err := resolveScopedCurrentIDs(ctx, gateway, project, ids)
+	if err != nil {
+		return nil, err
+	}
+	results, readErr, err := fetchCurrentIDs(ctx, gateway, results)
+	if err != nil {
+		return nil, err
+	}
+	return results, readErr
+}
+
+// ResolveScopedCurrentID resolves a mutation target without recording an access.
+// Full canonical IDs pass through to the existing mutation's revision checks.
+func ResolveScopedCurrentID(ctx context.Context, gateway RecordTransport, project, id string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if ValidateRecordID(id) == nil {
+		return id, nil
+	}
+	results, err := resolveScopedCurrentIDs(ctx, gateway, project, []string{id})
+	if err != nil {
+		return "", err
+	}
+	if results[0].Error != "" {
+		return "", errors.New(results[0].Error)
+	}
+	return results[0].Memory.ID, nil
+}
+
+func resolveScopedCurrentIDs(ctx context.Context, gateway RecordTransport, project string, ids []string) ([]LookupResult, error) {
 	if err := ValidateScopedLookupIDs(ids); err != nil {
 		return nil, err
 	}
@@ -139,11 +170,7 @@ func GetScopedCurrentIDs(ctx context.Context, gateway ScopedLookupTransport, pro
 			return nil, fmt.Errorf("gateway returned a memory for a different project")
 		}
 	}
-	results, readErr, err := fetchCurrentIDs(ctx, gateway, matchCurrentIDs(records, ids))
-	if err != nil {
-		return nil, err
-	}
-	return results, readErr
+	return matchCurrentIDs(records, ids), nil
 }
 
 // ValidateScopedLookupIDs checks a batch before any gateway request.

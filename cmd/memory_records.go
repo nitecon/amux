@@ -108,7 +108,7 @@ func memoryRecordCommands() []*cli.Command {
 			},
 		},
 		{
-			Name: "update", Usage: "Update one current gateway memory with revision checking", ArgsUsage: "MEMORY_ID",
+			Name: "update", Usage: "Update a memory by ID or unique prefix (at least 4 characters)", ArgsUsage: "MEMORY_ID",
 			Flags: append(memoryScopeFlags(), &cli.StringFlag{Name: "content", Required: true, Usage: "Replacement memory content"}, &cli.StringFlag{Name: "memory-type", Aliases: []string{"m"}, Usage: "Replacement gateway memory type"}, &cli.StringFlag{Name: "tags", Aliases: []string{"t"}, Usage: "Replacement comma-separated tags"}),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if err := exactArguments(cmd, 1); err != nil {
@@ -136,7 +136,11 @@ func memoryRecordCommands() []*cli.Command {
 					}
 					tags = &value
 				}
-				result, err := memory.UpdateCurrent(ctx, gateway, project, cmd.Args().First(), &content, memoryType, tags)
+				id, err := memory.ResolveScopedCurrentID(ctx, gateway, project, cmd.Args().First())
+				if err != nil {
+					return err
+				}
+				result, err := memory.UpdateCurrent(ctx, gateway, project, id, &content, memoryType, tags)
 				if writeErr := writeMemoryMutationJSON(cmd, result); writeErr != nil {
 					return writeErr
 				}
@@ -144,7 +148,7 @@ func memoryRecordCommands() []*cli.Command {
 			},
 		},
 		{
-			Name: "forget", Usage: "Delete one current gateway memory and its search data", ArgsUsage: "MEMORY_ID",
+			Name: "forget", Usage: "Delete a memory by ID or unique prefix (at least 4 characters)", ArgsUsage: "MEMORY_ID",
 			Flags: memoryScopeFlags(),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if err := exactArguments(cmd, 1); err != nil {
@@ -158,7 +162,11 @@ func memoryRecordCommands() []*cli.Command {
 				if err != nil {
 					return err
 				}
-				result, err := memory.ForgetCurrent(ctx, gateway, project, cmd.Args().First())
+				id, err := memory.ResolveScopedCurrentID(ctx, gateway, project, cmd.Args().First())
+				if err != nil {
+					return err
+				}
+				result, err := memory.ForgetCurrent(ctx, gateway, project, id)
 				if writeErr := writeMemoryMutationJSON(cmd, result); writeErr != nil {
 					return writeErr
 				}

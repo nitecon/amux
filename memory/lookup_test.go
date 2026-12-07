@@ -3,10 +3,41 @@ package memory
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/nitecon/amux/storage"
 )
+
+func TestResolveScopedMutationIDNoCountedReads(t *testing.T) {
+	first := storage.GatewayMemory{ID: "abcd1111-0000-4000-8000-000000000001", ProjectIdent: "one", ServerRevision: 1}
+	second := storage.GatewayMemory{ID: "abcd2222-0000-4000-8000-000000000002", ProjectIdent: "one", ServerRevision: 2}
+	other := storage.GatewayMemory{ID: "beef1111-0000-4000-8000-000000000003", ProjectIdent: "two", ServerRevision: 1}
+	f := &lookupFixture{records: map[string][]storage.GatewayMemory{"one": {first, second}, "two": {other}}, reads: map[string]int{}}
+	if id, err := ResolveScopedCurrentID(t.Context(), f, "one", first.ID); err != nil || id != first.ID || len(f.pulls) != 0 {
+		t.Fatalf("exact=%q pulls=%v err=%v", id, f.pulls, err)
+	}
+	if _, err := ResolveScopedCurrentID(t.Context(), f, "one", "abc"); err == nil || len(f.pulls) != 0 {
+		t.Fatalf("short prefix err=%v pulls=%v", err, f.pulls)
+	}
+	if _, err := ResolveScopedCurrentID(t.Context(), f, "one", "abcd"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("ambiguous err=%v", err)
+	}
+	if _, err := ResolveScopedCurrentID(t.Context(), f, "one", "beef"); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("foreign err=%v", err)
+	}
+	if id, err := ResolveScopedCurrentID(t.Context(), f, "one", "ABCD1111"); err != nil || id != first.ID {
+		t.Fatalf("resolved=%q err=%v", id, err)
+	}
+	if len(f.reads) != 0 || f.inventories != 0 {
+		t.Fatalf("counted/cross-scope reads=%v inventories=%d", f.reads, f.inventories)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := ResolveScopedCurrentID(ctx, f, "one", first.ID); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled err=%v", err)
+	}
+}
 
 type lookupFixture struct {
 	records     map[string][]storage.GatewayMemory

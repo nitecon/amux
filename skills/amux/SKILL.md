@@ -1,6 +1,6 @@
 ---
 name: amux
-description: Work in an Amux-bound agent session using its task, checkout, communication, artifact, and memory tools.
+description: Use Amux for checkout exploration and durable memory, and its task and communication tools in bound agent sessions.
 ---
 
 Use the Amux MCP tools registered for the current session. The session binds its
@@ -12,14 +12,21 @@ is needed. Use `task_agents` and `task_reassign` for an authorized handoff, and
 `submit_work` for the bound worker's submission when available. Check the
 registered tool schemas for arguments and availability.
 
-For checkout work, use `code_symbols` and `code_symbol` to inspect symbols,
-`code_search` for symbol or file search, and `code_read` for source. The native
-`amux tools` commands provide checkout operations; `--directory` selects the
-checkout and indexed commands also require the gateway project. Knowledge
-resource lookup and some search modes may still require the bundled helper.
-For standalone pattern catalog operations, `amux tools patterns publish`,
-`check`, and `use` use the configured gateway and selected checkout without
-claiming the bound MCP session identity.
+For checkout work, use `code_read`, `code_symbols`, `code_symbol`, `doc_outline`,
+and `doc_section`. A gateway-bound `code_symbol` can search the selected
+checkout when `file` is omitted; local MCP calls should provide `file`. Use
+`code_search` with `type` set to `symbol`, `file`, `knowledge`, or `all`.
+`knowledge_get`, `knowledge_graph`, and `knowledge_refs` read the selected
+knowledge/index view. When no gateway project is bound, code search and
+knowledge lookup can use a local snapshot of the selected checkout.
+
+The `amux tools` CLI accepts `--directory PATH`. Its `index`, `search`, and
+`knowledge` commands work from a fresh local snapshot when `--project` is
+omitted; pass a gateway project ID to use the gateway index. File and document
+commands can operate on the selected checkout without gateway access. For
+standalone pattern catalog operations, `amux tools patterns publish`, `check`,
+and `use` use the configured gateway and selected checkout without claiming
+the bound MCP session identity.
 
 Use `project_message_*` and `project_messages_*` for authorized project
 communication. Use the `artifact_*`, `design_review_*`, `spec_*`, and
@@ -29,16 +36,33 @@ message ID. Inspect the relevant record or thread before retrying a write whose
 outcome was not confirmed; a design-review create is not deduplicated, and a
 reused state-transition key can still apply a new state.
 
-For current gateway memories, use `amux memory projects` to inspect available
-project IDs, then select `--project ID` or `--scope global` explicitly with
-`amux memory list`, `recall`, `get`, `store`, `update`, `forget`, or `search`.
-CLI `get` accepts batches and unique ID prefixes of at least four characters
-inside the selected scope. List and recall support type, all-tags and limit
-filters without recording accesses. `amux memory okf get` returns the stored OKF
-document snapshot. In an Amux-bound session, memory store/get/update/search and
-startup recall use the native gateway path and share gateway record IDs.
-Structured edits require complete current metadata; conflicts preserve the
-newer record and need reconciliation before retrying.
+Memory commands use current gateway records. `amux memory projects` lists
+available project IDs. Select a project with `--project ID`, or use
+`--scope global` for global memory; global operations do not need a Git
+checkout. Do not infer a gateway project ID from a directory name. Search and
+context support `--only`, `--no-project-boost`, `--graph-depth`,
+`--concept-type`, and `--tag`. Graph depth defaults to 1, 0 disables neighbors,
+and effective depth is capped at 2. CLI search and context default to 10
+results; MCP `memory_search` defaults to 10 and `memory_context` to 5. `--only`
+narrows results to a project already present in the selected gateway corpus.
+
+In bound MCP sessions, the core tools are `memory_search`, `memory_store`,
+`memory_get`, and `memory_update`. The additional current-record tools are
+`memory_context`, `memory_recall`, `memory_forget`, `memory_copy`,
+`memory_move`, `memory_prune`, `memory_okf_get`, `memory_okf_list`,
+`memory_okf_graph`, and `memory_okf_put`. Where supported, `scope` selects project
+or global memory (project by default); `only` narrows retrieval within the selected corpus. Recall
+and CLI list do not increment access counts. CLI get accepts batches and unique
+ID prefixes within the selected scope. CLI update, forget, move, and single-record
+copy also accept unique prefixes of at least four characters. Copy and move require the record or
+scope base revision. Prune previews by default; inspect its result before
+applying deletion. `amux memory okf get` and `memory_okf_get` return a stored
+document snapshot. Bound MCP memory tools use the gateway and share record IDs.
+
+Use the current record’s revision when updating; on conflict, inspect the newer
+record before retrying. `amux memory models install` downloads the pinned local
+inference assets explicitly; `amux memory models check` verifies and exercises
+installed assets without downloading them.
 
 Store durable explanations, decisions, gotchas and reusable procedures in
 memory so another agent can understand why and how with less context. Keep

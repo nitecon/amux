@@ -10,7 +10,7 @@ import (
 func memoryCopyCommand() *cli.Command {
 	return &cli.Command{
 		Name: "copy", Usage: "Copy a memory or a whole scope to another gateway scope", ArgsUsage: "[MEMORY_ID]",
-		Description: "Creates fresh memory IDs. Omit MEMORY_ID to copy all active records in the source scope. Supply the record revision for one ID or the source scope revision for bulk copy. A plain imported record edited since import is copied from its current content, type and tags; unverified old agent, source-file and condenser metadata is left unset. An uncertain outcome must be inspected before retrying.",
+		Description: "Creates fresh memory IDs. A single ID may be a unique prefix of at least 4 characters. Omit MEMORY_ID to copy all active records in the source scope. Supply the record revision for one ID or the source scope revision for bulk copy. A plain imported record edited since import is copied from its current content, type and tags; unverified old agent, source-file and condenser metadata is left unset. An uncertain outcome must be inspected before retrying.",
 		Flags:       []cli.Flag{&cli.StringFlag{Name: "source-project", Required: true}, &cli.StringFlag{Name: "target-project", Required: true}, &cli.Int64Flag{Name: "base-revision", Required: true}, &cli.BoolFlag{Name: "dry-run", Usage: "Validate and show source IDs without creating copies"}},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.NArg() > 1 {
@@ -22,7 +22,10 @@ func memoryCopyCommand() *cli.Command {
 			}
 			req := memory.CopyRequest{TargetProject: cmd.String("target-project"), BaseRevision: cmd.Int64("base-revision"), DryRun: cmd.Bool("dry-run")}
 			if cmd.NArg() == 1 {
-				req.GatewayMemoryID = cmd.Args().First()
+				req.GatewayMemoryID, err = memory.ResolveScopedCurrentID(ctx, gateway, cmd.String("source-project"), cmd.Args().First())
+				if err != nil {
+					return err
+				}
 			}
 			result, err := gateway.CopyMemory(ctx, cmd.String("source-project"), req)
 			if err != nil {
