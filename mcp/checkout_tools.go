@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
@@ -13,6 +14,41 @@ import (
 
 func isCheckoutTool(name string) bool {
 	return name == "code_read" || name == "code_symbols" || name == "code_symbol" || name == "doc_outline" || name == "doc_section"
+}
+
+func callCodeGraph(ctx context.Context, client *gatewayclient.Client, project string, runner bundledToolRunner, spec bundledToolSpec, raw json.RawMessage) (storage.ToolResult, error) {
+	var supplied map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &supplied); err != nil || supplied == nil {
+		return bundledToolError("arguments must be an object"), nil
+	}
+	for name := range supplied {
+		if name != "resource" && name != "relation" && name != "depth" {
+			return bundledToolError("unknown argument: " + name), nil
+		}
+	}
+	args, err := toolArguments(spec, raw)
+	if err != nil {
+		return bundledToolError(err.Error()), nil
+	}
+	resource := args["resource"]
+	if !strings.HasPrefix(resource, "repo://") && !strings.HasPrefix(resource, "symbol://") {
+		if _, ok := runner.binaryPath(spec.Binary); !ok {
+			return bundledToolError("authored knowledge and name lookup require the agent-tools helper"), nil
+		}
+		return runner.Call(ctx, spec.Name, raw)
+	}
+	options := tools.GraphOptions{Relation: args["relation"], Direction: "both", Depth: 1, Limit: 20}
+	if value := args["depth"]; value != "" {
+		options.Depth, err = strconv.Atoi(value)
+		if err != nil || options.Depth < 0 {
+			return bundledToolError("graph depth must be a nonnegative integer"), nil
+		}
+	}
+	output, err := tools.Graph(ctx, client, project, runner.workingDirectory(), resource, options)
+	if err != nil {
+		return bundledToolError(err.Error()), nil
+	}
+	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}, nil
 }
 
 func callCodeSearch(ctx context.Context, client *gatewayclient.Client, project string, runner bundledToolRunner, spec bundledToolSpec, raw json.RawMessage) (storage.ToolResult, error) {

@@ -222,6 +222,9 @@ and Windows Go suites; release packaging passed on Windows and macOS at
 checkout's current gateway snapshot. They currently accept `repo://`
 and `symbol://` code URIs. Authored knowledge resources and name lookup remain
 incomplete; these commands do not establish full knowledge-tool parity.
+Gateway-bound MCP `knowledge_graph` uses the same native graph for these code
+URIs, including when helpers are absent. Authored resources and name lookup
+continue to require the agent-tools helper; unbound MCP retains helper routing.
 
 Public code URIs follow the pinned tool's origin spelling, including case and
 the `.git` suffix, using Git's resolved origin URL (including `insteadOf`).

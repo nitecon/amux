@@ -170,10 +170,13 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		available[tool.Name] = true
 	}
 	for _, spec := range bundledToolCatalog {
-		if isCheckoutTool(spec.Name) || (spec.Name == "code_search" && nativeRequested) || available[spec.Name] {
+		if isCheckoutTool(spec.Name) || ((spec.Name == "code_search" || spec.Name == "knowledge_graph") && nativeRequested) || available[spec.Name] {
 			tool := bundledToolDefinition(spec)
 			if spec.Name == "code_search" && nativeRequested {
 				tool.Description = "Search the selected checkout's gateway index for symbols (default) or files. Knowledge and all searches require the agent-tools helper."
+			}
+			if spec.Name == "knowledge_graph" && nativeRequested {
+				tool.Description = "Traverse canonical repo:// or symbol:// code resources in the selected checkout. Authored knowledge and name lookup require the agent-tools helper."
 			}
 			tools = append(tools, tool)
 		}
@@ -188,9 +191,12 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		if isFilesystemTool(name) {
 			return callFilesystemTool(callCtx, runner.workingDirectory(), name, args), nil
 		}
-		if name == "code_search" && nativeRequested {
+		if (name == "code_search" || name == "knowledge_graph") && nativeRequested {
 			for _, spec := range bundledToolCatalog {
 				if spec.Name == name {
+					if name == "knowledge_graph" {
+						return callCodeGraph(callCtx, client, project, runner, spec, args)
+					}
 					return callCodeSearch(callCtx, client, project, runner, spec, args)
 				}
 			}

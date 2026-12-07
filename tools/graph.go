@@ -187,7 +187,7 @@ func loadCodeGraph(ctx context.Context, gateway IndexGateway, project, directory
 		return nil, err
 	}
 	if _, ok := g.resources[query]; !ok {
-		return nil, fmt.Errorf("Error: No graph resource found matching '%s'. Run `agent-tools index` first.\n", query)
+		return nil, fmt.Errorf("code graph resource %q was not found in the selected checkout", query)
 	}
 	return g, nil
 }
