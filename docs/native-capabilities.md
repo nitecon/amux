@@ -588,6 +588,14 @@ Standalone requests do not assert an agent session: the gateway uses `user`
 as the default author unless the source supplies an author. They use the normal
 client gateway configuration and the selected `--directory` checkout.
 
+The native catalog CLI also exposes `list`, `search`, `get`, `create`,
+`update`, `delete`, `comments`, and `comment` with human-readable output.
+These operations use the configured home gateway and require a bound native
+worker session; an explicit `--agent-id` must match that session. They do not
+generate legacy agent identities or search multiple legacy gateway profiles.
+Create and update read body files relative to the selected checkout, and
+uncertain writes are not retried automatically.
+
 ## Gateway memory project inventory over MCP
 
 Gateway-bound MCP `memory_projects` lists the gateway's current memory scopes

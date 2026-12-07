@@ -38,7 +38,7 @@ func toolsPatternsCommand() *cli.Command {
 		_, err = io.WriteString(cmd.Writer, output)
 		return err
 	}}
-	return &cli.Command{Name: "patterns", Usage: "Inspect and publish patterns", Commands: append([]*cli.Command{validate, preview}, patternRemoteCommands()...)}
+	return &cli.Command{Name: "patterns", Usage: "Inspect and publish patterns", Commands: append(append([]*cli.Command{validate, preview}, patternRemoteCommands()...), patternCatalogCommands()...)}
 }
 
 func patternSourceFlags() []cli.Flag {
