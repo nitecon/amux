@@ -141,6 +141,14 @@ updating a memory starts a fresh age window. Eligibility and access counts are
 checked in the same transaction as deletion; a prior preview does not freeze
 access counts. No deleted bodies, IDs or per-memory markers are retained.
 
+`amux memory enrich --project ID [MEMORY_ID...]` previews filling absent
+titles, descriptions and structurally derived sources in verified current
+snapshots. `--apply` checks each captured gateway revision before writing.
+Authored values, verifications, relationships and opaque metadata survive;
+repeating enrichment is a no-op. Superseded records and plain records without
+a verified snapshot are reported as skipped. Partial failures return completed
+item receipts, with no automatic retry. Global scope uses `--scope global`.
+
 ## Pinned references
 
 | Reference | Pinned release and artifact evidence | Source and license evidence |
