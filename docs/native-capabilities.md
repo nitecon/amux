@@ -478,3 +478,17 @@ apply a newly supplied state even when the operation key replays an earlier
 state-transition contribution. The existing server does
 not establish participant membership or project ownership of every read-set
 reference through these adapters. Legacy CLI rendering is not covered here.
+
+## Native specification files over MCP
+
+Gateway-bound sessions expose `spec_import`, `spec_version`, `spec_accept`,
+`spec_manifest` and `spec_manifest_item`. Local manifest preparation lives in
+`tools/`; relative source and body paths use the selected checkout, and explicit
+absolute paths retain their existing meaning. Manifest references resolve from
+the manifest's parent. JSON numbers are preserved, existing referenced file
+bodies are embedded, and missing referenced files are skipped. Directory input
+prefers manifest.yaml, then manifest.yml, then manifest.json. The client uses
+the existing artifact mutation and provenance contract and does not retry
+uncertain writes. These operations create authored specifications; they do not
+import legacy tool databases. Legacy CLI rendering and task-generation/link
+adapters remain separate work.
