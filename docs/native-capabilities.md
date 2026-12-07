@@ -597,3 +597,28 @@ legacy local records that have not been imported are absent, and it does not
 infer legacy supersession history. Project labels are XML-escaped, so special
 characters differ from the pinned helper's unescaped rendering. Other memory
 MCP tools and startup recall are unchanged.
+
+## Native project communications CLI
+
+The active source CLI workflow needs a native entry point alongside MCP.
+This adapter reuses the typed message APIs and one shared event-time parser;
+context and formatting policy stay in `tools/`, with no new storage or
+registration state.
+
+`amux tools comms` exposes `send`, `recv`, `confirm`, `reply`, `action`,
+`list`, `resolve`, and `whoami` through the configured gateway. Select a
+project with `comms --project ID` or use the bound worker's
+`AMUX_GATEWAY_PROJECT`; the checkout directory does not determine the project.
+Delivery and writes require the worker's native session and instance binding,
+and an explicit `--agent-id` must match it. A bound worker cannot use another
+project for those operations. Read-only `list` accepts an explicit project
+outside a worker. `whoami` reports a missing binding without creating one.
+The existing gateway project room replaces the legacy first-registration
+`--channel` option; arbitrary legacy agent identity and channel overrides are
+not supported. Metadata supports a local hostname default, explicit empty
+hostname, and `--event-at` in epoch milliseconds or RFC3339. Uncertain writes
+are not retried automatically. Resolving a reply resolves that reply; use the
+root message ID to resolve the thread.
+`whoami` reports the native project and session, plus the configured gateway
+status and a redacted gateway URL; it does not derive a legacy canonical ident
+from the checkout or contact the gateway.

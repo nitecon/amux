@@ -6,13 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
-	"time"
 
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/tools"
 	"github.com/nitecon/amux/worker"
 )
 
@@ -92,7 +91,7 @@ func callProjectMessageMCP(ctx context.Context, client *gatewayclient.Client, bi
 		}
 		output, err = client.ListProjectMessageThreads(ctx, binding.Project, gatewayclient.ProjectMessageListQuery{State: request.State, Kinds: request.Kinds, Limit: request.Limit, Offset: request.Offset})
 	case "project_message_send", "project_message_reply", "project_message_action":
-		at, parseErr := projectMessageEventTime(request.EventAt)
+		at, parseErr := tools.ProjectMessageEventTime(request.EventAt)
 		if parseErr != nil {
 			return localGatewayToolResult(nil, parseErr)
 		}
@@ -115,28 +114,4 @@ func callProjectMessageMCP(ctx context.Context, client *gatewayclient.Client, bi
 		return localGatewayToolResult(nil, err)
 	}
 	return localGatewayToolResult(json.Marshal(output))
-}
-
-func projectMessageEventTime(raw json.RawMessage) (*int64, error) {
-	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return nil, nil
-	}
-	var millis int64
-	if json.Unmarshal(raw, &millis) == nil {
-		return &millis, nil
-	}
-	var value string
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return nil, fmt.Errorf("event_at must be epoch milliseconds or RFC3339")
-	}
-	value = strings.TrimSpace(value)
-	if parsed, err := strconv.ParseInt(value, 10, 64); err == nil {
-		return &parsed, nil
-	}
-	parsed, err := time.Parse(time.RFC3339Nano, value)
-	if err != nil {
-		return nil, fmt.Errorf("event_at must be epoch milliseconds or RFC3339")
-	}
-	millis = parsed.UnixMilli()
-	return &millis, nil
 }

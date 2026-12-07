@@ -16,6 +16,7 @@ import (
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/tools"
 	"github.com/nitecon/amux/worker"
 )
 
@@ -273,18 +274,18 @@ func TestNativeProjectMessageMCPUsesBoundProjectAndSession(t *testing.T) {
 
 func TestProjectMessageEventTimeForms(t *testing.T) {
 	for _, value := range []string{`1767225600000`, `"1767225600000"`, `"2026-01-01T00:00:00Z"`, `"2026-01-01T01:00:00+01:00"`} {
-		got, err := projectMessageEventTime(json.RawMessage(value))
+		got, err := tools.ProjectMessageEventTime(json.RawMessage(value))
 		if err != nil || got == nil || *got != 1767225600000 {
 			t.Fatalf("event_at %s=%v %v", value, got, err)
 		}
 	}
 	for _, value := range []string{`1.5`, `"tomorrow"`, `{}`, `true`} {
-		if _, err := projectMessageEventTime(json.RawMessage(value)); err == nil {
+		if _, err := tools.ProjectMessageEventTime(json.RawMessage(value)); err == nil {
 			t.Fatal(fmt.Sprintf("accepted invalid event_at %s", value))
 		}
 	}
 	for _, value := range []string{"", `null`} {
-		got, err := projectMessageEventTime(json.RawMessage(value))
+		got, err := tools.ProjectMessageEventTime(json.RawMessage(value))
 		if err != nil || got != nil {
 			t.Fatalf("optional event_at=%v %v", got, err)
 		}
