@@ -72,15 +72,22 @@ project marker when invoked unbound. Transfers to a project still require its
 checkout binding.
 
 Native MCP also exposes `memory_context`, `memory_recall`, `memory_forget`,
-`memory_move`, `memory_copy`, `memory_prune`, and current
+`memory_forget_query`, `memory_move`, `memory_copy`, `memory_prune`, and current
 `memory_okf_get`, `memory_okf_list`, `memory_okf_graph`, and
 `memory_okf_put`. They use the bound project or explicit global scope;
 bundle URIs outside those scopes are rejected. Copy and prune default to
-preview, as does OKF put. Move requires one ID and a base revision; bulk
-move and move preview are unavailable. Copy requires a source revision (or
-scope clock for bulk). Forget returns the existing `tombstoned` wire
-receipt after physical deletion. These tools do not expose WorkingContext,
-memory history, or legacy local synchronization.
+preview, as does OKF put. A single-record move requires an ID and its base
+revision. A bulk move defaults to preview and requires the source scope revision; `apply=true`
+moves the selected scope atomically. The CLI exposes this as
+`amux memory move --all`, with `--apply` to execute the reviewed scope move.
+Copy requires a source revision (or scope clock for bulk). `memory_forget_query`
+returns a plan for up to five current matches; applying requires that exact
+plan with `apply=true` and the same selected scope. The CLI provides the
+equivalent `memory forget --query` preview and `--plan-file FILE --apply`.
+Applying a plan does not search again. Forget physically deletes records;
+single-record forget retains the existing `tombstoned` wire receipt for
+compatibility. These tools do not expose WorkingContext, memory history, or
+legacy local synchronization.
 
 Legacy OKF-backed edits remain guarded when the stored envelope lacks the full
 source snapshot needed to recompute its semantic hash. Import must restore
@@ -830,13 +837,15 @@ uncertain writes are not retried automatically.
 
 ## Gateway memory project inventory over MCP
 
-Gateway-bound MCP `memory_projects` lists the gateway's current memory scopes
-and live record counts, marking the bound project with `*`. It omits scopes
-with only tombstones and sorts by count. This is the current gateway inventory:
-legacy local records that have not been imported are absent, and it does not
-infer legacy supersession history. Project labels are XML-escaped, so special
-characters differ from the pinned helper's unescaped rendering. Other memory
-MCP tools and startup recall are unchanged.
+Gateway-bound MCP `memory_projects` defaults to XML and marks the bound project
+with `*`; that rendering includes live scopes only and sorts by live count.
+`{"format":"json"}` returns project IDs, live counts, and scope revisions,
+including scopes with zero live records, such as scopes retained after their
+last record was deleted. The CLI `amux memory projects` returns this JSON
+inventory. This lists gateway state: legacy local records that have not been
+imported are absent, and the inventory does not infer legacy supersession
+history. XML labels are escaped. An unbound MCP call needs gateway
+authentication but no current-project marker.
 
 ## Native project communications CLI
 
