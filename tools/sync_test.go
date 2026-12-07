@@ -154,7 +154,7 @@ func TestSyncAllRejectsSameKindNameCollisionBeforeWrites(t *testing.T) {
 	home, dir := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	for _, name := range []string{"same!.md", "same?.md"} {
+	for _, name := range []string{"same!.md", "same@.md"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
 			t.Fatal(err)
 		}
