@@ -30,7 +30,7 @@ func unboundGlobalMemoryCall(name string, raw json.RawMessage) bool {
 		return err == nil && project == memory.GlobalScopeIdent
 	case "memory_copy", "memory_move":
 		return value("scope") == "global" && value("to") == memory.GlobalScopeIdent
-	case "memory_search", "memory_get", "memory_store", "memory_update", "memory_context", "memory_recall", "memory_forget", "memory_prune", "memory_okf_get", "memory_okf_graph":
+	case "memory_search", "memory_get", "memory_store", "memory_update", "memory_context", "memory_recall", "memory_forget", "memory_forget_query", "memory_prune", "memory_okf_get", "memory_okf_graph":
 		return value("scope") == "global"
 	default:
 		return false

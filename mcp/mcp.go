@@ -173,7 +173,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		}
 	}
 	tools = append(tools, indexedQueryTools...)
-	tools = append(tools, knowledgeRefsTool, memoryProjectsTool)
+	tools = append(tools, knowledgeRefsTool, memoryProjectsTool, memoryForgetQueryTool)
 	for _, spec := range memoryExtraSpecs {
 		tools = append(tools, bundledToolDefinition(spec))
 	}

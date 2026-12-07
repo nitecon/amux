@@ -148,18 +148,59 @@ func memoryRecordCommands() []*cli.Command {
 			},
 		},
 		{
-			Name: "forget", Usage: "Delete a memory by ID or unique prefix (at least 4 characters)", ArgsUsage: "MEMORY_ID",
-			Flags: memoryScopeFlags(),
+			Name: "forget", Usage: "Delete memories by ID or a reviewed query plan", ArgsUsage: "[MEMORY_ID]",
+			Description: "An ID may be a unique prefix of at least 4 characters. Use --query to preview up to five matches. Save the JSON plan, then apply exactly those IDs and revisions with --plan-file FILE --apply; use - for stdin. No search or automatic retry occurs during apply.",
+			Flags:       append(memoryScopeFlags(), &cli.StringFlag{Name: "query", Usage: "Preview matching memories"}, &cli.StringFlag{Name: "plan-file", Usage: "Reviewed JSON plan file, or - for stdin"}, &cli.BoolFlag{Name: "apply", Usage: "Apply the reviewed plan"}),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
-				if err := exactArguments(cmd, 1); err != nil {
-					return err
+				query, hasQuery := cmd.String("query"), cmd.IsSet("query")
+				path, hasPlan := cmd.String("plan-file"), cmd.IsSet("plan-file")
+				if hasQuery && (hasPlan || cmd.Bool("apply") || cmd.NArg() != 0) || hasPlan && (!cmd.Bool("apply") || cmd.NArg() != 0 || path == "") || !hasPlan && cmd.Bool("apply") {
+					return fmt.Errorf("use --query alone to preview, or --plan-file FILE --apply to apply a reviewed plan")
+				}
+				if hasQuery && strings.TrimSpace(query) == "" {
+					return fmt.Errorf("forget query must not be empty")
+				}
+				if !hasQuery && !hasPlan {
+					if err := exactArguments(cmd, 1); err != nil {
+						return err
+					}
 				}
 				project, err := commandMemoryProject(cmd)
 				if err != nil {
 					return err
 				}
+				var plan *memory.ForgetQueryPlan
+				if hasPlan {
+					if path == "-" {
+						plan, err = memory.ReadForgetQueryPlan(cmd.Reader)
+					} else {
+						plan, err = memory.ReadForgetQueryPlanFile(ctx, path)
+					}
+					if err != nil {
+						return err
+					}
+					if plan.ProjectIdent != project {
+						return fmt.Errorf("forget plan does not match selected scope")
+					}
+				}
 				gateway, err := configuredGateway()
 				if err != nil {
+					return err
+				}
+				if hasQuery {
+					plan, err := memory.PreviewForgetQuery(ctx, gateway, project, query)
+					if err != nil {
+						return err
+					}
+					return writeMemoryJSON(cmd, plan)
+				}
+				if hasPlan {
+					result, err := memory.ApplyForgetQueryPlan(ctx, gateway, project, plan)
+					if result != nil {
+						if writeErr := writeMemoryJSON(cmd, result); writeErr != nil {
+							return writeErr
+						}
+					}
 					return err
 				}
 				id, err := memory.ResolveScopedCurrentID(ctx, gateway, project, cmd.Args().First())

@@ -48,6 +48,7 @@ func TestNativeMemoryExtraToolsPrivateGateway(t *testing.T) {
 	for _, s := range memoryExtraSpecs {
 		want[s.Name] = true
 	}
+	want[memoryForgetQueryTool.Name] = true
 	for _, tool := range tools.Tools {
 		delete(want, tool.Name)
 	}

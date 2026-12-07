@@ -59,6 +59,13 @@ scope base revision. Prune previews by default; inspect its result before
 applying deletion. `amux memory okf get` and `memory_okf_get` return a stored
 document snapshot. Bound MCP memory tools use the gateway and share record IDs.
 
+For deletion by query, `amux memory forget --query QUERY` previews up to five
+matches. Save the returned plan and apply it with `--plan-file FILE --apply`
+in the same explicit scope. MCP `memory_forget_query` previews with `query`;
+apply its returned `plan` with `apply: true`. Applying uses the captured IDs and
+revisions without searching again. Inspect partial results before retrying a
+conflict or uncertain outcome.
+
 Use the current record’s revision when updating; on conflict, inspect the newer
 record before retrying. `amux memory models install` downloads the pinned local
 inference assets explicitly; `amux memory models check` verifies and exercises

@@ -27,6 +27,9 @@ var memoryExtraSpecs = []bundledToolSpec{
 }
 
 func isMemoryExtra(name string) bool {
+	if name == memoryForgetQueryTool.Name {
+		return true
+	}
 	for _, s := range memoryExtraSpecs {
 		if s.Name == name {
 			return true
@@ -113,6 +116,9 @@ func extraText(value string, err error) storage.ToolResult {
 }
 
 func callMemoryExtra(ctx context.Context, c *gatewayclient.Client, bound, name string, raw json.RawMessage) storage.ToolResult {
+	if name == memoryForgetQueryTool.Name {
+		return callMemoryForgetQuery(ctx, c, bound, raw)
+	}
 	var spec bundledToolSpec
 	for _, s := range memoryExtraSpecs {
 		if s.Name == name {

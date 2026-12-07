@@ -187,6 +187,7 @@ func TestPinnedBundledMCPReadsGoModuleOverRealStdio(t *testing.T) {
 	for _, tool := range memoryExtraSpecs {
 		expectedNames = append(expectedNames, tool.Name)
 	}
+	expectedNames = append(expectedNames, memoryForgetQueryTool.Name)
 	for _, tool := range filesystemTools {
 		expectedNames = append(expectedNames, tool.Name)
 	}
