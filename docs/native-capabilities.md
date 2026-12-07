@@ -441,3 +441,15 @@ Pinned fixtures compare current and legacy/CRLF summaries, broken and unsafe
 links, and missing/extra operand diagnostics. The CLI exits with status 2 for an
 invalid bundle; MCP reports a tool error. Filesystem errors use the native loader's wording. Import, export, persisted
 knowledge lookup and graph cutover remain incomplete.
+
+## Native artifact reads and comments over MCP
+
+Gateway-bound sessions expose `artifact_list`, `artifact_get`,
+`artifact_versions`, `artifact_diff`, `artifact_comments`,
+`artifact_comment_add`, `artifact_comment_resolve`, and
+`artifact_comment_reopen`. They use the bound project and native origin; comment
+writes use the session ID for artifact attribution and report uncertain outcomes
+without automatic retries. Artifact scope headers follow the existing gateway
+contract and are caller claims, not server-issued entitlements. Antigravity
+uses the existing `other` artifact-system category. Design-review, specification,
+pattern workflows and legacy CLI rendering remain outside this slice.
