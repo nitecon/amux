@@ -45,24 +45,24 @@ func (t *loseRegistrationAck) RoundTrip(request *http.Request) (*http.Response, 
 		SessionID: request.Header.Get("X-Agent-Session-Id"), InstanceID: request.Header.Get("X-Agent-Instance-Id"),
 		Provider: request.Header.Get("X-Agent-Provider"), OS: request.Header.Get("X-Agent-OS"),
 	}
-	if request.GetBody != nil {
-		body, err := request.GetBody()
+	if request.Method == http.MethodPost && (strings.HasSuffix(trace.path, "/task-targets") || strings.HasSuffix(trace.path, "/worker-presence")) {
+		forward, body, err := captureRequestBody(request)
 		if err != nil {
 			return nil, err
 		}
-		defer body.Close()
 		if strings.HasSuffix(trace.path, "/task-targets") {
-			err = json.NewDecoder(body).Decode(&trace.registration)
+			err = json.Unmarshal(body, &trace.registration)
 		} else if strings.HasSuffix(trace.path, "/worker-presence") {
-			err = json.NewDecoder(body).Decode(&trace.report)
+			err = json.Unmarshal(body, &trace.report)
 		}
 		if err != nil {
 			return nil, err
 		}
+		request = forward
 	}
 	t.trace <- trace
 	response, err := t.base.RoundTrip(request)
-	if err == nil && strings.HasSuffix(trace.path, "/task-targets") && t.calls.Add(1) == 1 {
+	if err == nil && request.Method == http.MethodPost && strings.HasSuffix(trace.path, "/task-targets") && t.calls.Add(1) == 1 {
 		response.Body.Close()
 		return nil, errors.New("registration acknowledgement lost")
 	}

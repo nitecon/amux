@@ -25,16 +25,19 @@ type pauseFailedSlotOmission struct {
 }
 
 func (p *pauseFailedSlotOmission) RoundTrip(request *http.Request) (*http.Response, error) {
-	if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/worker-presence") && request.GetBody != nil {
-		body, err := request.GetBody()
-		if err == nil {
-			var report storage.PresenceReport
-			err = json.NewDecoder(body).Decode(&report)
-			body.Close()
-			if err == nil && report.Source == p.source && len(report.Agents) == 0 {
-				p.once.Do(func() { close(p.entered); <-p.release })
-			}
+	if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/worker-presence") {
+		forward, body, err := captureRequestBody(request)
+		if err != nil {
+			return nil, err
 		}
+		var report storage.PresenceReport
+		if err = json.Unmarshal(body, &report); err != nil {
+			return nil, err
+		}
+		if report.Source == p.source && len(report.Agents) == 0 {
+			p.once.Do(func() { close(p.entered); <-p.release })
+		}
+		request = forward
 	}
 	return p.base.RoundTrip(request)
 }

@@ -79,18 +79,18 @@ type loseFirstPresenceAck struct {
 }
 
 func (t *loseFirstPresenceAck) RoundTrip(r *http.Request) (*http.Response, error) {
-	if t.observed != nil && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/worker-presence") && r.GetBody != nil {
-		body, err := r.GetBody()
+	if t.observed != nil && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/worker-presence") {
+		forward, body, err := captureRequestBody(r)
 		if err != nil {
 			return nil, err
 		}
 		var report storage.PresenceReport
-		err = json.NewDecoder(body).Decode(&report)
-		body.Close()
+		err = json.Unmarshal(body, &report)
 		if err != nil {
 			return nil, err
 		}
 		t.observed <- report
+		r = forward
 	}
 	response, err := t.base.RoundTrip(r)
 	if err == nil && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/worker-presence") && t.calls.Add(1) == 1 {

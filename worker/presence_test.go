@@ -37,19 +37,18 @@ type loseRunPresenceAck struct {
 func (t *loseRunPresenceAck) RoundTrip(request *http.Request) (*http.Response, error) {
 	if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/worker-presence") {
 		var report runPresenceRequest
-		body, err := request.GetBody()
+		forward, body, err := captureRequestBody(request)
 		if err != nil {
 			return nil, err
 		}
-		decodeErr := json.NewDecoder(body).Decode(&report)
-		body.Close()
+		decodeErr := json.Unmarshal(body, &report)
 		if decodeErr != nil {
 			return nil, decodeErr
 		}
 		t.mu.Lock()
 		t.reports = append(t.reports, report)
 		t.mu.Unlock()
-		response, err := t.base.RoundTrip(request)
+		response, err := t.base.RoundTrip(forward)
 		if err == nil && t.lose.CompareAndSwap(true, false) {
 			response.Body.Close()
 			return nil, errors.New("presence acknowledgement lost")
