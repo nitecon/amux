@@ -28,6 +28,7 @@ type fixtureSession struct {
 	sink      conversation.Sink
 	entered   chan string
 	resolved  chan struct{}
+	fenceGate chan struct{}
 	count     atomic.Int32
 }
 
@@ -47,7 +48,14 @@ func (f *fixtureSession) Prompt(ctx context.Context, text string) (string, error
 	}
 	return "end_turn", nil
 }
-func (f *fixtureSession) ResolvePermission(_ context.Context, id, option string) error {
+func (f *fixtureSession) ResolvePermission(ctx context.Context, id, option string) error {
+	if id == `"permission-fence"` && option == "reject" && f.fenceGate != nil {
+		close(f.fenceGate)
+		<-ctx.Done()
+		// Simulate successful provider completion racing cancellation so the
+		// following foreground journal read sees the canceled run context.
+		return nil
+	}
 	if id != `"permission-1"` || option != "reject" {
 		return errors.New("unexpected permission")
 	}
@@ -142,7 +150,7 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	executionStarted := time.Now()
-	provider := &fixtureSession{done: make(chan struct{}), entered: make(chan string, 2), resolved: make(chan struct{}, 1)}
+	provider := &fixtureSession{done: make(chan struct{}), entered: make(chan string, 2), resolved: make(chan struct{}, 1), fenceGate: make(chan struct{})}
 	workerCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	var once sync.Once
@@ -285,6 +293,43 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("offline output disappeared on reconnect")
+	}
+	// Hold the foreground in provider I/O until the background owner fence
+	// cancels its context. The ensuing journal read must not hide that fence.
+	if err := provider.sink(ctx, conversation.Event{Kind: "permission", SessionID: "native", RequestID: `"permission-fence"`, Options: []conversation.PermissionOption{{ID: "reject", Name: "Reject", Kind: "reject_once"}}}); err != nil {
+		t.Fatal(err)
+	}
+	var fencePermission string
+	for fencePermission == "" {
+		changed := remote.ConversationChanges()
+		events, err := remote.ConversationEvents(ctx, "demo", bound.ID, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if event.Event.Kind == "permission" && event.Event.RequestID == `"permission-fence"` {
+				fencePermission = event.ID
+			}
+		}
+		if fencePermission == "" {
+			select {
+			case <-changed:
+			case err := <-done:
+				t.Fatalf("worker exited: %v", err)
+			case <-ctx.Done():
+				t.Fatal("fence permission was not published")
+			}
+		}
+	}
+	if err := client.Enqueue(ctx, "demo", bound.ID, uuid.NewString(), conversation.Command{Kind: "permission", PermissionEventID: fencePermission, OptionID: "reject"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-provider.fenceGate:
+	case err := <-done:
+		t.Fatalf("worker exited before foreground gate: %v", err)
+	case <-ctx.Done():
+		t.Fatal("foreground gate not entered")
 	}
 	currentOwner, err := remote.Conversation(ctx, "demo", bound.ID)
 	if err != nil {

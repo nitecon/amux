@@ -196,6 +196,14 @@ func Run(parent context.Context, config Config) (runErr error) {
 		clientRun = uuid.NewString()
 	}
 	ctx, cancelRun := context.WithCancelCause(parent)
+	defer func() {
+		// Foreground I/O may report cancellation after a background failure
+		// cancels the run, before the main loop can consume that failure.
+		cause := context.Cause(ctx)
+		if parent.Err() == nil && errors.Is(runErr, context.Canceled) && cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, errPoolTaskFinished) {
+			runErr = errors.Join(runErr, cause)
+		}
+	}()
 	stop := func() { cancelRun(nil) }
 	var group sync.WaitGroup
 	var session providers.Session
@@ -254,7 +262,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 			defer group.Done()
 			if err := fn(); err != nil && ctx.Err() == nil {
 				failures <- err
-				stop()
+				cancelRun(err)
 			}
 		}()
 	}

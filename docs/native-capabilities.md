@@ -10,8 +10,8 @@ the local native execution checklist tracked outside the repository.
 
 | Reference | Pinned release and artifact evidence | Source and license evidence |
 |---|---|---|
-| `agent-tools` | `nitecon/agent-tools` `v2.0.0`; release asset names and supported targets in [`packaging/bundled-tools.json`](../packaging/bundled-tools.json). The fetcher validates the release checksum file; this manifest does not inline individual checksums. | Apache-2.0 [`LICENSE`](https://github.com/nitecon/agent-tools/blob/v2.0.0/LICENSE). Local source tag resolves to `80ae028975c3bb5d074aa455a0d1861cb1bc54c7`; working checkout is dirty and HEAD differs from the tag. Use the pinned release binary for parity, and inspect tagged source for release-specific contracts. |
-| `memory` | `nitecon/agent-memory` `v1.13.11`; artifact filenames and SHA-256 values are pinned in [`packaging/bundled-tools.json`](../packaging/bundled-tools.json) for Linux x86_64, Windows x86_64, and macOS ARM64. | Apache-2.0 [`LICENSE`](https://github.com/nitecon/agent-memory/blob/v1.13.11/LICENSE). Local source tag resolves to `b8b609ba1ee7865f799fda8759a689377fd8ba89`; working checkout is dirty and HEAD differs from the tag. Use the pinned release binary for parity. |
+| `agent-tools` | `nitecon/agent-tools` `v2.0.0`; release asset names and supported targets in [`packaging/bundled-tools.json`](../packaging/bundled-tools.json). The fetcher validates the release checksum file; this manifest does not inline individual checksums. | Apache-2.0 [`LICENSE`](https://github.com/nitecon/agent-tools/blob/v2.0.0/LICENSE). Annotated tag object `80ae028975c3bb5d074aa455a0d1861cb1bc54c7` points to source commit `755e19491aa10e9f1c15a5e63defdc8ba8e5674b`. Use the pinned release binary for parity, and inspect tagged source for release-specific contracts. |
+| `memory` | `nitecon/agent-memory` `v1.13.11`; artifact filenames and SHA-256 values are pinned in [`packaging/bundled-tools.json`](../packaging/bundled-tools.json) for Linux x86_64, Windows x86_64, and macOS ARM64. | Apache-2.0 [`LICENSE`](https://github.com/nitecon/agent-memory/blob/v1.13.11/LICENSE). Annotated tag object `b8b609ba1ee7865f799fda8759a689377fd8ba89` points to source commit `230339f8ca54330a0ae800ca3b393f94096c6e9a`. Use the pinned release binary for parity. |
 
 Read-only verification of `bin/agent-tools --version` and `bin/memory --version`
 reported `2.0.0` and `1.13.11`. Their top-level `--help` output was also read;
@@ -97,6 +97,19 @@ the global `--version` option. The command names and descriptions were checked
 against the staged helper binaries reporting the pinned versions above. This
 is not a substitute for capturing per-command argument help, stdout/stderr,
 exit codes, effects, or execution fixtures.
+
+A subsequent recursive inventory captured 153 command-help calls and two
+version calls, with separate stdout, stderr and exit codes. All functional
+command helps succeeded; 17 generated Clap `help --help` pseudo-command calls
+exited with diagnostics. Executable hashes were unchanged before and after.
+These read-only calls used a private home and state directories. They do not
+establish workflow effects, clean setup behavior, or helper retirement. The
+memory archive and extracted executable were independently verified. The tools
+Linux archive was subsequently fetched from the pinned release and verified
+against its release checksum file; its executable matched the inventoried
+binary. The archive hash is `65983c31acf3e25f65c794f81f568e9101ba727caaac6089e5af73805ffcd11c`
+and executable hash is `94b24685a61de807b949b2ead7436317aa46397459c4ed0101754769839736df`.
+Archive and executable checksums identify different objects.
 
 Memory source ships `skills/recall/SKILL.md` and `skills/remember/SKILL.md` plus
 setup code for Codex/Claude rules, skills, and hooks. Agent-tools source also
