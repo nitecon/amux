@@ -2,15 +2,18 @@ package codex
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/providers/rpc"
 )
 
 func TestNativeCodexFixture(t *testing.T) {
@@ -33,6 +36,7 @@ func TestNativeCodexFixture(t *testing.T) {
 	turnNumber := 0
 	turnID := ""
 	turnCompleted := false
+	promptText := ""
 	for scan.Scan() {
 		var req struct {
 			Version string          `json:"jsonrpc"`
@@ -88,12 +92,18 @@ func TestNativeCodexFixture(t *testing.T) {
 				os.Exit(15)
 			}
 			turnNumber++
+			promptText = params.Input[0].Text
 			turnID = fmt.Sprintf("turn-%d", turnNumber)
 			turnCompleted = false
 			send(map[string]any{"method": "turn/started", "params": map[string]any{"threadId": thread, "turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}}}})
 			respond(map[string]any{"turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}}})
 			send(map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{"threadId": "foreign-thread", "turnId": turnID, "itemId": "foreign-message", "delta": "must not leak"}})
 			send(map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{"threadId": thread, "turnId": turnID, "itemId": fmt.Sprintf("message-%d", turnNumber), "delta": "Inspecting task"}})
+			if promptText == "retry diagnostic" || promptText == "failed diagnostic" {
+				send(map[string]any{"method": "error", "params": map[string]any{"threadId": "foreign-thread", "turnId": turnID, "willRetry": true, "error": map[string]any{"message": "foreign error"}}})
+				send(map[string]any{"method": "error", "params": map[string]any{"threadId": thread, "turnId": "old-turn", "willRetry": true, "error": map[string]any{"message": "stale error"}}})
+				send(map[string]any{"method": "error", "params": map[string]any{"threadId": thread, "turnId": turnID, "willRetry": promptText == "retry diagnostic", "error": map[string]any{"message": "upstream unavailable", "additionalDetails": "fixture details"}}})
+			}
 			if params.Input[0].Text == "finish immediately" {
 				complete("completed")
 				os.Exit(0)
@@ -161,12 +171,88 @@ func TestNativeCodexFixture(t *testing.T) {
 			}
 			send(map[string]any{"method": "serverRequest/resolved", "params": map[string]any{"threadId": thread, "requestId": req.ID}})
 			send(map[string]any{"method": "item/completed", "params": map[string]any{"threadId": thread, "turnId": turnID, "item": map[string]any{"id": fmt.Sprintf("tool-%d", turnNumber), "type": "commandExecution", "command": "git status", "status": "declined"}}})
-			complete("completed")
+			if promptText == "failed diagnostic" {
+				complete("failed")
+			} else {
+				complete("completed")
+			}
 		default:
 			os.Exit(18)
 		}
 	}
 	os.Exit(0)
+}
+
+func TestCodexErrorNotificationRequiresEssentialFields(t *testing.T) {
+	session := &Session{id: "thread", active: &turn{id: "turn"}}
+	for _, params := range []string{
+		`{"threadId":"thread","turnId":"turn","error":{"message":"x"}}`,
+		`{"threadId":"thread","turnId":"turn","willRetry":true,"error":null}`,
+		`{"threadId":"thread","turnId":"turn","willRetry":false,"error":{}}`,
+	} {
+		if err := session.handle(context.Background(), nil, rpc.Message{Method: "error", Params: json.RawMessage(params)}); err == nil {
+			t.Fatalf("accepted malformed diagnostic: %s", params)
+		}
+	}
+}
+
+func TestCodexErrorNotificationPreservedUntilTerminalCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		prompt, status string
+		failed         bool
+	}{
+		{"retry diagnostic", "retrying", false}, {"failed diagnostic", "error", true},
+	} {
+		t.Run(tc.prompt, func(t *testing.T) {
+			session, events := nativeSession(t, "")
+			done := make(chan error, 1)
+			go func() { _, err := session.Prompt(context.Background(), tc.prompt); done <- err }()
+			var diagnostic *conversation.Event
+			for {
+				select {
+				case event := <-events:
+					if strings.Contains(event.Text, "foreign error") || strings.Contains(event.Text, "stale error") {
+						t.Fatal("foreign diagnostic leaked")
+					}
+					if strings.Contains(event.Text, "upstream unavailable") {
+						copy := event
+						diagnostic = &copy
+					}
+					if event.Kind != "permission" {
+						continue
+					}
+					if diagnostic == nil {
+						t.Fatal("Codex error notification was dropped")
+					}
+					if diagnostic.Kind != "local_error" || diagnostic.Status != tc.status || diagnostic.SessionID != "thread-native" || tc.status == "retrying" && !strings.Contains(diagnostic.Text, "retrying") || !json.Valid(diagnostic.Data) || !bytes.Contains(diagnostic.Data, []byte(`"additionalDetails":"fixture details"`)) || !bytes.Contains(diagnostic.Data, []byte(`"turnId":"turn-1"`)) {
+						t.Fatalf("unexpected diagnostic: %+v", diagnostic)
+					}
+					select {
+					case err := <-done:
+						t.Fatalf("diagnostic ended the turn: %v", err)
+					default:
+					}
+					if err := session.ResolvePermission(context.Background(), event.RequestID, "decline"); err != nil {
+						t.Fatal(err)
+					}
+					select {
+					case err := <-done:
+						if (err != nil) != tc.failed {
+							t.Fatalf("terminal error = %v", err)
+						}
+						if tc.failed && !strings.Contains(err.Error(), "persisted error event") {
+							t.Fatalf("missing diagnostic guidance: %v", err)
+						}
+					case <-time.After(5 * time.Second):
+						t.Fatal("terminal completion timed out")
+					}
+					return
+				case <-time.After(5 * time.Second):
+					t.Fatal("permission barrier timed out")
+				}
+			}
+		})
+	}
 }
 func nativeSession(t *testing.T, resume string, extraEnv ...string) (*Session, <-chan conversation.Event) {
 	t.Helper()
