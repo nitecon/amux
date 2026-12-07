@@ -61,16 +61,9 @@ func RenderSpecMutation(action string, raw json.RawMessage) (string, error) {
 	if len(envelope.Data) == 0 || envelope.Provenance == nil {
 		return "", fmt.Errorf("invalid spec response")
 	}
-	p := envelope.Provenance
 	var out strings.Builder
-	fmt.Fprintf(&out, "%s\nprovenance:\n", action)
-	for _, name := range []string{"idempotency_key", "request_id", "created_at", "replay", "workflow_run_id", "actor", "authorization", "generated_resources"} {
-		fmt.Fprintf(&out, "  %s: %s\n", name, specValue(p[name]))
-	}
-	var warnings []string
-	if json.Unmarshal(p["warnings"], &warnings) == nil && len(warnings) > 0 {
-		fmt.Fprintf(&out, "  warnings: %s\n", strings.Join(warnings, ", "))
-	}
+	fmt.Fprintf(&out, "%s\n", action)
+	artifactProvenanceText(&out, envelope.Provenance)
 	data, err := specJSON(envelope.Data, true)
 	if err != nil {
 		return "", err
@@ -78,6 +71,17 @@ func RenderSpecMutation(action string, raw json.RawMessage) (string, error) {
 	out.WriteString("data:\n")
 	out.WriteString(specIndent(data))
 	return out.String(), nil
+}
+
+func artifactProvenanceText(out *strings.Builder, p map[string]json.RawMessage) {
+	out.WriteString("provenance:\n")
+	for _, name := range []string{"idempotency_key", "request_id", "created_at", "replay", "workflow_run_id", "actor", "authorization", "generated_resources"} {
+		fmt.Fprintf(out, "  %s: %s\n", name, specValue(p[name]))
+	}
+	var warnings []string
+	if json.Unmarshal(p["warnings"], &warnings) == nil && len(warnings) > 0 {
+		fmt.Fprintf(out, "  warnings: %s\n", strings.Join(warnings, ", "))
+	}
 }
 
 // RenderSpecRead formats a validated manifest or item response.

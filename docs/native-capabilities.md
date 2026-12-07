@@ -661,3 +661,20 @@ requires a contribution dependency for pass 2 and synthesis, and treats a
 null pass 1 read set as a request for its default. As with the existing gateway behavior, create is not
 deduplicated and reusing a state mutation key can still apply a different
 state. Inspect an uncertain outcome before retrying a write.
+
+## Native artifacts CLI
+
+`amux tools artifacts` exposes `list`, `get`, `versions`, `diff`, and
+`comments ID list|add|resolve|reopen`; `comment ID` is an alias for adding a
+comment. Reads and mutations use the selected native project and worker session,
+with explicit project and agent IDs checked against that binding. Comment body
+files use the selected checkout's path policy. Mutation output renders the
+validated gateway provenance as received; inspect comments before retrying an
+uncertain write.
+
+The legacy `session --peers` capability remains a gap: it reads validated
+session, surface, and workspace data from the local CMUX gateway, rather than
+the gateway's task-agent directory. The active `session-start` and
+`prompt-submit` hooks also add deduplicated knowledge and pattern guidance to
+their envelopes. Existing startup guidance alone does not establish parity
+with those hook behaviors.

@@ -82,10 +82,8 @@ type ArtifactMutationProvenance struct {
 	Replay   *bool    `json:"replay"`
 	Warnings []string `json:"warnings"`
 }
-type ArtifactCommentMutation struct {
-	Data       storage.ArtifactComment    `json:"data"`
-	Provenance ArtifactMutationProvenance `json:"provenance"`
-}
+type ArtifactCommentMutation = ArtifactMutation[storage.ArtifactComment]
+
 type ArtifactMutation[T any] struct {
 	Data       T                          `json:"data"`
 	Provenance ArtifactMutationProvenance `json:"provenance"`
