@@ -9,17 +9,19 @@ import (
 )
 
 const (
-	SessionGuidance = "[Amux session guidance] Use the configured amux MCP server for task tracking. Use task_get to read the assignment, task_comment to report progress, and task_agents and task_reassign for a handoff. Associate substantive untracked work with a fitting task. Read task details/comments and platform requirements, then claim before starting; respect another execution's ownership. Read the proposed parent before creating scoped subtasks. Root exceptions use --root-reason user-directed or principle with a specification recording the explicit request or concrete core-principle finding, evidence and acceptance criteria; otherwise ask the user to create the root. Reviews and cross-project handoffs require fitting parents. Keep cross-project implementation in a delegated task under the source parent. Finish code with amux submit-work, listing every changed file; never commit or push task work directly or add attribution lines. When you need a user decision to continue, ask with task_ask (not only a comment or conversation reply) and wait for the answer on the task. Read normal task text; do not parse it with --json or scripts. Do not use native todo/plan tools; subagent and background tools remain available."
-	CodeToolsHint   = " Explore with amux code_symbols and code_symbol before code_read; use doc_outline then doc_section for Markdown."
-	CodeSearchHint  = " Use amux code_search to search the checkout."
-	MemoryToolsHint = " Recall with amux memory_search and memory_get; memory_store saves durable lessons and memory_update revises an inspected match. Search before adding; skip routine progress and source-recoverable facts."
+	SessionGuidance  = "[Amux session guidance] Use the configured amux MCP server for task tracking. Use task_get to read the assignment, task_comment to report progress, and task_agents and task_reassign for a handoff. Associate substantive untracked work with a fitting task. Read task details/comments and platform requirements, then claim before starting; respect another execution's ownership. Read the proposed parent before creating scoped subtasks. Root exceptions use --root-reason user-directed or principle with a specification recording the explicit request or concrete core-principle finding, evidence and acceptance criteria; otherwise ask the user to create the root. Reviews and cross-project handoffs require fitting parents. Keep cross-project implementation in a delegated task under the source parent. Finish code with amux submit-work, listing every changed file; never commit or push task work directly or add attribution lines. When you need a user decision to continue, ask with task_ask (not only a comment or conversation reply) and wait for the answer on the task. Read normal task text; do not parse it with --json or scripts. Do not use native todo/plan tools; subagent and background tools remain available."
+	CodeToolsHint    = " Explore with amux code_symbols and code_symbol before code_read; use doc_outline then doc_section for Markdown."
+	CodeSearchHint   = " Use amux code_search to search the checkout."
+	MemoryToolsHint  = " Recall with amux memory_search and memory_get; memory_store saves durable lessons and memory_update revises an inspected match. Search before adding; skip routine progress and source-recoverable facts."
+	MessageToolsHint = " Use project_message_* and project_messages_* tools for authorized project communication; the session supplies their project and identity."
 )
 
 // Tools identifies the capabilities registered for a session.
 type Tools struct {
-	Code   bool
-	Search bool
-	Memory bool
+	Code     bool
+	Search   bool
+	Memory   bool
+	Messages bool
 }
 
 func Context(tools Tools, memories string) string {
@@ -58,6 +60,9 @@ func contextWithHints(hints string, tools Tools, memories string) string {
 	}
 	if tools.Memory {
 		hints += MemoryToolsHint
+	}
+	if tools.Messages {
+		hints += MessageToolsHint
 	}
 	return hints + "\n" + memories
 }

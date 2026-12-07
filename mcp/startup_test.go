@@ -66,6 +66,9 @@ func TestMCPStartupGuidanceMatchesHelperFreeCatalog(t *testing.T) {
 			if strings.Contains(catalog.instructions, "memory_search") {
 				t.Fatalf("advertised missing memory helper: %q", catalog.instructions)
 			}
+			if got := strings.Contains(catalog.instructions, "authorized project communication"); got != (tc.client != nil) {
+				t.Fatalf("message guidance=%v, client=%v: %q", got, tc.client != nil, catalog.instructions)
+			}
 		})
 	}
 }

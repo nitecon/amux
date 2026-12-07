@@ -148,6 +148,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	tools := make([]storage.TaskTool, 0, len(bundledToolCatalog)+len(filesystemTools)+len(gateway.AgentTaskTools())+len(taskRoutingMCPTools)+1)
 	if nativeRequested {
 		tools = append(tools, taskTools...)
+		tools = append(tools, projectMessageMCPTools...)
 		if !standalone {
 			tools = append(tools, submitWorkMCPTool())
 		}
@@ -215,6 +216,9 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 			return callSubmitWorkMCP(callCtx, client, project, conversationID, directory, origin, selectedGoal, preferencesPath, args)
 		}
 		if nativeRequested {
+			if isProjectMessageMCP(name) {
+				return callProjectMessageMCP(callCtx, client, binding, name, args), nil
+			}
 			if name == "agent_identity" || name == "task_agents" || (!standalone && name == "task_reassign") {
 				return callTaskRoutingMCP(callCtx, client, binding, name, args), nil
 			}
@@ -268,6 +272,7 @@ func nativeMCPStartupInstructions(ctx context.Context, runner bundledToolRunner,
 		capabilities.Code = capabilities.Code || tool.Name == "code_symbols"
 		capabilities.Search = capabilities.Search || tool.Name == "code_search"
 		capabilities.Memory = capabilities.Memory || tool.Name == "memory_search"
+		capabilities.Messages = capabilities.Messages || tool.Name == "project_message_send"
 	}
 	if localConversation {
 		return startupguidance.LocalConversationContext(capabilities, memories) + startupguidance.CheckoutInstruction(runner.workingDirectory())

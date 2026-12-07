@@ -300,6 +300,46 @@ two checkouts at different revisions. For CLI and skills, compare clean
 install generated files and hook startup behavior. None of those execution or
 cross-platform acceptance gates has been established by this inventory.
 
+## Native project messaging over MCP
+
+Gateway-bound MCP now exposes the existing message APIs directly:
+
+| Legacy workflow | Native tool |
+| --- | --- |
+| comms send | `project_message_send` |
+| comms recv | `project_messages_unread` |
+| comms confirm | `project_message_confirm` |
+| comms reply | `project_message_reply` |
+| comms action | `project_message_action` |
+| comms list | `project_messages_list` |
+| comms resolve | `project_message_resolve` |
+| comms whoami | Existing `agent_identity` |
+
+These tools use the session's gateway project and full native origin, without
+deriving a project from the checkout basename or accepting an agent-ID override.
+They require a native gateway binding and remain available without helper
+executables. Thread reading remains available through `project_message_thread`.
+The gateway owns channel configuration; a bound session uses its existing
+project rather than selecting a channel during first registration.
+
+Writes retain the existing typed client's validated receipts and uncertain
+outcome errors. They do not retry a send, reply or action automatically.
+Omitted subjects use the gateway's first-line default; actions retain its
+`[ACTION]` default prefix. Hostname defaults to the local machine, with explicit
+empty hostname selecting the gateway's session-ID fallback. Event times accept
+epoch milliseconds or RFC3339. Thread lists default to unresolved/50 and expose
+offset for pagination. Confirmations are per session. Resolution marks the
+supplied message: callers use the root message ID to resolve an inbox thread;
+resolving a reply does not implicitly resolve its root.
+
+Real internal-gateway and official MCP SDK tests cover helper-free operation,
+project/session isolation, confirmations, author attribution, argument
+validation and message receipts. Shipped MCP instructions mention message
+tools when they are registered. This is not legacy CLI display parity, offline
+CMUX peer discovery, or retirement of the remaining helper workflows. Artifact,
+design-review, specification and pattern HTTP handlers still need their native
+adapter and workflow acceptance work.
+
 ## Native current gateway-memory CLI slice
 
 The current CLI now has `amux memory projects`, `list`, `get`, `store`, `update`,
