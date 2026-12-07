@@ -15,6 +15,7 @@ import (
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/memory"
+	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/startupguidance"
 	"github.com/nitecon/amux/storage"
 	checkouttools "github.com/nitecon/amux/tools"
@@ -313,6 +314,9 @@ func mcpStartupInstructionsFor(ctx context.Context, explicitProvider, environmen
 	}
 	if _, supplied := os.LookupEnv("AMUX_DESKTOP_GUIDANCE"); supplied {
 		return ""
+	}
+	if os.Getenv(process.ManagedMCPEnv) == "1" {
+		recall = nil
 	}
 	return nativeMCPStartupInstructions(ctx, runner, localConversation, tools, recall, project)
 }

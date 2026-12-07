@@ -4,12 +4,41 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/nitecon/amux/storage"
 )
+
+func TestMemoryPushRejectsExhaustedScopeRevision(t *testing.T) {
+	ctx := t.Context()
+	store := searchFixtureStore(t)
+	if err := store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error { return tx.FloorMemoryRevision(ctx, "alpha", math.MaxInt64) }); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Push(ctx, store, "alpha", PushSource{}, []PushItem{{Content: strPtr("new"), MemoryType: strPtr("user")}})
+	if err == nil || !strings.Contains(err.Error(), "revision exhausted") {
+		t.Fatalf("exhausted revision error: %v", err)
+	}
+	if err := store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+		rev, err := tx.Revision(ctx, "alpha")
+		if err != nil {
+			return err
+		}
+		if rev != math.MaxInt64 {
+			t.Errorf("clock changed: %d", rev)
+		}
+		rows, err := tx.SearchRecords(ctx, "alpha", storage.GatewayMemoryCriteria{Limit: 10})
+		if err == nil && len(rows) != 0 {
+			t.Errorf("created records: %+v", rows)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestGatewayMemoryPushRetainsRecordsLinksAndRevisionOrder(t *testing.T) {
 	ctx := context.Background()
@@ -85,25 +114,30 @@ func TestGatewayMemoryPushRetainsRecordsLinksAndRevisionOrder(t *testing.T) {
 		}
 	}
 	deleted := PushItem{GatewayMemoryID: &id, LocalMemoryID: strPtr("local-1"), BaseRevision: int64Ptr(2), Tombstone: []byte(`{"deleted":true,"deleted_at":123,"reason":"forget"}`)}
+	staleAttempt := deleted
+	staleAttempt.BaseRevision = int64Ptr(1)
+	if response := push(staleAttempt); response.ServerRevision != 2 || response.Results[0].Action != "conflict" {
+		t.Fatalf("stale deletion must preserve current record: %+v", response)
+	}
 	tombstoned := push(deleted)
 	if tombstoned.ServerRevision != 3 || tombstoned.Results[0].Action != "tombstoned" {
 		t.Fatalf("tombstone=%+v", tombstoned)
 	}
 	staleDelete := push(deleted)
-	if staleDelete.ServerRevision != 3 || staleDelete.Results[0].Action != "conflict" {
+	if staleDelete.ServerRevision != 3 || staleDelete.Results[0].Action != "tombstoned" {
 		t.Fatalf("stale tombstone retry=%+v", staleDelete)
 	}
 	deleted.BaseRevision = int64Ptr(3)
 	linkedDelete := push(deleted)
-	if linkedDelete.ServerRevision != 3 || linkedDelete.Results[0].Action != "linked" {
+	if linkedDelete.ServerRevision != 3 || linkedDelete.Results[0].Action != "tombstoned" {
 		t.Fatalf("repeat tombstone=%+v", linkedDelete)
 	}
 	pulled, err := Pull(ctx, store, "push-demo", PullRequest{IncludeTombstones: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pulled.Memories) != 0 || len(pulled.Tombstones) != 1 || pulled.Tombstones[0].GatewayMemoryID != id || pulled.ServerRevision != 3 {
-		t.Fatalf("retained tombstone=%+v", pulled)
+	if len(pulled.Memories) != 0 || len(pulled.Tombstones) != 0 || pulled.ServerRevision != 3 {
+		t.Fatalf("deleted memory remains=%+v", pulled)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
@@ -113,12 +147,13 @@ func TestGatewayMemoryPushRetainsRecordsLinksAndRevisionOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	item.BaseRevision = int64Ptr(2)
 	replayed, err := Push(ctx, store, "push-demo", source, []PushItem{item})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replayed.ServerRevision != 3 || replayed.Results[0].Action != "conflict" {
-		t.Fatalf("retained tombstone replay=%+v", replayed)
+	if replayed.ServerRevision != 3 || replayed.Results[0].Action != "rejected" {
+		t.Fatalf("stale linked replay=%+v", replayed)
 	}
 }
 

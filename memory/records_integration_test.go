@@ -16,7 +16,7 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
-func TestCurrentMemoryCRUDPagesConflictsAndRetainsTombstones(t *testing.T) {
+func TestCurrentMemoryCRUDPagesConflictsAndDeletes(t *testing.T) {
 	ctx := t.Context()
 	store, client, host := currentMemoryGateway(t, "records")
 	if err := store.InsertProject(ctx, storage.Project{Ident: "records", ChannelName: "records", RoomID: "records", Kind: "adhoc"}); err != nil {
@@ -119,8 +119,12 @@ func TestCurrentMemoryCRUDPagesConflictsAndRetainsTombstones(t *testing.T) {
 		}
 		since = page.NextSinceRevision
 	}
-	if !seenTombstone {
-		t.Fatal("gateway did not retain the forgotten record as a tombstone")
+	if seenTombstone {
+		t.Fatal("gateway retained the forgotten record as a tombstone")
+	}
+	missing, err := client.PullMemories(ctx, "records", memory.PullRequest{Known: []memory.KnownRevision{{GatewayMemoryID: id}}})
+	if err != nil || len(missing.MissingIDs) != 1 || missing.MissingIDs[0] != id {
+		t.Fatalf("missing scope acknowledgment=%+v err=%v", missing, err)
 	}
 	if err := store.InsertProject(ctx, storage.Project{Ident: "other", ChannelName: "other", RoomID: "other", Kind: "adhoc"}); err != nil {
 		t.Fatal(err)

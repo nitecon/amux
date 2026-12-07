@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
+	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
 )
@@ -494,7 +495,13 @@ func Run(parent context.Context, config Config) (runErr error) {
 						mu.Lock()
 						replayingPrompt = prior != ""
 						mu.Unlock()
-						_, err = session.Prompt(turnCtx, prior+text)
+						prompt := prior + text
+						if recall := memory.TurnRecall(turnCtx, config.Client, r.Project, text); recall != "" {
+							prompt += "\n\n[Relevant memory]\n" + recall
+						}
+						if err = turnCtx.Err(); err == nil {
+							_, err = session.Prompt(turnCtx, prompt)
+						}
 						mu.Lock()
 						replayingPrompt = false
 						mu.Unlock()

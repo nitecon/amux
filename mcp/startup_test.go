@@ -10,6 +10,7 @@ import (
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/memory"
+	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
 )
@@ -34,6 +35,23 @@ func TestMCPStartupUsesBoundProjectForNativeRecall(t *testing.T) {
 	got := nativeMCPStartupInstructions(t.Context(), runner, false, nil, recall, project)
 	if !called || !strings.Contains(got, "[bound project: gateway-project] gateway recall") {
 		t.Fatalf("startup instructions: %q", got)
+	}
+}
+
+func TestManagedMCPGuidanceSkipsStartupRecall(t *testing.T) {
+	t.Setenv(process.ManagedMCPEnv, "1")
+	t.Setenv("AMUX_DESKTOP_GUIDANCE", "")
+	if err := os.Unsetenv("AMUX_DESKTOP_GUIDANCE"); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	recall := startupRecallFixture(func(context.Context, string, memory.RetrievalRequest) (*memory.RetrievalResponse, error) {
+		called = true
+		return nil, nil
+	})
+	got := mcpStartupInstructionsFor(t.Context(), "claude", "", bundledToolRunner{Directory: t.TempDir()}, false, []storage.TaskTool{{Name: "memory_get"}, {Name: "memory_store"}, {Name: "memory_update"}, {Name: "memory_search"}}, recall, "project")
+	if called || !strings.Contains(got, "memory_get") {
+		t.Fatalf("managed startup: called=%v guidance=%q", called, got)
 	}
 }
 

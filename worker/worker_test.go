@@ -18,6 +18,7 @@ import (
 	server "github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
 )
@@ -118,7 +119,21 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	}
 	var current atomic.Value
 	current.Store(handler)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { current.Load().(http.Handler).ServeHTTP(w, r) }))
+	var recallCount atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/projects/demo/memories/search" {
+			var request memory.RetrievalRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Query != "Inspect the task" || request.Limit != 5 {
+				t.Errorf("recall request: %+v, %v", request, err)
+				http.Error(w, "invalid", http.StatusBadRequest)
+				return
+			}
+			recallCount.Add(1)
+			_ = json.NewEncoder(w).Encode(memory.RetrievalResponse{Results: []memory.RetrievalResult{{Memory: storage.GatewayMemory{ProjectIdent: "demo", Content: "fixture context"}}}})
+			return
+		}
+		current.Load().(http.Handler).ServeHTTP(w, r)
+	}))
 	defer srv.Close()
 	defer func() {
 		current.Load().(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
@@ -197,7 +212,10 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	}
 	close(loseResponse)
 	select {
-	case <-provider.entered:
+	case prompt := <-provider.entered:
+		if !strings.HasPrefix(prompt, "Inspect the task\n\n") || !strings.Contains(prompt, "[bound project: demo] fixture context") || recallCount.Load() != 1 {
+			t.Fatalf("provider prompt %q, recall calls %d", prompt, recallCount.Load())
+		}
 	case err := <-done:
 		t.Fatalf("worker exited: %v", err)
 	case <-ctx.Done():
@@ -280,6 +298,7 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	}
 	found := false
 	readyEvents := 0
+	userMessages := 0
 	for _, event := range events {
 		if event.Event.Kind == "session_ready" {
 			readyEvents++
@@ -287,12 +306,21 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 		if event.Event.Text == "recorded while offline" {
 			found = true
 		}
+		if event.Event.Kind == "user_message" {
+			userMessages++
+			if event.Event.Text != "Inspect the task" {
+				t.Fatalf("durable user message changed: %q", event.Event.Text)
+			}
+		}
 	}
 	if readyEvents != 1 {
 		t.Fatalf("lost acknowledgement duplicated session event: %d", readyEvents)
 	}
 	if !found {
 		t.Fatal("offline output disappeared on reconnect")
+	}
+	if userMessages != 1 || recallCount.Load() != 1 {
+		t.Fatalf("user messages %d, recall calls %d", userMessages, recallCount.Load())
 	}
 	// Hold the foreground in provider I/O until the background owner fence
 	// cancels its context. The ensuing journal read must not hide that fence.

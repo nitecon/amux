@@ -164,7 +164,7 @@ func TestGatewayMemoryPullPagesRevisionsAndSeparatesTombstones(t *testing.T) {
 		t.Fatalf("second memory pull page=%+v err=%v", secondPage, err)
 	}
 	withoutTombstones, err := Pull(ctx, s, "pull", PullRequest{IncludeTombstones: false})
-	if err != nil || withoutTombstones.HasMore || len(withoutTombstones.Memories) != 2 || len(withoutTombstones.Tombstones) != 0 || withoutTombstones.NextSinceRevision != 3 {
+	if err != nil || withoutTombstones.HasMore || len(withoutTombstones.Memories) != 2 || len(withoutTombstones.Tombstones) != 0 || withoutTombstones.NextSinceRevision != 4 {
 		t.Fatalf("memory pull without tombstones=%+v err=%v", withoutTombstones, err)
 	}
 	negativeSince := int64(-5)

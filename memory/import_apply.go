@@ -106,6 +106,8 @@ func verifyImportPull(ctx context.Context, gateway LegacyImportTransport, batch 
 	}
 	since := first - 1
 	pageSize := uint64(1)
+	var scopeRevision int64
+	firstPage := true
 	for len(expected) > 0 {
 		page, err := gateway.PullMemories(ctx, batch.ProjectIdent, PullRequest{SinceRevision: &since, PageSize: &pageSize, IncludeTombstones: true})
 		if err != nil {
@@ -113,6 +115,12 @@ func verifyImportPull(ctx context.Context, gateway LegacyImportTransport, batch 
 		}
 		if page == nil || page.ProjectIdent != batch.ProjectIdent || page.SinceRevision != since || page.NextSinceRevision < since {
 			return fmt.Errorf("invalid memory verification page")
+		}
+		if firstPage {
+			scopeRevision = page.ServerRevision
+			firstPage = false
+		} else if page.ServerRevision != scopeRevision {
+			return fmt.Errorf("memory scope changed during import verification")
 		}
 		for _, record := range page.Memories {
 			i, ok := expected[record.ID]

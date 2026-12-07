@@ -68,6 +68,7 @@ type PullResponse struct {
 	Memories          []storage.GatewayMemory `json:"memories"`
 	Tombstones        []Tombstone             `json:"tombstones"`
 	Conflicts         []Conflict              `json:"conflicts"`
+	MissingIDs        []string                `json:"missing_ids,omitempty"`
 }
 
 // ResolveProject accepts the global scope and resolves ordinary project IDs.
@@ -162,6 +163,9 @@ func Pull(ctx context.Context, store *storage.Store, project string, request Pul
 		if err != nil {
 			return err
 		}
+		if !response.HasMore && response.ServerRevision > response.NextSinceRevision {
+			response.NextSinceRevision = response.ServerRevision
+		}
 		for _, record := range records {
 			if record.TombstonedAt != nil {
 				response.Tombstones = append(response.Tombstones, Tombstone{GatewayMemoryID: record.ID, ServerRevision: record.ServerRevision, ProjectIdent: record.ProjectIdent, ContentHash: record.ContentHash, TombstonedAt: *record.TombstonedAt, UpdatedAt: record.UpdatedAt, SourceAgentID: record.SourceAgentID, SourceHostname: record.SourceHostname, SourceClient: record.SourceClient, SourceClientVersion: record.SourceClientVersion})
@@ -176,6 +180,8 @@ func Pull(ctx context.Context, store *storage.Store, project string, request Pul
 			}
 			if exists && current.Revision > known.ServerRevision {
 				response.Conflicts = append(response.Conflicts, Conflict{GatewayMemoryID: known.GatewayMemoryID, BaseGatewayRevision: known.ServerRevision, RemoteServerRevision: current.Revision, RemoteContentHash: current.ContentHash, RemoteUpdatedAt: current.UpdatedAt, Reason: "remote revision moved since base"})
+			} else if !exists {
+				response.MissingIDs = append(response.MissingIDs, known.GatewayMemoryID)
 			}
 		}
 		return nil

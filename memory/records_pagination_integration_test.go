@@ -88,6 +88,29 @@ func TestCurrentRecordsAdaptsOversizedPagesAndCoalescesUpdates(t *testing.T) {
 	}
 }
 
+type changingScopeTransport struct {
+	memory.RecordTransport
+	calls int
+}
+
+func (f *changingScopeTransport) PullMemories(_ context.Context, project string, req memory.PullRequest) (*memory.PullResponse, error) {
+	f.calls++
+	return &memory.PullResponse{
+		ProjectIdent: project, ServerRevision: int64(f.calls),
+		SinceRevision: *req.SinceRevision, NextSinceRevision: *req.SinceRevision + 1,
+		HasMore:  true,
+		Memories: []storage.GatewayMemory{{ID: "unstable", ProjectIdent: project, Content: "removed during pagination"}},
+	}, nil
+}
+
+func TestCurrentRecordsDoesNotExposeChangingSnapshot(t *testing.T) {
+	transport := &changingScopeTransport{}
+	records, err := memory.CurrentRecords(t.Context(), transport, "proof")
+	if err == nil || !strings.Contains(err.Error(), "snapshot changed") || len(records) != 0 || transport.calls != 4 {
+		t.Fatalf("changing snapshot exposed records or retried without bound: records=%+v calls=%d err=%v", records, transport.calls, err)
+	}
+}
+
 type failingPageTransport struct {
 	memory.RecordTransport
 	err     error

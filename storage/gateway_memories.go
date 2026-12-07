@@ -262,7 +262,7 @@ func (t *GatewayMemoryTx) ProjectRows(ctx context.Context) ([]GatewayMemoryProje
 func gatewayMemoryProjectRows(ctx context.Context, db interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }) ([]GatewayMemoryProjectRow, error) {
-	rows, err := db.QueryContext(ctx, `SELECT project_ident,COUNT(*) FILTER (WHERE tombstoned_at IS NULL),COALESCE(MAX(server_revision),0) FROM gateway_memories GROUP BY project_ident ORDER BY project_ident ASC`)
+	rows, err := db.QueryContext(ctx, `SELECT c.project_ident,COUNT(m.id) FILTER (WHERE m.tombstoned_at IS NULL),c.revision FROM gateway_memory_clocks c LEFT JOIN gateway_memories m ON m.project_ident=c.project_ident GROUP BY c.project_ident,c.revision ORDER BY c.project_ident ASC`)
 	if err != nil {
 		return nil, err
 	}

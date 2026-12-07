@@ -203,7 +203,7 @@ func TestNativeMCPRunsBundledToolsLocallyWithoutGatewayRequest(t *testing.T) {
 	}
 }
 
-func TestNativeMCPInitializeUsesMemoryOnlyRecallAndCapabilityHints(t *testing.T) {
+func TestManagedMCPInitializeSkipsRecallAndKeepsCapabilityHints(t *testing.T) {
 	binDirectory := t.TempDir()
 	executable, err := os.Executable()
 	if err != nil {
@@ -282,10 +282,13 @@ func TestNativeMCPInitializeUsesMemoryOnlyRecallAndCapabilityHints(t *testing.T)
 	if err := json.Unmarshal([]byte(lines[0]), &initialized); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"[Amux session guidance]", "code_symbols", "memory_search and memory_get MCP tools", "memory_update", recalled} {
+	for _, want := range []string{"[Amux session guidance]", "code_symbols", "memory_search and memory_get MCP tools", "memory_update"} {
 		if !strings.Contains(initialized.Result.Instructions, want) {
 			t.Fatalf("initialize instructions missing %q: %q", want, initialized.Result.Instructions)
 		}
+	}
+	if strings.Contains(initialized.Result.Instructions, recalled) {
+		t.Fatal("managed startup duplicated per-turn recall")
 	}
 	if !strings.Contains(initialized.Result.Instructions, "code_search") || !strings.Contains(lines[1], `"name":"code_search"`) {
 		t.Fatalf("gateway-bound install should expose and advertise native search: instructions=%q tools=%s", initialized.Result.Instructions, lines[1])
@@ -301,18 +304,8 @@ func TestNativeMCPInitializeUsesMemoryOnlyRecallAndCapabilityHints(t *testing.T)
 	}
 	select {
 	case request := <-requests:
-		var payload struct {
-			Query string `json:"query"`
-			Limit int    `json:"limit"`
-		}
-		if err := json.Unmarshal(request.body, &payload); err != nil {
-			t.Fatal(err)
-		}
-		if request.method != http.MethodPost || request.path != "/v1/projects/native-project/memories/search" || request.authorization != "Bearer fixture-key" || payload.Query != "native-project project decisions and conventions" || payload.Limit != 5 {
-			t.Fatalf("unexpected native recall request: %+v body=%s", request, request.body)
-		}
+		t.Fatalf("managed startup queried memory: %+v", request)
 	default:
-		t.Fatal("startup did not query native retrieval")
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("memory helper unexpectedly ran: %v", err)
@@ -379,9 +372,9 @@ func TestNativeMCPInitializeUsesMemoryOnlyRecallAndCapabilityHints(t *testing.T)
 			t.Fatalf("missing native search: %s", output)
 		}
 		select {
-		case <-requests:
+		case request := <-requests:
+			t.Fatalf("helper-free managed startup queried memory: %+v", request)
 		default:
-			t.Fatal("helper-free startup did not query native retrieval")
 		}
 	})
 }

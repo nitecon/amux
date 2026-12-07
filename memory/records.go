@@ -87,7 +87,7 @@ func CurrentOKFDocument(ctx context.Context, gateway RecordTransport, project, i
 }
 
 // CurrentRecords returns all active current records using revision pages.
-// Tombstones remain retained by the gateway and are excluded from this view.
+// Deleted records are absent from the reconciled scope snapshot.
 func CurrentRecords(ctx context.Context, gateway RecordTransport, project string) ([]storage.GatewayMemory, error) {
 	latest := make(map[string]storage.GatewayMemory)
 	tombstones := make(map[string]int64)
@@ -152,38 +152,59 @@ func walkCurrentRecordPages(ctx context.Context, gateway RecordTransport, projec
 	if project == "" {
 		return errors.New("gateway memory project is required")
 	}
-	since := int64(0)
-	pageSize := recordPageSize
-	for {
-		page, err := gateway.PullMemories(ctx, project, PullRequest{SinceRevision: &since, PageSize: &pageSize, IncludeTombstones: true})
-		if err != nil {
-			if errors.Is(err, ErrRecordPageTooLarge) && pageSize > 1 {
-				pageSize = max(1, pageSize/2)
-				continue
+	for attempt := 0; attempt < 2; attempt++ {
+		since := int64(0)
+		pageSize := recordPageSize
+		var revision int64
+		first := true
+		var records []storage.GatewayMemory
+		var tombstones []Tombstone
+		changed := false
+		for {
+			page, err := gateway.PullMemories(ctx, project, PullRequest{SinceRevision: &since, PageSize: &pageSize, IncludeTombstones: true})
+			if err != nil {
+				if errors.Is(err, ErrRecordPageTooLarge) && pageSize > 1 {
+					pageSize = max(1, pageSize/2)
+					continue
+				}
+				return err
 			}
-			return err
+			if page == nil || projectid.NormalizeIdent(page.ProjectIdent) != project {
+				return errors.New("gateway returned a memory page for a different project")
+			}
+			if first {
+				revision = page.ServerRevision
+				first = false
+			} else if page.ServerRevision != revision {
+				changed = true
+				break
+			}
+			records = append(records, page.Memories...)
+			tombstones = append(tombstones, page.Tombstones...)
+			if !page.HasMore {
+				break
+			}
+			if page.NextSinceRevision <= since {
+				return errors.New("gateway memory pagination did not advance")
+			}
+			since = page.NextSinceRevision
 		}
-		if page == nil || projectid.NormalizeIdent(page.ProjectIdent) != project {
-			return errors.New("gateway returned a memory page for a different project")
+		if changed {
+			continue
 		}
-		for _, record := range page.Memories {
+		for _, record := range records {
 			if !visit(record) {
 				return nil
 			}
 		}
 		if visitTombstone != nil {
-			for _, tombstone := range page.Tombstones {
+			for _, tombstone := range tombstones {
 				visitTombstone(tombstone)
 			}
 		}
-		if !page.HasMore {
-			return nil
-		}
-		if page.NextSinceRevision <= since {
-			return errors.New("gateway memory pagination did not advance")
-		}
-		since = page.NextSinceRevision
+		return nil
 	}
+	return errors.New("gateway memory snapshot changed during pagination")
 }
 
 // StoreCurrent creates one durable current record. The historical user default
@@ -283,8 +304,7 @@ func UpdateCurrent(ctx context.Context, gateway RecordTransport, project, id str
 	return pushCurrent(ctx, gateway, project, recordPushSource(current), item)
 }
 
-// ForgetCurrent creates a revisioned tombstone. The gateway retains the
-// deleted record and reports conflicts rather than overwriting a newer edit.
+// ForgetCurrent deletes the current record if its revision is unchanged.
 func ForgetCurrent(ctx context.Context, gateway RecordTransport, project, id string) (PushResult, error) {
 	project = projectid.NormalizeIdent(project)
 	current, err := CurrentRecord(ctx, gateway, project, id)

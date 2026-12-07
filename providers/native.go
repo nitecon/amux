@@ -100,5 +100,5 @@ func codexInstructions(ctx context.Context, options StartOptions) string {
 	if client, err := gatewayclient.FromConfig(); err == nil {
 		transport = client
 	}
-	return codex.DeveloperInstructions(ctx, options.Directory, options.MCP.Env["AMUX_GATEWAY_PROJECT"], transport)
+	return codex.DeveloperInstructions(ctx, options.Directory, options.MCP.Env["AMUX_GATEWAY_PROJECT"], transport, true)
 }

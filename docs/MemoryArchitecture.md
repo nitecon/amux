@@ -245,8 +245,11 @@ Never blindly resend an uncertain attempt after a crash or reconnect.
 ## Offline, synchronization and compatibility
 
 Keep a client-side memory projection usable from the last server snapshot plus
-local changes. Use revision/hash preconditions, retained base content, tombstones,
-stable operation IDs and explicit conflicts on reconnect. Agent-memory's
+local changes. Use revision/hash preconditions, stable operation IDs and explicit
+conflicts on reconnect. The current native memory decision requires physical
+deletion without retained per-memory markers or bodies. A per-scope sync counter
+and complete current snapshot reconciliation replace tombstone replay; stale
+updates naming absent IDs are rejected. Agent-memory's
 `gateway_sync.rs` is useful prior art: it preserves endpoint identity, reconciles
 acknowledged history, and rejects divergent overwrites and resurrection.
 

@@ -31,8 +31,41 @@ described below; legacy import and Git-backed knowledge remain incomplete.
 - Legacy import is resumable and idempotent. Keep its source unchanged until
   verification succeeds; delegate any external-project mutation or cleanup to
   that project's owner.
+- Removed memories are physically deleted, together with their derived search
+  data and client links. Do not retain per-memory deletion markers or deleted
+  bodies. Moves preserve one live ID in the destination scope. A per-scope
+  counter records synchronization progress without recording deleted IDs or
+  content; it is bookkeeping, not recalled knowledge.
+
+## Deletion and synchronization
+
+Deleting a memory requires its current revision. A stale update naming an
+absent gateway ID, or a previous revision with a missing client link, is rejected
+rather than treated as a create. Pull can report which caller-supplied known IDs
+are absent from the requested scope; this response is computed from current
+rows and is not a stored deletion ledger.
+
+Native current-record reads reconcile a complete scope snapshot. They compare
+the scope counter across pages before exposing results, retry one changed
+snapshot, and return an error if the second pass also changes. Removing the last
+row still advances the counter, so an empty page can advance a sync cursor.
+Import verification also rejects a scope that changes between its pages.
+
+Physical deletion cannot identify a later authorized create that omits its old
+identity, or an explicit fresh import of an old export. Operators must reconcile
+source deletions before import and retire stale sources after verified migration.
+No hidden per-ID ban list is retained to infer those cases.
 
 ## Current record operations
+
+Managed worker dispatch retrieves bounded memory context using the original
+accepted prompt and bound project. It appends at most five results and 10,000
+UTF-8 bytes to the provider input, with a five-second retrieval deadline.
+Retrieval failures do not block the task; cancellation prevents provider dispatch.
+The durable user message stays unchanged. Managed startup skips its duplicate
+fixed-query recall while retaining tool guidance; standalone startup can still
+retrieve its initial project context. Recovery can perform recall again for a
+new dispatch attempt; this is not an exactly-once access-count guarantee.
 
 `amux memory get` accepts one to 100 IDs or prefixes of at least four
 characters within the explicitly selected project or global scope. A single

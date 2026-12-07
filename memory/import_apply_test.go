@@ -11,10 +11,11 @@ import (
 )
 
 type applyFixtureTransport struct {
-	store     *storage.Store
-	imports   int
-	failAfter int
-	tamper    bool
+	store           *storage.Store
+	imports         int
+	failAfter       int
+	tamper          bool
+	deleteAfterPage bool
 }
 
 func (f *applyFixtureTransport) ImportCurrentMemories(ctx context.Context, project string, request ImportCurrentRequest) (*ImportCurrentResponse, error) {
@@ -29,7 +30,29 @@ func (f *applyFixtureTransport) PullMemories(ctx context.Context, project string
 	if err == nil && f.tamper && len(result.Memories) > 0 {
 		result.Memories[0].Content = "changed"
 	}
+	if err == nil && f.deleteAfterPage && result.HasMore && len(result.Memories) > 0 {
+		f.deleteAfterPage = false
+		id := result.Memories[0].ID
+		err = f.store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+			revision, err := tx.Revision(ctx, project)
+			if err != nil {
+				return err
+			}
+			return tx.DeleteMemory(ctx, project, id, revision+1)
+		})
+	}
 	return result, err
+}
+
+func TestApplyLegacyMemoryRejectsChangedScopeDuringVerification(t *testing.T) {
+	store := searchFixtureStore(t)
+	first := importFixture("a36b4afa-be55-4436-8449-a9bb94df2372")
+	second := importFixture("b36b4afa-be55-4436-8449-a9bb94df2372")
+	plan := []LegacyImportBatch{{ProjectIdent: "alpha", Request: ImportCurrentRequest{SourceNamespace: "fixture", SourceSHA256: strings.Repeat("a", 64), Memories: []ImportCurrentItem{first, second}}}}
+	got, err := ApplyLegacyMemory(t.Context(), &applyFixtureTransport{store: store, deleteAfterPage: true}, plan)
+	if err == nil || !strings.Contains(err.Error(), "scope changed") || len(got.Batches) != 1 || got.Batches[0].Verified || got.Batches[0].Receipt == nil {
+		t.Fatalf("changed scope verification=%+v err=%v", got, err)
+	}
 }
 
 func TestApplyLegacyMemoryVerifiesAndRetriesWithoutDoubleCounting(t *testing.T) {

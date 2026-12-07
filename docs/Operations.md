@@ -447,8 +447,9 @@ native update-plan tool only when the caller has not supplied an explicit
 override for that key. Explicit user `-c` and `--config` values are preserved.
 This does not change Codex's overall approval policy or sandbox settings.
 Bundled catalog registration, MCP startup instructions and Codex launch
-guidance are implemented; memory tombstone recovery and gateway push behavior
-remain incomplete. See the
+guidance are implemented. Current native memory operations use revision-checked
+writes and physical deletion; complete legacy offline synchronization parity
+remains incomplete. See the
 official [MCP stdio specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
 
 MCP input frames are limited to 4 MiB. Ordinary trusted local tool results are

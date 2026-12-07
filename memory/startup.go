@@ -14,12 +14,25 @@ type RetrievalTransport interface {
 
 // StartupRecall retrieves bounded native recall; failures never block guidance.
 func StartupRecall(ctx context.Context, transport RetrievalTransport, project string) string {
+	return retrieveRecall(ctx, transport, project, project+" project decisions and conventions")
+}
+
+// TurnRecall retrieves context for the original accepted prompt without
+// changing the durable command or requiring a successful retrieval.
+func TurnRecall(ctx context.Context, transport RetrievalTransport, project, prompt string) string {
+	if strings.TrimSpace(prompt) == "" {
+		return ""
+	}
+	return retrieveRecall(ctx, transport, project, boundedRecallText(prompt, searchMaxQueryBytes))
+}
+
+func retrieveRecall(ctx context.Context, transport RetrievalTransport, project, query string) string {
 	if transport == nil || strings.TrimSpace(project) == "" || ctx.Err() != nil {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	response, err := transport.RetrieveMemories(ctx, project, RetrievalRequest{Query: project + " project decisions and conventions", Limit: 5})
+	response, err := transport.RetrieveMemories(ctx, project, RetrievalRequest{Query: query, Limit: 5})
 	if err != nil || ctx.Err() != nil || response == nil {
 		return ""
 	}
@@ -40,9 +53,13 @@ func StartupRecall(ctx context.Context, transport RetrievalTransport, project st
 		}
 		fmt.Fprintf(&out, "[%s: %s] %s\n", label, item.ProjectIdent, item.Content)
 	}
-	text := strings.ToValidUTF8(out.String(), "\uFFFD")
-	if len(text) > 10000 {
-		text = text[:10000]
+	return boundedRecallText(out.String(), 10000)
+}
+
+func boundedRecallText(text string, limit int) string {
+	text = strings.ToValidUTF8(text, "\uFFFD")
+	if len(text) > limit {
+		text = text[:limit]
 		for !utf8.ValidString(text) {
 			text = text[:len(text)-1]
 		}

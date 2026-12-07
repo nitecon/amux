@@ -134,7 +134,7 @@ func memoryRecordCommands() []*cli.Command {
 			},
 		},
 		{
-			Name: "forget", Usage: "Retain a revisioned tombstone for one gateway memory", ArgsUsage: "MEMORY_ID",
+			Name: "forget", Usage: "Delete one current gateway memory and its search data", ArgsUsage: "MEMORY_ID",
 			Flags: memoryScopeFlags(),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if err := exactArguments(cmd, 1); err != nil {

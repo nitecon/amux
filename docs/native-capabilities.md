@@ -444,12 +444,16 @@ and `forget`, plus the separate `memory models install/check` commands. Record
 commands use the normal authenticated client configuration and gateway
 project IDs; callers must select `--project ID` or explicitly choose
 `--scope global`. They emit JSON. IDs are exact canonical gateway UUIDs, not
-legacy local IDs or prefixes. Listing and lookup follow revision pages; writes
+legacy local IDs. `get` also accepts scoped prefixes of at least four characters
+and batches of up to 100 inputs, with explicit misses and ambiguities. Listing
+and prefix lookup follow revision pages; writes
 use the existing push route and a fetched base revision. A stale update returns
-a conflict result and nonzero status. `forget` creates a retained tombstone.
-Listing coalesces the highest observed revision per ID across pages, but the
-gateway does not provide a snapshot cursor: concurrent writes can move rows
-across page boundaries, and continuous writes can delay completion.
+a conflict result and nonzero status. `forget` physically deletes the current
+row, client links and derived search data. There is no retained per-memory
+deletion marker. A scope counter advances even when its last item is removed.
+Listing buffers a complete snapshot and checks that scope counter across pages
+before returning records. It retries one changed snapshot and returns an error
+if the next pass also changes.
 If a revision page exceeds the client's 5 MiB response limit, current-record
 reads retry the same cursor with a smaller page. A single record that exceeds
 the limit still produces an error; writes are not retried by this mechanism.
@@ -458,8 +462,9 @@ carried forward; forwarded source metadata still identifies the stored origin,
 not the CLI user as a new editor.
 
 `amux memory projects` lists gateway project IDs, live memory counts, and latest
-server revisions. It includes tombstone-only projects with a zero count, but
-omits projects without memory records. Unlike the legacy local command, it
+server revisions from the scope counters. A previously used scope can remain
+with zero live records, without retaining deleted IDs or bodies. It omits
+scopes that have never had memories. Unlike the legacy local command, it
 does not include unsynced local or unscoped records, infer a project from the
 current checkout, or mark a current project.
 

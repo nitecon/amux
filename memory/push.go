@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -286,6 +287,9 @@ func pushGatewayMemoryItem(ctx context.Context, tx *storage.GatewayMemoryTx, pro
 			return PushResult{}, err
 		}
 	}
+	if !exists && gatewayID == nil && item.BaseRevision != nil && *item.BaseRevision != 0 {
+		return reject("base revision requires an existing client link")
+	}
 	if item.tombstoneRequested() {
 		if !exists {
 			return reject("tombstone push requires gateway_memory_id or an existing client link")
@@ -487,7 +491,13 @@ func validMemoryHash(value string) bool {
 
 func nextGatewayMemoryRevision(ctx context.Context, tx *storage.GatewayMemoryTx, project string) (int64, error) {
 	revision, err := tx.Revision(ctx, project)
-	return revision + 1, err
+	if err != nil {
+		return 0, err
+	}
+	if revision == math.MaxInt64 {
+		return 0, fmt.Errorf("memory scope revision exhausted")
+	}
+	return revision + 1, nil
 }
 func cleanGatewayMemoryTags(tags []string) []string {
 	out := []string{}
@@ -606,13 +616,7 @@ func tombstoneGatewayMemory(ctx context.Context, tx *storage.GatewayMemoryTx, pr
 	record.UpdatedAt = now
 	record.TombstonedAt = &now
 	record.Tombstone = true
-	if err := tx.UpdateMemoryState(ctx, record); err != nil {
-		return storage.GatewayMemory{}, err
-	}
-	if err := tx.InvalidateMemorySearch(ctx, record.ID); err != nil {
-		return storage.GatewayMemory{}, err
-	}
-	if err := upsertGatewayMemoryLink(ctx, tx, project, client, local, record.ID); err != nil {
+	if err := tx.DeleteMemory(ctx, project, record.ID, revision); err != nil {
 		return storage.GatewayMemory{}, err
 	}
 	return record, nil

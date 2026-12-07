@@ -108,18 +108,12 @@ func TestEnrolledMemoryRecordsAcrossTwoProfiles(t *testing.T) {
 	if _, err = memory.CurrentRecord(ctx, a, "memory-proof", id); !errors.Is(err, memory.ErrRecordNotFound) {
 		t.Fatalf("forgotten record: %v", err)
 	}
-	page, err := a.PullMemories(ctx, "memory-proof", memory.PullRequest{IncludeTombstones: true})
+	page, err := a.PullMemories(ctx, "memory-proof", memory.PullRequest{IncludeTombstones: true, Known: []memory.KnownRevision{{GatewayMemoryID: id}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := false
-	for _, tombstone := range page.Tombstones {
-		if tombstone.GatewayMemoryID == id {
-			seen = true
-		}
-	}
-	if !seen {
-		t.Fatalf("tombstone missing: %+v", page)
+	if len(page.Tombstones) != 0 || len(page.MissingIDs) != 1 || page.MissingIDs[0] != id {
+		t.Fatalf("missing scoped record: %+v", page)
 	}
 	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: fixture.roots}}
 	defer transport.CloseIdleConnections()

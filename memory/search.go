@@ -19,6 +19,7 @@ import (
 
 const searchProjectionVersion = 1
 const searchDimension = 384
+const searchMaxQueryBytes = 64 * 1024
 
 var (
 	ErrSearchIndexIncomplete = errors.New("native memory search could not refresh a complete index; retry the search")
@@ -58,7 +59,7 @@ type RebuildResult struct {
 }
 
 func ValidateRetrievalRequest(request RetrievalRequest) error {
-	if request.Limit < 0 || request.Limit > 100 || len(request.Query) > 64*1024 || !utf8.ValidString(request.Query) {
+	if request.Limit < 0 || request.Limit > 100 || len(request.Query) > searchMaxQueryBytes || !utf8.ValidString(request.Query) {
 		return fmt.Errorf("%w: limit must be 0–100 and query valid UTF-8 of at most 64 KiB", ErrSearchRequest)
 	}
 	return nil
