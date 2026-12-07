@@ -622,3 +622,21 @@ root message ID to resolve the thread.
 `whoami` reports the native project and session, plus the configured gateway
 status and a redacted gateway URL; it does not derive a legacy canonical ident
 from the checkout or contact the gateway.
+
+## Native specifications CLI
+
+The specifications workflow has native CLI access alongside MCP. `amux tools
+specs` exposes `import`, `version`, `accept`, `manifest`, and `manifest-item`.
+These commands reuse the five typed gateway operations and the `tools/` source
+parser, including referenced file bodies and body overrides. The legacy
+`generate-tasks` and `link-task` leaves are retired placeholders and are not
+exposed.
+
+Commands require the bound worker project and native agent session; explicit
+project and agent arguments must match that binding. Mutations can supply an
+actor display name, idempotency key, and workflow run ID. Output retains the
+gateway's original validated response when formatting human-readable
+provenance, chunking status, and data, preserving large integer values and
+fields actually returned by the gateway. The existing gateway currently returns
+HTTP 500 when an acceptance idempotency key conflicts with another version;
+the CLI reports that response without retrying the mutation.

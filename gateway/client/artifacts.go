@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -40,7 +41,20 @@ type ArtifactDiff struct {
 type ArtifactRead[T any] struct {
 	Data           T                   `json:"data"`
 	ChunkingStatus ArtifactChunkStatus `json:"chunking_status"`
+	Raw            json.RawMessage     `json:"-"`
 }
+
+func (out *ArtifactRead[T]) UnmarshalJSON(raw []byte) error {
+	type wire ArtifactRead[T]
+	var value wire
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	*out = ArtifactRead[T](value)
+	out.Raw = append(json.RawMessage(nil), raw...)
+	return nil
+}
+
 type ArtifactMutationProvenance struct {
 	Actor struct {
 		ActorID     string  `json:"actor_id"`
@@ -75,7 +89,20 @@ type ArtifactCommentMutation struct {
 type ArtifactMutation[T any] struct {
 	Data       T                          `json:"data"`
 	Provenance ArtifactMutationProvenance `json:"provenance"`
+	Raw        json.RawMessage            `json:"-"`
 }
+
+func (out *ArtifactMutation[T]) UnmarshalJSON(raw []byte) error {
+	type wire ArtifactMutation[T]
+	var value wire
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	*out = ArtifactMutation[T](value)
+	out.Raw = append(json.RawMessage(nil), raw...)
+	return nil
+}
+
 type ArtifactCommentInput struct {
 	TargetKind       string  `json:"target_kind"`
 	TargetID         string  `json:"target_id"`

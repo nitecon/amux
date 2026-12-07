@@ -153,7 +153,7 @@ func callSpecMCP(ctx context.Context, c *gatewayclient.Client, b worker.HandoffB
 			out, err = c.VersionSpec(ctx, b.Project, a.ID, b.Owner, gatewayclient.SpecVersionInput{VersionLabel: a.VersionLabel, ParentVersionID: a.ParentVersionID, Body: &source.Body, Manifest: source.Manifest, FileBodies: source.FileBodies, SourceDoc: source.SourceDoc}, opts)
 		}
 	case "spec_accept":
-		out, err = c.AcceptSpec(ctx, b.Project, a.ID, a.VersionID, b.Owner, opts)
+		out, err = c.AcceptSpec(ctx, b.Project, a.ID, b.Owner, gatewayclient.SpecAcceptInput{VersionID: a.VersionID}, opts)
 	case "spec_manifest":
 		out, err = c.GetSpecManifest(ctx, b.Project, a.ID, a.VersionID, b.Owner)
 	case "spec_manifest_item":
