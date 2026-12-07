@@ -32,6 +32,12 @@ func callNativeMemory(ctx context.Context, client *gatewayclient.Client, project
 	if err != nil {
 		return bundledToolError(err.Error())
 	}
+	if args["scope"] != "" {
+		project, err = extraScope(project, args["scope"])
+		if err != nil {
+			return bundledToolError(err.Error())
+		}
+	}
 	var output any
 	var partial bool
 	switch name {
@@ -52,7 +58,13 @@ func callNativeMemory(ctx context.Context, client *gatewayclient.Client, project
 		}
 		output = response
 	case "memory_get":
-		items, err := memory.GetCurrentIDs(ctx, client, strings.Fields(args["ids"]))
+		var items []memory.LookupResult
+		var err error
+		if args["scope"] != "" {
+			items, err = memory.GetScopedCurrentIDs(ctx, client, project, strings.Fields(args["ids"]))
+		} else {
+			items, err = memory.GetCurrentIDs(ctx, client, strings.Fields(args["ids"]))
+		}
 		if err != nil {
 			return bundledToolError(err.Error())
 		}
@@ -86,12 +98,22 @@ func callNativeMemory(ctx context.Context, client *gatewayclient.Client, project
 		}
 		output, err = memory.StoreCurrent(ctx, client, project, memory.StoreRequest{Content: args["content"], MemoryType: args["memory_type"], Tags: tags, Agent: source.Agent, SourceFile: source.SourceFile})
 	case "memory_update":
-		items, resolveErr := memory.ResolveCurrentIDs(ctx, client, []string{args["id"]})
-		if resolveErr != nil {
-			return bundledToolError(resolveErr.Error())
-		}
-		if items[0].Error != "" {
-			return bundledToolError(items[0].Error)
+		var id string
+		if args["scope"] != "" {
+			var resolveErr error
+			id, resolveErr = extraMemoryID(ctx, client, project, args["id"])
+			if resolveErr != nil {
+				return bundledToolError(resolveErr.Error())
+			}
+		} else {
+			items, resolveErr := memory.ResolveCurrentIDs(ctx, client, []string{args["id"]})
+			if resolveErr != nil {
+				return bundledToolError(resolveErr.Error())
+			}
+			if items[0].Error != "" {
+				return bundledToolError(items[0].Error)
+			}
+			id, project = items[0].Memory.ID, items[0].Memory.ProjectIdent
 		}
 		content := args["content"]
 		var tags *[]string
@@ -99,7 +121,7 @@ func callNativeMemory(ctx context.Context, client *gatewayclient.Client, project
 			parsed := memoryTags(value)
 			tags = &parsed
 		}
-		output, err = memory.UpdateCurrent(ctx, client, items[0].Memory.ProjectIdent, items[0].Memory.ID, &content, nil, tags)
+		output, err = memory.UpdateCurrent(ctx, client, project, id, &content, nil, tags)
 	}
 	if err != nil {
 		return memoryToolError(output, err)

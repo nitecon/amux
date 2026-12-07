@@ -50,10 +50,14 @@ authorized scopes, reports ambiguous/missing inputs per item, and accepts
 preflight does not count as a read, and mutation errors retain conflict receipts.
 These tools return native JSON records and receipts. Explicit global stores
 retain the legacy `user` default and supported memory types.
-Unbound MCP initializes without gateway configuration. Its memory tools load
-credentials lazily and require a unique authenticated gateway project whose
-canonical remote matches the selected Git checkout; missing or ambiguous
-bindings fail without guessing from a directory name.
+Unbound MCP initializes without gateway configuration and loads credentials
+only when a memory tool is called. Project-scoped operations require a unique
+authenticated gateway project whose canonical remote matches the selected Git
+checkout; missing or ambiguous bindings fail without guessing from a directory
+name. Explicit global-scope operations and global bundles need no Git checkout.
+Memory project discovery needs only gateway authentication and has no current
+project marker when invoked unbound. Transfers to a project still require its
+checkout binding.
 
 Native MCP also exposes `memory_context`, `memory_recall`, `memory_forget`,
 `memory_move`, `memory_copy`, `memory_prune`, and current

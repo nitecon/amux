@@ -34,7 +34,7 @@ type bundledToolSpec struct {
 var bundledToolCatalog = []bundledToolSpec{
 	{
 		Name: "memory_search", Description: "Search stored memories (project and global) by meaning and keywords.", Binary: "memory", Command: []string{"search"},
-		Args: []bundledArg{{Name: "query", Description: "Search query", Required: true}, {Name: "limit", Description: "Number of results (default 10)", Flag: "--limit", Kind: bundledOption}},
+		Args: []bundledArg{{Name: "query", Description: "Search query", Required: true}, {Name: "limit", Description: "Number of results (default 10)", Flag: "--limit", Kind: bundledOption}, {Name: "scope", Description: "project (default) or global", Flag: "--scope", Kind: bundledOption}},
 	},
 	{
 		Name: "memory_store", Description: "Store a fresh durable memory for this project, or globally with scope global. The complete structured document is limited to 1 MiB.", Binary: "memory", Command: []string{"store"},
@@ -42,11 +42,11 @@ var bundledToolCatalog = []bundledToolSpec{
 	},
 	{
 		Name: "memory_get", Description: "Fetch the full content of memories by ID.", Binary: "memory", Command: []string{"get"},
-		Args: []bundledArg{{Name: "ids", Description: "Space-separated memory IDs or ID prefixes", Required: true, Kind: bundledWords}},
+		Args: []bundledArg{{Name: "ids", Description: "Space-separated memory IDs or ID prefixes", Required: true, Kind: bundledWords}, {Name: "scope", Description: "Optional project or global scope", Flag: "--scope", Kind: bundledOption}},
 	},
 	{
 		Name: "memory_update", Description: "Update an existing durable memory by ID after inspecting it; preserve unrelated guidance.", Binary: "memory", Command: []string{"update"},
-		Args: []bundledArg{{Name: "id", Description: "Existing memory ID or ID prefix", Required: true}, {Name: "content", Description: "Replacement memory content", Flag: "--content", Required: true, Kind: bundledOption}, {Name: "tags", Description: "Optional replacement comma-separated tags", Flag: "--tags", Kind: bundledOption}},
+		Args: []bundledArg{{Name: "id", Description: "Existing memory ID or ID prefix", Required: true}, {Name: "content", Description: "Replacement memory content", Flag: "--content", Required: true, Kind: bundledOption}, {Name: "tags", Description: "Optional replacement comma-separated tags", Flag: "--tags", Kind: bundledOption}, {Name: "scope", Description: "Optional project or global scope", Flag: "--scope", Kind: bundledOption}},
 	},
 	{
 		Name: "code_read", Description: "Read a file, optionally limited to a line range.", Binary: "agent-tools", Command: []string{"read"},

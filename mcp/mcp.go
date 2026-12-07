@@ -221,7 +221,14 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 			memoryClient, memoryProject := client, project
 			if !nativeRequested {
 				var err error
-				memoryClient, memoryProject, err = unboundMemoryGateway(callCtx, runner.workingDirectory())
+				if name == "memory_projects" || unboundGlobalMemoryCall(name, args) {
+					memoryClient, err = unboundMemoryClient(callCtx)
+					if name != "memory_projects" {
+						memoryProject = memory.GlobalScopeIdent
+					}
+				} else {
+					memoryClient, memoryProject, err = unboundMemoryGateway(callCtx, runner.workingDirectory())
+				}
 				if err != nil {
 					return bundledToolError(err.Error()), nil
 				}
