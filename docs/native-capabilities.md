@@ -449,6 +449,13 @@ links, and missing/extra operand diagnostics. The CLI exits with status 2 for an
 invalid bundle; MCP reports a tool error. Filesystem errors use the native loader's wording. Import, export, persisted
 knowledge lookup and graph cutover remain incomplete.
 
+MCP `memory_okf_validate` validates an in-memory document through the same
+`memory.ValidateOKF` implementation as `amux memory okf validate`. It needs no
+gateway, model or helper beyond normal MCP startup configuration. Successful
+results use the pinned validation text; invalid documents use the native MCP
+`IsError` convention, while the pinned memory server returns ordinary XML
+error text.
+
 ## Native artifact reads and comments over MCP
 
 Gateway-bound sessions expose `artifact_list`, `artifact_get`,
