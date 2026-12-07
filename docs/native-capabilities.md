@@ -492,3 +492,18 @@ the existing artifact mutation and provenance contract and does not retry
 uncertain writes. These operations create authored specifications; they do not
 import legacy tool databases. Legacy CLI rendering and task-generation/link
 adapters remain separate work.
+
+## Native remote patterns over MCP
+
+Gateway-bound sessions expose `pattern_list`, `pattern_search`, `pattern_get`,
+`pattern_create`, `pattern_update`, `pattern_delete`, `pattern_comments` and
+`pattern_comment`. They use the existing global pattern gateway and the bound
+native session for attribution. Categories use the pinned `category:` label
+markers; they are shown separately from visible labels. As in the pinned update
+command, a nonempty merged labels/categories input replaces the whole stored
+label set, while an empty merged input leaves it unchanged. Category-only
+queries fetch a superset and apply an exact category filter in `tools/` so
+escaped characters cannot be lost to the gateway's label LIKE query. The raw
+gateway API does not gain a separate categories field or category query here.
+Writes do not retry automatically after uncertain outcomes. Local catalog
+publish and `.patterns` workflows remain separate work.

@@ -1,0 +1,178 @@
+package client
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/storage"
+)
+
+type PatternCreate struct {
+	Title        string   `json:"title"`
+	Slug         *string  `json:"slug,omitempty"`
+	Summary      *string  `json:"summary,omitempty"`
+	Body         string   `json:"body"`
+	Labels       []string `json:"labels,omitempty"`
+	Version      string   `json:"version"`
+	State        string   `json:"state"`
+	SupersededBy *string  `json:"superseded_by,omitempty"`
+}
+type PatternUpdate struct {
+	Title        *string  `json:"title,omitempty"`
+	Slug         *string  `json:"slug,omitempty"`
+	Summary      *string  `json:"summary,omitempty"`
+	Body         *string  `json:"body,omitempty"`
+	Labels       []string `json:"labels,omitempty"`
+	Version      *string  `json:"version,omitempty"`
+	State        *string  `json:"state,omitempty"`
+	SupersededBy *string  `json:"superseded_by,omitempty"`
+}
+
+func patternRequestPath(id string) (string, error) {
+	if strings.TrimSpace(id) == "" {
+		return "", fmt.Errorf("pattern identifier is required")
+	}
+	return "/v1/patterns/" + url.PathEscape(id), nil
+}
+func (c *Client) patternRequest(ctx context.Context, method, path string, body any, origin agent.Origin, out any) error {
+	actor, err := agent.NormalizeOrigin(&origin)
+	if err != nil {
+		return err
+	}
+	headers := http.Header{}
+	headers.Set("X-Agent-Id", actor.SessionID)
+	return c.doTaskGoalLimitWithHeaders(ctx, method, path, body, actor, nil, out, 5<<20, headers)
+}
+func (c *Client) ListPatterns(ctx context.Context, origin agent.Origin, f storage.PatternFilters) ([]storage.PatternSummary, error) {
+	q := url.Values{}
+	for k, v := range map[string]*string{"q": f.Query, "label": f.Label, "version": f.Version, "state": f.State, "superseded_by": f.SupersededBy} {
+		if v != nil && strings.TrimSpace(*v) != "" {
+			q.Set(k, *v)
+		}
+	}
+	path := "/v1/patterns"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out []storage.PatternSummary
+	if err := c.patternRequest(ctx, http.MethodGet, path, nil, origin, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, fmt.Errorf("invalid pattern list response")
+	}
+	for _, p := range out {
+		if p.ID == "" || p.Slug == "" {
+			return nil, fmt.Errorf("invalid pattern list response")
+		}
+	}
+	return out, nil
+}
+func (c *Client) GetPattern(ctx context.Context, origin agent.Origin, id string) (*storage.Pattern, error) {
+	path, err := patternRequestPath(id)
+	if err != nil {
+		return nil, err
+	}
+	var out storage.Pattern
+	if err = c.patternRequest(ctx, http.MethodGet, path, nil, origin, &out); err != nil {
+		return nil, err
+	}
+	if out.ID == "" || out.Slug == "" || (id != out.ID && id != out.Slug) {
+		return nil, fmt.Errorf("invalid pattern response")
+	}
+	return &out, nil
+}
+func (c *Client) CreatePattern(ctx context.Context, origin agent.Origin, input PatternCreate) (*storage.Pattern, error) {
+	actor, err := agent.NormalizeOrigin(&origin)
+	if err != nil {
+		return nil, err
+	}
+	var out storage.Pattern
+	err = c.patternRequest(ctx, http.MethodPost, "/v1/patterns", input, *actor, &out)
+	if err != nil {
+		return nil, fmt.Errorf("pattern creation not confirmed; inspect patterns before retrying: %w", err)
+	}
+	if out.ID == "" || out.Slug == "" || out.Author != actor.SessionID {
+		return nil, fmt.Errorf("pattern creation uncertain; inspect patterns before retrying")
+	}
+	return &out, nil
+}
+func (c *Client) UpdatePattern(ctx context.Context, origin agent.Origin, id string, input PatternUpdate) (*storage.Pattern, error) {
+	current, err := c.GetPattern(ctx, origin, id)
+	if err != nil {
+		return nil, err
+	}
+	path, _ := patternRequestPath(current.ID)
+	var out storage.Pattern
+	err = c.patternRequest(ctx, http.MethodPatch, path, input, origin, &out)
+	if err != nil {
+		return nil, fmt.Errorf("pattern update not confirmed; inspect pattern before retrying: %w", err)
+	}
+	if out.ID != current.ID || out.Slug == "" {
+		return nil, fmt.Errorf("pattern update uncertain; inspect pattern before retrying")
+	}
+	return &out, nil
+}
+func (c *Client) DeletePattern(ctx context.Context, origin agent.Origin, id string) (bool, error) {
+	current, err := c.GetPattern(ctx, origin, id)
+	if err != nil {
+		return false, err
+	}
+	path, _ := patternRequestPath(current.ID)
+	var out struct {
+		Deleted *bool `json:"deleted"`
+	}
+	if err = c.patternRequest(ctx, http.MethodDelete, path, nil, origin, &out); err != nil {
+		return false, fmt.Errorf("pattern deletion not confirmed; inspect patterns before retrying: %w", err)
+	}
+	if out.Deleted == nil || !*out.Deleted {
+		return false, fmt.Errorf("pattern deletion uncertain; inspect patterns before retrying")
+	}
+	return true, nil
+}
+func (c *Client) PatternComments(ctx context.Context, origin agent.Origin, id string) ([]storage.PatternComment, error) {
+	current, err := c.GetPattern(ctx, origin, id)
+	if err != nil {
+		return nil, err
+	}
+	path, _ := patternRequestPath(current.ID)
+	var out []storage.PatternComment
+	if err = c.patternRequest(ctx, http.MethodGet, path+"/comments", nil, origin, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, fmt.Errorf("invalid pattern comments response")
+	}
+	for _, item := range out {
+		if item.ID == "" || item.PatternID != current.ID {
+			return nil, fmt.Errorf("invalid pattern comments response")
+		}
+	}
+	return out, nil
+}
+func (c *Client) CommentPattern(ctx context.Context, origin agent.Origin, id, content string) (*storage.PatternComment, error) {
+	current, err := c.GetPattern(ctx, origin, id)
+	if err != nil {
+		return nil, err
+	}
+	path, _ := patternRequestPath(current.ID)
+	var out storage.PatternComment
+	input := struct {
+		Content string `json:"content"`
+	}{content}
+	if err = c.patternRequest(ctx, http.MethodPost, path+"/comments", input, origin, &out); err != nil {
+		return nil, fmt.Errorf("pattern comment not confirmed; inspect comments before retrying: %w", err)
+	}
+	actor, err := agent.NormalizeOrigin(&origin)
+	if err != nil {
+		return nil, err
+	}
+	if out.ID == "" || out.PatternID != current.ID || out.Author != actor.SessionID || out.AuthorType != "agent" {
+		return nil, fmt.Errorf("pattern comment uncertain; inspect comments before retrying")
+	}
+	return &out, nil
+}

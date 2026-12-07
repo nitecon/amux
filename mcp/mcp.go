@@ -154,6 +154,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		tools = append(tools, artifactMCPTools...)
 		tools = append(tools, designReviewMCPTools...)
 		tools = append(tools, specMCPTools...)
+		tools = append(tools, remotePatternTools...)
 		if !standalone {
 			tools = append(tools, submitWorkMCPTool())
 		}
@@ -221,6 +222,9 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 			return callSubmitWorkMCP(callCtx, client, project, conversationID, directory, origin, selectedGoal, preferencesPath, args)
 		}
 		if nativeRequested {
+			if isRemotePatternTool(name) {
+				return callRemotePattern(callCtx, client, binding, name, args), nil
+			}
 			if isDesignReviewMCP(name) {
 				return callDesignReviewMCP(callCtx, client, binding, name, args), nil
 			}
