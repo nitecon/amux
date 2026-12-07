@@ -173,6 +173,11 @@ func TestManifestClientFailsClosedOnIdentityRebindAndBlocksRedirects(t *testing.
 
 type manifestTransportFixture struct {
 	peer              storage.PeerProfile
+	store             *storage.Store
+	enrollment        *storage.SecurityEnrollment
+	secureURL         string
+	discoveryPort     uint16
+	roots             *x509.CertPool
 	serverCertificate tls.Certificate
 	mu                sync.Mutex
 	fingerprint       string
@@ -190,7 +195,7 @@ func (f *manifestTransportFixture) lastFingerprint() string {
 
 func newManifestTransportFixture(t *testing.T) *manifestTransportFixture {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	profileDir := t.TempDir()
 	enrollment, err := storage.OpenSecurityEnrollment(ctx, profileDir)
 	if err != nil {
@@ -231,7 +236,7 @@ func newManifestTransportFixture(t *testing.T) *manifestTransportFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := &manifestTransportFixture{serverCertificate: serverCertificate}
+	fixture := &manifestTransportFixture{serverCertificate: serverCertificate, store: store, enrollment: enrollment, secureURL: secureURL, discoveryPort: discoveryPort, roots: roots}
 	config := server.HandlerConfig{
 		SecurityEnrollment: enrollment, LocalNodeID: admin.NodeID, DiscoveryPort: discoveryPort,
 		ProcessNonce: uuid.NewString(), SecureBind: secureAddress, DiscoveryBind: discoveryListener.Addr().String(),
