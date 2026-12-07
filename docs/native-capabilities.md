@@ -576,8 +576,15 @@ helper execution. MCP startup still loads the normal client configuration. Both
 use the same bundle loader and link diagnostics as the native knowledge foundation.
 Pinned fixtures compare current and legacy/CRLF summaries, broken and unsafe
 links, and missing/extra operand diagnostics. The CLI exits with status 2 for an
-invalid bundle; MCP reports a tool error. Filesystem errors use the native loader's wording. Import, export, persisted
-knowledge lookup and graph cutover remain incomplete.
+invalid bundle; MCP reports a tool error. Filesystem errors use the native loader's wording.
+
+`amux tools okf export [PATH] --destination RELATIVE_PATH [--with-index]`
+exports a source bundle, or without PATH requires `--project` and exports the
+selected checkout's current synthesized code concepts. The destination is
+relative to that checkout; existing files are never overwritten. Metadata
+values, document bodies and relative paths are preserved, with deterministic
+frontmatter formatting; cosmetic YAML formatting may differ from the helper.
+The helper's index-only OKF import has no native equivalent yet.
 
 MCP `memory_okf_validate` validates an in-memory document through the same
 `memory.ValidateOKF` implementation as `amux memory okf validate`. It needs no

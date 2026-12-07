@@ -26,5 +26,30 @@ func toolsOKFCommand() *cli.Command {
 			_, err = io.WriteString(cmd.Writer, output)
 			return err
 		},
+	}, {
+		Name: "export", Usage: "Export a bundle or current synthesized knowledge without overwriting files", ArgsUsage: "[PATH]",
+		Flags: []cli.Flag{&cli.StringFlag{Name: "destination", Aliases: []string{"d"}, Required: true, Usage: "Checkout-relative destination"}, &cli.BoolFlag{Name: "with-index"}, &cli.StringFlag{Name: "project", Usage: "Gateway project for current synthesized knowledge"}},
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			if cmd.Args().Len() > 1 {
+				return fmt.Errorf("expected at most one bundle path")
+			}
+			var gateway tools.IndexGateway
+			if cmd.Args().Len() == 0 {
+				if cmd.String("project") == "" {
+					return fmt.Errorf("--project is required for synthesized export")
+				}
+				client, err := configuredGateway()
+				if err != nil {
+					return err
+				}
+				gateway = client
+			}
+			output, err := tools.ExportKnowledgeBundle(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), cmd.String("destination"), cmd.Bool("with-index"))
+			if err != nil {
+				return err
+			}
+			_, err = io.WriteString(cmd.Writer, output)
+			return err
+		},
 	}}}
 }

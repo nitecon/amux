@@ -90,16 +90,16 @@ func RenderNormalizedOKFDocument(document string, context OKFRenderContext) (str
 	if err := encoder.Close(); err != nil {
 		return "", fmt.Errorf("serialize normalized OKF: %w", err)
 	}
-	normalized, err := normalizedYAMLIndent(encoded.String())
+	normalized, err := NormalizeOKFYAMLIndent(encoded.String())
 	if err != nil {
 		return "", fmt.Errorf("normalize YAML indentation: %w", err)
 	}
 	return "---\n" + normalized + "---\n" + concept.source.Body, nil
 }
 
-// serde_yaml_ng emits indentationless sequences. yaml.v3 indents their whole
-// subtrees by one level; remove that emitter-only indentation from each subtree.
-func normalizedYAMLIndent(yamlText string) (string, error) {
+// NormalizeOKFYAMLIndent matches serde_yaml_ng's indentationless sequences.
+// yaml.v3 indents their subtrees by one level; remove that emitter indentation.
+func NormalizeOKFYAMLIndent(yamlText string) (string, error) {
 	var parsed yaml.Node
 	if err := yaml.Unmarshal([]byte(yamlText), &parsed); err != nil {
 		return "", err
@@ -278,7 +278,7 @@ func normalizedYAMLNode(value any, preferred []string, source *yaml.Node) (*yaml
 	case nil:
 		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}, nil
 	case string:
-		return normalizedYAMLStringNode(typed, source), nil
+		return NormalizeOKFYAMLStringNode(typed, source), nil
 	case bool:
 		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: fmt.Sprint(typed)}, nil
 	case int64:
@@ -337,7 +337,8 @@ func resolveYAMLAlias(node *yaml.Node) *yaml.Node {
 	return node
 }
 
-func normalizedYAMLStringNode(value string, source *yaml.Node) *yaml.Node {
+// NormalizeOKFYAMLStringNode selects serde-compatible quoting for a string.
+func NormalizeOKFYAMLStringNode(value string, source *yaml.Node) *yaml.Node {
 	tag := "!!str"
 	if source = resolveYAMLAlias(source); source != nil && source.Kind == yaml.ScalarNode && source.Tag == "!!timestamp" {
 		tag = "!!timestamp"
