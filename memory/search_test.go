@@ -86,12 +86,10 @@ func searchFixtureRequest(query string) RetrievalRequest {
 	return RetrievalRequest{Query: query, Limit: 2, Rerank: &off}
 }
 
-func TestNativeHybridSearchUsesBothChannelsAndOnlySelectedScope(t *testing.T) {
+func TestNativeHybridSearchUsesBothChannels(t *testing.T) {
 	store := searchFixtureStore(t)
 	insertSearchFixture(t, store, "a-lexical", "alpha", "canine reference", 1)
 	insertSearchFixture(t, store, "b-semantic", "alpha", "dog companion", 2)
-	insertSearchFixture(t, store, "private", "private", "canine dog forbidden", 1)
-	insertSearchFixture(t, store, "global", "__global__", "canine dog global", 1)
 	model := &searchFixtureModel{}
 	if _, err := hybridSearchWithModel(t.Context(), store, "alpha", searchFixtureRequest("canine"), model); !errors.Is(err, ErrSearchIndexIncomplete) {
 		t.Fatalf("unindexed search=%v", err)
@@ -130,6 +128,68 @@ func TestNativeHybridSearchUsesBothChannelsAndOnlySelectedScope(t *testing.T) {
 	model.embedError = errors.New("model execution failed")
 	if _, err := hybridSearchWithModel(t.Context(), store, "alpha", searchFixtureRequest("canine"), model); !errors.Is(err, ErrSearchUnavailable) {
 		t.Fatalf("semantic failure silently fell back: %v", err)
+	}
+}
+
+func TestNativeHybridSearchRanksProjectGlobalAndPriorArt(t *testing.T) {
+	store := searchFixtureStore(t)
+	// Reverse ID order makes the unboosted ranks favor prior art, so this
+	// exercises scope ranking rather than relying on SQL/ID order.
+	insertSearchFixture(t, store, "z-project", "alpha", "dog conventions", 1)
+	insertSearchFixture(t, store, "m-global", GlobalScopeIdent, "dog conventions", 1)
+	insertSearchFixture(t, store, "a-prior", "private", "dog conventions", 1)
+	model := &searchFixtureModel{}
+	for _, scope := range []string{"alpha", GlobalScopeIdent, "private"} {
+		if _, err := rebuildSearchWithModel(t.Context(), store, scope, model); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := searchFixtureRequest("dog")
+	request.Limit = 3
+	response, err := hybridSearchWithModel(t.Context(), store, "alpha", request, model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"z-project", "m-global", "a-prior"}
+	if len(response.Results) != len(want) {
+		t.Fatalf("ranked corpus=%+v", response)
+	}
+	for i, id := range want {
+		if response.Results[i].Memory.ID != id {
+			t.Fatalf("rank %d=%+v, want %s; response=%+v", i, response.Results[i], id, response)
+		}
+	}
+	global, err := hybridSearchWithModel(t.Context(), store, GlobalScopeIdent, request, model)
+	if err != nil || len(global.Results) != 1 || global.Results[0].Memory.ID != "m-global" {
+		t.Fatalf("explicit global scope=%+v %v", global, err)
+	}
+	// A new unindexed prior-art record must not be silently omitted from a
+	// purported full-corpus search. Rebuilding that scope restores readiness.
+	insertSearchFixture(t, store, "b-new-prior", "private", "dog decisions", 2)
+	if _, err := hybridSearchWithModel(t.Context(), store, "alpha", request, model); !errors.Is(err, ErrSearchIndexIncomplete) {
+		t.Fatalf("incomplete prior-art index=%v", err)
+	}
+	if _, err := rebuildSearchWithModel(t.Context(), store, "private", model); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hybridSearchWithModel(t.Context(), store, "alpha", request, model); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNativeSearchIncludesProjectFirstPopulatedDuringEmbedding(t *testing.T) {
+	store := searchFixtureStore(t)
+	insertSearchFixture(t, store, "project-record", "alpha", "dog project", 1)
+	model := &searchFixtureModel{}
+	if _, err := rebuildSearchWithModel(t.Context(), store, "alpha", model); err != nil {
+		t.Fatal(err)
+	}
+	model.embedHook = func(string) {
+		insertSearchFixture(t, store, "new-prior", "private", "dog prior", 1)
+		model.embedHook = nil
+	}
+	if _, err := hybridSearchWithModel(t.Context(), store, "alpha", searchFixtureRequest("dog"), model); !errors.Is(err, ErrSearchIndexIncomplete) {
+		t.Fatalf("new project record omitted from corpus snapshot: %v", err)
 	}
 }
 

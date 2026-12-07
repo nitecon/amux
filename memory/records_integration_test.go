@@ -274,6 +274,19 @@ func TestCurrentRecordRequiresCanonicalUUID(t *testing.T) {
 	}
 }
 
+func TestStoreCurrentDefaultsToUserInGlobalScope(t *testing.T) {
+	_, client, _ := currentMemoryGateway(t, "global-store")
+	content := "global user memory"
+	result, err := memory.StoreCurrent(t.Context(), client, memory.GlobalScopeIdent, content, "", nil)
+	if err != nil || result.Action != "created" || result.GatewayMemoryID == nil {
+		t.Fatalf("global default store result=%+v err=%v", result, err)
+	}
+	current, err := memory.CurrentRecord(t.Context(), client, memory.GlobalScopeIdent, *result.GatewayMemoryID)
+	if err != nil || current.MemoryType != "user" || current.Content != content {
+		t.Fatalf("global current record=%+v err=%v", current, err)
+	}
+}
+
 func currentMemoryGateway(t *testing.T, key string) (*storage.Store, *gatewayclient.Client, *httptest.Server) {
 	t.Helper()
 	ctx := t.Context()

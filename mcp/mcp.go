@@ -174,8 +174,11 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		available[tool.Name] = true
 	}
 	for _, spec := range bundledToolCatalog {
-		if isCheckoutTool(spec.Name) || ((spec.Name == "code_search" || spec.Name == "knowledge_graph") && nativeRequested) || available[spec.Name] {
+		if isCheckoutTool(spec.Name) || ((spec.Name == "code_search" || spec.Name == "knowledge_graph" || isNativeMemoryTool(spec.Name)) && nativeRequested) || available[spec.Name] {
 			tool := bundledToolDefinition(spec)
+			if spec.Name == "memory_search" && nativeRequested {
+				tool.Description = "Search authorized gateway memories by meaning and keywords, ranking the bound project above global guidance and other-project prior art."
+			}
 			if spec.Name == "code_search" && nativeRequested {
 				tool.Description = "Search the selected checkout's gateway index for symbols (default) or files. Knowledge and all searches require the agent-tools helper."
 			}
@@ -189,8 +192,15 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	tools = append(tools, findFilesTool)
 	tools = append(tools, textTools...)
 	tools = append(tools, memoryOKFValidateTool)
-	instructions := mcpStartupInstructionsFor(ctx, origin.Provider, os.Getenv("AMUX_AGENT_PROVIDER"), runner, standalone, tools)
+	var recall memory.RetrievalTransport
+	if client != nil {
+		recall = client
+	}
+	instructions := mcpStartupInstructionsFor(ctx, origin.Provider, os.Getenv("AMUX_AGENT_PROVIDER"), runner, standalone, tools, recall, project)
 	return toolCatalog{tools: tools, instructions: instructions, call: func(callCtx context.Context, name string, args json.RawMessage) (storage.ToolResult, error) {
+		if nativeRequested && isNativeMemoryTool(name) {
+			return callNativeMemory(callCtx, client, project, name, args), nil
+		}
 		if nativeRequested && name == "memory_projects" {
 			return callMemoryProjects(callCtx, client, project), nil
 		}
@@ -293,7 +303,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	}}
 }
 
-func mcpStartupInstructionsFor(ctx context.Context, explicitProvider, environmentProvider string, runner bundledToolRunner, localConversation bool, tools []storage.TaskTool) string {
+func mcpStartupInstructionsFor(ctx context.Context, explicitProvider, environmentProvider string, runner bundledToolRunner, localConversation bool, tools []storage.TaskTool, recall memory.RetrievalTransport, project string) string {
 	provider := explicitProvider
 	if provider == "" {
 		provider = environmentProvider
@@ -304,21 +314,23 @@ func mcpStartupInstructionsFor(ctx context.Context, explicitProvider, environmen
 	if _, supplied := os.LookupEnv("AMUX_DESKTOP_GUIDANCE"); supplied {
 		return ""
 	}
-	return nativeMCPStartupInstructions(ctx, runner, localConversation, tools)
+	return nativeMCPStartupInstructions(ctx, runner, localConversation, tools, recall, project)
 }
 
-func nativeMCPStartupInstructions(ctx context.Context, runner bundledToolRunner, localConversation bool, tools []storage.TaskTool) string {
-	memories, ok := memory.StartupRecall(ctx, runner.workingDirectory())
-	if !ok {
-		return ""
-	}
+func nativeMCPStartupInstructions(ctx context.Context, runner bundledToolRunner, localConversation bool, tools []storage.TaskTool, recall memory.RetrievalTransport, project string) string {
+	memories := memory.StartupRecall(ctx, recall, project)
 	capabilities := startupguidance.Tools{}
+	memoryTools := 0
 	for _, tool := range tools {
 		capabilities.Code = capabilities.Code || tool.Name == "code_symbols"
 		capabilities.Search = capabilities.Search || tool.Name == "code_search"
-		capabilities.Memory = capabilities.Memory || tool.Name == "memory_search"
+		switch tool.Name {
+		case "memory_search", "memory_get", "memory_store", "memory_update":
+			memoryTools++
+		}
 		capabilities.Messages = capabilities.Messages || tool.Name == "project_message_send"
 	}
+	capabilities.Memory = memoryTools == 4
 	if localConversation {
 		return startupguidance.LocalConversationContext(capabilities, memories) + startupguidance.CheckoutInstruction(runner.workingDirectory())
 	}

@@ -113,8 +113,8 @@ func TestTextUnsupportedCasesFailExplicitly(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "unicode.txt"), []byte("word café\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Grep(context.Background(), dir, `\bword\b`, GrepOptions{TextTargets: TextTargets{Limit: 1000}})
-	if err == nil || !strings.Contains(err.Error(), "unsupported") {
+	_, err := Grep(context.Background(), dir, `(?<=word)`, GrepOptions{TextTargets: TextTargets{Limit: 1000}})
+	if err == nil || !strings.Contains(err.Error(), "invalid-expression") {
 		t.Fatalf("regex error %v", err)
 	}
 }
@@ -422,7 +422,7 @@ func TestTextTraversalParentIgnoreWithRepository(t *testing.T) {
 	}
 }
 
-func TestTextUnicodeClassesAndReadReference(t *testing.T) {
+func TestTextReadReference(t *testing.T) {
 	binary := os.Getenv("AMUX_REFERENCE_AGENT_TOOLS")
 	if binary == "" {
 		t.Skip("AMUX_REFERENCE_AGENT_TOOLS not set")
@@ -456,13 +456,6 @@ func TestTextUnicodeClassesAndReadReference(t *testing.T) {
 		}
 		return TextResult{string(out), code}
 	}
-	for _, pattern := range []string{`\w+`, `\W+`, `\d+`, `\D+`, `\s+`, `\S+`, `[\w]+`, `[^\d]+`, `[\D]+`, `[\s]+`, `\d\w`, `\\w`} {
-		want := run("grep", pattern, "unicode.txt")
-		got, err := Grep(context.Background(), native, pattern, GrepOptions{TextTargets: TextTargets{Paths: []string{"unicode.txt"}, Limit: 1000}})
-		if err != nil || got != want {
-			t.Errorf("grep %q: native %+v (%v), reference %+v", pattern, got, err, want)
-		}
-	}
 	for _, lines := range []string{"1:2", "2:", ":2", "2:2"} {
 		want := run("sed", "--line", lines, "unicode.txt", "other.txt")
 		got, err := SedRead(context.Background(), native, []string{"unicode.txt", "other.txt"}, lines)
@@ -477,14 +470,9 @@ func TestTextUnicodeClassesAndReadReference(t *testing.T) {
 			t.Errorf("sed -n %q: native %+v (%v), reference %+v", script, got, err, want)
 		}
 	}
-	want := run("sed", "--regex", `\d+`, "--replace", "N", "unicode.txt", "--preview", "--global")
-	got, err := Sed(context.Background(), native, `\d+`, "N", SedOptions{TextTargets: TextTargets{Paths: []string{"unicode.txt"}, Limit: 1000}, Global: true})
-	if err != nil || got != want {
-		t.Errorf("unicode sed: native %+v (%v), reference %+v", got, err, want)
-	}
 }
 
-func TestBoundaryWritePreflightProtectsWholeBatch(t *testing.T) {
+func TestGoBoundaryWriteAcrossUnicodeFiles(t *testing.T) {
 	dir := t.TempDir()
 	first := filepath.Join(dir, "a.txt")
 	second := filepath.Join(dir, "b.txt")
@@ -495,10 +483,10 @@ func TestBoundaryWritePreflightProtectsWholeBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := Sed(context.Background(), dir, `\bfoo\b`, "bar", SedOptions{TextTargets: TextTargets{Paths: []string{"a.txt", "b.txt"}, Limit: 1000}, Write: true})
-	if err == nil || !strings.Contains(err.Error(), "Unicode word boundaries") {
-		t.Fatalf("unsupported batch: %v", err)
+	if err != nil {
+		t.Fatalf("Go boundary batch: %v", err)
 	}
-	for path, want := range map[string]string{first: "foo\n", second: "foo café\n"} {
+	for path, want := range map[string]string{first: "bar\n", second: "bar café\n"} {
 		got, err := os.ReadFile(path)
 		if err != nil || string(got) != want {
 			t.Fatalf("batch changed %s: %q %v", path, got, err)
@@ -703,65 +691,35 @@ func TestGrepStdinReferenceAndValidation(t *testing.T) {
 	}
 }
 
-func TestTextRegexDialectDoesNotSilentlyRewrite(t *testing.T) {
+func TestGoRegexDialect(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "sample.txt")
-	original := []byte("a b & - ~\n")
-	if err := os.WriteFile(path, original, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "sample.txt"), []byte("café\n界\nfoo界\na+b\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, pattern := range []string{`[a&&b]`, `[a--b]`, `[a~~b]`, `[a[b]]`, `[[:alpha:]&&[a]]`, `\Qa\E`} {
-		t.Run(pattern, func(t *testing.T) {
-			targets := TextTargets{Paths: []string{"sample.txt"}, Limit: 1000}
-			if _, err := Grep(context.Background(), dir, pattern, GrepOptions{TextTargets: targets}); err == nil {
-				t.Fatalf("grep accepted incompatible pattern %q", pattern)
-			}
-			if _, err := Sed(context.Background(), dir, pattern, "X", SedOptions{TextTargets: targets, Write: true, Global: true}); err == nil {
-				t.Fatalf("sed accepted incompatible pattern %q", pattern)
-			}
-			got, err := os.ReadFile(path)
-			if err != nil || !bytes.Equal(got, original) {
-				t.Fatalf("input changed: %q, %v", got, err)
-			}
-		})
-	}
-	// Escaped operators and fixed-string patterns remain literal.
-	for _, tc := range []struct {
-		pattern string
-		fixed   bool
-	}{{`[\&\&]`, false}, {`[[:alpha:]]`, false}, {`[a&&b]`, true}, {`\Qa\E`, true}} {
-		if _, _, err := textMatcher(tc.pattern, tc.fixed, false); err != nil {
-			t.Errorf("literal %q: %v", tc.pattern, err)
-		}
-	}
-	binary := os.Getenv("AMUX_REFERENCE_AGENT_TOOLS")
-	if binary == "" {
-		t.Skip("AMUX_REFERENCE_AGENT_TOOLS not set for reference checks")
-	}
-	binary, err := filepath.Abs(binary)
-	if err != nil {
-		t.Fatal(err)
-	}
-	env := referenceAgentToolsEnv(t)
-	for _, tc := range []struct {
-		pattern string
-		code    int
-	}{{`[a&&b]`, 1}, {`[a--b]`, 0}, {`[a~~b]`, 0}, {`[a[b]]`, 0}, {`[[:alpha:]&&[a]]`, 0}, {`\Qa\E`, 2}} {
-		cmd := exec.Command(binary, "grep", tc.pattern, "sample.txt")
-		cmd.Dir = dir
-		cmd.Env = env
-		out, err := cmd.CombinedOutput()
-		code := 0
+	targets := TextTargets{Paths: []string{"sample.txt"}, Limit: 1000}
+	for _, tc := range []struct{ pattern, want string }{
+		{`^\w+$`, ""},
+		{`\bfoo\b`, "sample.txt:3:1: foo界"},
+		{`\Qa+b\E`, "sample.txt:4:1: a+b"},
+		{`^\p{Han}+$`, "sample.txt:2:1: 界"},
+	} {
+		got, err := Grep(t.Context(), dir, tc.pattern, GrepOptions{TextTargets: targets})
 		if err != nil {
-			var exit *exec.ExitError
-			if !errors.As(err, &exit) {
-				t.Fatal(err)
+			t.Fatalf("%s: %v", tc.pattern, err)
+		}
+		if tc.pattern == `^\w+$` {
+			if got.ExitCode != 1 {
+				t.Fatalf("Go ASCII word class: %+v", got)
 			}
-			code = exit.ExitCode()
+		} else if got.ExitCode != 0 || !strings.Contains(got.Output, tc.want) {
+			t.Fatalf("%s: %+v", tc.pattern, got)
 		}
-		if code != tc.code {
-			t.Errorf("reference %q: exit %d, want %d: %s", tc.pattern, code, tc.code, out)
-		}
+	}
+	if _, err := textMatcher(`\Qa+b\E`, false, false); err != nil {
+		t.Fatalf("Go quoted literal: %v", err)
+	}
+	if _, err := textMatcher(`\Qa+b\E`, true, true); err != nil {
+		t.Fatalf("fixed literal: %v", err)
 	}
 }
 

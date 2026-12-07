@@ -252,7 +252,17 @@ type GatewayMemoryProjectRow struct {
 }
 
 func (s *Store) GatewayMemoryProjectRows(ctx context.Context) ([]GatewayMemoryProjectRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT project_ident,COUNT(*) FILTER (WHERE tombstoned_at IS NULL),COALESCE(MAX(server_revision),0) FROM gateway_memories GROUP BY project_ident ORDER BY project_ident ASC`)
+	return gatewayMemoryProjectRows(ctx, s.db)
+}
+
+func (t *GatewayMemoryTx) ProjectRows(ctx context.Context) ([]GatewayMemoryProjectRow, error) {
+	return gatewayMemoryProjectRows(ctx, t.tx)
+}
+
+func gatewayMemoryProjectRows(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) ([]GatewayMemoryProjectRow, error) {
+	rows, err := db.QueryContext(ctx, `SELECT project_ident,COUNT(*) FILTER (WHERE tombstoned_at IS NULL),COALESCE(MAX(server_revision),0) FROM gateway_memories GROUP BY project_ident ORDER BY project_ident ASC`)
 	if err != nil {
 		return nil, err
 	}

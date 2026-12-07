@@ -5,7 +5,26 @@ These notes compare agent-memory `v1.13.11`
 implementation. They describe the current inference backend, remaining
 retrieval work and migration questions. On 2026-12-06 the user approved the
 three derived search tables and native retrieval for existing amux records.
-Legacy-memory import remains separate and unapproved.
+On 2026-12-07 the user also approved resumable legacy import followed by
+cleanup, aggregate access counts across enrolled devices, and the retrieval
+scope order below. The current retrieval and access-count implementation is
+described below; legacy import and Git-backed knowledge remain incomplete.
+
+## Current decisions
+
+- Rank the bound project first, global memory second, then other projects only
+  when the authenticated caller is authorized to read them. Enrolled sessions
+  across machines share the same project corpus.
+- Aggregate access counts across enrolled devices. Import and new retrieval
+  activity must preserve/update that aggregate without changing record content
+  revisions.
+- Working context is task-owned and is not part of memory migration.
+- Use Git as durable knowledge history. Do not add canonical resource, version,
+  or history database tables. The three approved FTS/vector tables remain
+  derived search data, not canonical history.
+- Legacy import is resumable and idempotent. Keep its source unchanged until
+  verification succeeds; delegate any external-project mutation or cleanup to
+  that project's owner.
 
 ## Existing sync identity must be reconciled before import
 
@@ -73,12 +92,9 @@ Smallest implementation path in amux:
    when canonical content or OKF metadata changes. `storage/` should expose
    CRUD and guarded atomic writes for these derived rows; it should not choose
    rank policy or construct embeddings.
-3. Search only within the caller-authorized project/global corpus. Existing
-   gateway list is project-scoped; it is not a replacement for the legacy
-   all-local-project corpus. The native API needs an explicit authorization
-   contract for any cross-project recall before it can preserve that behavior.
-   Otherwise narrowing recall to current project plus explicitly authorized
-   global memory is a product behavior change to discuss.
+3. Search the authorized corpus and rank the bound project first, global
+   memory second, then other explicitly authorized projects. Do not infer
+   authorization from a local legacy project identifier.
 4. Preserve failure semantics: lexical candidates can remain usable if FTS
    query syntax is bad, cross-encoder failure falls back to RRF scores, and
    startup recall is bounded and fail-soft. A semantic embedding failure must
@@ -211,12 +227,11 @@ separate immutable rows.
 
 Other migration facts:
 
-- `project_working_context` is one project-keyed row with text, incrementing
+- `project_working_context` in the reference is one project-keyed row with text, incrementing
   version, and timestamp; its content limit is 65,536 characters and
-  `__global__` is forbidden. It is active handoff state, not durable searchable
-  memory. The inspected amux gateway has no equivalent WorkingContext table
-  or CRUD route yet, so cross-client working-context support needs a gateway
-  storage/API addition or a discussed behavior change.
+  `__global__` is forbidden. It is active task handoff state, not durable
+  searchable memory. The user resolved that working context remains owned by
+  the current task workflow; do not add memory CRUD for it or import it.
 - `memory_gateway_sync` maps local memory ID + project to gateway memory ID,
   last server revision, pushed/pulled hashes, sync state, and tombstone fields.
   `project_gateway_sync_state` stores pull revision/cursor. A separate delete
@@ -224,9 +239,11 @@ Other migration facts:
   Schema v13 adds `gateway_sync_identity` so mappings/cursors are bound to the
   endpoint. Do not transplant these IDs/revisions blindly to a different
   gateway.
-- Model cache, FTS5 segment rows, and vector embeddings are derived/rebuildable;
-  memory rows, user-authored OKF, source/verification/link metadata, revision
-  history, tombstones, and working context need explicit accounting.
+- Model cache, FTS5 segment rows, and vector embeddings are derived/rebuildable.
+  Git-backed project files and Git history own imported knowledge and its
+  versions. Preserve source, verification, link, tombstone, and access-count
+  data in that representation or an already-approved current-record field;
+  do not add canonical resource/history tables. Working context is excluded.
 - The legacy project ident is derived from Git remote repository basename (or
   directory basename), lowercased. Different organizations with the same repo
   basename can collide. Map each legacy project explicitly to the authenticated
@@ -239,10 +256,10 @@ Other migration facts:
   `source_file`, `content_raw`, `superseded_by`, `condenser_version`, and
   `embedding_model`. `access_count` affects maintenance; `source_file` and
   `content_raw` preserve provenance/original text; supersession affects
-  visibility; the model fields identify derived or curated state. Decide which
-  are preserved in OKF/provenance, which need a gateway column/table, and which
-  are intentionally rebuilt or retired. Do not silently drop them during an
-  import.
+  visibility; the model fields identify derived or curated state. Preserve
+  source fields and aggregate access-count baselines through import. Rebuild
+  derived vectors for the pinned model. Do not silently drop imported data; do
+  not add canonical resource/version/history database tables.
 
 | Legacy field | Candidate gateway mapping | Decision or validation needed |
 |---|---|---|
@@ -253,9 +270,9 @@ Other migration facts:
 | `agent`, `source_file`, provenance | gateway source agent/client/hostname plus `provenance_json` | Define a stable field mapping; gateway source identity is not necessarily the old agent identity. |
 | `okf_json` concept plus `memory_concepts`, sources, verification and relationships | gateway `okf_json`, `concept_hash` | Current full OKF representation may carry structured fields; validate every field/link round trip. Gateway does not store immutable legacy revision snapshots separately. |
 | embedding, model identity, FTS segments | derived gateway vector/FTS projection | Rebuild for the pinned model/tokenizer/parser version; these are not authoritative source records. |
-| WorkingContext | no current gateway equivalent | Add authenticated project-scoped CRUD or decide an explicit alternative before cutover. |
+| WorkingContext | task-owned context | Excluded from memory migration and memory CRUD. |
 
-## Questions requiring user discussion before import
+## Import mapping and verification still required
 
 The shared gateway client now exposes typed record search/list, revision-aware
 push, and paginated pull over the existing authenticated routes. A real temporary
@@ -263,51 +280,57 @@ gateway regression covers creation, updates, stale-base conflicts, pagination,
 and tombstones. These are record transport methods, not hybrid retrieval or an
 offline memory store, and do not implement an import.
 
-1. Should imported IDs remain the original UUIDs or use an explicit mapping
-   when a gateway already has that ID? The current gateway ID is global across
-   records, while revisions are scoped by project.
-2. What is the authoritative mapping from legacy repository-basename projects
-   to gateway project idents when there are collisions, multiple installations,
-   or renamed repositories?
-3. Should working context be imported as active current-project handoff state,
-   retained only in the legacy store until cutover, or copied as an explicitly
-   labeled durable memory? It is not equivalent to a regular memory.
-4. How should OKF revision history, source/verifier metadata, unresolved
-   relationship refs, and tombstones map where the gateway stores only the
-   current record/OKF payload? Preserve in new gateway tables or export an
-   immutable archive before cutover; do not silently discard them.
-5. How should project cross-recall work under gateway authorization? Legacy
-   search could rank records from every project in a local database, but the
-   current gateway list route is project-scoped. Explicit global permission or
-   another authorized corpus query is needed to preserve the old result set.
-6. Should existing embeddings be discarded and rebuilt (safe but requires
-   model provisioning and time), or imported only when the model ID and
-   vector format are proven identical? Derived vectors should not be
-   authoritative migration records.
+1. Map every legacy project to an authorized Git-backed Amux project, resolving
+   repository-basename collisions and renamed repositories explicitly.
+2. Retain each source UUID where possible. Stop for explicit resolution when a
+   collision prevents safe retention; never merge by matching content or title.
+3. Preserve OKF metadata, sources, verifications, relationships, unresolved
+   endpoints, tombstones, and aggregate access-count baselines in the
+   Git-backed import. Represent version history with Git commits, not new
+   database tables.
+4. Verify the configured destination endpoint and reconcile source/destination
+   counts, IDs/mappings, scopes, tags, timestamps, imported files, Git history,
+   tombstones, and hybrid result ordering before cleanup.
+5. Rebuild existing vectors rather than importing them unless their model and
+   format are independently proven identical.
 
-These choices precede an importer. A later import should be read-only at source,
-resumable/idempotent at destination, and reconcile source/destination counts,
-IDs/mappings, scopes, tags, timestamps, concepts/revisions/links, tombstones,
-working context, and representative hybrid result ordering.
+Import must be read-only at source and resumable/idempotent at destination.
+Cleanup follows successful reconciliation and is delegated when it mutates an
+external project or application. Working context is not part of this import.
 
 ## Approved derived FTS5 and vector storage
 
 The user approved this gateway-only derived index and retrieval path on
-2026-12-06. This does not approve legacy-data import. Canonical records remain
-`gateway_memories`; every derived row can be
-recreated from a current authorized record and the explicitly installed model.
+2026-12-06. Canonical current memory records remain `gateway_memories`; every
+derived row can be recreated from a current authorized record and the explicitly
+installed model.
 
-The implementation provides explicit scope rebuilds and returns an incomplete
-index error from search until all live records in that scope have usable current
-projections. Neither search nor rebuild downloads models. These commands use
-one explicitly selected gateway project or global scope; they do not replace
-the legacy all-local-project MCP/startup corpus while its identity and
-authorization mapping remain unresolved. Current amux record content and tags
+Search and rebuild select the bound project's authorized gateway corpus,
+including global memory and other-project prior art. Explicit global scope
+selects global memory only. Search returns an incomplete-index error until all
+live records in the corpus have current projections. Neither operation downloads
+models. Bound-project and global score multipliers are 1.5 and 1.25 respectively;
+prior art has no scope multiplier. Current amux record content and tags
 remain authoritative even when a retained OKF snapshot has older body or tags;
 OKF supplies title, description, concept type, status, and stale-after metadata.
 Optional reranker failure retains RRF results; embedding failure is an explicit
-unavailable error. Graph expansion, supersession, access-count history, and
-legacy-data migration are not established by this current-record slice.
+unavailable error. Startup recall and native MCP search use this retrieval path.
+Migration 54 stores aggregate access counts independently of canonical content
+revisions; get/search accounting follows successful response preparation.
+Existing historical baselines remain unknown and cannot justify destructive
+pruning. Graph expansion, supersession and legacy-data import remain incomplete.
+
+Bound MCP store/get/update use the same gateway records as search. Current ID
+and prefix lookup reconciles revision pages across authorized scopes; each
+unique user-requested get uses the counted gateway read endpoint. This is not
+a globally atomic multi-project pagination snapshot. Update preflight reads
+remain uncounted, and writes retain revision conflicts. Explicit global stores
+default to the legacy `user` type.
+
+Structured updates to legacy OKF-backed records still require their complete
+source snapshot: envelope `semantic_hash` hashes the full legacy semantic
+snapshot, not the document codec projection. Missing current source metadata
+must be restored by import; do not fabricate a snapshot or reuse a stale hash.
 
 A small schema candidate is:
 
@@ -356,19 +379,23 @@ partial build must never become visible as current. Index rebuild scans stable,
 bounded pages of canonical IDs/revisions; a failed process can retry safely.
 The row-level guard also handles a metadata-only revision even when the content
 hash is unchanged. Existing records require an explicit rebuild/backfill plan;
-no legacy history or vectors are imported by this proposal.
+legacy vectors are rebuilt unless model identity and format are independently
+verified. Canonical knowledge history is imported into Git, not these derived
+tables.
 
 A search must use a consistent SQLite read snapshot and join each FTS/vector
 candidate to the current live canonical record and matching derived revision,
 projection version and model identity. Never return stale vectors or FTS rows.
-The project/global authorization filter must apply before candidate limits;
+The bound-project, global, and explicitly authorized other-project filters
+must apply before candidate limits;
 no unauthorized document or identifier may be returned. Search must detect
 incomplete indexing for its authorized corpus and report the chosen explicit
 unavailable/incomplete state rather than silently presenting lexical-only
 results as hybrid. Concurrent updates after the snapshot must not attach old
 scores to a newly loaded revision. The approved current-record implementation
 returns an explicit indexing error instead of rebuilding within a search;
-startup recall still needs its separately defined bounded fail-soft cutover.
+startup recall applies a five-second deadline and fails softly without a helper
+fallback.
 
 Pinned lexical behavior to reproduce in `memory/`: trim input; return no FTS
 hits for empty, NUL-containing, or over-4,096-code-point queries; retain at

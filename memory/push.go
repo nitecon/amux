@@ -155,12 +155,12 @@ func normalizedGatewayMemoryType(value string, global bool) (string, error) {
 	if value == "working_context" {
 		return "", fmt.Errorf("working_context memories are never synced to the gateway")
 	}
-	globalType := value == "global" || value == "preference" || value == "user_preference"
-	if globalType && !global {
+	reservedGlobalType := value == "global" || value == "preference" || value == "user_preference"
+	if reservedGlobalType && !global {
 		return "", fmt.Errorf("only project-scoped durable memories may be pushed")
 	}
-	if !globalType && global {
-		return "", fmt.Errorf("only global-scoped durable memories may be pushed under __global__")
+	if global && !reservedGlobalType && value != "user" && value != "feedback" && value != "project" && value != "reference" {
+		return "", fmt.Errorf("unsupported global memory type %q", value)
 	}
 	return value, nil
 }
@@ -531,6 +531,10 @@ func createGatewayMemory(ctx context.Context, tx *storage.GatewayMemoryTx, proje
 		record.Provenance = item.Provenance
 	}
 	if err := tx.InsertMemory(ctx, record); err != nil {
+		return storage.GatewayMemory{}, err
+	}
+	// A pushed record may have been used before it reached this gateway.
+	if err := tx.InitializeMemoryAccess(ctx, project, record.ID, false); err != nil {
 		return storage.GatewayMemory{}, err
 	}
 	if err := upsertGatewayMemoryLink(ctx, tx, project, client, local, record.ID); err != nil {

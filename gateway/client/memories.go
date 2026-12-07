@@ -10,13 +10,27 @@ import (
 	"strings"
 
 	"github.com/nitecon/amux/memory"
+	"github.com/nitecon/amux/storage"
 )
 
 func memoriesPath(project string) string {
 	return "/v1/projects/" + url.PathEscape(project) + "/memories"
 }
 
-// RetrieveMemories searches one explicitly selected gateway memory scope.
+// GetMemory returns one scoped current record and records its aggregate usage.
+func (c *Client) GetMemory(ctx context.Context, project, id string) (storage.GatewayMemory, error) {
+	var record storage.GatewayMemory
+	if strings.TrimSpace(project) == "" {
+		return record, ErrInvalidMemoryProject
+	}
+	if err := memory.ValidateRecordID(id); err != nil {
+		return record, err
+	}
+	err := c.do(ctx, http.MethodGet, memoriesPath(project)+"/"+url.PathEscape(id), nil, nil, &record)
+	return record, err
+}
+
+// RetrieveMemories ranks the selected project, global guidance and prior art.
 func (c *Client) RetrieveMemories(ctx context.Context, project string, request memory.RetrievalRequest) (*memory.RetrievalResponse, error) {
 	if strings.TrimSpace(project) == "" {
 		return nil, ErrInvalidMemoryProject
@@ -31,7 +45,7 @@ func (c *Client) RetrieveMemories(ctx context.Context, project string, request m
 	return &response, nil
 }
 
-// RebuildMemorySearch rebuilds the derived index for one selected scope. Its
+// RebuildMemorySearch rebuilds the selected project's ranked corpus. Its
 // potentially long duration is controlled by ctx, not the normal HTTP timeout.
 func (c *Client) RebuildMemorySearch(ctx context.Context, project string) (*memory.RebuildResult, error) {
 	if strings.TrimSpace(project) == "" {

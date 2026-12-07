@@ -119,13 +119,12 @@ func CurrentRecords(ctx context.Context, gateway RecordTransport, project string
 // selected scope. It deliberately does not accept prefixes or consult
 // client-side state.
 func CurrentRecord(ctx context.Context, gateway RecordTransport, project, id string) (storage.GatewayMemory, error) {
-	parsedID, err := uuid.Parse(id)
-	if err != nil || parsedID.String() != id {
-		return storage.GatewayMemory{}, errors.New("memory ID must be a canonical UUID")
+	if err := ValidateRecordID(id); err != nil {
+		return storage.GatewayMemory{}, err
 	}
 	var found storage.GatewayMemory
 	matched := false
-	err = walkCurrentRecords(ctx, gateway, project, func(record storage.GatewayMemory) bool {
+	err := walkCurrentRecords(ctx, gateway, project, func(record storage.GatewayMemory) bool {
 		if record.ID != id {
 			return true
 		}
@@ -187,9 +186,8 @@ func walkCurrentRecordPages(ctx context.Context, gateway RecordTransport, projec
 	}
 }
 
-// StoreCurrent creates one durable current record. Project-scoped stores keep
-// the historical user default; global scope requires an explicit gateway
-// memory type because the gateway does not accept legacy global user types.
+// StoreCurrent creates one durable current record. The historical user default
+// applies to explicit project and global scopes.
 func StoreCurrent(ctx context.Context, gateway RecordTransport, project, content, memoryType string, tags []string) (PushResult, error) {
 	project = projectid.NormalizeIdent(project)
 	if project == "" {
@@ -200,9 +198,6 @@ func StoreCurrent(ctx context.Context, gateway RecordTransport, project, content
 	}
 	memoryType = strings.TrimSpace(memoryType)
 	if memoryType == "" {
-		if project == GlobalScopeIdent {
-			return PushResult{}, errors.New("global memory store requires --memory-type (global, preference, or user_preference)")
-		}
 		memoryType = "user"
 	}
 	projectField, scopeField := project, string(ProjectScope)

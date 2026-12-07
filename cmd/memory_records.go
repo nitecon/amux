@@ -66,7 +66,7 @@ func memoryRecordCommands() []*cli.Command {
 				if err != nil {
 					return err
 				}
-				record, err := memory.CurrentRecord(ctx, gateway, project, cmd.Args().First())
+				record, err := gateway.GetMemory(ctx, project, cmd.Args().First())
 				if err != nil {
 					return err
 				}
@@ -75,7 +75,7 @@ func memoryRecordCommands() []*cli.Command {
 		},
 		{
 			Name: "store", Usage: "Store one current gateway memory as JSON", ArgsUsage: "CONTENT",
-			Flags: append(memoryScopeFlags(), &cli.StringFlag{Name: "memory-type", Aliases: []string{"m"}, Usage: "Gateway memory type; global scope requires global, preference, or user_preference"}, &cli.StringFlag{Name: "tags", Aliases: []string{"t"}, Usage: "Comma-separated tags"}),
+			Flags: append(memoryScopeFlags(), &cli.StringFlag{Name: "memory-type", Aliases: []string{"m"}, Usage: "Memory type (default user)"}, &cli.StringFlag{Name: "tags", Aliases: []string{"t"}, Usage: "Comma-separated tags"}),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if err := exactArguments(cmd, 1); err != nil {
 					return err

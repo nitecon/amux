@@ -190,8 +190,7 @@ func (s textSummary) render(truncated bool) string {
 	return fmt.Sprintf("summary: files=%d matched=%d changed=%d replacements=%d skipped=%d warnings=%d errors=%d truncated=%t\n", s.files, s.matched, s.changed, s.replacements, s.skipped, s.warnings, s.errors, truncated)
 }
 
-// Grep searches UTF-8 text using supported Rust regex syntax and Unicode
-// classes. Unicode word boundaries on non-ASCII input are not yet supported.
+// Grep searches UTF-8 text using Go regular expressions.
 func Grep(ctx context.Context, directory, pattern string, options GrepOptions) (TextResult, error) {
 	pathModes := 0
 	for _, enabled := range []bool{options.FilesWithMatches, options.FilesWithoutMatch, options.PathsOnly} {
@@ -214,7 +213,7 @@ func Grep(ctx context.Context, directory, pattern string, options GrepOptions) (
 	if options.Skip < 0 || options.Before < 0 || options.After < 0 {
 		return TextResult{}, fmt.Errorf("error: invalid-input: negative offset or context")
 	}
-	matcher, asciiBoundary, err := textMatcher(pattern, options.Fixed, options.IgnoreCase)
+	matcher, err := textMatcher(pattern, options.Fixed, options.IgnoreCase)
 	if err != nil {
 		return TextResult{}, err
 	}
@@ -241,9 +240,6 @@ func Grep(ctx context.Context, directory, pattern string, options GrepOptions) (
 		if err != nil {
 			return TextResult{}, err
 		}
-	}
-	if err := requireASCIIBoundaries(files, asciiBoundary); err != nil {
-		return TextResult{}, err
 	}
 	records := []string{}
 	rawPaths := []string{}
@@ -366,7 +362,7 @@ func Sed(ctx context.Context, directory, pattern, replacement string, options Se
 	if options.Skip < 0 {
 		return TextResult{}, fmt.Errorf("error: invalid-input: negative offset")
 	}
-	matcher, asciiBoundary, err := textMatcher(pattern, options.Fixed, options.IgnoreCase)
+	matcher, err := textMatcher(pattern, options.Fixed, options.IgnoreCase)
 	if err != nil {
 		return TextResult{}, err
 	}
@@ -381,9 +377,6 @@ func Sed(ctx context.Context, directory, pattern, replacement string, options Se
 	}
 	files, err := textFiles(ctx, directory, options.TextTargets)
 	if err != nil {
-		return TextResult{}, err
-	}
-	if err := requireASCIIBoundaries(files, asciiBoundary); err != nil {
 		return TextResult{}, err
 	}
 	records := []string{}
@@ -498,156 +491,20 @@ func Sed(ctx context.Context, directory, pattern, replacement string, options Se
 	return TextResult{output, code}, nil
 }
 
-func textMatcher(pattern string, fixed, ignoreCase bool) (*regexp.Regexp, bool, error) {
-	boundary := false
+func textMatcher(pattern string, fixed, ignoreCase bool) (*regexp.Regexp, error) {
 	if fixed {
 		pattern = regexp.QuoteMeta(pattern)
-	} else {
-		var err error
-		pattern, boundary, err = unicodeTextClasses(pattern)
-		if err != nil {
-			return nil, false, err
-		}
 	}
 	if ignoreCase {
 		pattern = "(?i:" + pattern + ")"
 	}
 	compiled, err := regexp.Compile(pattern)
 	if err != nil {
-		return nil, false, fmt.Errorf("error: invalid-expression: %w", err)
+		return nil, fmt.Errorf("error: invalid-expression: %w", err)
 	}
-	return compiled, boundary, nil
+	return compiled, nil
 }
 
-// Rust's Perl classes use Unicode; Go's shorthand classes are ASCII. Expand
-// the supported classes to explicit Unicode ranges before Go compiles them.
-func unicodeTextClasses(pattern string) (string, bool, error) {
-	var word string
-	space := `\x{9}-\x{d}\x{20}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}`
-	var out strings.Builder
-	inside := false
-	boundary := false
-	for i := 0; i < len(pattern); i++ {
-		c := pattern[i]
-		if c != '\\' || i+1 >= len(pattern) {
-			if inside && c == '[' && i+1 < len(pattern) && pattern[i+1] == ':' {
-				if end := strings.Index(pattern[i+2:], ":]"); end >= 0 {
-					end += i + 4
-					out.WriteString(pattern[i:end])
-					i = end - 1
-					continue
-				}
-			}
-			if inside && c == '[' && i+1 < len(pattern) && pattern[i+1] != ':' {
-				return "", false, fmt.Errorf("error: unsupported: nested regex character class")
-			}
-			// Rust regex treats these as character-class set operators. Go
-			// treats the same bytes as literals, which would silently change
-			// matches and, for sed, could rewrite the wrong text.
-			if inside && i+1 < len(pattern) && (c == '&' || c == '-' || c == '~') && pattern[i+1] == c {
-				return "", false, fmt.Errorf("error: unsupported: regex character-class set operator %q", pattern[i:i+2])
-			}
-			if c == '[' {
-				inside = true
-			}
-			if c == ']' {
-				inside = false
-			}
-			out.WriteByte(c)
-			continue
-		}
-		i++
-		c = pattern[i]
-		if c == 'Q' {
-			// Go accepts \Q...\E, but the pinned Rust regex parser does not.
-			return "", false, fmt.Errorf("error: invalid-expression: unrecognized escape sequence \\Q")
-		}
-		var class string
-		negated := false
-		switch c {
-		case 'w', 'W':
-			if word == "" {
-				word = `\p{L}\p{Nl}\p{M}\p{Nd}\p{Pc}\x{200c}\x{200d}` + textUnicodeRanges(unicode.Other_Alphabetic)
-			}
-			class, negated = word, c == 'W'
-		case 'd', 'D':
-			class, negated = `\p{Nd}`, c == 'D'
-		case 's', 'S':
-			class, negated = space, c == 'S'
-		case 'b', 'B':
-			if inside {
-				return "", false, fmt.Errorf("error: unsupported: regex boundary inside a character class")
-			}
-			boundary = true
-			out.WriteByte('\\')
-			out.WriteByte(c)
-			continue
-		default:
-			out.WriteByte('\\')
-			out.WriteByte(c)
-			continue
-		}
-		if inside && c == 'D' {
-			out.WriteString(`\P{Nd}`)
-			continue
-		}
-		if inside && negated {
-			return "", false, fmt.Errorf("error: unsupported: complemented Unicode regex class \\%c inside a character class", c)
-		}
-		if inside {
-			out.WriteString(class)
-			continue
-		}
-		out.WriteByte('[')
-		if negated {
-			out.WriteByte('^')
-		}
-		out.WriteString(class)
-		out.WriteByte(']')
-	}
-	return out.String(), boundary, nil
-}
-
-func requireASCIIBoundaries(files []textFile, required bool) error {
-	if !required {
-		return nil
-	}
-	for _, file := range files {
-		if file.skip != "" {
-			continue
-		}
-		data := file.data
-		if !file.stdin {
-			data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
-		}
-		for _, b := range data {
-			if b >= utf8.RuneSelf {
-				return fmt.Errorf("error: unsupported: Unicode word boundaries in non-ASCII text")
-			}
-		}
-	}
-	return nil
-}
-
-func textUnicodeRanges(table *unicode.RangeTable) string {
-	var out strings.Builder
-	emit := func(first, last, stride uint32) {
-		if stride == 1 {
-			fmt.Fprintf(&out, `\x{%x}-\x{%x}`, first, last)
-			return
-		}
-		for value := first; value <= last; value += stride {
-			fmt.Fprintf(&out, `\x{%x}`, value)
-		}
-	}
-	for _, r := range table.R16 {
-		emit(uint32(r.Lo), uint32(r.Hi), uint32(r.Stride))
-	}
-	for _, r := range table.R32 {
-		emit(r.Lo, r.Hi, r.Stride)
-	}
-	return out.String()
-}
 func textValidateReplacement(matcher *regexp.Regexp, replacement string) error {
 	for i := 0; i < len(replacement); i++ {
 		if replacement[i] != '$' {

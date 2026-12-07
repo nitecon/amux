@@ -12,16 +12,14 @@ import (
 )
 
 // DeveloperInstructions supplies Amux guidance when the user has no existing instructions.
-func DeveloperInstructions(project string) string {
-	if _, present := os.LookupEnv("AMUX_DESKTOP_GUIDANCE"); present || codexConfigHasDeveloperInstructions(project) {
+func DeveloperInstructions(ctx context.Context, directory, project string, transport memory.RetrievalTransport) string {
+	if _, present := os.LookupEnv("AMUX_DESKTOP_GUIDANCE"); present || codexConfigHasDeveloperInstructions(directory) {
 		return ""
 	}
-	memories, ok := memory.StartupRecall(context.Background(), project)
-	if !ok {
-		return ""
-	}
+	memories := memory.StartupRecall(ctx, transport, project)
 	_, memoryTools := bundledtools.Path("", os.Getenv("AMUX_BUNDLED_DIR"), "memory")
-	return startupguidance.ContextForCheckout(project, startupguidance.Tools{Code: true, Search: true, Memory: memoryTools}, memories)
+	memoryTools = memoryTools || (transport != nil && project != "")
+	return startupguidance.ContextForCheckout(directory, startupguidance.Tools{Code: true, Search: true, Memory: memoryTools}, memories)
 }
 
 func codexConfigHasDeveloperInstructions(project string) bool {

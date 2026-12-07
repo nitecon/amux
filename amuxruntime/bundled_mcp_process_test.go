@@ -232,7 +232,24 @@ func TestNativeMCPInitializeUsesMemoryOnlyRecallAndCapabilityHints(t *testing.T)
 	if err := os.Unsetenv("AMUX_DESKTOP_GUIDANCE"); err != nil {
 		t.Fatal(err)
 	}
-	projectName := filepath.Base(workDirectory)
+	requests := make(chan struct {
+		method, path, authorization string
+		body                        json.RawMessage
+	}, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		requests <- struct {
+			method, path, authorization string
+			body                        json.RawMessage
+		}{r.Method, r.URL.Path, r.Header.Get("Authorization"), body}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"project_ident":"native-project","model_identity":"fixture","results":[{"memory":{"project_ident":"native-project","content":"durable memory fixture\none\n two\r\nthree"},"score":1}]}`)
+	}))
+	defer server.Close()
 	input := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
@@ -241,7 +258,7 @@ func TestNativeMCPInitializeUsesMemoryOnlyRecallAndCapabilityHints(t *testing.T)
 	}, "\n")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	writeMCPTestSettings(t, config.Client{GatewayEndpoint: "https://gateway.example"})
+	writeMCPTestSettings(t, config.Client{GatewayEndpoint: server.URL})
 	command := exec.CommandContext(ctx, executable, "mcp", "--project", "native-project",
 		"--conversation", "018f0000-0000-7000-8000-000000000001", "--session", "018f0000-0000-7000-8000-000000000002",
 		"--instance", "018f0000-0000-7000-8000-000000000003", "--provider", "claude", "--os", "linux", "--directory", workDirectory)
@@ -282,17 +299,91 @@ func TestNativeMCPInitializeUsesMemoryOnlyRecallAndCapabilityHints(t *testing.T)
 	if !strings.Contains(lines[1], `"name":"memory_search"`) || !strings.Contains(lines[1], `"name":"memory_update"`) {
 		t.Fatalf("memory-only install omitted memory tools: %s", lines[1])
 	}
-	record := readBundledRunnerFixtureRecord(t, marker)
-	if !reflect.DeepEqual(record.Args, []string{"search", "--limit=5", "--", projectName + " project decisions and conventions"}) {
-		t.Fatalf("startup memory argv=%q", record.Args)
+	select {
+	case request := <-requests:
+		var payload struct {
+			Query string `json:"query"`
+			Limit int    `json:"limit"`
+		}
+		if err := json.Unmarshal(request.body, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if request.method != http.MethodPost || request.path != "/v1/projects/native-project/memories/search" || request.authorization != "Bearer fixture-key" || payload.Query != "native-project project decisions and conventions" || payload.Limit != 5 {
+			t.Fatalf("unexpected native recall request: %+v body=%s", request, request.body)
+		}
+	default:
+		t.Fatal("startup did not query native retrieval")
 	}
-	canonicalDirectory, err := filepath.EvalSymlinks(workDirectory)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("memory helper unexpectedly ran: %v", err)
 	}
-	if !testfixture.SameDirectory(record.Directory, canonicalDirectory) || !record.StdinEOF || record.MemoryNoUpdate != "1" || record.ToolsNoUpdate != "1" {
-		t.Fatalf("startup memory process context=%+v", record)
+	for _, tc := range []struct{ name, provider, desktop string }{
+		{"codex provider precedence", "codex", ""},
+		{"desktop guidance precedence", "claude", "desktop supplied"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			if tc.desktop != "" {
+				t.Setenv("AMUX_DESKTOP_GUIDANCE", tc.desktop)
+			}
+			command := exec.CommandContext(ctx, executable, "mcp", "--project", "native-project",
+				"--conversation", "018f0000-0000-7000-8000-000000000001", "--session", "018f0000-0000-7000-8000-000000000002",
+				"--instance", "018f0000-0000-7000-8000-000000000003", "--provider", tc.provider, "--os", "linux", "--directory", workDirectory)
+			command.Env = os.Environ()
+			command.Stdin = strings.NewReader(input)
+			output, err := command.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
+			if len(lines) != 2 {
+				t.Fatalf("unexpected MCP responses: %s", output)
+			}
+			var response struct {
+				Result struct {
+					Instructions string `json:"instructions"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(lines[0]), &response); err != nil {
+				t.Fatal(err)
+			}
+			if response.Result.Instructions != "" {
+				t.Fatalf("unexpected startup instructions: %q", response.Result.Instructions)
+			}
+			select {
+			case request := <-requests:
+				t.Fatalf("suppressed guidance queried memory: %+v", request)
+			default:
+			}
+			if _, err := os.Stat(marker); !os.IsNotExist(err) {
+				t.Fatalf("memory helper unexpectedly ran: %v", err)
+			}
+		})
 	}
+	t.Run("native search without helper", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
+		command := exec.CommandContext(ctx, executable, "mcp", "--project", "native-project",
+			"--conversation", "018f0000-0000-7000-8000-000000000001", "--session", "018f0000-0000-7000-8000-000000000002",
+			"--instance", "018f0000-0000-7000-8000-000000000003", "--provider", "claude", "--os", "linux", "--directory", workDirectory)
+		command.Env = os.Environ()
+		command.Stdin = strings.NewReader(input)
+		output, err := command.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
+		if len(lines) != 2 || !strings.Contains(lines[1], `"name":"memory_search"`) {
+			t.Fatalf("missing native search: %s", output)
+		}
+		select {
+		case <-requests:
+		default:
+			t.Fatal("helper-free startup did not query native retrieval")
+		}
+	})
 }
 
 func TestMCPRejectsPartialNativeConfigurationAndInvalidExplicitDirectory(t *testing.T) {

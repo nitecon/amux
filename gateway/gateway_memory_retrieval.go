@@ -10,6 +10,28 @@ import (
 	"github.com/nitecon/amux/memory"
 )
 
+func (a *Gateway) readGatewayMemory(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := memory.ValidateRecordID(id); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	project, ok := a.gatewayMemoryProject(w, r)
+	if !ok {
+		return
+	}
+	record, err := memory.ReadCurrent(r.Context(), a.store, project, id)
+	if errors.Is(err, memory.ErrRecordNotFound) {
+		writeError(w, http.StatusNotFound, "memory not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "memory read failed")
+		return
+	}
+	a.writeMemoryRetrievalResponse(w, r, record, []memory.AccessRef{{Project: project, ID: id}})
+}
+
 func (a *Gateway) retrieveGatewayMemories(w http.ResponseWriter, r *http.Request) {
 	var request memory.RetrievalRequest
 	if !readMemoryRetrievalRequest(w, r, &request) {
@@ -28,10 +50,14 @@ func (a *Gateway) retrieveGatewayMemories(w http.ResponseWriter, r *http.Request
 		memoryRetrievalError(w, err)
 		return
 	}
-	writeMemoryRetrievalResponse(w, result)
+	accesses := make([]memory.AccessRef, 0, len(result.Results))
+	for _, item := range result.Results {
+		accesses = append(accesses, memory.AccessRef{Project: item.Memory.ProjectIdent, ID: item.Memory.ID})
+	}
+	a.writeMemoryRetrievalResponse(w, r, result, accesses)
 }
 
-func writeMemoryRetrievalResponse(w http.ResponseWriter, result any) {
+func (a *Gateway) writeMemoryRetrievalResponse(w http.ResponseWriter, r *http.Request, result any, accesses []memory.AccessRef) {
 	body, err := json.Marshal(result)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "memory retrieval failed")
@@ -40,6 +66,10 @@ func writeMemoryRetrievalResponse(w http.ResponseWriter, result any) {
 	// Match the gateway client's 5 MiB response bound without truncating results.
 	if len(body) > 5<<20 {
 		writeMemoryRetrievalError(w, http.StatusBadRequest, "memory_search_response_too_large", "memory search response exceeds the wire limit; reduce the result limit")
+		return
+	}
+	if err := memory.RecordAccess(r.Context(), a.store, accesses); err != nil {
+		writeError(w, http.StatusInternalServerError, "memory retrieval failed")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

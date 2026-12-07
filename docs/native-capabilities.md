@@ -6,6 +6,66 @@ or parity claim. Detailed acceptance requirements remain in
 [`tools_memory_incorporation.md`](tools_memory_incorporation.md) and
 the local native execution checklist tracked outside the repository.
 
+## Current resolved decisions
+
+These policy decisions supersede any initial-baseline “pending” wording below;
+they do not claim implementation or acceptance is complete.
+
+- Retrieval will rank the bound project first, global memory second, and other
+  projects only when the caller is authorized. Enrolled sessions across
+  machines share project-wide access.
+- Repository-backed knowledge and version history use Git. Do not add
+  canonical resource/version/history database tables. Derived code and search
+  indexes remain rebuildable.
+- Working context belongs to the task workflow and is excluded from memory.
+- Aggregate device access counts are approved.
+- Resumable legacy import followed by cleanup is approved. Keep source data
+  unchanged through verification; delegate mutations in external projects to
+  their owners.
+- Go regexp semantics are the selected contract; Rust-regex parity is not
+  required.
+- Session peers cover enrolled machines project-wide.
+
+## Current native retrieval and peers
+
+`amux memory search --project ID` and bound MCP `memory_search` use the same
+gateway hybrid retrieval path as provider startup recall. Search retains the
+existing 1.5 bound-project and 1.25 global score multipliers; other authorized
+projects provide prior art without a scope multiplier. Explicit `--scope global`
+searches only global memory. Rebuild uses the same corpus; models must already
+be installed on the gateway. An incomplete corpus fails explicitly rather than
+silently dropping projects or switching to keyword-only retrieval.
+
+Startup recall uses the stable gateway project binding, with five results,
+a five-second deadline and a 10,000-byte UTF-8 output limit. Retrieval failure
+leaves ordinary startup guidance available. It no longer launches the memory
+helper. Bound MCP search/store/get/update now all use gateway records, even
+with the helper absent. Get resolves current full IDs and prefixes across
+authorized scopes, reports ambiguous/missing inputs per item, and accepts
+1–100 IDs per call. Duplicate aliases count the resolved record once. Mutation
+preflight does not count as a read, and mutation errors retain conflict receipts.
+These tools return native JSON records and receipts. Explicit global stores
+retain the legacy `user` default and supported memory types.
+
+Legacy OKF-backed edits remain guarded when the stored envelope lacks the full
+source snapshot needed to recompute its semantic hash. Import must restore
+that metadata before complete structured-edit parity; neither a stale hash nor
+the different OKF-codec hash may be written in its place. Other helper paths,
+data migration and packaging retirement remain incomplete.
+
+Migration 54 adds aggregate access counters. Accepted gateway search results
+and successful CLI/MCP gateway get responses count unique surfaced records after
+serialization and wire-size checks. Listing, synchronization and mutation
+preflight reads do not count. Counters do not change content revisions or
+timestamps. Historical baselines remain unknown until reconciled; destructive
+pruning is not enabled. Legacy import and cleanup remain incomplete.
+
+`amux tools session --peers` lists currently advertised enrolled worker sessions
+for the bound or explicitly selected project across machines. `--json` returns
+the gateway target records. Expired and unenrolled targets are excluded.
+The existing bound MCP `task_agents` tool provides the native target directory;
+CMUX workspace and surface identifiers are not reproduced.
+
 ## Pinned references
 
 | Reference | Pinned release and artifact evidence | Source and license evidence |
@@ -304,21 +364,21 @@ and symlink targets before replacing the file atomically.
 
 Selected pinned CLI and package fixtures compare output and exit codes,
 including Unicode, literal comma globs, CRLF, binary files, no matches and
-partial failures. Full regex parity remains incomplete: Unicode boundaries on
-non-ASCII input, nested/set-operation classes, and some complemented Unicode
-classes are rejected. Pattern and replacement files are supported. The
+partial failures. Go's regexp syntax and Unicode behavior are the approved
+native contract; the remaining Rust-engine-specific classes and boundary
+semantics are not requirements. Pattern and replacement files are supported. The
 reference defers stdin-sourced pattern and replacement payloads, and the native
 flags report the same unsupported mode. Native MCP `grep` and `sed` call these
 same implementations in the selected checkout, including preview/write and
 pattern/replacement files. MCP does not consume stdin; no-match is a normal
 result and partial failures retain output with `isError`. A helper-free stdio
 fixture verifies two conflicting checkouts, CRLF writes, previews, and errors.
-Full regex parity remains required before retiring the original helper.
+Go-regexp behavior must remain documented and tested before retiring the helper.
 
 ## Durable data and validation still required
 
-Before cutover, snapshot and count local memory records, working context,
-project/global scopes, IDs, tags, revisions, links, tombstones, OKF resources,
+Before cutover, snapshot and count local memory records, project/global scopes,
+IDs, tags, revisions, links, tombstones, OKF resources,
 graph edges, and derived indexes. Establish which data can be reconstructed
 from checkout files and which requires an import. Existing gateway records are
 not proof that installed local databases or indexes were migrated. Import
@@ -672,9 +732,11 @@ files use the selected checkout's path policy. Mutation output renders the
 validated gateway provenance as received; inspect comments before retrying an
 uncertain write.
 
-The legacy `session --peers` capability remains a gap: it reads validated
-session, surface, and workspace data from the local CMUX gateway, rather than
-the gateway's task-agent directory. The active `session-start` and
+The legacy `session --peers` capability reads validated session, surface, and
+workspace data from the local CMUX gateway, rather than the gateway's
+task-agent directory. The user resolved the target behavior as project-wide
+peer discovery across enrolled machines; the native command is documented
+above. The active `session-start` and
 `prompt-submit` hooks also add deduplicated knowledge and pattern guidance to
 their envelopes. Existing startup guidance alone does not establish parity
 with those hook behaviors.

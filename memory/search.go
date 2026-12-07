@@ -26,8 +26,9 @@ var (
 	ErrSearchRequest         = errors.New("invalid memory search request")
 )
 
-// RetrievalRequest searches an explicitly selected gateway project or global
-// scope. It never widens that selection to a local or cross-project corpus.
+// RetrievalRequest ranks the bound project's memories, global guidance and
+// other authorized gateway projects as prior art. An explicit global scope
+// searches only global guidance.
 type RetrievalRequest struct {
 	Query       string `json:"query"`
 	Limit       int    `json:"limit"`
@@ -134,7 +135,25 @@ func RebuildSearch(ctx context.Context, store *storage.Store, project string) (*
 		return nil, fmt.Errorf("%w: %w", ErrSearchUnavailable, err)
 	}
 	defer engine.Close()
-	return rebuildSearchWithModel(ctx, store, project, engine)
+	var scopes []string
+	if err := store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+		var err error
+		scopes, err = retrievalScopes(ctx, tx, project)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	result := &RebuildResult{ProjectIdent: project}
+	for _, scope := range scopes {
+		rebuilt, err := rebuildSearchWithModel(ctx, store, scope, engine)
+		if err != nil {
+			return nil, err
+		}
+		result.Indexed += rebuilt.Indexed
+		result.Skipped += rebuilt.Skipped
+		result.Conflicts += rebuilt.Conflicts
+	}
+	return result, nil
 }
 
 func rebuildSearchWithModel(ctx context.Context, store *storage.Store, project string, model retrievalModel) (*RebuildResult, error) {
@@ -237,9 +256,13 @@ func hybridSearchWithModel(ctx context.Context, store *storage.Store, project st
 	var rows []storage.GatewayMemorySearchRow
 	var hits []storage.GatewayMemoryLexicalHit
 	err = store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+		scopes, err := retrievalScopes(ctx, tx, project)
+		if err != nil {
+			return err
+		}
 		after := ""
 		for {
-			page, err := tx.SearchCorpus(ctx, []string{project}, after, 100)
+			page, err := tx.SearchCorpus(ctx, scopes, after, 100)
 			if err != nil {
 				return err
 			}
@@ -256,7 +279,7 @@ func hybridSearchWithModel(ctx context.Context, store *storage.Store, project st
 		}
 		if query, ok := PrepareFTSQuery(request.Query); ok {
 			var err error
-			hits, err = tx.SearchLexical(ctx, []string{project}, query, searchProjectionVersion, identity, 8*candidateLimit)
+			hits, err = tx.SearchLexical(ctx, scopes, query, searchProjectionVersion, identity, 8*candidateLimit)
 			if err != nil && !malformedFTSQuery(err) {
 				return err
 			}
@@ -410,4 +433,23 @@ func retrievalProject(ctx context.Context, store *storage.Store, project string)
 		return "", fmt.Errorf("%w: select an existing gateway memory scope", ErrSearchRequest)
 	}
 	return project, nil
+}
+
+// The authenticated gateway exposes the same project inventory through its
+// memory discovery API. Never add local databases or infer projects from paths.
+func retrievalScopes(ctx context.Context, tx *storage.GatewayMemoryTx, project string) ([]string, error) {
+	scopes := []string{project}
+	if project == GlobalScopeIdent {
+		return scopes, nil
+	}
+	projects, err := tx.ProjectRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, other := range projects {
+		if other.ProjectIdent != project && other.MemoryCount > 0 {
+			scopes = append(scopes, other.ProjectIdent)
+		}
+	}
+	return scopes, nil
 }

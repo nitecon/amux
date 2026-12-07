@@ -146,6 +146,42 @@ func TestGatewayMemoryPushGlobalAndMissingProjectResults(t *testing.T) {
 	}
 }
 
+func TestGatewayMemoryPushPreservesLegacyTypesInGlobalScope(t *testing.T) {
+	ctx := t.Context()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway-memory-global-types.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	types := []string{"user", "feedback", "project", "reference", "global", "preference", "user_preference"}
+	items := make([]PushItem, 0, len(types))
+	for i, memoryType := range types {
+		content := fmt.Sprintf("global record %d", i)
+		items = append(items, PushItem{Content: &content, MemoryType: &memoryType})
+	}
+	response, err := Push(ctx, store, GlobalScopeIdent, PushSource{}, items)
+	if err != nil || response == nil || len(response.Results) != len(types) {
+		t.Fatalf("global push response=%+v err=%v", response, err)
+	}
+	for i, result := range response.Results {
+		if result.Action != "created" || result.Error != nil {
+			t.Fatalf("global type %q was not accepted: %+v", types[i], result)
+		}
+	}
+
+	if err := store.InsertProject(ctx, storage.Project{Ident: "types-project", ChannelName: "types-project", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, memoryType := range []string{"global", "preference", "user_preference"} {
+		content := "reserved project type " + memoryType
+		projectResponse, pushErr := Push(ctx, store, "types-project", PushSource{}, []PushItem{{Content: &content, MemoryType: &memoryType}})
+		if pushErr != nil || projectResponse.Results[0].Action != "rejected" {
+			t.Fatalf("project accepted reserved type %q: response=%+v err=%v", memoryType, projectResponse, pushErr)
+		}
+	}
+}
+
 func TestGatewayMemoryPushAcceptsBooleanAndObjectTombstones(t *testing.T) {
 	for _, fixture := range []struct {
 		body    string

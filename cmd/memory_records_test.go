@@ -218,10 +218,19 @@ func TestMemoryRecordCommandsRequireExplicitGlobalTypeAndRejectMissingProject(t 
 	}
 
 	output, err := runMemoryCLI(ctx, "memory", "store", "--scope", "global", "global lesson")
-	if err == nil || output != "" || !bytes.Contains([]byte(err.Error()), []byte("requires --memory-type")) {
+	if err != nil {
 		t.Fatalf("global store without type output=%q err=%v", output, err)
 	}
-	output, err = runMemoryCLI(ctx, "memory", "store", "--scope", "global", "--memory-type", "preference", "global lesson")
+	var defaultStore memory.PushResult
+	if err := json.Unmarshal([]byte(output), &defaultStore); err != nil || defaultStore.GatewayMemoryID == nil {
+		t.Fatalf("default global store=%q %v", output, err)
+	}
+	output, err = runMemoryCLI(ctx, "memory", "get", "--scope", "global", *defaultStore.GatewayMemoryID)
+	var defaultRecord storage.GatewayMemory
+	if err != nil || json.Unmarshal([]byte(output), &defaultRecord) != nil || defaultRecord.MemoryType != "user" || defaultRecord.ProjectIdent != memory.GlobalScopeIdent {
+		t.Fatalf("default global record=%q %v", output, err)
+	}
+	output, err = runMemoryCLI(ctx, "memory", "store", "--scope", "global", "--memory-type", "preference", "explicit global preference")
 	if err != nil {
 		t.Fatalf("global store: %v output=%s", err, output)
 	}

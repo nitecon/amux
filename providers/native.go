@@ -8,6 +8,8 @@ import (
 	"strconv"
 
 	"github.com/nitecon/amux/conversation"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
+	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers/acp"
 	"github.com/nitecon/amux/providers/claude"
 	"github.com/nitecon/amux/providers/codex"
@@ -82,7 +84,7 @@ func startCodex(ctx context.Context, options StartOptions, sink conversation.Sin
 	config := codex.Config{
 		Command: options.Command, Directory: options.Directory, ResumeID: options.ResumeID, Env: options.Env, MCP: options.MCP,
 	}
-	config.DeveloperInstructions = codexInstructions(options)
+	config.DeveloperInstructions = codexInstructions(ctx, options)
 	session, err := codex.Start(ctx, config, sink)
 	if err != nil {
 		return nil, err
@@ -90,9 +92,13 @@ func startCodex(ctx context.Context, options StartOptions, sink conversation.Sin
 	return session, nil
 }
 
-func codexInstructions(options StartOptions) string {
+func codexInstructions(ctx context.Context, options StartOptions) string {
 	if options.MCP == nil || options.MCP.Env[process.ManagedMCPEnv] != "1" {
 		return ""
 	}
-	return codex.DeveloperInstructions(options.Directory)
+	var transport memory.RetrievalTransport
+	if client, err := gatewayclient.FromConfig(); err == nil {
+		transport = client
+	}
+	return codex.DeveloperInstructions(ctx, options.Directory, options.MCP.Env["AMUX_GATEWAY_PROJECT"], transport)
 }

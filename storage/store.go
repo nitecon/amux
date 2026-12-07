@@ -16,7 +16,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const maxGoMigrationVersion = gatewayMemorySearchMigration
+const maxGoMigrationVersion = gatewayMemoryAccessMigration
 
 // Store owns its database connections. Callers must close it after stopping workers.
 type Store struct {
@@ -415,6 +415,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	if err := migrateGatewayMemorySearch(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateGatewayMemoryAccess(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()

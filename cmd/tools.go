@@ -19,6 +19,7 @@ func toolsCommand() *cli.Command {
 			&cli.StringFlag{Name: "directory", Value: ".", Usage: "Checkout directory"},
 		},
 		Commands: append(append(codeGraphCommands(), textToolCommands()...), []*cli.Command{
+			toolsSessionCommand(),
 			toolsSpecsCommand(),
 			toolsArtifactsCommand(),
 			toolsReviewsCommand(),

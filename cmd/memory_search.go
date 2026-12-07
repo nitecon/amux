@@ -9,7 +9,7 @@ import (
 
 func memorySearchCommand() *cli.Command {
 	return &cli.Command{
-		Name: "search", Usage: "Search current gateway memories using hybrid retrieval", ArgsUsage: "QUERY",
+		Name: "search", Usage: "Rank current project memories, global guidance and authorized prior art using hybrid retrieval", ArgsUsage: "QUERY",
 		Flags: append(memoryScopeFlags(),
 			&cli.IntFlag{Name: "limit", Value: 10, Usage: "Maximum results (0 uses the default; maximum 100)"},
 			&cli.StringFlag{Name: "concept-type", Usage: "Filter by concept type"},
@@ -47,7 +47,7 @@ func memorySearchCommand() *cli.Command {
 
 func memoryRebuildSearchCommand() *cli.Command {
 	return &cli.Command{
-		Name: "rebuild-search", Usage: "Rebuild the selected gateway memory search index using models already installed on the gateway", Flags: memoryScopeFlags(),
+		Name: "rebuild-search", Usage: "Rebuild the ranked memory corpus using models already installed on the gateway (global scope rebuilds global only)", Flags: memoryScopeFlags(),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if err := noArguments(cmd); err != nil {
 				return err
