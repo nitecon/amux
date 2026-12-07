@@ -66,7 +66,7 @@ func memoryOKFCommand() *cli.Command {
 			return err
 		},
 	}}
-	commands = append(commands, memoryOKFPutCommand())
+	commands = append(commands, memoryOKFPutCommand(), memoryOKFExportCommand())
 	return &cli.Command{Name: "okf", Usage: "Manage current memory OKF documents", Commands: append(commands, memoryOKFReadCommands()...)}
 }
 

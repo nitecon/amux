@@ -31,7 +31,11 @@ type OKFRenderContext struct {
 // relationships and constructing a gateway revision envelope belong to the
 // caller's record workflow.
 func RenderNormalizedOKFDocument(document string, context OKFRenderContext) (string, error) {
-	if err := validateOKFRenderContext(context); err != nil {
+	return renderNormalizedOKFDocument(document, context, true)
+}
+
+func renderNormalizedOKFDocument(document string, context OKFRenderContext, includeRevision bool) (string, error) {
+	if err := validateOKFRenderContextForRevision(context, includeRevision); err != nil {
 		return "", err
 	}
 	concept, err := semanticParseConcept(document)
@@ -44,7 +48,11 @@ func RenderNormalizedOKFDocument(document string, context OKFRenderContext) (str
 		metadata = make(map[string]any)
 	}
 	metadata["id"] = context.ID
-	metadata["revision"] = uint64(context.Revision)
+	if includeRevision {
+		metadata["revision"] = uint64(context.Revision)
+	} else {
+		delete(metadata, "revision")
+	}
 	metadata["memory_type"] = context.MemoryType
 	metadata["scope"] = context.Scope
 	switch context.Scope {
@@ -154,11 +162,15 @@ func NormalizeOKFYAMLIndent(yamlText string) (string, error) {
 }
 
 func validateOKFRenderContext(context OKFRenderContext) error {
+	return validateOKFRenderContextForRevision(context, true)
+}
+
+func validateOKFRenderContextForRevision(context OKFRenderContext, includeRevision bool) error {
 	parsed, err := uuid.Parse(context.ID)
 	if err != nil || parsed.String() != context.ID {
 		return fmt.Errorf("OKF render ID must be a canonical UUID")
 	}
-	if context.Revision <= 0 {
+	if includeRevision && context.Revision <= 0 {
 		return fmt.Errorf("OKF render revision must be positive")
 	}
 	if strings.TrimSpace(context.MemoryType) == "" || context.MemoryType != strings.TrimSpace(context.MemoryType) {

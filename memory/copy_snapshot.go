@@ -61,7 +61,7 @@ func copySnapshot(source storage.GatewayMemory, snapshot *LegacySnapshot, id, ta
 	if agent != nil {
 		producer = *agent
 	}
-	derived := deriveCopyContent(source.Content)
+	derived := deriveMemoryContent(source.Content)
 	derivedFields := []any{}
 	if derived.description != nil {
 		derivedFields = append(derivedFields, "description")
@@ -96,7 +96,7 @@ func copySnapshot(source storage.GatewayMemory, snapshot *LegacySnapshot, id, ta
 	fields["okf"] = appendLegacyOrderedObject(nil, okf, legacyOKFFieldOrder)
 	sources := []json.RawMessage{}
 	for i, resource := range derived.sources {
-		item := map[string]json.RawMessage{"source_key": stringValue(copySourceKey(resource)), "ordinal": json.RawMessage(fmt.Sprint(i)), "resource": stringValue(resource), "title": n, "author": n, "usage_count": n, "usage_window_from": n, "usage_window_to": n, "last_modified": n, "metadata": json.RawMessage(`{"derived_by":"agent-memory/enrich@1"}`)}
+		item := map[string]json.RawMessage{"source_key": stringValue(derivedMemorySourceKey(resource)), "ordinal": json.RawMessage(fmt.Sprint(i)), "resource": stringValue(resource), "title": n, "author": n, "usage_count": n, "usage_window_from": n, "usage_window_to": n, "last_modified": n, "metadata": json.RawMessage(`{"derived_by":"agent-memory/enrich@1"}`)}
 		sources = append(sources, appendLegacyOrderedObject(nil, item, []string{"source_key", "ordinal", "resource", "title", "author", "usage_count", "usage_window_from", "usage_window_to", "last_modified", "metadata"}))
 	}
 	fields["sources"], err = json.Marshal(sources)

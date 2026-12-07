@@ -8,14 +8,14 @@ import (
 	"unicode/utf8"
 )
 
-type copyDerived struct {
+type derivedMemoryContent struct {
 	title, description *string
 	sources            []string
 }
 
-// deriveCopyContent follows the pinned agent-memory structural enrichment of a
-// freshly copied current body; it does not inspect Git history or external data.
-func deriveCopyContent(body string) copyDerived {
+// deriveMemoryContent follows the pinned agent-memory structural enrichment of a
+// current body; it does not inspect Git history or external data.
+func deriveMemoryContent(body string) derivedMemoryContent {
 	scan := body
 	if len(scan) > 64*1024 {
 		end := 64 * 1024
@@ -34,7 +34,7 @@ func deriveCopyContent(body string) copyDerived {
 			}
 		}
 	}
-	result := copyDerived{}
+	result := derivedMemoryContent{}
 	if len(lines) > 0 {
 		headline := lines[0]
 		subject, claim, hasColon := strings.Cut(headline, ":")
@@ -42,16 +42,16 @@ func deriveCopyContent(body string) copyDerived {
 		claim = strings.TrimSpace(claim)
 		if hasColon && !strings.Contains(subject, ". ") && len([]rune(subject)) >= 8 && len([]rune(subject)) <= 120 && claim != "" {
 			result.title = &subject
-			value := copyTruncate(claim, 240)
+			value := truncateMemoryDescription(claim, 240)
 			result.description = &value
 		} else if len([]rune(headline)) <= 120 {
 			result.title = &headline
 			if len(lines) > 1 {
-				value := copyTruncate(lines[1], 240)
+				value := truncateMemoryDescription(lines[1], 240)
 				result.description = &value
 			}
 		} else {
-			value := copyTruncate(headline, 240)
+			value := truncateMemoryDescription(headline, 240)
 			result.description = &value
 		}
 	}
@@ -84,7 +84,7 @@ func deriveCopyContent(body string) copyDerived {
 	}
 	return result
 }
-func copyTruncate(value string, max int) string {
+func truncateMemoryDescription(value string, max int) string {
 	r := []rune(value)
 	if len(r) <= max {
 		return value
@@ -95,7 +95,7 @@ func copyTruncate(value string, max int) string {
 	}
 	return strings.TrimRightFunc(prefix, func(r rune) bool { return unicode.IsSpace(r) || r == ',' }) + "…"
 }
-func copySourceKey(resource string) string {
+func derivedMemorySourceKey(resource string) string {
 	sum := sha256.Sum256([]byte(resource))
 	return fmt.Sprintf("auto-%x", sum)[:17]
 }

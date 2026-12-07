@@ -111,7 +111,16 @@ atomically, preserving its gateway ID and access count. Use `new` as the operand
 to create a document with a gateway-assigned ID; a supplied document ID is
 rejected on this path. Preview assigns no new ID or scope clock. New and plain
 records have no prior semantic revision, so `--expect-revision` is rejected.
-Physical bundle import/export remain incomplete.
+`amux memory okf export --project ID --root ROOT DIRECTORY` writes current
+documents and an index beneath an existing root, with no log or history file.
+`--dry-run` checks the same existing-path collisions without writing; `--id`
+selects records explicitly. Plain records receive an export-only projection
+from their current body/type/tags, with no invented semantic revision. Stored
+structured documents retain their bytes and embedded IDs; the receipt maps
+each gateway filename ID to its embedded document ID. Default export excludes
+superseded records; explicit selection can include them. Existing files and
+escaping symlinks are rejected. Physical re-import reconciliation remains
+incomplete; export is not claimed as a safe round trip.
 
 ## Pinned references
 

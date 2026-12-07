@@ -356,7 +356,7 @@ func testRunPoolFollowUps(t *testing.T, streamed bool) {
 		for {
 			ok, err := condition()
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("waiting for %s after %s: %v", label, time.Since(executionStarted), err)
 			}
 			if ok {
 				return
