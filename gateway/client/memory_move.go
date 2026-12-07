@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 
@@ -36,6 +37,38 @@ func (c *Client) MoveMemory(ctx context.Context, sourceProject, id, targetProjec
 	}
 	if response.GatewayMemoryID != id || response.SourceProject != source || response.ProjectIdent != target || response.ServerRevision < 1 || response.SourceRevision < 1 || (response.Action != "moved" && response.Action != "already_moved" && response.Action != "unchanged") {
 		return nil, errors.New("gateway returned an invalid memory move response")
+	}
+	return &response, nil
+}
+
+// MoveMemoryScope previews by default; a failed apply response is uncertain.
+func (c *Client) MoveMemoryScope(ctx context.Context, source string, req memory.MoveScopeRequest) (*memory.MoveScopeResponse, error) {
+	if source == "" || source != projectid.NormalizeIdent(source) || req.TargetProject == "" || req.TargetProject != projectid.NormalizeIdent(req.TargetProject) || req.BaseRevision < 0 {
+		return nil, memory.ErrMoveRequest
+	}
+	var response memory.MoveScopeResponse
+	if err := c.do(ctx, http.MethodPost, memoriesPath(source)+"/move", req, nil, &response); err != nil {
+		return nil, err
+	}
+	if response.SourceProject != source || response.ProjectIdent != req.TargetProject || response.DryRun == req.Apply || response.Items == nil || response.Count != len(response.Items) {
+		return nil, errors.New("memory scope move outcome uncertain: invalid gateway response")
+	}
+	expectedRevision := req.BaseRevision
+	if req.Apply && source != req.TargetProject {
+		if int64(response.Count) > math.MaxInt64-expectedRevision {
+			return nil, errors.New("memory scope move outcome uncertain: invalid source revision")
+		}
+		expectedRevision += int64(response.Count)
+	}
+	if response.SourceRevision != expectedRevision {
+		return nil, errors.New("memory scope move outcome uncertain: invalid source revision")
+	}
+	seen := map[string]bool{}
+	for _, item := range response.Items {
+		if memory.ValidateRecordID(item.GatewayMemoryID) != nil || seen[item.GatewayMemoryID] || (!req.Apply && item.ServerRevision != 0) || (req.Apply && item.ServerRevision < 1) {
+			return nil, errors.New("memory scope move outcome uncertain: invalid gateway response")
+		}
+		seen[item.GatewayMemoryID] = true
 	}
 	return &response, nil
 }

@@ -358,11 +358,10 @@ func TestRunFinalizesStagedHandoffBeforeOpeningProvider(t *testing.T) {
 }
 
 func TestRunObservesIdleHandoffStagedThroughSecondJournalHandle(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
+	setupCtx := t.Context()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", true, http.DefaultTransport)
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, setupCtx, "github.com/example/native-pool", true, http.DefaultTransport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
@@ -375,28 +374,28 @@ func TestRunObservesIdleHandoffStagedThroughSecondJournalHandle(t *testing.T) {
 	runGit(t, pool.Directory, "push", "origin", "main")
 	target := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "claude", OS: "windows"}
 	repository := "github.com/example/native-pool"
-	if _, err := client.RegisterTarget(ctx, pool.Project, storage.TargetRegistration{Origin: target, Generation: target.InstanceID, CanonicalRemote: &repository}); err != nil {
+	if _, err := client.RegisterTarget(setupCtx, pool.Project, storage.TargetRegistration{Origin: target, Generation: target.InstanceID, CanonicalRemote: &repository}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: target.SessionID, Sequence: 1, Agents: []storage.PresenceAgent{{
+	if _, err := client.ReportPresence(setupCtx, storage.PresenceReport{Source: target.SessionID, Sequence: 1, Agents: []storage.PresenceAgent{{
 		ProjectIdent: pool.Project, Origin: target, Generation: &target.InstanceID, AutoAssign: true, ExecutionIdle: true,
 	}}}); err != nil {
 		t.Fatal(err)
 	}
-	task, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "handoff while idle", Reporter: "test"}, nil)
+	task, err := remote.InsertTask(setupCtx, storage.TaskInsert{Project: pool.Project, Title: "handoff while idle", Reporter: "test"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := remote.TransitionTask(ctx, pool.Project, task.ID, "in_progress", &slot.Owner); err != nil {
+	if _, err := remote.TransitionTask(setupCtx, pool.Project, task.ID, "in_progress", &slot.Owner); err != nil {
 		t.Fatal(err)
 	}
-	thread, err := client.CreateConversation(ctx, pool.Project, task.ID, slot.Owner)
+	thread, err := client.CreateConversation(setupCtx, pool.Project, task.ID, slot.Owner)
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := storage.WorkerRun{ID: uuid.NewString(), Server: host.URL, Project: pool.Project, ConversationID: thread.ID,
 		Directory: pool.Directory, Owner: slot.Owner, ThreadGeneration: thread.Generation}
-	if err := local.SaveWorkerRun(ctx, run); err != nil {
+	if err := local.SaveWorkerRun(setupCtx, run); err != nil {
 		t.Fatal(err)
 	}
 	clientSettings := filepath.Join(t.TempDir(), "config.yaml")
@@ -411,10 +410,12 @@ func TestRunObservesIdleHandoffStagedThroughSecondJournalHandle(t *testing.T) {
 	if err := config.LoadClient(clientSettings); err != nil {
 		t.Fatal(err)
 	}
+	runCtx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
 	opened := make(chan storage.WorkerRun, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, Config{Store: local, Client: client, RunID: run.ID, Open: func(_ context.Context, current storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
+		done <- Run(runCtx, Config{Store: local, Client: client, RunID: run.ID, Open: func(_ context.Context, current storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
 			opened <- current
 			return &idleHandoffSession{done: make(chan struct{})}, nil
 		}})
@@ -422,15 +423,15 @@ func TestRunObservesIdleHandoffStagedThroughSecondJournalHandle(t *testing.T) {
 	var current storage.WorkerRun
 	select {
 	case current = <-opened:
-	case <-ctx.Done():
+	case <-runCtx.Done():
 		t.Fatal("worker did not reach idle provider session")
 	}
-	request, err := client.PreviewTaskHandoff(ctx, pool.Project, task.ID, target.SessionID, current.Directory, "continue on Windows", current.Owner)
+	request, err := client.PreviewTaskHandoff(runCtx, pool.Project, task.ID, target.SessionID, current.Directory, "continue on Windows", current.Owner)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request.Proof.Confirmed = true
-	acceptance, err := StageTaskHandoff(ctx, client, HandoffBinding{JournalPath: current.JournalPath, RunID: current.ID,
+	acceptance, err := StageTaskHandoff(runCtx, client, HandoffBinding{JournalPath: current.JournalPath, RunID: current.ID,
 		Project: current.Project, ConversationID: current.ConversationID, Directory: current.Directory, Owner: current.Owner}, task.ID, *request)
 	if err != nil || acceptance == nil || acceptance.Status != "accepted_pending" {
 		t.Fatalf("stage through independent CLI/MCP-style handle: %+v %v", acceptance, err)
@@ -440,14 +441,14 @@ func TestRunObservesIdleHandoffStagedThroughSecondJournalHandle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-ctx.Done():
+	case <-runCtx.Done():
 		t.Fatal("idle worker did not observe externally staged handoff")
 	}
-	saved, err := local.WorkerHandoff(ctx, current.ID)
+	saved, err := local.WorkerHandoff(runCtx, current.ID)
 	if err != nil || saved == nil || saved.State != storage.WorkerHandoffCompleted {
 		t.Fatalf("idle handoff state: %+v %v", saved, err)
 	}
-	final, err := client.Task(ctx, pool.Project, task.ID)
+	final, err := client.Task(runCtx, pool.Project, task.ID)
 	if err != nil || final.OwnerOrigin == nil || *final.OwnerOrigin != target || final.Handoff == nil || final.Handoff.OperationID != request.Proof.OperationID {
 		t.Fatalf("idle worker did not confirm transfer: %+v %v", final, err)
 	}

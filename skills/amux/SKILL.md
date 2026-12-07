@@ -58,6 +58,10 @@ copy also accept unique prefixes of at least four characters. Copy and move requ
 scope base revision. Prune previews by default; inspect its result before
 applying deletion. `amux memory okf get` and `memory_okf_get` return a stored
 document snapshot. Bound MCP memory tools use the gateway and share record IDs.
+For a whole-scope move, CLI `memory move --all` previews and `--all --apply`
+executes; MCP `memory_move` uses `all: true` and optional `apply: true`.
+Supply the source scope revision. The entire move commits together and preserves
+IDs; inspect an uncertain result before retrying with a new revision.
 
 For deletion by query, `amux memory forget --query QUERY` previews up to five
 matches. Save the returned plan and apply it with `--plan-file FILE --apply`

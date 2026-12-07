@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -120,11 +121,59 @@ func TestNativeMemoryExtraToolsPrivateGateway(t *testing.T) {
 		t.Fatalf("forget %s", got)
 	}
 	call("memory_okf_get", map[string]any{"target": put.GatewayMemoryID}, true)
+	scopeClock := func(project string) int64 {
+		t.Helper()
+		var revision int64
+		if err := store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+			var err error
+			revision, err = tx.Revision(ctx, project)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return revision
+	}
+	clock := scopeClock("demo")
+	call("memory_move", map[string]any{"to": memory.GlobalScopeIdent, "base_revision": clock}, true)
+	call("memory_move", map[string]any{"id": id, "all": true, "to": memory.GlobalScopeIdent, "base_revision": clock}, true)
+	call("memory_move", map[string]any{"id": id, "apply": true, "to": memory.GlobalScopeIdent, "base_revision": clock}, true)
+	bulkArgs := map[string]any{"all": true, "to": memory.GlobalScopeIdent, "base_revision": clock}
+	var bulk memory.MoveScopeResponse
+	if got := call("memory_move", bulkArgs, false); json.Unmarshal([]byte(got), &bulk) != nil || !bulk.DryRun || bulk.Count != 2 || bulk.SourceRevision != clock {
+		t.Fatalf("scope move preview %s", got)
+	}
+	if scopeClock("demo") != clock {
+		t.Fatal("scope move preview changed source revision")
+	}
+	bulkArgs["apply"] = true
+	if got := call("memory_move", bulkArgs, false); json.Unmarshal([]byte(got), &bulk) != nil || bulk.DryRun || bulk.Count != 2 || bulk.SourceRevision <= clock {
+		t.Fatalf("scope move apply %s", got)
+	}
+	if err := store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+		for _, movedID := range []string{id, cp.Items[0].GatewayMemoryID} {
+			if _, found, err := tx.Memory(ctx, "demo", movedID); err != nil || found {
+				return fmt.Errorf("old scope still has %s: found=%v err=%v", movedID, found, err)
+			}
+			if _, found, err := tx.Memory(ctx, memory.GlobalScopeIdent, movedID); err != nil || !found {
+				return fmt.Errorf("destination lost stable ID %s: found=%v err=%v", movedID, found, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	call("memory_move", bulkArgs, true) // The old scope clock cannot replay a completed move.
 	local, localCtx := connectCodeSymbolMCP(t, home, t.TempDir(), t.TempDir(), false)
 	defer local.Close()
 	unbound, err := local.CallTool(localCtx, &sdk.CallToolParams{Name: "memory_recall", Arguments: map[string]any{}})
 	if err != nil || !unbound.IsError || !strings.Contains(codeSymbolText(t, unbound), "Git checkout") {
 		t.Fatalf("unbound missing checkout: %+v %v", unbound, err)
+	}
+	unbound, err = local.CallTool(localCtx, &sdk.CallToolParams{Name: "memory_move", Arguments: map[string]any{
+		"all": true, "scope": "global", "to": memory.GlobalScopeIdent, "base_revision": scopeClock(memory.GlobalScopeIdent),
+	}})
+	if err != nil || unbound.IsError || !strings.Contains(codeSymbolText(t, unbound), `"dry_run":true`) {
+		t.Fatalf("unbound global move preview: %+v %v", unbound, err)
 	}
 	wrongHandler, err := gateway.NewHandler(store, "different-key")
 	if err != nil {

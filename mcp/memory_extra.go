@@ -18,7 +18,7 @@ var memoryExtraSpecs = []bundledToolSpec{
 	{Name: "memory_recall", Description: "List current memories in the selected project or global scope without incrementing access counts.", Args: []bundledArg{{Name: "scope"}, {Name: "agent"}, {Name: "memory_type"}, {Name: "tags"}, {Name: "limit", JSONTypes: []string{"string", "integer", "null"}}}},
 	{Name: "memory_forget", Description: "Permanently delete one selected-scope memory by ID or prefix, guarded by its current revision.", Args: []bundledArg{{Name: "id", Required: true}, {Name: "scope"}}},
 	{Name: "memory_copy", Description: "Copy one ID or the selected scope to the bound project or global scope. A base revision is required; dry_run defaults to true. Repeating a copy creates new IDs.", Args: []bundledArg{{Name: "id"}, {Name: "scope"}, {Name: "to", Required: true}, {Name: "base_revision", Required: true, JSONTypes: []string{"string", "integer"}}, {Name: "dry_run", JSONTypes: []string{"string", "boolean", "null"}}}},
-	{Name: "memory_move", Description: "Move one memory ID or prefix between the bound project and global scope, using its required base revision. Bulk move and preview are unavailable.", Args: []bundledArg{{Name: "id", Required: true}, {Name: "scope"}, {Name: "to", Required: true}, {Name: "base_revision", Required: true, JSONTypes: []string{"string", "integer"}}}},
+	{Name: "memory_move", Description: "Move one memory ID or prefix using its record revision. Set all=true without an ID to preview the entire selected scope using its scope revision; apply=true moves that scope atomically. Destinations are the bound project or global scope.", Args: []bundledArg{{Name: "id"}, {Name: "scope"}, {Name: "to", Required: true}, {Name: "base_revision", Required: true, JSONTypes: []string{"string", "integer"}}, {Name: "all", JSONTypes: []string{"string", "boolean", "null"}}, {Name: "apply", JSONTypes: []string{"string", "boolean", "null"}}}},
 	{Name: "memory_prune", Description: "Preview old, low-access records with known access baselines; dry_run defaults to true. Explicit dry_run=false permanently deletes eligible records.", Args: []bundledArg{{Name: "scope"}, {Name: "max_age_days", JSONTypes: []string{"string", "integer", "null"}}, {Name: "min_access_count", JSONTypes: []string{"string", "integer", "null"}}, {Name: "dry_run", JSONTypes: []string{"string", "boolean", "null"}}}},
 	{Name: "memory_okf_get", Description: "Read one stored current OKF document in the selected scope.", Args: []bundledArg{{Name: "target", Required: true}, {Name: "scope"}}},
 	{Name: "memory_okf_list", Description: "List a current OKF bundle belonging to the bound project or global scope.", Args: []bundledArg{{Name: "bundle", Required: true}, {Name: "path"}, {Name: "limit", JSONTypes: []string{"string", "integer", "null"}}}},
@@ -198,6 +198,29 @@ func callMemoryExtra(ctx context.Context, c *gatewayclient.Client, bound, name s
 			return bundledToolError("base_revision must be a nonnegative integer")
 		}
 		id := args["id"]
+		if name == "memory_move" {
+			all, err := extraBool(args, "all", false)
+			if err != nil {
+				return bundledToolError(err.Error())
+			}
+			if all {
+				if id != "" {
+					return bundledToolError("all=true cannot be combined with an ID")
+				}
+				apply, err := extraBool(args, "apply", false)
+				if err != nil {
+					return bundledToolError(err.Error())
+				}
+				v, err := c.MoveMemoryScope(ctx, project, memory.MoveScopeRequest{TargetProject: target, BaseRevision: revision, Apply: apply})
+				return extraResult(v, err)
+			}
+			if _, suppliedApply := supplied["apply"]; suppliedApply {
+				return bundledToolError("apply requires all=true")
+			}
+			if id == "" {
+				return bundledToolError("provide a memory ID or all=true")
+			}
+		}
 		if id != "" {
 			id, err = extraMemoryID(ctx, c, project, id)
 			if err != nil {

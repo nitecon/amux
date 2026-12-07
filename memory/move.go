@@ -101,9 +101,6 @@ func Move(ctx context.Context, store *storage.Store, sourceProject string, reque
 			response.Action, response.SourceRevision, response.ServerRevision = "unchanged", record.ServerRevision, record.ServerRevision
 			return nil
 		}
-		if _, err := normalizedGatewayMemoryType(record.MemoryType, targetProject == GlobalScopeIdent); err != nil {
-			return fmt.Errorf("%w: %v", ErrMoveRequest, err)
-		}
 		sourceRevision, err := nextGatewayMemoryRevision(ctx, tx, sourceProject)
 		if err != nil {
 			return err
@@ -112,26 +109,10 @@ func Move(ctx context.Context, store *storage.Store, sourceProject string, reque
 		if err != nil {
 			return err
 		}
-		if record.Provenance != nil {
-			cleaned, err := scrubStaleImportBodies(gatewayMemoryProvenance(record.Provenance), record.ServerRevision, false)
-			if err != nil {
-				return err
-			}
-			record.Provenance = cleaned
-		}
-		moved, err := prepareMemoryMove(record, sourceProject, targetProject, targetRevision)
+		moved, err := prepareScopedMove(record, sourceProject, targetProject, targetRevision)
 		if err != nil {
 			return err
 		}
-		if len(record.OKF) != 0 && moved.Provenance != nil {
-			cleaned, err := scrubStaleImportBodies(gatewayMemoryProvenance(moved.Provenance), record.ServerRevision, true)
-			if err != nil {
-				return err
-			}
-			moved.Provenance = cleaned
-		}
-		moved.ServerRevision = targetRevision
-		moved.UpdatedAt = time.Now().UnixMilli()
 		if err := tx.MoveMemory(ctx, sourceProject, targetProject, record.ID, request.BaseRevision, sourceRevision, targetRevision, moved); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrRecordConflict
@@ -145,6 +126,33 @@ func Move(ctx context.Context, store *storage.Store, sourceProject string, reque
 		return nil, err
 	}
 	return response, nil
+}
+
+func prepareScopedMove(record storage.GatewayMemory, sourceProject, targetProject string, targetRevision int64) (storage.GatewayMemory, error) {
+	if _, err := normalizedGatewayMemoryType(record.MemoryType, targetProject == GlobalScopeIdent); err != nil {
+		return storage.GatewayMemory{}, fmt.Errorf("%w: %v", ErrMoveRequest, err)
+	}
+	if record.Provenance != nil {
+		cleaned, err := scrubStaleImportBodies(gatewayMemoryProvenance(record.Provenance), record.ServerRevision, false)
+		if err != nil {
+			return storage.GatewayMemory{}, err
+		}
+		record.Provenance = cleaned
+	}
+	moved, err := prepareMemoryMove(record, sourceProject, targetProject, targetRevision)
+	if err != nil {
+		return storage.GatewayMemory{}, err
+	}
+	if len(record.OKF) != 0 && moved.Provenance != nil {
+		cleaned, err := scrubStaleImportBodies(gatewayMemoryProvenance(moved.Provenance), record.ServerRevision, true)
+		if err != nil {
+			return storage.GatewayMemory{}, err
+		}
+		moved.Provenance = cleaned
+	}
+	moved.ServerRevision = targetRevision
+	moved.UpdatedAt = time.Now().UnixMilli()
+	return moved, nil
 }
 
 func prepareMemoryMove(record storage.GatewayMemory, sourceProject, targetProject string, targetRevision int64) (storage.GatewayMemory, error) {
