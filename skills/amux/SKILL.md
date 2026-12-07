@@ -33,5 +33,11 @@ For current gateway memories, use `amux memory projects` to inspect available
 project IDs, then select `--project ID` or `--scope global` explicitly with
 `amux memory list`, `get`, `store`, `update`, `forget`, or `search`. Current
 record IDs are exact gateway IDs. `amux memory okf get` returns the stored OKF
-document snapshot. Memory MCP tools and startup recall may still use the bundled
-memory helper; the native CLI does not imply those paths have been retired.
+document snapshot. In an Amux-bound session, memory store/get/update/search and
+startup recall use the native gateway path and share gateway record IDs.
+
+Store durable explanations, decisions, gotchas and reusable procedures in
+memory so another agent can understand why and how with less context. Keep
+progress, handoffs and current work details in the task. Use Git and tasks for
+code versions, release facts and work history. Memory stays independent of
+source code and Git/task history.

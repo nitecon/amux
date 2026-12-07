@@ -50,7 +50,7 @@ func newCommand() *cli.Command {
 		Usage:   "Run the Amux desktop, server, or headless client",
 		Version: version,
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "migrate", Usage: "Import a verified legacy export (memory)"},
+			&cli.StringFlag{Name: "migrate", Usage: "Import a verified legacy export (memory or tools)"},
 			&cli.StringFlag{Name: "source", Usage: "Standalone SQLite export for --migrate"},
 			&cli.StringFlag{Name: "mapping", Usage: "Explicit JSON scope and record mappings for --migrate"},
 			&cli.StringFlag{Name: "backup", Usage: "Protected rollback SQLite backup path for --migrate --apply"},

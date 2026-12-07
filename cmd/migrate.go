@@ -17,33 +17,18 @@ func migrateLegacy(ctx context.Context, cmd *cli.Command) error {
 	if err := noArguments(cmd); err != nil {
 		return err
 	}
+	if cmd.String("migrate") == "tools" {
+		return migrateKnowledge(ctx, cmd)
+	}
 	if cmd.String("migrate") != "memory" {
 		return fmt.Errorf("unsupported migration %q", cmd.String("migrate"))
 	}
 	if cmd.String("source") == "" || cmd.String("mapping") == "" {
 		return fmt.Errorf("memory migration requires --source and --mapping")
 	}
-	file, err := os.Open(cmd.String("mapping"))
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	raw, err := io.ReadAll(io.LimitReader(file, (2<<20)+1))
-	if err != nil {
-		return err
-	}
-	if len(raw) > 2<<20 {
-		return fmt.Errorf("migration mapping exceeds 2 MiB")
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
 	var options memory.LegacyImportOptions
-	if err := decoder.Decode(&options); err != nil {
-		return fmt.Errorf("read explicit migration mappings: %w", err)
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return fmt.Errorf("mapping must contain one JSON object")
+	if err := readMigrationMapping(cmd.String("mapping"), &options); err != nil {
+		return err
 	}
 	source, err := memory.ReadLegacyMemory(ctx, cmd.String("source"))
 	if err != nil {
@@ -60,7 +45,7 @@ func migrateLegacy(ctx context.Context, cmd *cli.Command) error {
 		}{memory.PreviewLegacyMemory(source, batches), false})
 	}
 	if cmd.String("backup") == "" {
-		return fmt.Errorf("--apply requires --backup to retain the original export and history")
+		return fmt.Errorf("--apply requires --backup to retain the original export for rollback")
 	}
 	gateway, err := configuredGateway()
 	if err != nil {
@@ -79,4 +64,29 @@ func migrateLegacy(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	return applyErr
+}
+
+func readMigrationMapping(path string, options any) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, (2<<20)+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) > 2<<20 {
+		return fmt.Errorf("migration mapping exceeds 2 MiB")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(options); err != nil {
+		return fmt.Errorf("read explicit migration mappings: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("mapping must contain one JSON object")
+	}
+	return nil
 }

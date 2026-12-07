@@ -43,6 +43,9 @@ func PlanLegacyMemory(source *LegacyMemorySource, options LegacyImportOptions) (
 	if source == nil || !validMemoryHash(source.SHA256) || options.SourceNamespace == "" || options.SourceNamespace != strings.TrimSpace(options.SourceNamespace) || len(options.SourceNamespace) > 256 {
 		return nil, fmt.Errorf("invalid legacy source or namespace")
 	}
+	if err := rejectLegacyDeletionAmbiguity(source); err != nil {
+		return nil, err
+	}
 	type scopeKey struct {
 		valid bool
 		value string

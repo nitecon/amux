@@ -166,17 +166,9 @@ func loadCodeGraph(ctx context.Context, gateway IndexGateway, project, directory
 	if err != nil {
 		return nil, err
 	}
-	var checkout projectid.Identity
-	if index.Repository == "" {
-		checkout, err = projectid.FromParts(directory, "")
-	} else {
-		checkout, err = projectid.ResolveCheckout(ctx, directory)
-	}
+	checkout, err := indexedCheckout(ctx, index, directory)
 	if err != nil {
 		return nil, err
-	}
-	if checkout.ID != index.CheckoutID || checkout.Upstream != index.Repository {
-		return nil, fmt.Errorf("checkout repository changed after indexing")
 	}
 	publicRepository, err := graphPublicNamespace(ctx, checkout.Directory, index.Repository == "")
 	if err != nil {
@@ -190,6 +182,23 @@ func loadCodeGraph(ctx context.Context, gateway IndexGateway, project, directory
 		return nil, fmt.Errorf("code graph resource %q was not found in the selected checkout", query)
 	}
 	return g, nil
+}
+
+func indexedCheckout(ctx context.Context, index *storage.CodeIndex, directory string) (projectid.Identity, error) {
+	var checkout projectid.Identity
+	var err error
+	if index.Repository == "" {
+		checkout, err = projectid.FromParts(directory, "")
+	} else {
+		checkout, err = projectid.ResolveCheckout(ctx, directory)
+	}
+	if err != nil {
+		return checkout, err
+	}
+	if checkout.ID != index.CheckoutID || checkout.Upstream != index.Repository {
+		return checkout, fmt.Errorf("checkout repository changed after indexing")
+	}
+	return checkout, nil
 }
 
 // In explicit local mode only, an unsuccessful Git origin command uses the

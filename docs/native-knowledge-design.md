@@ -1,8 +1,8 @@
 # Native Git-backed knowledge direction
 
-**Status:** user decisions resolved; implementation and migration are not
-complete. This document records the approved direction, not an implemented
-storage or import design.
+**Status:** repository-knowledge import and current-view CLI are implemented;
+full corpus search, MCP composition, source reconciliation and retirement
+remain incomplete. No legacy installation has been cleaned up.
 
 ## Decisions
 
@@ -27,6 +27,11 @@ storage or import design.
   representation; reuse current persistence and CRUD boundaries.
 
 ## Ownership and current implementation
+
+Memory has a separate purpose and storage path: durable explanations and
+reusable know-how live in gateway memories. Source and work chronology live
+in Git and tasks. The repository-knowledge import below never consumes memory
+notes or their revision snapshots.
 
 `storage.CodeIndexKey` scopes replaceable parser snapshots by gateway project,
 authenticated owner scope, and checkout ID. Fingerprint, parser version and
@@ -62,6 +67,75 @@ The frozen inventory of 303 local databases found 6,570 `okf-synth` resources,
 rows, 3,203 resources with a NULL current-version pointer, and 3,087 resources
 without versions. These are import reconciliation fixtures from that bounded
 read-only scan, not proof of a complete or transactional fleet snapshot.
+
+## Explicit Git import
+
+`amux --migrate tools` reads a standalone agent-knowledge schema-v2 SQLite
+export. An explicit mapping selects one source project and one destination
+Git checkout; global/private memory notes are outside this path. For example:
+
+```json
+{
+  "source_namespace": "stable-installation-id",
+  "source_project": "legacy-project-label",
+  "destination_project": "gateway-project-ident",
+  "checkout": "/path/to/clean/checkout",
+  "directory": "knowledge/imported"
+}
+```
+
+```sh
+amux --migrate tools --source /path/to/export.sqlite --mapping /path/to/map.json
+amux --migrate tools --source /path/to/export.sqlite --mapping /path/to/map.json \
+  --backup /private/rollback/export.sqlite --apply
+```
+
+Preview validates source and mapping shape and reports counts without bodies;
+`checkout_checked` remains false until apply inspects Git. Keep the source
+export and backup outside the selected Git checkout so they do not make it
+dirty. Apply requires a clean existing checkout, an unignored importer-owned
+relative destination, and an independent verified rollback export. It uses the
+operator's normal Git identity and hooks. It never pushes or resets the checkout.
+
+Repository-authored OKF/docs/actor resources and durable `okf-observe`
+observations are preserved. Rebuildable file/symbol resources and `okf-synth`
+concepts are excluded with explicit counts; unknown origin combinations are
+rejected. Opaque references to excluded resources remain in retained edges.
+The old `local-derived` label alone does not establish that data is rebuildable.
+
+Each retained source version changes the same resource's `current.json` and
+`body.md` and becomes a Git commit. Source values retain their SQLite types,
+including nulls, blobs and large integers. Final steps restore the source's
+actual current pointer, including null/inactive records. Version history stays
+in Git rather than a new database or parallel version directory. Source
+chronology remains metadata; these commits record import steps using the
+operator's current Git identity and time.
+An importer-owned `.gitattributes` keeps these files' exact bytes across
+checkouts with line-ending conversion enabled.
+
+The committed manifest records source fingerprint, mapping and progress. An
+identical rerun verifies files and resumes after the last committed step; a
+completed identical import is a no-op. Dirty, edited or mismatching destinations
+stop without resetting user changes. A failed commit may leave visible local
+changes for the operator to reconcile. Post-commit hooks are followed by file
+and cleanliness checks before success is reported.
+
+The explicit current-view commands are:
+
+```sh
+amux tools --directory /path/to/checkout knowledge --project PROJECT \
+  --import-directory knowledge/imported get RESOURCE_URI
+amux tools --directory /path/to/checkout knowledge --project PROJECT \
+  --import-directory knowledge/imported graph RESOURCE_URI
+```
+
+Without `--import-directory`, these commands use the selected checkout's
+conventional `.agents/knowledge` authored bundle and its gateway checkout
+binding. Imported mode preserves original URI/title/alias/external-ID lookup,
+body and metadata; null-current rows remain inactive. These scoped views do
+not yet replace whole-corpus mixed search or all legacy MCP knowledge behavior.
+`cleanup_ready` remains false until full reconciliation and remaining workflows
+pass.
 
 ## Required acceptance
 

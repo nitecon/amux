@@ -74,6 +74,9 @@ amux --migrate memory --source /path/to/export.sqlite --mapping /path/to/map.jso
 
 Preview verifies the source and prints scope counts and planned identity
 mappings without gateway access or memory content.
+Planning stops if a retained current row has a deleted sync identity, a pending
+deletion, or a concept tombstone. Reconcile that source identity first; an audit
+copy must not become a new live memory during migration.
 Apply first preserves an independent, hash-verified rollback copy, then uses
 the configured authenticated gateway. Each batch is submitted once and checked
 through non-counting pull. Conflicts, changed destinations and uncertain
@@ -302,10 +305,11 @@ Other migration facts:
   endpoint. Do not transplant these IDs/revisions blindly to a different
   gateway.
 - Model cache, FTS5 segment rows, and vector embeddings are derived/rebuildable.
-  Git-backed project files and Git history own imported knowledge and its
-  versions. Preserve source, verification, link, tombstone, and access-count
-  data in that representation or an already-approved current-record field;
-  do not add canonical resource/history tables. Working context is excluded.
+  Keep current memory knowledge in gateway records, with source and verification
+  metadata and aggregate access counts. Memory has no Git backing or history
+  feature. Historical snapshots remain only in separate rollback evidence.
+  Repository source and authored knowledge use their own Git workflow.
+  Working context is excluded.
 - The legacy project ident is derived from Git remote repository basename (or
   directory basename), lowercased. Different organizations with the same repo
   basename can collide. Map each legacy project explicitly to the authenticated
@@ -334,24 +338,25 @@ Other migration facts:
 | embedding, model identity, FTS segments | derived gateway vector/FTS projection | Rebuild for the pinned model/tokenizer/parser version; these are not authoritative source records. |
 | WorkingContext | task-owned context | Excluded from memory migration and memory CRUD. |
 
-## Import mapping and verification still required
+## Remaining import reconciliation
 
 The shared gateway client now exposes typed record search/list, revision-aware
 push, and paginated pull over the existing authenticated routes. A real temporary
 gateway regression covers creation, updates, stale-base conflicts, pagination,
-and tombstones. These are record transport methods, not hybrid retrieval or an
-offline memory store, and do not implement an import.
+and tombstones. The current-record import described above uses these routes
+and its authenticated import endpoint. Complete legacy retirement still needs
+deletion/link reconciliation and the remaining supported workflows.
 
-1. Map every legacy project to an authorized Git-backed Amux project, resolving
+1. Map every legacy project to an authorized gateway scope, resolving
    repository-basename collisions and renamed repositories explicitly.
 2. Retain each source UUID where possible. Stop for explicit resolution when a
    collision prevents safe retention; never merge by matching content or title.
-3. Preserve OKF metadata, sources, verifications, relationships, unresolved
-   endpoints, tombstones, and aggregate access-count baselines in the
-   Git-backed import. Represent version history with Git commits, not new
-   database tables.
+3. Preserve current OKF metadata, sources, verifications, relationships,
+   unresolved endpoints and aggregate access-count baselines in gateway memory.
+   Reconcile tombstones without reviving deleted records. Do not move memory
+   revisions into Git or a searchable history store.
 4. Verify the configured destination endpoint and reconcile source/destination
-   counts, IDs/mappings, scopes, tags, timestamps, imported files, Git history,
+   counts, IDs/mappings, scopes, tags, timestamps,
    tombstones, and hybrid result ordering before cleanup.
 5. Rebuild existing vectors rather than importing them unless their model and
    format are independently proven identical.
