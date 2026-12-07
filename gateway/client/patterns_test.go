@@ -8,7 +8,34 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/nitecon/amux/identity/agent"
 )
+
+func TestBoundPatternMethodsRejectMissingOriginBeforeRequest(t *testing.T) {
+	var calls atomic.Int32
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer host.Close()
+	c, err := New(host.URL, "key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.GetPattern(context.Background(), agent.Origin{}, "test"); err == nil {
+		t.Fatal("get accepted empty origin")
+	}
+	if _, err = c.CreatePattern(context.Background(), agent.Origin{}, PatternCreate{Title: "a", Body: "b"}); err == nil {
+		t.Fatal("create accepted empty origin")
+	}
+	if _, err = c.UpdatePattern(context.Background(), agent.Origin{}, "test", PatternUpdate{}); err == nil {
+		t.Fatal("update accepted empty origin")
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("requests with empty origin: %d", calls.Load())
+	}
+}
 
 func TestPatternCreateUncertainNeverRetries(t *testing.T) {
 	actor := projectMessageActor()

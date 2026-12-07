@@ -39,12 +39,17 @@ func patternRequestPath(id string) (string, error) {
 	return "/v1/patterns/" + url.PathEscape(id), nil
 }
 func (c *Client) patternRequest(ctx context.Context, method, path string, body any, origin agent.Origin, out any) error {
-	actor, err := agent.NormalizeOrigin(&origin)
+	return c.patternRequestOptional(ctx, method, path, body, &origin, out)
+}
+func (c *Client) patternRequestOptional(ctx context.Context, method, path string, body any, origin *agent.Origin, out any) error {
+	actor, err := agent.NormalizeOrigin(origin)
 	if err != nil {
 		return err
 	}
 	headers := http.Header{}
-	headers.Set("X-Agent-Id", actor.SessionID)
+	if actor != nil {
+		headers.Set("X-Agent-Id", actor.SessionID)
+	}
 	return c.doTaskGoalLimitWithHeaders(ctx, method, path, body, actor, nil, out, 5<<20, headers)
 }
 func (c *Client) ListPatterns(ctx context.Context, origin agent.Origin, f storage.PatternFilters) ([]storage.PatternSummary, error) {
@@ -73,12 +78,20 @@ func (c *Client) ListPatterns(ctx context.Context, origin agent.Origin, f storag
 	return out, nil
 }
 func (c *Client) GetPattern(ctx context.Context, origin agent.Origin, id string) (*storage.Pattern, error) {
+	return c.getPattern(ctx, &origin, id)
+}
+
+// GetStandalonePattern reads a pattern without asserting an agent session.
+func (c *Client) GetStandalonePattern(ctx context.Context, id string) (*storage.Pattern, error) {
+	return c.getPattern(ctx, nil, id)
+}
+func (c *Client) getPattern(ctx context.Context, origin *agent.Origin, id string) (*storage.Pattern, error) {
 	path, err := patternRequestPath(id)
 	if err != nil {
 		return nil, err
 	}
 	var out storage.Pattern
-	if err = c.patternRequest(ctx, http.MethodGet, path, nil, origin, &out); err != nil {
+	if err = c.patternRequestOptional(ctx, http.MethodGet, path, nil, origin, &out); err != nil {
 		return nil, err
 	}
 	if out.ID == "" || out.Slug == "" || (id != out.ID && id != out.Slug) {
@@ -93,7 +106,15 @@ func (c *Client) CreatePattern(ctx context.Context, origin agent.Origin, input P
 // CreatePreparedPattern retains the author metadata of a local pattern file.
 // The request origin remains the bound native session.
 func (c *Client) CreatePreparedPattern(ctx context.Context, origin agent.Origin, input PatternCreate, author *string) (*storage.Pattern, error) {
-	actor, err := agent.NormalizeOrigin(&origin)
+	return c.createPreparedPattern(ctx, &origin, input, author)
+}
+
+// CreateStandalonePattern publishes a prepared pattern without agent headers.
+func (c *Client) CreateStandalonePattern(ctx context.Context, input PatternCreate, author *string) (*storage.Pattern, error) {
+	return c.createPreparedPattern(ctx, nil, input, author)
+}
+func (c *Client) createPreparedPattern(ctx context.Context, origin *agent.Origin, input PatternCreate, author *string) (*storage.Pattern, error) {
+	actor, err := agent.NormalizeOrigin(origin)
 	if err != nil {
 		return nil, err
 	}
@@ -102,11 +123,14 @@ func (c *Client) CreatePreparedPattern(ctx context.Context, origin agent.Origin,
 		PatternCreate
 		Author *string `json:"author,omitempty"`
 	}{input, author}
-	err = c.patternRequest(ctx, http.MethodPost, "/v1/patterns", wire, *actor, &out)
+	err = c.patternRequestOptional(ctx, http.MethodPost, "/v1/patterns", wire, actor, &out)
 	if err != nil {
 		return nil, fmt.Errorf("pattern creation not confirmed; inspect patterns before retrying: %w", err)
 	}
-	expectedAuthor := actor.SessionID
+	expectedAuthor := "user"
+	if actor != nil {
+		expectedAuthor = actor.SessionID
+	}
 	if author != nil && strings.TrimSpace(*author) != "" {
 		expectedAuthor = strings.TrimSpace(*author)
 	}
@@ -116,13 +140,21 @@ func (c *Client) CreatePreparedPattern(ctx context.Context, origin agent.Origin,
 	return &out, nil
 }
 func (c *Client) UpdatePattern(ctx context.Context, origin agent.Origin, id string, input PatternUpdate) (*storage.Pattern, error) {
-	current, err := c.GetPattern(ctx, origin, id)
+	return c.updatePattern(ctx, &origin, id, input)
+}
+
+// UpdateStandalonePattern updates a pattern without asserting an agent session.
+func (c *Client) UpdateStandalonePattern(ctx context.Context, id string, input PatternUpdate) (*storage.Pattern, error) {
+	return c.updatePattern(ctx, nil, id, input)
+}
+func (c *Client) updatePattern(ctx context.Context, origin *agent.Origin, id string, input PatternUpdate) (*storage.Pattern, error) {
+	current, err := c.getPattern(ctx, origin, id)
 	if err != nil {
 		return nil, err
 	}
 	path, _ := patternRequestPath(current.ID)
 	var out storage.Pattern
-	err = c.patternRequest(ctx, http.MethodPatch, path, input, origin, &out)
+	err = c.patternRequestOptional(ctx, http.MethodPatch, path, input, origin, &out)
 	if err != nil {
 		return nil, fmt.Errorf("pattern update not confirmed; inspect pattern before retrying: %w", err)
 	}

@@ -17,6 +17,9 @@ For checkout work, use `code_symbols` and `code_symbol` to inspect symbols,
 `amux tools` commands provide checkout operations; `--directory` selects the
 checkout and indexed commands also require the gateway project. Knowledge
 resource lookup and some search modes may still require the bundled helper.
+For standalone pattern catalog operations, `amux tools patterns publish`,
+`check`, and `use` use the configured gateway and selected checkout without
+claiming the bound MCP session identity.
 
 Use `project_message_*` and `project_messages_*` for authorized project
 communication. Use the `artifact_*`, `design_review_*`, `spec_*`, and

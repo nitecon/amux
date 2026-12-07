@@ -461,8 +461,8 @@ pattern workflows and legacy CLI rendering remain outside this slice.
 support JSON and YAML single patterns, arrays and catalogs, plus Markdown
 catalogs with pattern-slug markers; extensionless files use YAML. Preview
 supports the pinned metadata overrides, and retains categories in its local
-output. The gateway pattern schema does not currently expose categories; remote
-pattern operations and their schema mapping remain separate work.
+output. The gateway pattern schema does not expose a separate categories field;
+remote pattern operations encode categories in label markers.
 
 ## Native design reviews over MCP
 
@@ -505,8 +505,7 @@ label set, while an empty merged input leaves it unchanged. Category-only
 queries fetch a superset and apply an exact category filter in `tools/` so
 escaped characters cannot be lost to the gateway's label LIKE query. The raw
 gateway API does not gain a separate categories field or category query here.
-Writes do not retry automatically after uncertain outcomes. Local catalog
-publish and `.patterns` workflows remain separate work.
+Writes do not retry automatically after uncertain outcomes.
 
 ## Native Amux skill release asset
 
@@ -530,3 +529,13 @@ selected checkout's `.patterns`, merging path associations. It verifies that
 the associations survive parsing before writing the file. `pattern_check`
 reads those associations and reports current, review or superseded patterns
 from the gateway. These tools do not install provider rules or memory hooks.
+
+The standalone CLI also provides `amux tools patterns publish --file FILE`,
+`check`, and `use ID --path PATH` (repeat `--path` as needed). Publish accepts
+the same title, slug, summary, label, category, version, state and author
+overrides as preview. These commands return native JSON rather than the legacy
+text rendering; an empty or missing `.patterns` file produces an empty array.
+Confirmed results are emitted before an error if a later catalog write fails.
+Standalone requests do not assert an agent session: the gateway uses `user`
+as the default author unless the source supplies an author. They use the normal
+client gateway configuration and the selected `--directory` checkout.
