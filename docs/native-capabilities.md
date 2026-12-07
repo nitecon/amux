@@ -466,6 +466,24 @@ results use the pinned validation text; invalid documents use the native MCP
 `IsError` convention, while the pinned memory server returns ordinary XML
 error text.
 
+## Skill synchronization
+
+Gateway-bound MCP exposes `sync_push`, `sync_pull`, `sync_list`, `sync_delete`
+and `sync_all`; the same operations are available under `amux tools sync`.
+The gateway skill catalog is a single global namespace. Skills use ZIP files;
+commands and agents use UTF-8 Markdown. Pull writes to the selected directory
+unless a destination is supplied. Sync all also reads and writes the current
+user's `~/.agentic/agents` directory, falling back to `~/.claude/agents` when
+the former is absent. It pushes changed local resources and pulls remote-only
+names without deleting either side. Explicit pull can replace local files.
+Archives are limited to the gateway's 2 MiB upload/download bound, 16 MiB
+expanded content and 4096 entries; unsafe paths, archive symlinks and ambiguous
+entries are rejected. Non-regular entries within a source skill are skipped.
+An existing destination symlink is preserved when its target exists within
+the destination directory. Dangling destination symlinks fail closed.
+Equivalent validated skill contents are treated as unchanged even when ZIP
+encoding differs.
+
 ## Native artifact reads and comments over MCP
 
 Gateway-bound sessions expose `artifact_list`, `artifact_get`,

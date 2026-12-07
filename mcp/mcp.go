@@ -156,6 +156,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		tools = append(tools, specMCPTools...)
 		tools = append(tools, remotePatternTools...)
 		tools = append(tools, indexedQueryTools...)
+		tools = append(tools, skillSyncTools...)
 		if !standalone {
 			tools = append(tools, submitWorkMCPTool())
 		}
@@ -237,6 +238,9 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 			return callSubmitWorkMCP(callCtx, client, project, conversationID, directory, origin, selectedGoal, preferencesPath, args)
 		}
 		if nativeRequested {
+			if isSkillSyncTool(name) {
+				return callSkillSync(callCtx, client, runner.workingDirectory(), name, args), nil
+			}
 			if isRemotePatternTool(name) {
 				return callRemotePattern(callCtx, client, binding, name, args), nil
 			}

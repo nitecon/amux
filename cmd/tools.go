@@ -22,6 +22,7 @@ func toolsCommand() *cli.Command {
 			toolsFindFilesCommand(),
 			toolsOKFCommand(),
 			toolsPatternsCommand(),
+			toolsSyncCommand(),
 			{
 				Name: "summary", Usage: "Summarize current checkout files", ArgsUsage: "[PATH]",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
