@@ -66,7 +66,8 @@ func memoryOKFCommand() *cli.Command {
 			return err
 		},
 	}}
-	return &cli.Command{Name: "okf", Usage: "Read or validate memory OKF documents", Commands: append(commands, memoryOKFReadCommands()...)}
+	commands = append(commands, memoryOKFPutCommand())
+	return &cli.Command{Name: "okf", Usage: "Manage current memory OKF documents", Commands: append(commands, memoryOKFReadCommands()...)}
 }
 
 func memoryOKFError(cmd *cli.Command, err error, validation bool) error {
