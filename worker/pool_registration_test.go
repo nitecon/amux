@@ -142,8 +142,8 @@ func TestPoolPresenceRejectsWrongLocalRepositoryBeforeAdvertising(t *testing.T) 
 }
 
 func TestPoolPresenceRetriesLostRegistrationAckWithCurrentOwnerAndStableLifetime(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	setupStarted := time.Now()
+	ctx := t.Context()
 	trace := make(chan registrationTrace, 8)
 	transport := &loseRegistrationAck{base: http.DefaultTransport, trace: trace}
 	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "", false, transport)
@@ -181,8 +181,12 @@ func TestPoolPresenceRetriesLostRegistrationAckWithCurrentOwnerAndStableLifetime
 	}
 	currentOwner := currentRun.Owner
 	clientRun := uuid.NewString()
+	setupElapsed := time.Since(setupStarted)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	executionStarted := time.Now()
 	if err := poolPresence(ctx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, ClientRun: clientRun}, *pool, current, true); err != nil {
-		t.Fatal(err)
+		t.Fatalf("registration after setup %s and execution %s: %v", setupElapsed, time.Since(executionStarted), err)
 	}
 	if transport.calls.Load() != 2 {
 		t.Fatalf("registration attempts=%d, want lost acknowledgement and idempotent retry", transport.calls.Load())

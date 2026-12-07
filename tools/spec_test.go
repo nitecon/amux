@@ -59,7 +59,13 @@ func TestLoadSpecSource(t *testing.T) {
 	if err != nil || absolute.FileBodies["one.md"] != "two" {
 		t.Fatalf("absolute selection: %+v %v", absolute, err)
 	}
-	if _, err = LoadSpecSource(t.Context(), roots[0], "missing/../manifest.json"); err == nil {
+	throughMissing, err := LoadSpecSource(t.Context(), roots[0], "missing/../manifest.json")
+	if runtime.GOOS == "windows" {
+		// Win32 normalizes ordinary paths before opening them.
+		if err != nil || throughMissing.Title != "Feature" || throughMissing.FileBodies["one.md"] != "one" || !strings.Contains(string(throughMissing.Manifest), "9007199254740993") {
+			t.Fatalf("normalized manifest: %+v %v", throughMissing, err)
+		}
+	} else if err == nil {
 		t.Fatal("missing intermediate path accepted")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
