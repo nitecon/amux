@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -16,6 +18,32 @@ import (
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/storage"
 )
+
+func TestMemoryProjectsRejectsInvalidArgumentsBeforeNetwork(t *testing.T) {
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{"projects":[]}`))
+	}))
+	defer server.Close()
+	c, err := client.New(server.URL, "fixture", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{`null`, `[]`, `{"format":null}`, `{"format":"bad"}`, `{"other":1}`, `{"format":42}`} {
+		result := callMemoryProjects(t.Context(), c, "demo", json.RawMessage(raw))
+		if !result.IsError {
+			t.Fatalf("accepted %s: %+v", raw, result)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("invalid arguments made %d requests", calls.Load())
+	}
+	result := callMemoryProjects(t.Context(), c, "demo", json.RawMessage(`{"format":"xml"}`))
+	if result.IsError || len(result.Content) != 1 || result.Content[0].Text != `<projects count="0"/>` || calls.Load() != 1 {
+		t.Fatalf("explicit XML result=%+v calls=%d", result, calls.Load())
+	}
+}
 
 func TestMemoryProjectsMCPRealGateway(t *testing.T) {
 	store, err := storage.Open(t.Context(), filepath.Join(t.TempDir(), "gateway.db"))
@@ -58,7 +86,7 @@ func TestMemoryProjectsMCPRealGateway(t *testing.T) {
 				Type       string         `json:"type"`
 				Properties map[string]any `json:"properties"`
 			}
-			if e = json.Unmarshal(encoded, &schema); e != nil || schema.Type != "object" || schema.Properties == nil || len(schema.Properties) != 0 {
+			if e = json.Unmarshal(encoded, &schema); e != nil || schema.Type != "object" || len(schema.Properties) != 1 || schema.Properties["format"] == nil {
 				t.Fatalf("schema=%s err=%v", encoded, e)
 			}
 		}
@@ -95,6 +123,20 @@ func TestMemoryProjectsMCPRealGateway(t *testing.T) {
 	}
 	if got := call(); got != "<projects count=\"2\">\n*demo (2)\n other&lt;&amp; (1)\n</projects>" {
 		t.Fatalf("projects=%q", got)
+	}
+	jsonResult, e := session.CallTool(ctx, &sdk.CallToolParams{Name: "memory_projects", Arguments: json.RawMessage(`{"format":"json"}`)})
+	var inventory memory.ProjectsResponse
+	if e != nil || jsonResult.IsError || json.Unmarshal([]byte(codeSymbolText(t, jsonResult)), &inventory) != nil {
+		t.Fatalf("JSON inventory: %+v %v", jsonResult, e)
+	}
+	var deadFound bool
+	for _, project := range inventory.Projects {
+		if project.ProjectIdent == "dead" {
+			deadFound = project.MemoryCount == 0 && project.ServerRevision == 2
+		}
+	}
+	if !deadFound {
+		t.Fatalf("missing empty project clock: %+v", inventory)
 	}
 	local, localCtx := connectCodeSymbolMCP(t, home, t.TempDir(), checkout, false)
 	defer local.Close()

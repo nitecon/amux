@@ -123,17 +123,33 @@ func TestNativeMemoryExtraToolsPrivateGateway(t *testing.T) {
 	call("memory_okf_get", map[string]any{"target": put.GatewayMemoryID}, true)
 	scopeClock := func(project string) int64 {
 		t.Helper()
-		var revision int64
-		if err := store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
-			var err error
-			revision, err = tx.Revision(ctx, project)
-			return err
-		}); err != nil {
+		got := call("memory_projects", map[string]any{"format": "json"}, false)
+		var inventory memory.ProjectsResponse
+		if err := json.Unmarshal([]byte(got), &inventory); err != nil {
 			t.Fatal(err)
 		}
-		return revision
+		for _, entry := range inventory.Projects {
+			if entry.ProjectIdent == project {
+				return entry.ServerRevision
+			}
+		}
+		t.Fatalf("missing project %s in %s", project, got)
+		return 0
 	}
 	clock := scopeClock("demo")
+	var remaining []storage.GatewayMemory
+	if got := call("memory_recall", map[string]any{}, false); json.Unmarshal([]byte(got), &remaining) != nil {
+		t.Fatalf("recall=%s", got)
+	}
+	var maxLive int64
+	for _, record := range remaining {
+		if record.ServerRevision > maxLive {
+			maxLive = record.ServerRevision
+		}
+	}
+	if clock <= maxLive {
+		t.Fatalf("scope clock=%d does not exceed latest live revision=%d after deletion", clock, maxLive)
+	}
 	call("memory_move", map[string]any{"to": memory.GlobalScopeIdent, "base_revision": clock}, true)
 	call("memory_move", map[string]any{"id": id, "all": true, "to": memory.GlobalScopeIdent, "base_revision": clock}, true)
 	call("memory_move", map[string]any{"id": id, "apply": true, "to": memory.GlobalScopeIdent, "base_revision": clock}, true)

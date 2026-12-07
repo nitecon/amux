@@ -60,7 +60,8 @@ applying deletion. `amux memory okf get` and `memory_okf_get` return a stored
 document snapshot. Bound MCP memory tools use the gateway and share record IDs.
 For a whole-scope move, CLI `memory move --all` previews and `--all --apply`
 executes; MCP `memory_move` uses `all: true` and optional `apply: true`.
-Supply the source scope revision. The entire move commits together and preserves
+Obtain the source scope revision from CLI `amux memory projects` or MCP
+`memory_projects` with `format: "json"`. The entire move commits together and preserves
 IDs; inspect an uncertain result before retrying with a new revision.
 
 For deletion by query, `amux memory forget --query QUERY` previews up to five

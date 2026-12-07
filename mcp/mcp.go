@@ -234,7 +234,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 				}
 			}
 			if name == "memory_projects" {
-				return callMemoryProjects(callCtx, memoryClient, memoryProject), nil
+				return callMemoryProjects(callCtx, memoryClient, memoryProject, args), nil
 			}
 			if isMemoryExtra(name) {
 				return callMemoryExtra(callCtx, memoryClient, memoryProject, name, args), nil
