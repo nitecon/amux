@@ -165,6 +165,13 @@ as in the pinned memory application. The complete OKF document, including
 metadata, is limited to 1 MiB; content is never truncated. Legacy push and
 import retain their existing identity and unknown-baseline rules.
 
+`amux memory context --project ID QUERY` uses the same ranked retrieval and
+filters as `memory search`, rendering scope-labeled text bounded to 10,000 UTF-8
+bytes. Gateway errors are returned to the caller. Startup and per-turn recall
+share this formatter, retain their five-result limit, and remain fail-soft.
+List and recall hide verified current supersession, matching the pinned
+default visibility policy; an exact-ID get remains available for cleanup.
+
 ## Pinned references
 
 | Reference | Pinned release and artifact evidence | Source and license evidence |

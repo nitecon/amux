@@ -32,6 +32,13 @@ func FilterCurrentRecords(ctx context.Context, gateway RecordTransport, project 
 	}
 	matched := make([]storage.GatewayMemory, 0, len(records))
 	for _, record := range records {
+		hidden, err := importedSuperseded(record)
+		if err != nil {
+			return nil, err
+		}
+		if hidden {
+			continue
+		}
 		if filter.MemoryType != "" && record.MemoryType != filter.MemoryType {
 			continue
 		}

@@ -143,3 +143,28 @@ func TestTurnRecallCancellationAndResultLimit(t *testing.T) {
 		t.Fatalf("result limit: %q", got)
 	}
 }
+
+func TestFormatRecallPreservesOrderAndBoundsUTF8(t *testing.T) {
+	results := []RetrievalResult{
+		{Memory: storage.GatewayMemory{ProjectIdent: "demo", Content: "local"}},
+		{Memory: storage.GatewayMemory{ProjectIdent: GlobalScopeIdent, Content: "global"}},
+		{Memory: storage.GatewayMemory{ProjectIdent: "other", Content: "prior"}},
+		{Memory: storage.GatewayMemory{ProjectIdent: "demo", Content: "deleted", Tombstone: true}},
+		{Memory: storage.GatewayMemory{ProjectIdent: "demo", Content: strings.Repeat("界", 8000) + string([]byte{0xff})}},
+	}
+	out := FormatRecall("demo", results)
+	if !strings.HasPrefix(out, "[bound project: demo] local\n[global: __global__] global\n[prior art: other] prior\n") || strings.Contains(out, "deleted") || len(out) > 10000 || !utf8.ValidString(out) {
+		t.Fatalf("format size=%d valid=%v prefix=%q", len(out), utf8.ValidString(out), out[:min(len(out), 100)])
+	}
+	many := make([]RetrievalResult, 7)
+	for i := range many {
+		many[i].Memory = storage.GatewayMemory{ProjectIdent: "demo", Content: fmt.Sprintf("item-%d", i)}
+	}
+	if got := FormatRecall("demo", many); !strings.Contains(got, "item-6") {
+		t.Fatalf("explicit formatter incorrectly capped at five: %q", got)
+	}
+	invalid := FormatRecall("demo", []RetrievalResult{{Memory: storage.GatewayMemory{ProjectIdent: "demo", Content: string([]byte{0xff}) + "valid"}}})
+	if !utf8.ValidString(invalid) || !strings.Contains(invalid, "�valid") {
+		t.Fatalf("invalid UTF-8 was not repaired: %q", invalid)
+	}
+}

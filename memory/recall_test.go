@@ -114,3 +114,22 @@ func TestFilterCurrentRecordsIgnoresEmptyTagFilters(t *testing.T) {
 		t.Fatalf("empty filter %+v %v", got, err)
 	}
 }
+
+func TestFilterCurrentRecordsHidesOnlyCurrentSupersession(t *testing.T) {
+	const hidden = "a36b4afa-be55-4436-8449-a9bb94df2372"
+	provenance := func(revision int64) any {
+		return map[string]any{importProvenanceKey: importProvenance{Kind: "agent-memory-import-v1", Sources: map[string]importStamp{"fixture": {Revision: revision, Metadata: json.RawMessage(`{"superseded_by":"replacement"}`)}}}}
+	}
+	fixture := &lookupFixture{records: map[string][]storage.GatewayMemory{"selected": {
+		{ID: hidden, ProjectIdent: "selected", ServerRevision: 1, Provenance: provenance(1)},
+		{ID: "stale-receipt", ProjectIdent: "selected", ServerRevision: 2, Provenance: provenance(1)},
+	}}, reads: map[string]int{}}
+	got, err := FilterCurrentRecords(t.Context(), fixture, "selected", CurrentFilter{})
+	if err != nil || len(got) != 1 || got[0].ID != "stale-receipt" {
+		t.Fatalf("visible=%+v error=%v", got, err)
+	}
+	record, err := CurrentRecord(t.Context(), fixture, "selected", hidden)
+	if err != nil || record.ID != hidden {
+		t.Fatalf("explicit current lookup lost superseded record: %+v %v", record, err)
+	}
+}

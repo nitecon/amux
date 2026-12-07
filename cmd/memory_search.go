@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 
 	"github.com/nitecon/amux/memory"
 	"github.com/urfave/cli/v3"
@@ -10,39 +11,59 @@ import (
 func memorySearchCommand() *cli.Command {
 	return &cli.Command{
 		Name: "search", Usage: "Rank current project memories, global guidance and authorized prior art using hybrid retrieval", ArgsUsage: "QUERY",
-		Flags: append(memoryScopeFlags(),
-			&cli.IntFlag{Name: "limit", Value: 10, Usage: "Maximum results (0 uses the default; maximum 100)"},
-			&cli.StringFlag{Name: "concept-type", Usage: "Filter by concept type"},
-			&cli.StringFlag{Name: "tag", Usage: "Filter by tag"},
-			&cli.BoolFlag{Name: "rerank", Value: true, Usage: "Rerank results"},
-		),
+		Flags: memoryRetrievalFlags(),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if err := exactArguments(cmd, 1); err != nil {
-				return err
-			}
-			request := memory.RetrievalRequest{Query: cmd.Args().First(), Limit: cmd.Int("limit"), ConceptType: cmd.String("concept-type"), Tag: cmd.String("tag")}
-			if cmd.IsSet("rerank") {
-				rerank := cmd.Bool("rerank")
-				request.Rerank = &rerank
-			}
-			if err := memory.ValidateRetrievalRequest(request); err != nil {
-				return err
-			}
-			project, err := commandMemoryProject(cmd)
-			if err != nil {
-				return err
-			}
-			gateway, err := configuredGateway()
-			if err != nil {
-				return err
-			}
-			result, err := gateway.RetrieveMemories(ctx, project, request)
+			result, _, err := memoryRetrieve(ctx, cmd)
 			if err != nil {
 				return err
 			}
 			return writeMemoryJSON(cmd, result)
 		},
 	}
+}
+
+func memoryRetrievalFlags() []cli.Flag {
+	return append(memoryScopeFlags(),
+		&cli.IntFlag{Name: "limit", Value: 10, Usage: "Maximum results (0 uses the default; maximum 100)"},
+		&cli.StringFlag{Name: "concept-type", Usage: "Filter by concept type"},
+		&cli.StringFlag{Name: "tag", Usage: "Filter by tag"},
+		&cli.BoolFlag{Name: "rerank", Value: true, Usage: "Rerank results"},
+	)
+}
+
+func memoryRetrieve(ctx context.Context, cmd *cli.Command) (*memory.RetrievalResponse, string, error) {
+	if err := exactArguments(cmd, 1); err != nil {
+		return nil, "", err
+	}
+	request := memory.RetrievalRequest{Query: cmd.Args().First(), Limit: cmd.Int("limit"), ConceptType: cmd.String("concept-type"), Tag: cmd.String("tag")}
+	if cmd.IsSet("rerank") {
+		value := cmd.Bool("rerank")
+		request.Rerank = &value
+	}
+	if err := memory.ValidateRetrievalRequest(request); err != nil {
+		return nil, "", err
+	}
+	project, err := commandMemoryProject(cmd)
+	if err != nil {
+		return nil, "", err
+	}
+	gateway, err := configuredGateway()
+	if err != nil {
+		return nil, "", err
+	}
+	result, err := gateway.RetrieveMemories(ctx, project, request)
+	return result, project, err
+}
+
+func memoryContextCommand() *cli.Command {
+	return &cli.Command{Name: "context", Usage: "Render bounded current memory context for a query", ArgsUsage: "QUERY", Flags: memoryRetrievalFlags(), Action: func(ctx context.Context, cmd *cli.Command) error {
+		response, project, err := memoryRetrieve(ctx, cmd)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(cmd.Writer, memory.FormatRecall(project, response.Results))
+		return err
+	}}
 }
 
 func memoryRebuildSearchCommand() *cli.Command {

@@ -36,11 +36,17 @@ func retrieveRecall(ctx context.Context, transport RetrievalTransport, project, 
 	if err != nil || ctx.Err() != nil || response == nil {
 		return ""
 	}
+	results := response.Results
+	if len(results) > 5 {
+		results = results[:5]
+	}
+	return FormatRecall(project, results)
+}
+
+// FormatRecall renders scope-labeled current results, bounded to 10,000 UTF-8 bytes.
+func FormatRecall(project string, results []RetrievalResult) string {
 	var out strings.Builder
-	for i, result := range response.Results {
-		if i == 5 {
-			break
-		}
+	for _, result := range results {
 		item := result.Memory
 		if item.Tombstone || strings.TrimSpace(item.Content) == "" || item.ProjectIdent == "" {
 			continue
