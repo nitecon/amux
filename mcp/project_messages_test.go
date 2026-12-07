@@ -240,6 +240,31 @@ func TestNativeProjectMessageMCPUsesBoundProjectAndSession(t *testing.T) {
 	if err != nil || sdkMessage == nil || sdkMessage.Content != "SDK-native message" || sdkMessage.AgentID == nil || *sdkMessage.AgentID != author.SessionID {
 		t.Fatalf("SDK stored message=%+v %v", sdkMessage, err)
 	}
+	invalidResolve, err := session.CallTool(sdkCtx, &sdk.CallToolParams{Name: "project_message_resolve", Arguments: map[string]any{"id": sdkReceipt.MessageID, "body": "not a resolve argument"}})
+	if err == nil && !invalidResolve.IsError {
+		t.Fatalf("SDK accepted a field belonging to another message operation: %+v", invalidResolve)
+	}
+	unchanged, err := store.ProjectMessage(ctx, "alpha", sdkReceipt.MessageID)
+	if err != nil || unchanged == nil || unchanged.ResolvedAt != nil {
+		t.Fatalf("invalid resolve changed the message: %+v %v", unchanged, err)
+	}
+	const exactTimestamp int64 = 9007199254740993
+	precise, err := session.CallTool(sdkCtx, &sdk.CallToolParams{Name: "project_message_send", Arguments: map[string]any{"body": "exact numeric argument", "event_at": exactTimestamp}})
+	if err != nil || precise.IsError || len(precise.Content) != 1 {
+		t.Fatalf("SDK precise argument result=%+v %v", precise, err)
+	}
+	preciseText, ok := precise.Content[0].(*sdk.TextContent)
+	if !ok {
+		t.Fatalf("SDK content=%T", precise.Content[0])
+	}
+	var preciseReceipt gatewayclient.ProjectMessageReceipt
+	if err := json.Unmarshal([]byte(preciseText.Text), &preciseReceipt); err != nil {
+		t.Fatal(err)
+	}
+	preciseMessage, err := store.ProjectMessage(ctx, "alpha", preciseReceipt.MessageID)
+	if err != nil || preciseMessage == nil || preciseMessage.EventAt == nil || *preciseMessage.EventAt != exactTimestamp {
+		t.Fatalf("SDK changed a numeric argument: %+v %v", preciseMessage, err)
+	}
 	spoof, err := session.CallTool(sdkCtx, &sdk.CallToolParams{Name: "project_message_send", Arguments: map[string]any{"body": "spoof", "agent_id": "foreign"}})
 	if err == nil && !spoof.IsError {
 		t.Fatalf("SDK accepted identity override: %+v", spoof)

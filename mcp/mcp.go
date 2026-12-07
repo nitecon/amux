@@ -103,7 +103,9 @@ func Start(ctx context.Context, transport sdk.Transport, binding Binding) error 
 	catalog := mcpTools(ctx, client, workerBinding, directory, settings.WorkPreferences, selectedGoal, binding.Standalone)
 	server := sdk.NewServer(&sdk.Implementation{Name: "amux", Version: "1.0.0"}, &sdk.ServerOptions{Instructions: catalog.instructions})
 	for _, tool := range catalog.tools {
-		server.AddTool(&sdk.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		sdk.AddTool(server, &sdk.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema}, func(ctx context.Context, req *sdk.CallToolRequest, _ map[string]json.RawMessage) (*sdk.CallToolResult, any, error) {
+			// Dispatch the original bytes so schema validation cannot rewrite
+			// numeric arguments. Tool adapters retain their existing defaults.
 			args := req.Params.Arguments
 			if len(args) == 0 {
 				args = json.RawMessage(`{}`)
@@ -116,7 +118,7 @@ func Start(ctx context.Context, transport sdk.Transport, binding Binding) error 
 			if err != nil {
 				output.SetError(err)
 			}
-			return output, nil
+			return output, nil, nil
 		})
 	}
 	err = server.Run(ctx, transport)
