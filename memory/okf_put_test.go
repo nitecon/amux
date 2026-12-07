@@ -54,6 +54,10 @@ func TestPutCurrentOKFStructuredCASAndProjection(t *testing.T) {
 	if json.Unmarshal(gatewayMemoryProvenance(current.Provenance), &root) != nil || json.Unmarshal(root[currentSnapshotKey], &state) != nil {
 		t.Fatal("current state missing")
 	}
+	var imported importProvenance
+	if json.Unmarshal(root[importProvenanceKey], &imported) != nil || imported.Sources["fixture:"+id].SnapshotJSON != "" {
+		t.Fatal("OKF put retained stale import snapshot")
+	}
 	snapshot, err := ParseLegacySnapshot([]byte(state.SnapshotJSON), state.SemanticHash)
 	if err != nil {
 		t.Fatal(err)

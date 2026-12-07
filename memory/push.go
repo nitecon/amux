@@ -591,6 +591,13 @@ func updateGatewayMemory(ctx context.Context, tx *storage.GatewayMemoryTx, proje
 	record.UpdatedAt = gatewayMemoryNow()
 	record.TombstonedAt = nil
 	record.Tombstone = false
+	if record.Provenance != nil {
+		cleaned, err := scrubStaleImportBodies(gatewayMemoryProvenance(record.Provenance), revision, false)
+		if err != nil {
+			return storage.GatewayMemory{}, err
+		}
+		record.Provenance = cleaned
+	}
 	if err := tx.UpdateMemory(ctx, record); err != nil {
 		return storage.GatewayMemory{}, err
 	}

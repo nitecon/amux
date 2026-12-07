@@ -277,6 +277,22 @@ func importCurrentItem(ctx context.Context, tx *storage.GatewayMemoryTx, project
 		}
 		record.ServerRevision = revision
 		record.UpdatedAt = gatewayMemoryNow()
+		encoded, err := json.Marshal(root)
+		if err != nil {
+			return result, err
+		}
+		cleaned, err := scrubStaleImportBodies(encoded, record.ServerRevision, false)
+		if err != nil {
+			return result, err
+		}
+		if err := json.Unmarshal(cleaned, &root); err != nil {
+			return result, err
+		}
+		if raw, ok := root[importProvenanceKey]; ok {
+			if err := json.Unmarshal(raw, &provenance); err != nil {
+				return result, err
+			}
+		}
 	}
 	if !plain && (!exists || len(record.OKF) == 0) {
 		record.OKF = envelope
@@ -302,7 +318,7 @@ func importCurrentItem(ctx context.Context, tx *storage.GatewayMemoryTx, project
 		mappedBase = previous.MappedBase
 	}
 	provenance.Sources[key] = importStamp{SourceSHA256: request.SourceSHA256, LegacyID: item.LegacyID, SnapshotJSON: item.SnapshotJSON, SemanticHash: item.SemanticHash, SourceRevision: item.SourceRevision, Metadata: item.SourceMetadata, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt, AccessCount: item.AccessCount, Revision: record.ServerRevision, MappedBase: mappedBase}
-	state, err := json.Marshal(provenance)
+	state, err := marshalImportProvenance(root[importProvenanceKey], provenance)
 	if err != nil {
 		return result, err
 	}

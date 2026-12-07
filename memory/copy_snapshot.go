@@ -19,6 +19,7 @@ func copySnapshot(source storage.GatewayMemory, snapshot *LegacySnapshot, id, ta
 			fields[name] = snapshot.Fields[name]
 		}
 	} else {
+		descriptionFields := []string{"agent", "source_file", "content_raw", "condenser_version"}
 		var root map[string]json.RawMessage
 		var imported importProvenance
 		if json.Unmarshal(gatewayMemoryProvenance(source.Provenance), &root) == nil && json.Unmarshal(root[importProvenanceKey], &imported) == nil && imported.Kind == "agent-memory-import-v1" {
@@ -31,8 +32,19 @@ func copySnapshot(source storage.GatewayMemory, snapshot *LegacySnapshot, id, ta
 				if json.Unmarshal(stamp.Metadata, &metadata) != nil || metadata == nil {
 					return nil, fmt.Errorf("invalid source import metadata")
 				}
+				// A scrubbed stale receipt carries no descriptive claim.
+				hasDescription := false
+				for _, name := range descriptionFields {
+					if _, present := metadata[name]; present {
+						hasDescription = true
+						break
+					}
+				}
+				if !hasDescription {
+					continue
+				}
 				if selected != nil {
-					for _, name := range []string{"agent", "source_file", "content_raw", "condenser_version"} {
+					for _, name := range descriptionFields {
 						if !bytes.Equal(selected[name], metadata[name]) {
 							return nil, fmt.Errorf("ambiguous source import metadata")
 						}
@@ -42,7 +54,7 @@ func copySnapshot(source storage.GatewayMemory, snapshot *LegacySnapshot, id, ta
 			}
 			// An older receipt cannot establish current source metadata. The
 			// copy uses canonical content and leaves those fields unset.
-			for _, name := range []string{"agent", "source_file", "content_raw", "condenser_version"} {
+			for _, name := range descriptionFields {
 				if raw, present := selected[name]; present {
 					var value *string
 					if json.Unmarshal(raw, &value) != nil {

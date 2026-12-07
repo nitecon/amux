@@ -157,6 +157,10 @@ func TestMoveImportedSnapshotPreservesLifecycleAndAliasesMappedSource(t *testing
 		t.Fatal(err)
 	}
 	var afterImport importProvenance
+	for key, stamp := range beforeImport.Sources {
+		stamp.SnapshotJSON = ""
+		beforeImport.Sources[key] = stamp
+	}
 	if err := json.Unmarshal(provenance[importProvenanceKey], &afterImport); err != nil || !reflect.DeepEqual(beforeImport, afterImport) {
 		t.Fatalf("source import receipts changed during move: before=%+v after=%+v err=%v", beforeImport, afterImport, err)
 	}

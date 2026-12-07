@@ -69,8 +69,15 @@ func TestStructuredUpdateBootstrapsThenRetainsCurrentSnapshot(t *testing.T) {
 	if err := json.Unmarshal(gatewayMemoryProvenance(updated.Provenance), &root); err != nil {
 		t.Fatal(err)
 	}
+	expected, err := scrubStaleImportBodies(beforeRaw, updated.ServerRevision, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(expected, &oldRoot); err != nil {
+		t.Fatal(err)
+	}
 	if !sameAppliedMetadata(oldRoot[importProvenanceKey], root[importProvenanceKey]) {
-		t.Fatal("original import stamps changed")
+		t.Fatal("import receipt changed beyond stale body cleanup")
 	}
 	var current currentSnapshot
 	if err := json.Unmarshal(root[currentSnapshotKey], &current); err != nil {

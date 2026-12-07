@@ -112,9 +112,23 @@ func Move(ctx context.Context, store *storage.Store, sourceProject string, reque
 		if err != nil {
 			return err
 		}
+		if record.Provenance != nil {
+			cleaned, err := scrubStaleImportBodies(gatewayMemoryProvenance(record.Provenance), record.ServerRevision, false)
+			if err != nil {
+				return err
+			}
+			record.Provenance = cleaned
+		}
 		moved, err := prepareMemoryMove(record, sourceProject, targetProject, targetRevision)
 		if err != nil {
 			return err
+		}
+		if len(record.OKF) != 0 && moved.Provenance != nil {
+			cleaned, err := scrubStaleImportBodies(gatewayMemoryProvenance(moved.Provenance), record.ServerRevision, true)
+			if err != nil {
+				return err
+			}
+			moved.Provenance = cleaned
 		}
 		moved.ServerRevision = targetRevision
 		moved.UpdatedAt = time.Now().UnixMilli()
@@ -234,11 +248,29 @@ func movePlainImportProvenance(value any, targetRevision int64) (json.RawMessage
 	if json.Unmarshal(importRaw, &imported) != nil || imported.Kind != "agent-memory-import-v1" || imported.Sources == nil {
 		return nil, fmt.Errorf("invalid imported memory lifecycle metadata")
 	}
-	for key, stamp := range imported.Sources {
-		stamp.Revision = targetRevision
-		imported.Sources[key] = stamp
+	var fields map[string]json.RawMessage
+	var sources map[string]json.RawMessage
+	if json.Unmarshal(importRaw, &fields) != nil || json.Unmarshal(fields["sources"], &sources) != nil || sources == nil {
+		return nil, fmt.Errorf("invalid imported memory lifecycle metadata")
 	}
-	encoded, err := json.Marshal(imported)
+	for key, raw := range sources {
+		var stamp map[string]json.RawMessage
+		if json.Unmarshal(raw, &stamp) != nil || stamp == nil {
+			return nil, fmt.Errorf("invalid imported memory source")
+		}
+		stamp["gateway_revision"], _ = json.Marshal(targetRevision)
+		encoded, err := json.Marshal(stamp)
+		if err != nil {
+			return nil, err
+		}
+		sources[key] = encoded
+	}
+	encoded, err := json.Marshal(sources)
+	if err != nil {
+		return nil, err
+	}
+	fields["sources"] = encoded
+	encoded, err = json.Marshal(fields)
 	if err != nil {
 		return nil, err
 	}

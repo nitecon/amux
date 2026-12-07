@@ -188,6 +188,13 @@ as in the pinned memory application. The complete OKF document, including
 metadata, is limited to 1 MiB; content is never truncated. Legacy push and
 import retain their existing identity and unknown-baseline rules.
 
+Writes remove obsolete body copies and stale descriptive/lifecycle claims from
+recognized import receipts, retaining import identity, hashes, revisions, access
+contributions and unknown fields. Current receipts remain intact. This cleanup
+also prevents a later scope move from reviving stale annotations. It runs on
+affected writes; it does not scan untouched records or alter the current
+snapshot's legacy `content_raw` behavior.
+
 `amux memory context --project ID QUERY` uses the same ranked retrieval and
 filters as `memory search`, rendering scope-labeled text bounded to 10,000 UTF-8
 bytes. Gateway errors are returned to the caller. Startup and per-turn recall
