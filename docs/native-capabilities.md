@@ -119,8 +119,19 @@ from their current body/type/tags, with no invented semantic revision. Stored
 structured documents retain their bytes and embedded IDs; the receipt maps
 each gateway filename ID to its embedded document ID. Default export excludes
 superseded records; explicit selection can include them. Existing files and
-escaping symlinks are rejected. Physical re-import reconciliation remains
-incomplete; export is not claimed as a safe round trip.
+escaping symlinks are rejected. Receipts also capture each gateway revision.
+
+`amux memory okf import --project ID --root ROOT SOURCE` previews a single
+document or an exported bundle. `--apply` writes only after all documents pass
+preflight. Existing records require exact gateway UUID filenames; structured
+documents must retain their verified source IDs and semantic revisions. Plain
+records require `--baselines RECEIPT` from export, or an explicit UUID-to-gateway-
+revision JSON map. Writes reject changes to the captured gateway revision.
+`--new-ids` explicitly creates fresh records, preserving opaque relationship
+references without remapping them. Repeating that option can create duplicates;
+writes are not retried automatically. A partial failure returns receipts for
+completed items and identifies the failed or uncertain item. Import reads
+captured source bytes and never modifies or deletes the source bundle.
 
 ## Pinned references
 

@@ -14,6 +14,7 @@ import (
 
 type OKFExportItem struct {
 	GatewayMemoryID string `json:"gateway_memory_id"`
+	ServerRevision  int64  `json:"server_revision"`
 	DocumentID      string `json:"document_id,omitempty"`
 	Path            string `json:"path"`
 	ProjectedPlain  bool   `json:"projected_plain"`
@@ -84,7 +85,7 @@ func ExportCurrentOKF(ctx context.Context, gateway RecordTransport, project, roo
 			return nil, err
 		}
 		record := selected[id]
-		item := OKFExportItem{GatewayMemoryID: id, Path: filepath.ToSlash(filepath.Join("memories", id+".md"))}
+		item := OKFExportItem{GatewayMemoryID: id, ServerRevision: record.ServerRevision, Path: filepath.ToSlash(filepath.Join("memories", id+".md"))}
 		var document string
 		if len(record.OKF) == 0 && record.ConceptHash == nil {
 			document, err = projectPlainOKF(*record)

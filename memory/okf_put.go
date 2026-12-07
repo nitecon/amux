@@ -25,6 +25,10 @@ type OKFPutResult struct {
 // PutCurrentOKF replaces the complete document of a verified current snapshot.
 // Relationship targets are resolved only against the authorized selected scope.
 func PutCurrentOKF(ctx context.Context, gateway RecordTransport, project, id string, expectedSemanticRevision *int64, input io.Reader, dryRun bool) (*OKFPutResult, error) {
+	return putCurrentOKF(ctx, gateway, project, id, expectedSemanticRevision, nil, input, dryRun)
+}
+
+func putCurrentOKF(ctx context.Context, gateway RecordTransport, project, id string, expectedSemanticRevision, expectedGatewayRevision *int64, input io.Reader, dryRun bool) (*OKFPutResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -45,6 +49,9 @@ func PutCurrentOKF(ctx context.Context, gateway RecordTransport, project, id str
 	record, err := CurrentRecord(ctx, gateway, project, id)
 	if err != nil {
 		return nil, err
+	}
+	if expectedGatewayRevision != nil && record.ServerRevision != *expectedGatewayRevision {
+		return nil, ErrRecordConflict
 	}
 	var root map[string]json.RawMessage
 	if json.Unmarshal(gatewayMemoryProvenance(record.Provenance), &root) != nil || root == nil {
