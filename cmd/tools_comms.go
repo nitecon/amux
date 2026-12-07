@@ -33,7 +33,7 @@ func toolsCommsCommand() *cli.Command {
 			if err := exactArguments(cmd, count); err != nil {
 				return err
 			}
-			project, origin, err := tools.CommsContext(cmd.String("project"), cmd.String("agent-id"), true)
+			project, origin, err := tools.NativeSessionContext(cmd.String("project"), cmd.String("agent-id"), true)
 			if err != nil {
 				return err
 			}
@@ -90,7 +90,7 @@ func toolsCommsCommand() *cli.Command {
 		if err := noArguments(cmd); err != nil {
 			return err
 		}
-		project, origin, err := tools.CommsContext(cmd.String("project"), cmd.String("agent-id"), true)
+		project, origin, err := tools.NativeSessionContext(cmd.String("project"), cmd.String("agent-id"), true)
 		if err != nil {
 			return err
 		}
@@ -115,7 +115,7 @@ func toolsCommsCommand() *cli.Command {
 			if err != nil || id <= 0 {
 				return fmt.Errorf("message ID must be a positive integer")
 			}
-			project, origin, err := tools.CommsContext(cmd.String("project"), cmd.String("agent-id"), true)
+			project, origin, err := tools.NativeSessionContext(cmd.String("project"), cmd.String("agent-id"), true)
 			if err != nil {
 				return err
 			}
@@ -150,7 +150,7 @@ func toolsCommsCommand() *cli.Command {
 		if err := noArguments(cmd); err != nil {
 			return err
 		}
-		project, _, err := tools.CommsContext(cmd.String("project"), "", false)
+		project, _, err := tools.NativeSessionContext(cmd.String("project"), "", false)
 		if err != nil {
 			return err
 		}
@@ -176,7 +176,7 @@ func toolsCommsCommand() *cli.Command {
 		if err := noArguments(cmd); err != nil {
 			return err
 		}
-		project, origin, err := tools.CommsContext(cmd.String("project"), "", false)
+		project, origin, err := tools.NativeSessionContext(cmd.String("project"), "", false)
 		if err != nil {
 			project = ""
 		}

@@ -21,14 +21,20 @@ type SpecImportInput struct {
 	SourceDoc               *string           `json:"source_doc,omitempty"`
 	SourceArtifactID        *string           `json:"source_artifact_id,omitempty"`
 	SourceArtifactVersionID *string           `json:"source_artifact_version_id,omitempty"`
+	ActorDisplayName        *string           `json:"actor_display_name,omitempty"`
 }
 type SpecVersionInput struct {
-	VersionLabel    *string           `json:"version_label,omitempty"`
-	ParentVersionID *string           `json:"parent_version_id,omitempty"`
-	Body            *string           `json:"body,omitempty"`
-	Manifest        json.RawMessage   `json:"manifest"`
-	FileBodies      map[string]string `json:"file_bodies,omitempty"`
-	SourceDoc       *string           `json:"source_doc,omitempty"`
+	VersionLabel     *string           `json:"version_label,omitempty"`
+	ParentVersionID  *string           `json:"parent_version_id,omitempty"`
+	Body             *string           `json:"body,omitempty"`
+	Manifest         json.RawMessage   `json:"manifest"`
+	FileBodies       map[string]string `json:"file_bodies,omitempty"`
+	SourceDoc        *string           `json:"source_doc,omitempty"`
+	ActorDisplayName *string           `json:"actor_display_name,omitempty"`
+}
+type SpecAcceptInput struct {
+	VersionID        string  `json:"version_id"`
+	ActorDisplayName *string `json:"actor_display_name,omitempty"`
 }
 type SpecImportData struct {
 	Artifact storage.Artifact        `json:"artifact"`
@@ -122,7 +128,8 @@ func (c *Client) VersionSpec(ctx context.Context, project, id string, origin age
 	}
 	return out, nil
 }
-func (c *Client) AcceptSpec(ctx context.Context, project, id, version string, origin agent.Origin, opts ArtifactMutationOptions) (*ArtifactMutation[storage.ArtifactContribution], error) {
+func (c *Client) AcceptSpec(ctx context.Context, project, id string, origin agent.Origin, input SpecAcceptInput, opts ArtifactMutationOptions) (*ArtifactMutation[storage.ArtifactContribution], error) {
+	version := input.VersionID
 	if strings.TrimSpace(version) == "" {
 		return nil, fmt.Errorf("version identifier is required")
 	}
@@ -130,9 +137,6 @@ func (c *Client) AcceptSpec(ctx context.Context, project, id, version string, or
 	if err != nil {
 		return nil, err
 	}
-	input := struct {
-		Version string `json:"version_id"`
-	}{version}
 	out, err := specWrite[storage.ArtifactContribution](ctx, c, project, path, "artifact_version.accept artifact.write", origin, input, opts)
 	if err != nil {
 		return nil, err
