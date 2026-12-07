@@ -149,6 +149,11 @@ repeating enrichment is a no-op. Superseded records and plain records without
 a verified snapshot are reported as skipped. Partial failures return completed
 item receipts, with no automatic retry. Global scope uses `--scope global`.
 
+Memory `list` and `recall` accept `--agent` to match the descriptive agent in
+a verified current snapshot or current plain-import metadata. Stale source
+metadata is ignored; conflicting current sources produce an error. An
+authenticated execution ID is separate from this descriptive field.
+
 ## Pinned references
 
 | Reference | Pinned release and artifact evidence | Source and license evidence |
