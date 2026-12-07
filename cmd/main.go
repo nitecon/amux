@@ -50,6 +50,11 @@ func newCommand() *cli.Command {
 		Usage:   "Run the Amux desktop, server, or headless client",
 		Version: version,
 		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "migrate", Usage: "Import a verified legacy export (memory)"},
+			&cli.StringFlag{Name: "source", Usage: "Standalone SQLite export for --migrate"},
+			&cli.StringFlag{Name: "mapping", Usage: "Explicit JSON scope and record mappings for --migrate"},
+			&cli.StringFlag{Name: "backup", Usage: "Protected rollback SQLite backup path for --migrate --apply"},
+			&cli.BoolFlag{Name: "apply", Usage: "Apply the reviewed migration plan; otherwise preview only"},
 			&cli.BoolFlag{
 				Name:    "debug",
 				Aliases: []string{"d"},
@@ -57,13 +62,28 @@ func newCommand() *cli.Command {
 			},
 		},
 		Before: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+			for _, flag := range []string{"migrate", "source", "mapping", "backup", "apply"} {
+				if cmd.IsSet(flag) && cmd.Args().Len() != 0 {
+					return ctx, fmt.Errorf("--%s cannot be combined with another command or positional argument", flag)
+				}
+			}
 			zerolog.SetGlobalLevel(zerolog.InfoLevel)
 			if cmd.Bool("debug") {
 				zerolog.SetGlobalLevel(zerolog.DebugLevel)
 			}
 			return ctx, nil
 		},
-		Action: startDesktop,
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			if cmd.String("migrate") != "" {
+				return migrateLegacy(ctx, cmd)
+			}
+			for _, flag := range []string{"source", "mapping", "backup", "apply"} {
+				if cmd.IsSet(flag) {
+					return fmt.Errorf("--%s requires --migrate", flag)
+				}
+			}
+			return startDesktop(ctx, cmd)
+		},
 		Commands: []*cli.Command{updateCommand(), fleetCommand(), conversationCommand(),
 			toolsCommand(),
 			memoryCommand(),

@@ -237,6 +237,9 @@ func TestCurrentMemoryUpdateRequiresOKFWhenDocumentChanges(t *testing.T) {
 		t.Fatalf("document-backed no-op=%+v err=%v", noOp, err)
 	}
 	newContent := "updated concise content"
+	if _, err := memory.UpdateCurrent(ctx, &incompleteDocumentTransport{RecordTransport: client}, "documents", id, &newContent, nil, nil); !errors.Is(err, memory.ErrDocumentUpdateNeedsOKF) {
+		t.Fatalf("hash-backed memory without document update err=%v, want coordinated OKF error", err)
+	}
 	if _, err := memory.UpdateCurrent(ctx, client, "documents", id, &newContent, nil, nil); !errors.Is(err, memory.ErrDocumentUpdateNeedsOKF) {
 		t.Fatalf("document-backed content update err=%v, want coordinated OKF error", err)
 	}
@@ -259,6 +262,18 @@ func TestCurrentMemoryUpdateRequiresOKFWhenDocumentChanges(t *testing.T) {
 }
 
 type invalidEnvelopeTransport struct{ memory.RecordTransport }
+
+type incompleteDocumentTransport struct{ memory.RecordTransport }
+
+func (t *incompleteDocumentTransport) PullMemories(ctx context.Context, project string, req memory.PullRequest) (*memory.PullResponse, error) {
+	page, err := t.RecordTransport.PullMemories(ctx, project, req)
+	if err == nil && page != nil {
+		for i := range page.Memories {
+			page.Memories[i].OKF = nil
+		}
+	}
+	return page, err
+}
 
 func (t *invalidEnvelopeTransport) PullMemories(ctx context.Context, project string, req memory.PullRequest) (*memory.PullResponse, error) {
 	page, err := t.RecordTransport.PullMemories(ctx, project, req)

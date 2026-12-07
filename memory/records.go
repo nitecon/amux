@@ -252,7 +252,7 @@ func UpdateCurrent(ctx context.Context, gateway RecordTransport, project, id str
 			tags = &normalizedTags
 		}
 	}
-	if len(current.OKF) != 0 && (contentChanged || memoryType != nil || tagsChanged) {
+	if (len(current.OKF) != 0 || current.ConceptHash != nil) && (contentChanged || memoryType != nil || tagsChanged) {
 		return PushResult{}, ErrDocumentUpdateNeedsOKF
 	}
 	if !contentChanged && memoryType == nil && !tagsChanged {

@@ -12,6 +12,11 @@ described below; legacy import and Git-backed knowledge remain incomplete.
 
 ## Current decisions
 
+- Memory is independent of source code and Git/task history. Keep durable
+  explanations, decisions and reusable know-how here; use tasks and Git for
+  work chronology, code versions and changes. Do not import legacy memory
+  revisions into searchable memory or Git. Internal CAS revisions and import
+  retry stamps are bookkeeping, not a memory history feature.
 - Rank the bound project first, global memory second, then other projects only
   when the authenticated caller is authorized to read them. Enrolled sessions
   across machines share the same project corpus.
@@ -19,12 +24,69 @@ described below; legacy import and Git-backed knowledge remain incomplete.
   activity must preserve/update that aggregate without changing record content
   revisions.
 - Working context is task-owned and is not part of memory migration.
-- Use Git as durable knowledge history. Do not add canonical resource, version,
-  or history database tables. The three approved FTS/vector tables remain
-  derived search data, not canonical history.
+- Repository source and authored knowledge use Git history. Memories have no
+  Git storage or history feature. Do not add canonical resource, version, or
+  history database tables. The three approved FTS/vector tables remain derived
+  search data, not canonical history.
 - Legacy import is resumable and idempotent. Keep its source unchanged until
   verification succeeds; delegate any external-project mutation or cleanup to
   that project's owner.
+
+## Current-record import
+
+`amux --migrate memory` reads a standalone agent-memory v13 SQLite export.
+It does not read a live database with a nonempty WAL, migrate shared working
+context, publish a release, or clean up the source installation. Historical
+memory snapshots remain in the separate rollback export and never become
+search results. Source code and repository knowledge have their own Git path.
+
+Supply explicit mappings; local project labels, paths, source sync endpoints
+and old sync IDs are never treated as destination authority. For example:
+
+```json
+{
+  "source_namespace": "stable-device-installation-id",
+  "projects": [
+    {"source": "old-project-label", "destination": "gateway-project-ident"},
+    {"source": "__global__", "destination": "__global__"},
+    {"source": null, "destination": "explicit-unscoped-destination"}
+  ],
+  "records": {
+    "legacy-memory-uuid": {
+      "gateway_id": "verified-current-gateway-uuid",
+      "base_revision": 123
+    }
+  }
+}
+```
+
+Replace the example UUIDs with canonical UUIDs or omit `records` when there
+are no verified existing mappings. Every present source project value needs
+an exact mapping. A basename match is insufficient. Source namespace identifies
+one installation across repeated exports; do not invent a new namespace on
+each retry or reuse it for an independent installation.
+
+```sh
+amux --migrate memory --source /path/to/export.sqlite --mapping /path/to/map.json
+amux --migrate memory --source /path/to/export.sqlite --mapping /path/to/map.json \
+  --backup /private/rollback/export.sqlite --apply
+```
+
+Preview verifies the source and prints scope counts and planned identity
+mappings without gateway access or memory content.
+Apply first preserves an independent, hash-verified rollback copy, then uses
+the configured authenticated gateway. Each batch is submitted once and checked
+through non-counting pull. Conflicts, changed destinations and uncertain
+transport outcomes stop the run and preserve partial receipts. Rerun the same
+namespace and mappings to reconcile already imported records without duplicating
+their access contributions. No content-based merging or blind overwrite occurs.
+Access baselines stay unknown until all relevant device contributions have
+been accounted for, so these imports do not enable destructive pruning.
+
+The response deliberately reports `cleanup_ready: false`: this command verifies
+current records only. Source tombstones, sync metadata and older snapshots are
+retained in the rollback export for reconciliation; complete legacy retirement
+requires those checks and the remaining workflows before owner-led cleanup.
 
 ## Existing sync identity must be reconciled before import
 
@@ -42,8 +104,8 @@ gateways or aliases for one gateway. The audit stopped before gateway record
 queries rather than treating those links as authorized destination mappings;
 it did not contact the source endpoint with native client credentials. No
 source or destination records were changed. Before import, verify endpoint
-identity and explicit project/ID mappings, then compare destination revisions,
-hashes, deletion state and history. Equal aggregate counts cannot establish
+identity and explicit project/ID mappings, then compare current records,
+hashes and deletion state. Equal aggregate counts cannot establish
 that memories were transferred.
 
 The metadata-only audit and SQL are local under

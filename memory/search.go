@@ -420,6 +420,11 @@ func searchRerankEnabled(request RetrievalRequest) bool {
 func projectSearchRecord(record storage.GatewayMemory, now time.Time) (SearchDocument, ScopedResult, error) {
 	document := SearchDocument{Body: record.Content, Tags: record.Tags, ConceptType: record.MemoryType}
 	state := ScopedResult{ProjectIdent: record.ProjectIdent, ConceptType: record.MemoryType, Tags: record.Tags}
+	var err error
+	state.Superseded, err = importedSuperseded(record)
+	if err != nil {
+		return document, state, fmt.Errorf("invalid imported memory lifecycle: %w", err)
+	}
 	if len(record.OKF) == 0 {
 		return document, state, nil
 	}
