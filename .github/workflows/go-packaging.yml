@@ -137,6 +137,10 @@ jobs:
           package_name="amux-${{ matrix.platform }}-$package_id.${{ matrix.archive }}"
           go run ./cmd/amux-release package --bundle dist/install --target "${{ matrix.target }}" --revision "$GITHUB_SHA" --output "dist/$package_name" "${version_args[@]}"
           go run ./cmd/amux-release smoke --bundle "dist/$package_name" --target "${{ matrix.target }}" --revision "$GITHUB_SHA" --output dist/installed
+          if [ "$RUNNER_OS" = Linux ]; then
+            tar -czf "dist/amux-skill-$package_id.tar.gz" -C skills amux
+            tar -tzf "dist/amux-skill-$package_id.tar.gz"
+          fi
       - name: Verify upgrade with the shipped updater
         shell: bash
         run: |
@@ -159,6 +163,7 @@ jobs:
           name: amux-${{ matrix.platform }}-${{ github.sha }}
           path: |
             dist/amux-${{ matrix.platform }}-*.${{ matrix.archive }}
+            dist/amux-skill-*.tar.gz
             dist/amux-migrate-v0.12.0-${{ matrix.platform }}${{ matrix.ext }}
           if-no-files-found: error
           retention-days: 14
@@ -190,6 +195,7 @@ jobs:
           for asset in "amux-linux-x86_64-$TAG.tar.gz" "amux-windows-x86_64-$TAG.zip" "amux-macos-aarch64-$TAG.zip"; do
             cp "artifacts/amux-"*/"$asset" dist/
           done
+          cp "artifacts/amux-linux-x86_64-"*/"amux-skill-$TAG.tar.gz" dist/
           if [[ "$TAG" == v0.12.0 ]]; then
             for platform in linux-x86_64 windows-x86_64.exe macos-aarch64; do
               cp "artifacts/amux-"*/"amux-migrate-v0.12.0-$platform" dist/

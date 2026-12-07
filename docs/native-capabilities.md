@@ -507,3 +507,10 @@ escaped characters cannot be lost to the gateway's label LIKE query. The raw
 gateway API does not gain a separate categories field or category query here.
 Writes do not retry automatically after uncertain outcomes. Local catalog
 publish and `.patterns` workflows remain separate work.
+
+## Native Amux skill release asset
+
+The `amux-skill-<version>.tar.gz` release asset contains `amux/SKILL.md`. It is
+separate from the portable installation archives and updater. Users can place
+its `amux` directory in their agent's configured skill discovery location; the
+release does not install or enable it in any profile.

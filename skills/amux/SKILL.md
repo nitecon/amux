@@ -1,0 +1,34 @@
+---
+name: amux
+description: Work in an Amux-bound agent session using its task, checkout, communication, artifact, and memory tools.
+---
+
+Use the Amux MCP tools registered for the current session. The session binds its
+project, execution identity, and selected checkout. Keep project identity
+separate from directory names, and use the selected checkout for relative paths.
+For assigned work, read the assignment with `task_get`, use `task_comment` for
+progress, and use `task_ask` when a decision
+is needed. Use `task_agents` and `task_reassign` for an authorized handoff, and
+`submit_work` for the bound worker's submission when available. Check the
+registered tool schemas for arguments and availability.
+
+For checkout work, use `code_symbols` and `code_symbol` to inspect symbols,
+`code_search` for symbol or file search, and `code_read` for source. The native
+`amux tools` commands provide checkout operations; `--directory` selects the
+checkout and indexed commands also require the gateway project. Knowledge
+resource lookup and some search modes may still require the bundled helper.
+
+Use `project_message_*` and `project_messages_*` for authorized project
+communication. Use the `artifact_*`, `design_review_*`, `spec_*`, and
+`pattern_*` tools for their respective gateway workflows. A design review is
+separate from a task submission review. Resolve an inbox thread using its root
+message ID. Inspect the relevant record or thread before retrying a write whose
+outcome was not confirmed; a design-review create is not deduplicated, and a
+reused state-transition key can still apply a new state.
+
+For current gateway memories, use `amux memory projects` to inspect available
+project IDs, then select `--project ID` or `--scope global` explicitly with
+`amux memory list`, `get`, `store`, `update`, `forget`, or `search`. Current
+record IDs are exact gateway IDs. `amux memory okf get` returns the stored OKF
+document snapshot. Memory MCP tools and startup recall may still use the bundled
+memory helper; the native CLI does not imply those paths have been retired.
