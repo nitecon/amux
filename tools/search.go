@@ -23,6 +23,7 @@ type IndexGateway interface {
 type SearchOptions struct {
 	Type  string
 	File  string
+	Kind  *string
 	Limit int
 }
 
@@ -63,7 +64,7 @@ func Search(ctx context.Context, gateway IndexGateway, project, directory, query
 		return "", err
 	}
 	if kind == "symbol" {
-		symbols, err := findIndexedSymbols(ctx, index, query, options.File, options.Limit)
+		symbols, err := findIndexedSymbols(ctx, index, query, options.File, options.Kind, options.Limit)
 		if err != nil {
 			return "", err
 		}
@@ -98,7 +99,7 @@ func Search(ctx context.Context, gateway IndexGateway, project, directory, query
 	return out.String(), nil
 }
 
-func findIndexedSymbols(ctx context.Context, index *storage.CodeIndex, query, filePattern string, limit int) ([]SymbolRecord, error) {
+func findIndexedSymbols(ctx context.Context, index *storage.CodeIndex, query, filePattern string, kind *string, limit int) ([]SymbolRecord, error) {
 	var result []SymbolRecord
 	for _, file := range index.Files {
 		if err := ctx.Err(); err != nil {
@@ -112,7 +113,7 @@ func findIndexedSymbols(ctx context.Context, index *storage.CodeIndex, query, fi
 			return nil, fmt.Errorf("decode indexed symbols for %s: %w", file.Path, err)
 		}
 		for _, symbol := range symbols {
-			if sqliteLike(symbol.Name, "%"+query+"%") {
+			if (kind == nil || symbol.Kind == *kind) && sqliteLike(symbol.Name, "%"+query+"%") {
 				result = append(result, symbol)
 			}
 		}
@@ -158,7 +159,7 @@ func SymbolLookup(ctx context.Context, gateway IndexGateway, project, directory,
 		return "", fmt.Errorf("checkout identity changed after indexing")
 	}
 	directory = checkout.Directory
-	matches, err := findIndexedSymbols(ctx, index, name, "", 10)
+	matches, err := findIndexedSymbols(ctx, index, name, "", nil, 10)
 	if err != nil {
 		return "", err
 	}

@@ -70,7 +70,7 @@ func TestStandaloneMCPListsAndRunsOnlyAvailableBundledTools(t *testing.T) {
 	}
 	wantTools := map[string]bool{
 		"code_read": true, "code_search": true, "code_symbol": true, "code_symbols": true,
-		"doc_outline": true, "doc_section": true, "file_ops": true, "grep": true,
+		"doc_outline": true, "doc_section": true, "file_ops": true, "find_files": true, "grep": true,
 		"knowledge_get": true, "knowledge_graph": true, "list": true, "memory_get": true,
 		"memory_search": true, "memory_store": true, "memory_update": true, "memory_okf_validate": true, "okf_validate": true,
 		"project_summary": true, "sed": true, "tree": true,

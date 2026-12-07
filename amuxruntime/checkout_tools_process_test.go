@@ -76,7 +76,7 @@ func TestNativeCheckoutToolsOverProductionMCPWithoutHelpers(t *testing.T) {
 	}
 	wantTools := map[string]bool{
 		"code_read": true, "code_symbol": true, "code_symbols": true,
-		"doc_outline": true, "doc_section": true, "file_ops": true,
+		"doc_outline": true, "doc_section": true, "file_ops": true, "find_files": true,
 		"grep": true, "list": true, "memory_okf_validate": true, "okf_validate": true,
 		"project_summary": true, "sed": true, "tree": true,
 	}

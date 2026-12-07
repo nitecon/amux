@@ -32,13 +32,8 @@ func Summary(ctx context.Context, directory, path string) (string, error) {
 	}
 	files := make(map[string]int64)
 	err = walkCheckout(ctx, root, -1, func(relative string, entry os.DirEntry) {
-		full := filepath.Join(root, relative)
-		info, err := os.Stat(full)
-		if err != nil || !info.Mode().IsRegular() {
-			return
-		}
-		canonical, err := resolveFilesystemPath(full)
-		if err != nil || !withinDirectory(root, canonical) {
+		info, ok := checkoutFileInfo(root, relative)
+		if !ok {
 			return
 		}
 		files[filepath.ToSlash(relative)] = info.Size()
@@ -60,11 +55,7 @@ func Summary(ctx context.Context, directory, path string) (string, error) {
 		}
 		paths = append(paths, file)
 		totalSize += size
-		base := filepath.Base(file)
-		ext := strings.TrimPrefix(filepath.Ext(base), ".")
-		if strings.HasPrefix(base, ".") && !strings.Contains(base[1:], ".") {
-			ext = ""
-		}
+		ext := fileExtension(file)
 		if ext == "" {
 			continue
 		}

@@ -46,6 +46,8 @@ func TestToolsLocalIndexAndSearchCLI(t *testing.T) {
 	}{
 		{[]string{"tools", "--directory", root, "index", "--project", "local"}, "Indexed 1 files"},
 		{[]string{"tools", "--directory", root, "search", "--project", "local", "LocalNeedle"}, "LocalNeedle"},
+		{[]string{"tools", "--directory", root, "search", "--project", "local", "--kind", "fn", "LocalNeedle"}, "LocalNeedle"},
+		{[]string{"tools", "--directory", root, "find-files", "--extension", "go", "--limit", "1"}, "local.go"},
 		{[]string{"tools", "--directory", root, "search", "--project", "local", "--type", "file", "local.go"}, "local.go"},
 		{[]string{"tools", "--directory", root, "symbol", "--project", "local", "LocalNeedle"}, "func LocalNeedle()"},
 	} {
@@ -53,5 +55,9 @@ func TestToolsLocalIndexAndSearchCLI(t *testing.T) {
 		if err != nil || stderr != "" || !strings.Contains(out, tc.want) {
 			t.Fatalf("%v stdout=%q stderr=%q err=%v", tc.args, out, stderr, err)
 		}
+	}
+	out, stderr, err := runTextCommand(t, []string{"tools", "--directory", root, "search", "--project", "local", "--kind", "struct", "LocalNeedle"}, "")
+	if err != nil || stderr != "" || out != "" {
+		t.Fatalf("wrong kind stdout=%q stderr=%q err=%v", out, stderr, err)
 	}
 }

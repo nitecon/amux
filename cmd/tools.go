@@ -19,6 +19,7 @@ func toolsCommand() *cli.Command {
 			&cli.StringFlag{Name: "directory", Value: ".", Usage: "Checkout directory"},
 		},
 		Commands: append(append(codeGraphCommands(), textToolCommands()...), []*cli.Command{
+			toolsFindFilesCommand(),
 			toolsOKFCommand(),
 			toolsPatternsCommand(),
 			{
@@ -123,7 +124,7 @@ func toolsCommand() *cli.Command {
 			},
 			{
 				Name: "search", Usage: "Search symbols or files in this checkout's gateway index", ArgsUsage: "QUERY",
-				Flags: []cli.Flag{&cli.StringFlag{Name: "project", Required: true}, &cli.StringFlag{Name: "type", Value: "symbol"}, &cli.StringFlag{Name: "file"}, &cli.IntFlag{Name: "limit", Value: 20}},
+				Flags: []cli.Flag{&cli.StringFlag{Name: "project", Required: true}, &cli.StringFlag{Name: "type", Value: "symbol"}, &cli.StringFlag{Name: "file"}, &cli.StringFlag{Name: "kind"}, &cli.IntFlag{Name: "limit", Value: 20}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := exactArguments(cmd, 1); err != nil {
 						return err
@@ -132,7 +133,12 @@ func toolsCommand() *cli.Command {
 					if err != nil {
 						return err
 					}
-					output, err := tools.Search(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), tools.SearchOptions{Type: cmd.String("type"), File: cmd.String("file"), Limit: cmd.Int("limit")})
+					var kind *string
+					if cmd.IsSet("kind") {
+						value := cmd.String("kind")
+						kind = &value
+					}
+					output, err := tools.Search(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), tools.SearchOptions{Type: cmd.String("type"), File: cmd.String("file"), Kind: kind, Limit: cmd.Int("limit")})
 					if err != nil {
 						return err
 					}

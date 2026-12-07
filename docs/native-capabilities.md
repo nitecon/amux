@@ -209,6 +209,16 @@ until that platform runs it. Knowledge and all searches still require the
 helper. Local MCP continues to use the helper for `code_search`. Knowledge
 integration remains pending.
 
+Gateway-bound MCP also exposes `build_index` and `search_symbols`; the latter
+filters by exact symbol kind and file pattern before applying its limit.
+`amux tools search --kind KIND` uses the same filter. `build_index` refreshes
+the complete scoped native snapshot for either value of `rebuild`, without
+deleting legacy data, and reports current file and symbol counts rather than
+the helper's incremental and knowledge-producer statistics. MCP `find_files`
+and CLI `amux tools find-files` inspect fresh checkout file metadata without a
+gateway, with path pattern, exact extension, size and limit filters. These
+operations retain native checkout traversal and MCP error conventions.
+
 The CLI now requires a C compiler. A host-built static executable with the
 native parser ran symbol extraction; the Docker build retains a static
 executable and packages notices. Local Docker daemon access was denied, so
