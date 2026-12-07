@@ -80,28 +80,29 @@ func TestRunPoolRejectsChangedCheckoutWithoutLosingActiveWork(t *testing.T) {
 }
 
 func TestPoolMachineSummaryKeepsOneHostAcrossSlotsAndShutdown(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	setupCtx := t.Context()
 	osName, hostname := poolMachineMetadata()
 	if hostname == nil {
 		t.Skip("host has no valid hostname for machine deduplication")
 	}
-	remote, local, client, host, first, firstSlot := poolRegistrationFixture(t, ctx, "", false, http.DefaultTransport)
+	remote, local, client, host, first, firstSlot := poolRegistrationFixture(t, setupCtx, "", false, http.DefaultTransport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
 	secondConfig := *first
 	secondConfig.ID = uuid.NewString()
-	second, err := local.CreateWorkerPool(ctx, secondConfig)
+	second, err := local.CreateWorkerPool(setupCtx, secondConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondSlots, err := local.WorkerPoolSlots(ctx, second.ID)
+	secondSlots, err := local.WorkerPoolSlots(setupCtx, second.ID)
 	if err != nil || len(secondSlots) != 1 {
 		t.Fatalf("second pool: %+v %v", secondSlots, err)
 	}
 	firstConfig := PoolConfig{Store: local, Client: client, PoolID: first.ID, ClientRun: uuid.NewString()}
 	secondRuntime := PoolConfig{Store: local, Client: client, PoolID: second.ID, ClientRun: uuid.NewString()}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 	if err := poolPresence(ctx, firstConfig, *first, firstSlot, false); err != nil {
 		t.Fatal(err)
 	}
