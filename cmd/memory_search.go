@@ -11,9 +11,9 @@ import (
 func memorySearchCommand() *cli.Command {
 	return &cli.Command{
 		Name: "search", Usage: "Rank current project memories, global guidance and authorized prior art using hybrid retrieval", ArgsUsage: "QUERY",
-		Flags: memoryRetrievalFlags(),
+		Flags: memoryRetrievalFlags(10),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			result, _, err := memoryRetrieve(ctx, cmd)
+			result, _, err := memoryRetrieve(ctx, cmd, 10)
 			if err != nil {
 				return err
 			}
@@ -22,9 +22,9 @@ func memorySearchCommand() *cli.Command {
 	}
 }
 
-func memoryRetrievalFlags() []cli.Flag {
+func memoryRetrievalFlags(defaultLimit int) []cli.Flag {
 	return append(memoryScopeFlags(),
-		&cli.IntFlag{Name: "limit", Value: 10, Usage: "Maximum results (0 uses the default; maximum 100)"},
+		&cli.IntFlag{Name: "limit", Value: defaultLimit, Usage: "Maximum results (0 uses the default; maximum 100)"},
 		&cli.StringFlag{Name: "only", Usage: "Hard-filter results to one project already in the selected gateway corpus"},
 		&cli.BoolFlag{Name: "no-project-boost", Usage: "Disable both current-project and global score boosts"},
 		&cli.IntFlag{Name: "graph-depth", Usage: "Graph neighbor depth (default 1; 0 disables; maximum effective depth 2)"},
@@ -34,13 +34,16 @@ func memoryRetrievalFlags() []cli.Flag {
 	)
 }
 
-func memoryRetrieve(ctx context.Context, cmd *cli.Command) (*memory.RetrievalResponse, string, error) {
+func memoryRetrieve(ctx context.Context, cmd *cli.Command, defaultLimit int) (*memory.RetrievalResponse, string, error) {
 	if err := exactArguments(cmd, 1); err != nil {
 		return nil, "", err
 	}
 	request := memory.RetrievalRequest{
 		Query: cmd.Args().First(), Limit: cmd.Int("limit"), ConceptType: cmd.String("concept-type"), Tag: cmd.String("tag"),
 		OnlyProject: cmd.String("only"), NoProjectBoost: cmd.Bool("no-project-boost"),
+	}
+	if request.Limit == 0 {
+		request.Limit = defaultLimit
 	}
 	if cmd.IsSet("graph-depth") {
 		depth := cmd.Int("graph-depth")
@@ -66,8 +69,8 @@ func memoryRetrieve(ctx context.Context, cmd *cli.Command) (*memory.RetrievalRes
 }
 
 func memoryContextCommand() *cli.Command {
-	return &cli.Command{Name: "context", Usage: "Render bounded current memory context for a query", ArgsUsage: "QUERY", Flags: memoryRetrievalFlags(), Action: func(ctx context.Context, cmd *cli.Command) error {
-		response, project, err := memoryRetrieve(ctx, cmd)
+	return &cli.Command{Name: "context", Usage: "Render bounded current memory context for a query", ArgsUsage: "QUERY", Flags: memoryRetrievalFlags(5), Action: func(ctx context.Context, cmd *cli.Command) error {
+		response, project, err := memoryRetrieve(ctx, cmd, 5)
 		if err != nil {
 			return err
 		}

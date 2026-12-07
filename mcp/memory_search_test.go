@@ -121,7 +121,7 @@ func TestNativeRetrievalOptionsReachPrivateGatewayThroughSDK(t *testing.T) {
 		t.Fatalf("memory_search result=%+v", search)
 	}
 	contextResult := call("memory_context", map[string]any{
-		"description": "task context", "scope": "global", "only": "__global__",
+		"description": "task context", "scope": "global", "only": "__global__", "limit": 0,
 		"no_project_boost": "false", "graph_depth": "2", "concept_type": "reference", "tag": "useful",
 	})
 	if contextResult.IsError || len(contextResult.Content) != 1 || !strings.Contains(contextResult.Content[0].(*sdk.TextContent).Text, "[neighbor=supports@2]") || !strings.Contains(contextResult.Content[0].(*sdk.TextContent).Text, "fixture result") {

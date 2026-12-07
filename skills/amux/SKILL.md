@@ -42,8 +42,8 @@ available project IDs. Select a project with `--project ID`, or use
 checkout. Do not infer a gateway project ID from a directory name. Search and
 context support `--only`, `--no-project-boost`, `--graph-depth`,
 `--concept-type`, and `--tag`. Graph depth defaults to 1, 0 disables neighbors,
-and effective depth is capped at 2. CLI search and context default to 10
-results; MCP `memory_search` defaults to 10 and `memory_context` to 5. `--only`
+and effective depth is capped at 2. CLI search and MCP `memory_search` default
+to 10 results; CLI context and MCP `memory_context` default to 5. `--only`
 narrows results to a project already present in the selected gateway corpus.
 
 In bound MCP sessions, the core tools are `memory_search`, `memory_store`,

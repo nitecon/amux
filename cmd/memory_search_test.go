@@ -43,6 +43,10 @@ func TestMemoryRetrievalCommandsUseExplicitGatewayScope(t *testing.T) {
 				t.Errorf("request: %+v", request)
 			} else if request.Query == "defaults" && (request.Limit != 10 || request.Rerank != nil || request.OnlyProject != "" || request.NoProjectBoost || (request.GraphDepth != nil && *request.GraphDepth != 0)) {
 				t.Errorf("request: %+v", request)
+			} else if (request.Query == "context-defaults" || request.Query == "context-zero") && request.Limit != 5 {
+				t.Errorf("context default request: %+v", request)
+			} else if request.Query == "context-override" && request.Limit != 8 {
+				t.Errorf("request: %+v", request)
 			}
 			mu.Lock()
 			retrievals = append(retrievals, request)
@@ -70,8 +74,14 @@ func TestMemoryRetrievalCommandsUseExplicitGatewayScope(t *testing.T) {
 	if output, err = runMemoryCLI(t.Context(), "memory", "search", "--project", "demo", "defaults"); err != nil || !strings.Contains(output, `"project_ident":"demo"`) {
 		t.Fatalf("default search output=%q err=%v", output, err)
 	}
-	if output, err = runMemoryCLI(t.Context(), "memory", "context", "--project", "demo", "--graph-depth", "0", "defaults"); err != nil {
+	if output, err = runMemoryCLI(t.Context(), "memory", "context", "--project", "demo", "--graph-depth", "0", "context-defaults"); err != nil {
 		t.Fatalf("context options output=%q err=%v", output, err)
+	}
+	if output, err = runMemoryCLI(t.Context(), "memory", "context", "--project", "demo", "--limit", "8", "context-override"); err != nil {
+		t.Fatalf("context limit override output=%q err=%v", output, err)
+	}
+	if output, err = runMemoryCLI(t.Context(), "memory", "context", "--project", "demo", "--limit", "0", "context-zero"); err != nil {
+		t.Fatalf("context zero limit output=%q err=%v", output, err)
 	}
 	output, err = runMemoryCLI(t.Context(), "memory", "rebuild-search", "--scope", "global")
 	if err != nil || !strings.Contains(output, `"project_ident":"__global__"`) {
@@ -84,7 +94,7 @@ func TestMemoryRetrievalCommandsUseExplicitGatewayScope(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(requests) != 4 || len(retrievals) != 3 || retrievals[2].GraphDepth == nil || *retrievals[2].GraphDepth != 0 {
+	if len(requests) != 6 || len(retrievals) != 5 || retrievals[2].GraphDepth == nil || *retrievals[2].GraphDepth != 0 || retrievals[2].Limit != 5 || retrievals[3].Limit != 8 || retrievals[4].Limit != 5 {
 		t.Fatalf("invalid invocations made requests: %v", requests)
 	}
 }

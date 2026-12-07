@@ -40,7 +40,9 @@ func memoryRetrievalRequest(args map[string]string, queryName string, defaultLim
 		if err != nil {
 			return memory.RetrievalRequest{}, fmt.Errorf("limit must be an integer between 0 and 100")
 		}
-		request.Limit = limit
+		if limit != 0 {
+			request.Limit = limit
+		}
 	}
 	if raw := args["no_project_boost"]; raw != "" {
 		value, err := strconv.ParseBool(raw)

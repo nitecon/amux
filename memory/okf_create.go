@@ -206,6 +206,12 @@ func CreateOrBootstrapOKF(ctx context.Context, store *storage.Store, project str
 		if err != nil {
 			return err
 		}
+		if !create {
+			provenance, err = scrubStaleImportBodies(provenance, revision, false)
+			if err != nil {
+				return err
+			}
+		}
 		now := gatewayMemoryNow()
 		record.ID = id
 		record.ProjectIdent = project
