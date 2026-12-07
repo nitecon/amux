@@ -29,11 +29,32 @@ import (
 // The fixture injects an enrolled machine context and slot ordinal while using
 // loopback bearer HTTP; no provider executable or machine credentials are used.
 type enrolledFixtureTransport struct {
-	base      http.RoundTripper
-	conflicts chan string
+	base          http.RoundTripper
+	conflicts     chan string
+	invalidRecall *atomic.Bool
+	recallCalls   *atomic.Int32
 }
 
 func (t enrolledFixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	// This recovery fixture does not depend on model availability or retrieval
+	// latency. Recall behavior is exercised separately.
+	if r.Method == http.MethodPost && r.URL.Path == "/v1/projects/fixture/memories/search" {
+		if t.recallCalls != nil {
+			t.recallCalls.Add(1)
+		}
+		defer r.Body.Close()
+		var query struct {
+			Query string `json:"query"`
+			Limit int    `json:"limit"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&query); err != nil || strings.TrimSpace(query.Query) == "" || query.Limit != 5 {
+			if t.invalidRecall != nil {
+				t.invalidRecall.Store(true)
+			}
+			return nil, errors.New("invalid follow-up fixture recall request")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"project_ident":"fixture","model_identity":"fixture","results":[]}`)), Request: r}, nil
+	}
 	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/task-targets") {
 		forward, body, err := captureRequestBody(r)
 		if err != nil {
@@ -125,7 +146,14 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 	}))
 	defer host.Close()
 	conflicts := make(chan string, 32)
-	client, err := gatewayclient.New(host.URL, "fixture-key", &http.Client{Transport: enrolledFixtureTransport{base: http.DefaultTransport, conflicts: conflicts}})
+	var invalidRecall atomic.Bool
+	var recallCalls atomic.Int32
+	defer func() {
+		if invalidRecall.Load() {
+			t.Error("follow-up recall request had an invalid query or limit")
+		}
+	}()
+	client, err := gatewayclient.New(host.URL, "fixture-key", &http.Client{Transport: enrolledFixtureTransport{base: http.DefaultTransport, conflicts: conflicts, invalidRecall: &invalidRecall, recallCalls: &recallCalls}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,6 +290,9 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 	case <-session.started:
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
+	}
+	if recallCalls.Load() < 2 {
+		t.Fatal("fixture did not intercept initial and resumed recall")
 	}
 	if resumed.ID != first.ID || resumed.Owner.InstanceID == first.Owner.InstanceID || resumed.NativeSessionID != "pool-native" {
 		t.Fatalf("resume identity first=%+v resumed=%+v", first, resumed)
