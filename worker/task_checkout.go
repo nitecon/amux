@@ -28,8 +28,9 @@ func taskCheckout(ctx context.Context, client *gatewayclient.Client, run *storag
 	if err != nil || conversation == nil || conversation.TaskID == "" {
 		return nil, err
 	}
+	ownedFollowUp := matchesSavedFollowUp(run, conversation)
 	if followUp {
-		if !matchesSavedFollowUp(run, conversation) {
+		if !ownedFollowUp {
 			return nil, storage.ErrTaskOwnership
 		}
 		task, err := client.Task(ctx, run.Project, conversation.TaskID)
@@ -46,7 +47,7 @@ func taskCheckout(ctx context.Context, client *gatewayclient.Client, run *storag
 			return provisionTaskCheckout(ctx, client, run, project, task, reserved, true)
 		}
 	}
-	return waitForTaskCheckout(ctx, client, run, conversation.TaskID, reserved, followUp)
+	return waitForTaskCheckout(ctx, client, run, conversation.TaskID, reserved, ownedFollowUp)
 }
 
 func matchesSavedFollowUp(run *storage.WorkerRun, conversation *storage.Conversation) bool {

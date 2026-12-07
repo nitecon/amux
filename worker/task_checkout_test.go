@@ -94,6 +94,72 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(taskDirectory, "pending-work"), []byte("same task pending work\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	for _, mode := range []string{"missing session", "different session", "different generation"} {
+		t.Run("new assignment with "+mode, func(t *testing.T) {
+			attempt := *saved
+			switch mode {
+			case "missing session":
+				attempt.NativeSessionID = ""
+			case "different session":
+				attempt.NativeSessionID = "other-session"
+			case "different generation":
+				attempt.ThreadGeneration++
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			finished := make(chan error, 1)
+			go func() {
+				lease, err := taskCheckout(ctx, client, &attempt, nil, false)
+				if lease != nil {
+					lease.Close()
+				}
+				finished <- err
+			}()
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				current, err := client.Task(ctx, pool.Project, task.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if current.CheckoutBlock != nil {
+					if !strings.Contains(*current.CheckoutBlock, "pending changes") {
+						t.Fatalf("unexpected block: %s", *current.CheckoutBlock)
+					}
+					break
+				}
+				select {
+				case err := <-finished:
+					t.Fatalf("new assignment bypassed dirty checkout: %v", err)
+				case <-ctx.Done():
+					t.Fatal("checkout block not reported")
+				case <-ticker.C:
+				}
+			}
+			cancel()
+			if err := <-finished; !errors.Is(err, context.Canceled) {
+				t.Fatalf("blocked checkout did not stop: %v", err)
+			}
+			if err := client.SetTaskCheckoutBlock(t.Context(), pool.Project, task.ID, saved.Owner, ""); err != nil {
+				t.Fatal(err)
+			}
+			body, err := os.ReadFile(filepath.Join(taskDirectory, "pending-work"))
+			if err != nil || string(body) != "same task pending work\n" {
+				t.Fatalf("blocked assignment changed work: %q %v", body, err)
+			}
+		})
+	}
+	t.Run("new assignment with different owner", func(t *testing.T) {
+		attempt := *saved
+		attempt.Owner.SessionID = uuid.NewString()
+		lease, err := taskCheckout(t.Context(), client, &attempt, nil, false)
+		if lease != nil {
+			lease.Close()
+		}
+		if !errors.Is(err, storage.ErrTaskOwnership) {
+			t.Fatalf("different owner accepted: %v", err)
+		}
+	})
 	t.Run("follow-up while active", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
