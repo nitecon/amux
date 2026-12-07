@@ -5,22 +5,23 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
 func TestCheckNewFilesReadOnlyAndWrite(t *testing.T) {
 	root := t.TempDir()
-	files := map[string][]byte{"nested/a.md": []byte("first"), "z.md": []byte("last")}
-	if err := CheckNewFiles(t.Context(), root, "missing/target", files); err != nil {
+	files := map[string][]byte{filepath.Join("nested", "a.md"): []byte("first"), "z.md": []byte("last")}
+	if err := CheckNewFiles(t.Context(), root, filepath.Join("missing", "target"), files); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "missing")); !os.IsNotExist(err) {
 		t.Fatalf("preflight created path: %v", err)
 	}
-	if err := WriteNewFiles(t.Context(), root, "missing/target", files); err != nil {
+	if err := WriteNewFiles(t.Context(), root, filepath.Join("missing", "target"), files); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckNewFiles(t.Context(), root, "missing/target", files); err == nil {
+	if err := CheckNewFiles(t.Context(), root, filepath.Join("missing", "target"), files); err == nil {
 		t.Fatal("existing output accepted")
 	}
 	data, err := os.ReadFile(filepath.Join(root, "missing", "target", "nested", "a.md"))
@@ -50,11 +51,16 @@ func TestCheckNewFilesRejectsCollisionsAndEscapes(t *testing.T) {
 	for _, tc := range []struct {
 		directory string
 		files     map[string][]byte
+		want      string
 	}{
-		{"out", map[string][]byte{"block": nil}}, {"out", map[string][]byte{"block/a": nil}}, {"out/block/missing", map[string][]byte{"a": nil}}, {"out", map[string][]byte{"a": nil, "a/b": nil}}, {"../escape", map[string][]byte{"a": nil}},
+		{"out", map[string][]byte{"block": nil}, "destination already exists"},
+		{"out", map[string][]byte{filepath.Join("block", "a"): nil}, "destination parent is not a directory"},
+		{filepath.Join("out", "block", "missing"), map[string][]byte{"a": nil}, "destination parent is not a directory"},
+		{"out", map[string][]byte{"a": nil, filepath.Join("a", "b"): nil}, "destination path conflicts with parent file"},
+		{filepath.Join("..", "escape"), map[string][]byte{"a": nil}, "invalid destination directory"},
 	} {
-		if err := CheckNewFiles(t.Context(), root, tc.directory, tc.files); err == nil {
-			t.Errorf("accepted %q: %v", tc.directory, tc.files)
+		if err := CheckNewFiles(t.Context(), root, tc.directory, tc.files); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("check %q %v: %v; expected %q", tc.directory, tc.files, err, tc.want)
 		}
 	}
 	outside := t.TempDir()
@@ -62,7 +68,7 @@ func TestCheckNewFilesRejectsCollisionsAndEscapes(t *testing.T) {
 		for _, tc := range []struct {
 			directory string
 			files     map[string][]byte
-		}{{"out/escape/new", map[string][]byte{"a": nil}}, {"out", map[string][]byte{"escape/new/a": nil}}} {
+		}{{filepath.Join("out", "escape", "new"), map[string][]byte{"a": nil}}, {"out", map[string][]byte{filepath.Join("escape", "new", "a"): nil}}} {
 			if err := CheckNewFiles(t.Context(), root, tc.directory, tc.files); err == nil {
 				t.Errorf("accepted escaping symlink in %q", tc.directory)
 			}

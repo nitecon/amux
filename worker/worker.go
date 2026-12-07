@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
+	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
@@ -40,6 +41,7 @@ type Config struct {
 	RunID             string
 	Open              Open
 	followUp          bool
+	takeover          func(context.Context, *storage.WorkerRun, agent.Origin) (*storage.WorkerRun, error)
 	checkoutReserved  *os.File
 	AdvertisePresence bool
 }
@@ -168,13 +170,13 @@ func Run(parent context.Context, config Config) (runErr error) {
 	}
 	owner := planned.Owner
 	owner.InstanceID = planned.PendingInstanceID
-	if err = retry(parent, func() error { return config.Client.Resume(parent, *planned, owner) }); err != nil {
-		return err
+	takeover := config.takeover
+	if takeover == nil {
+		takeover = func(ctx context.Context, planned *storage.WorkerRun, owner agent.Origin) (*storage.WorkerRun, error) {
+			return resumeWorker(ctx, config, planned, owner)
+		}
 	}
-	if err = config.Store.ActivateWorkerInstance(parent, config.RunID, owner.InstanceID); err != nil {
-		return err
-	}
-	r, err := config.Store.WorkerRun(parent, config.RunID)
+	r, err := takeover(parent, planned, owner)
 	if err != nil {
 		return err
 	}
@@ -651,4 +653,14 @@ func Run(parent context.Context, config Config) (runErr error) {
 		return nil
 	}
 	return ctx.Err()
+}
+
+func resumeWorker(ctx context.Context, config Config, planned *storage.WorkerRun, owner agent.Origin) (*storage.WorkerRun, error) {
+	if err := retry(ctx, func() error { return config.Client.Resume(ctx, *planned, owner) }); err != nil {
+		return nil, err
+	}
+	if err := config.Store.ActivateWorkerInstance(ctx, planned.ID, owner.InstanceID); err != nil {
+		return nil, err
+	}
+	return config.Store.WorkerRun(ctx, planned.ID)
 }

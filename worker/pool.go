@@ -135,6 +135,43 @@ func poolMachineMetadata() (string, *string) {
 }
 
 func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool, initial storage.WorkerPoolSlot) error {
+	var presenceMu sync.Mutex
+	report := func(ctx context.Context, slot storage.WorkerPoolSlot, busy bool) error {
+		presenceMu.Lock()
+		defer presenceMu.Unlock()
+		return poolPresence(ctx, config, pool, slot, busy)
+	}
+	takeover := func(followUp bool) func(context.Context, *storage.WorkerRun, agent.Origin) (*storage.WorkerRun, error) {
+		return func(ctx context.Context, planned *storage.WorkerRun, owner agent.Origin) (*storage.WorkerRun, error) {
+			presenceMu.Lock()
+			defer presenceMu.Unlock()
+			current, err := poolSlot(ctx, config.Store, pool.ID, initial.ID)
+			if err != nil {
+				return nil, err
+			}
+			run, err := resumeWorker(ctx, Config{Store: config.Store, Client: config.Client}, planned, owner)
+			if err != nil {
+				return nil, err
+			}
+			if followUp {
+				if err := config.Store.AdoptIdleFollowUpOwner(ctx, pool.ID, initial.ID, run.ID, current.Owner, owner); err != nil {
+					return nil, err
+				}
+			} else {
+				current, err := poolSlot(ctx, config.Store, pool.ID, initial.ID)
+				if err != nil {
+					return nil, err
+				}
+				if current.RunID != run.ID {
+					return nil, storage.ErrWorkerPoolConflict
+				}
+			}
+			if err := poolPresence(ctx, config, pool, initial, true); err != nil {
+				return nil, err
+			}
+			return run, nil
+		}
+	}
 	slot, err := poolSlot(ctx, config.Store, pool.ID, initial.ID)
 	if err != nil {
 		return err
@@ -170,7 +207,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		}
 		omitPoolSlot(config, pool, slot)
 	}()
-	if err := poolPresence(ctx, config, pool, slot, slot.RunID != ""); err != nil && ctx.Err() == nil {
+	if err := report(ctx, slot, slot.RunID != ""); err != nil && ctx.Err() == nil {
 		if slot.RunID != "" && gatewayErrorCode(err, "agent_instance_retired") {
 			// Resume the prepared instance before refreshing its presence.
 		} else if slot.RunID != "" || !gatewayErrorCode(err, "agent_session_retired") {
@@ -184,7 +221,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			if readErr != nil {
 				return readErr
 			}
-			if err := poolPresence(ctx, config, pool, slot, false); err != nil {
+			if err := report(ctx, slot, false); err != nil {
 				return err
 			}
 		}
@@ -212,7 +249,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		if id == "" {
 			return nil
 		}
-		if err := poolPresence(ctx, config, pool, slot, true); err != nil {
+		if err := report(ctx, slot, true); err != nil {
 			return err
 		}
 		runCtx, stop := context.WithCancel(ctx)
@@ -220,7 +257,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		followUpDone = make(chan error, 1)
 		done := followUpDone
 		go func() {
-			done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true})
+			done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true, takeover: takeover(true)})
 		}()
 		return nil
 	}
@@ -274,7 +311,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				return nil
 			default:
 			}
-			if err := poolPresence(ctx, config, pool, slot, false); err != nil {
+			if err := report(ctx, slot, false); err != nil {
 				return err
 			}
 			scan = ready
@@ -285,7 +322,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				return err
 			}
 			slot = fresh
-			if err = poolPresence(ctx, config, pool, slot, slot.RunID != "" || followUpDone != nil); err != nil {
+			if err = report(ctx, slot, slot.RunID != "" || followUpDone != nil); err != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
@@ -329,7 +366,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 							return nil
 						default:
 						}
-						if err = poolPresence(ctx, config, pool, slot, false); err != nil {
+						if err = report(ctx, slot, false); err != nil {
 							return err
 						}
 						continue
@@ -367,7 +404,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 							return nil
 						default:
 						}
-						if err = poolPresence(ctx, config, pool, slot, false); err != nil {
+						if err = report(ctx, slot, false); err != nil {
 							return err
 						}
 						continue
@@ -379,7 +416,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				activeDone = make(chan error, 1)
 				done := activeDone
 				go func() {
-					done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance})
+					done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, takeover: takeover(false)})
 				}()
 				continue
 			}
@@ -456,7 +493,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				}
 			}
 			slot.RunID = run.ID
-			if err = poolPresence(ctx, config, pool, slot, true); err != nil {
+			if err = report(ctx, slot, true); err != nil {
 				if reserved != nil {
 					_ = reserved.Close()
 				}
@@ -468,7 +505,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			activeDone = make(chan error, 1)
 			done := activeDone
 			go func() {
-				done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, checkoutReserved: reserved})
+				done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, checkoutReserved: reserved, takeover: takeover(false)})
 			}()
 		}
 	}
