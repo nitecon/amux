@@ -43,6 +43,11 @@ func TestPinnedBundledToolCommandsAndOptionsExist(t *testing.T) {
 				if argument.Kind != bundledOption {
 					continue
 				}
+				// Explicit scope on these native adapters is an Amux extension;
+				// the pinned helper's search/get/update CLI has no --scope.
+				if argument.Name == "scope" && (tool.Name == "memory_search" || tool.Name == "memory_get" || tool.Name == "memory_update") {
+					continue
+				}
 				found := false
 				for _, word := range words {
 					if word == argument.Flag {
@@ -125,7 +130,7 @@ func TestPinnedBundledMCPReadsGoModuleOverRealStdio(t *testing.T) {
 			Tools []storage.TaskTool `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal(lines[1], &listed); err != nil || len(listed.Result.Tools) != len(bundledToolCatalog)+len(filesystemTools)+len(textTools)+6 {
+	if err := json.Unmarshal(lines[1], &listed); err != nil {
 		t.Fatalf("pinned tool listing: %s err=%v", lines[1], err)
 	}
 	var actualNames, expectedNames []string
@@ -133,6 +138,9 @@ func TestPinnedBundledMCPReadsGoModuleOverRealStdio(t *testing.T) {
 		actualNames = append(actualNames, tool.Name)
 	}
 	for _, tool := range bundledToolCatalog {
+		expectedNames = append(expectedNames, tool.Name)
+	}
+	for _, tool := range memoryExtraSpecs {
 		expectedNames = append(expectedNames, tool.Name)
 	}
 	for _, tool := range filesystemTools {
