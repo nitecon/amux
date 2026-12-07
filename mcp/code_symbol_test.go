@@ -129,6 +129,8 @@ func symbolMCPWorktrees(t *testing.T) (string, string) {
 		}
 	}
 	git(root, "init", "-q")
+	git(root, "config", "user.name", "Fixture")
+	git(root, "config", "user.email", "fixture@example.invalid")
 	git(root, "remote", "add", "origin", "https://github.com/example/demo")
 	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package demo\nfunc Shared() string { return \"main\" }\n"), 0600); err != nil {
 		t.Fatal(err)

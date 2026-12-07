@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	projectid "github.com/nitecon/amux/identity/project"
 )
 
 func TestKnowledgeCardImportedCapturedSignals(t *testing.T) {
@@ -75,7 +77,15 @@ func TestKnowledgeCardPinnedCurrentSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	access := regexp.MustCompile(`accesses: [0-9]+`)
-	for _, query := range []string{"Alpha Service", "okf://" + root + "/okf-synth/code/service.go.md"} {
+	checkout, err := projectid.FromParts(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := localGraphNamespace(checkout.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"Alpha Service", "okf://" + public + "/okf-synth/code/service.go.md"} {
 		reference := run("get", query)
 		got, err := snapshot.Card(t.Context(), query)
 		if err != nil {
@@ -85,6 +95,59 @@ func TestKnowledgeCardPinnedCurrentSource(t *testing.T) {
 		if got != want {
 			t.Fatalf("%s\nnative=%q\nreference=%q", query, got, want)
 		}
+	}
+}
+
+func TestKnowledgeCardPinnedAliasedCheckout(t *testing.T) {
+	binary := os.Getenv("AMUX_REFERENCE_AGENT_TOOLS")
+	if binary == "" {
+		t.Skip("AMUX_REFERENCE_AGENT_TOOLS not set")
+	}
+	binary, err := filepath.Abs(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realRoot := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(realRoot, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	writeFixture(t, alias, "service.go", "package service\nfunc Exported() {}\n")
+	env := referenceAgentToolsEnv(t)
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command(binary, args...)
+		cmd.Dir, cmd.Env = alias, env
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run("index"); err != nil {
+		t.Fatalf("reference index: %s %v", out, err)
+	}
+	checkout, err := projectid.FromParts(alias, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := localGraphNamespace(checkout.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri := "okf://" + public + "/okf-synth/code/service.go.md"
+	reference, err := run("get", uri)
+	if err != nil {
+		t.Fatalf("reference canonical URI: %s %v", reference, err)
+	}
+	if _, err := run("get", "okf://"+alias+"/okf-synth/code/service.go.md"); err == nil {
+		t.Fatal("reference unexpectedly accepted noncanonical alias URI")
+	}
+	snapshot, err := LoadKnowledgeSnapshot(t.Context(), &localReferenceGateway{}, "local", alias, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := snapshot.Card(t.Context(), uri)
+	access := regexp.MustCompile(`accesses: [0-9]+`)
+	want := strings.ReplaceAll(access.ReplaceAllString(reference, "accesses: unavailable"), "; `--json` lists everything", "")
+	if err != nil || got != want {
+		t.Fatalf("native=%q %v reference=%q", got, err, want)
 	}
 }
 

@@ -218,21 +218,17 @@ func toolsCommand() *cli.Command {
 			},
 			{
 				Name:      "read",
-				Usage:     "Read a file, optionally limited to a line range",
-				ArgsUsage: "FILE",
+				Usage:     "Read a file or gateway-bound knowledge document",
+				ArgsUsage: "FILE_OR_RESOURCE",
 				Flags: []cli.Flag{
 					&cli.StringFlag{Name: "lines", Usage: "Line or range: N, START:END, START:, :END"},
+					&cli.StringFlag{Name: "project", Usage: "Gateway project ID for virtual knowledge resources"},
 				},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := exactArguments(cmd, 1); err != nil {
 						return err
 					}
-					output, err := tools.Read(ctx, cmd.String("directory"), cmd.Args().First(), cmd.String("lines"))
-					if err != nil {
-						return err
-					}
-					_, err = io.WriteString(cmd.Writer, output)
-					return err
+					return toolsDocument(ctx, cmd, "read", cmd.Args().First(), cmd.String("lines"))
 				},
 			},
 			{
@@ -242,33 +238,25 @@ func toolsCommand() *cli.Command {
 					{
 						Name:      "outline",
 						Usage:     "Show a Markdown heading outline",
-						ArgsUsage: "FILE",
+						ArgsUsage: "FILE_OR_RESOURCE",
+						Flags:     []cli.Flag{&cli.StringFlag{Name: "project", Usage: "Gateway project ID for virtual knowledge resources"}},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := exactArguments(cmd, 1); err != nil {
 								return err
 							}
-							output, err := tools.Outline(ctx, cmd.String("directory"), cmd.Args().First())
-							if err != nil {
-								return err
-							}
-							_, err = io.WriteString(cmd.Writer, output)
-							return err
+							return toolsDocument(ctx, cmd, "outline", cmd.Args().First(), "")
 						},
 					},
 					{
 						Name:      "section",
 						Usage:     "Return a Markdown section by heading",
-						ArgsUsage: "FILE HEADING",
+						ArgsUsage: "FILE_OR_RESOURCE HEADING",
+						Flags:     []cli.Flag{&cli.StringFlag{Name: "project", Usage: "Gateway project ID for virtual knowledge resources"}},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := exactArguments(cmd, 2); err != nil {
 								return err
 							}
-							output, err := tools.Section(ctx, cmd.String("directory"), cmd.Args().Get(0), cmd.Args().Get(1))
-							if err != nil {
-								return err
-							}
-							_, err = io.WriteString(cmd.Writer, output)
-							return err
+							return toolsDocument(ctx, cmd, "section", cmd.Args().Get(0), cmd.Args().Get(1))
 						},
 					},
 				},

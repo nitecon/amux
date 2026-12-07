@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	projectid "github.com/nitecon/amux/identity/project"
 )
 
 func TestKnowledgeSnapshotAuthoredResourceIndexValidation(t *testing.T) {
@@ -51,7 +53,11 @@ func TestKnowledgeSnapshotComposesFreshCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, err := localGraphNamespace(root)
+	checkout, err := projectid.FromParts(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := localGraphNamespace(checkout.Directory)
 	if err != nil {
 		t.Fatal(err)
 	}

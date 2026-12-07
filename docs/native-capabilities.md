@@ -201,9 +201,12 @@ The production-MCP test removes helper discovery, selects a checkout explicitly,
 and verifies the three tools, literal filenames, CRLF ranges, and tool errors.
 Bound MCP resolves missing filesystem targets through the composed native
 knowledge corpus, using exact-URI priority and explicit ambiguity errors.
-Existing filesystem targets keep native reads. Unbound resource lookup still
-uses the helper, and the basic native CLI read commands remain file-only;
-those remaining entry points are not claimed retired.
+Existing filesystem targets keep native reads. CLI `tools read`, `tools doc
+outline`, and `tools doc section` accept `--project ID` to resolve missing
+paths as knowledge resources in the selected checkout. Existing files require
+no gateway configuration, including when that flag is supplied. Without the
+flag, missing paths retain filesystem errors. Unbound MCP resource lookup still
+uses the helper and is not claimed retired.
 
 Reads and file mutations preserve user path components during rebasing, so the
 filesystem resolves a symlink followed by `..` in its original order. Pinned
