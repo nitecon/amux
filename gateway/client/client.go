@@ -160,6 +160,15 @@ func (c *Client) doTaskGoalLimitWithHeaders(ctx context.Context, method, path st
 	if err != nil {
 		return fmt.Errorf("invalid gateway request")
 	}
+	// Idempotency-Key makes Go's HTTP transport consider a rewindable mutation
+	// replayable after a lost acknowledgment, even when the server committed it.
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
+	default:
+		if req.Body != nil && req.Body != http.NoBody {
+			req.GetBody = nil
+		}
+	}
 	req.Header = c.headers(origin)
 	for name, values := range headers {
 		for _, value := range values {
