@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -143,6 +144,42 @@ func TestRemotePatternMCPRealGateway(t *testing.T) {
 	call("pattern_get", map[string]any{"id": "fixture-pattern"}, &p)
 	if p.ID != id {
 		t.Fatalf("slug get %+v", p)
+	}
+	var checks []tools.PatternCheck
+	call("pattern_check", map[string]any{}, &checks)
+	if len(checks) != 0 {
+		t.Fatalf("missing local patterns: %+v", checks)
+	}
+	var usage tools.PatternUsage
+	call("pattern_use", map[string]any{"id": "fixture-pattern", "paths": []string{`src\file.go`, `src/file.go`}}, &usage)
+	if usage.ID != id || !reflect.DeepEqual(usage.Paths, []string{"src/file.go"}) {
+		t.Fatalf("recorded: %+v", usage)
+	}
+	body, err := os.ReadFile(filepath.Join(dir, ".patterns"))
+	if err != nil || string(body) != id+":\n  - src/file.go\n" {
+		t.Fatalf("patterns file %q %v", body, err)
+	}
+	call("pattern_check", map[string]any{}, &checks)
+	if len(checks) != 1 || checks[0].Pattern.ID != id || checks[0].Status != "active" {
+		t.Fatalf("checks: %+v", checks)
+	}
+	call("pattern_use", map[string]any{"id": retired.ID}, &usage)
+	call("pattern_check", map[string]any{}, &checks)
+	if len(checks) != 2 || checks[1].Status != "superseded" || checks[1].Replacement == nil || *checks[1].Replacement != draft.ID {
+		t.Fatalf("superseded check: %+v", checks)
+	}
+	catalog := `{"patterns":[{"title":"Authored","slug":"authored-pattern","body":"first","author":"human author","categories":["team/guides"]},{"title":"Bound","slug":"bound-pattern","body":"second"}]}`
+	if err = os.WriteFile(filepath.Join(dir, "catalog.json"), []byte(catalog), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var published tools.PatternPublishResult
+	call("pattern_publish", map[string]any{"file": "catalog.json"}, &published)
+	if published.Created != 2 || len(published.Items) != 2 || published.Items[0].Pattern.Author != "human author" || published.Items[1].Pattern.Author != actor.SessionID || !reflect.DeepEqual(published.Items[0].Pattern.Categories, []string{"team/guides"}) {
+		t.Fatalf("publish: %+v", published)
+	}
+	call("pattern_publish", map[string]any{"file": "catalog.json"}, &published)
+	if published.Updated != 2 || published.Created != 0 {
+		t.Fatalf("republish: %+v", published)
 	}
 	call("pattern_update", map[string]any{"id": id, "labels": []string{"new"}}, &p)
 	if !reflect.DeepEqual(p.Labels, []string{"new"}) || len(p.Categories) != 0 {

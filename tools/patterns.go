@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
-
-	"gopkg.in/yaml.v3"
 )
 
 // Pattern is an offline pattern file. Categories are retained locally; this
@@ -59,7 +57,7 @@ func LoadPatterns(ctx context.Context, directory, file string, overrides Pattern
 		if ext == ".json" {
 			err = json.Unmarshal([]byte(text), &raw)
 		} else {
-			err = yaml.Unmarshal([]byte(text), &raw)
+			err = decodeYAML([]byte(text), &raw)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", file, err)

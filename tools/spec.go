@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
-
-	"gopkg.in/yaml.v3"
 )
 
 // SpecSource contains the local manifest and referenced file contents to send
@@ -123,7 +121,7 @@ func LoadSpecSource(ctx context.Context, directory, input string) (*SpecSource, 
 			}
 		}
 	case ".yaml", ".yml", "":
-		err = yaml.Unmarshal(data, &parsed)
+		err = decodeYAML(data, &parsed)
 	default:
 		return nil, fmt.Errorf("unsupported manifest extension %s; use JSON, YAML, or YML", ext)
 	}

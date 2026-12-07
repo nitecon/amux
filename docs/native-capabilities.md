@@ -514,3 +514,19 @@ The `amux-skill-<version>.tar.gz` release asset contains `amux/SKILL.md`. It is
 separate from the portable installation archives and updater. Users can place
 its `amux` directory in their agent's configured skill discovery location; the
 release does not install or enable it in any profile.
+
+## Native pattern catalogs and checkout associations
+
+`pattern_publish` prepares a local JSON, YAML or Markdown catalog through
+`tools/`, then creates or updates patterns by their declared slug. Confirmed
+earlier outcomes remain in an error response if a later write fails. Only a
+confirmed missing pattern permits creation; lookup failures stop publication.
+Declared file authors are retained on creation while the request origin stays
+bound to the session. YAML date-like scalars retain their source text in both
+pattern files and specification manifests.
+
+`pattern_use` resolves an ID or slug and records its canonical ID in the
+selected checkout's `.patterns`, merging path associations. It verifies that
+the associations survive parsing before writing the file. `pattern_check`
+reads those associations and reports current, review or superseded patterns
+from the gateway. These tools do not install provider rules or memory hooks.

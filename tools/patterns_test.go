@@ -22,6 +22,7 @@ func TestPatternsReferenceParity(t *testing.T) {
 		overrides  PatternOverrides
 	}{
 		{"one.json", `{"title":"Alpha","body":"Body"}`, nil, PatternOverrides{}},
+		{"date.yaml", "title: Date\nbody: 2026-01-01\n", nil, PatternOverrides{}},
 		{"many.yaml", "patterns:\n  - title: First\n    body: x\n    categories: [a, b]\n  - title: Second\n    slug: two\n    body: y\n", nil, PatternOverrides{}},
 		{"catalog.md", "# Catalog\n## First\n### Scope\nOne\nTwo\n\n<!-- pattern-slug: go-sample -->\n```\n## Ignore\n```\n## Next\n<!-- pattern-slug: fullstack-app -->\nbody\n", nil, PatternOverrides{}},
 		{"unicode.md", "\u2003## Unicode\n<!-- pattern-slug: go-unicode -->\nbody\u00a0\u2003\n", nil, PatternOverrides{}},

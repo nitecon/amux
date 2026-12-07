@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 
@@ -22,6 +23,9 @@ var remotePatternTools = []storage.TaskTool{
 	{Name: "pattern_delete", Description: "Delete a pattern; inspect the library before retrying an uncertain write.", InputSchema: patternIDSchema},
 	{Name: "pattern_comments", Description: "Read comments on a pattern.", InputSchema: patternIDSchema},
 	{Name: "pattern_comment", Description: "Add a comment as the bound native session; inspect comments before retrying an uncertain write.", InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string","minLength":1},"content":{"type":"string","minLength":1}},"required":["id","content"],"additionalProperties":false}`)},
+	{Name: "pattern_publish", Description: "Publish a local pattern file; inspect the library before retrying an uncertain write.", InputSchema: json.RawMessage(`{"type":"object","properties":{"file":{"type":"string","minLength":1},"title":{"type":"string"},"slug":{"type":"string"},"summary":{"type":"string"},"labels":{"type":"array","items":{"type":"string"}},"categories":{"type":"array","items":{"type":"string"}},"version":{"type":"string"},"state":{"type":"string"},"author":{"type":"string"}},"required":["file"],"additionalProperties":false}`)},
+	{Name: "pattern_check", Description: "Check patterns listed in the selected checkout's .patterns file.", InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)},
+	{Name: "pattern_use", Description: "Record a canonical pattern ID in the selected checkout's .patterns file.", InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string","minLength":1},"paths":{"type":"array","items":{"type":"string"}}},"required":["id"],"additionalProperties":false}`)},
 }
 var patternIDSchema = json.RawMessage(`{"type":"object","properties":{"id":{"type":"string","minLength":1}},"required":["id"],"additionalProperties":false}`)
 
@@ -49,6 +53,9 @@ func callRemotePattern(ctx context.Context, c *gatewayclient.Client, b worker.Ha
 		Labels       []string `json:"labels"`
 		Categories   []string `json:"categories"`
 		Content      string   `json:"content"`
+		File         string   `json:"file"`
+		Paths        []string `json:"paths"`
+		Author       *string  `json:"author"`
 	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -122,6 +129,25 @@ func callRemotePattern(ctx context.Context, c *gatewayclient.Client, b worker.Ha
 		out, err = c.PatternComments(ctx, b.Owner, a.ID)
 	case "pattern_comment":
 		out, err = c.CommentPattern(ctx, b.Owner, a.ID, a.Content)
+	case "pattern_publish":
+		overrides := tools.PatternOverrides{Title: a.Title, Slug: a.Slug, Summary: a.Summary, Labels: a.Labels, Categories: a.Categories, Author: a.Author}
+		if a.Version != nil {
+			overrides.Version = *a.Version
+		}
+		if a.State != nil {
+			overrides.State = *a.State
+		}
+		var result tools.PatternPublishResult
+		result, err = tools.PublishPatterns(ctx, boundPatternGateway{c, b}, b.Directory, a.File, overrides)
+		if err != nil {
+			raw, _ := json.Marshal(result)
+			return localGatewayToolResult(nil, fmt.Errorf("%w; confirmed outcomes: %s", err, raw))
+		}
+		out = result
+	case "pattern_check":
+		out, err = tools.CheckPatterns(ctx, boundPatternGateway{c, b}, b.Directory)
+	case "pattern_use":
+		out, err = tools.UsePattern(ctx, boundPatternGateway{c, b}, b.Directory, a.ID, a.Paths)
 	default:
 		return localGatewayToolResult(nil, fmt.Errorf("unknown pattern tool"))
 	}
@@ -129,4 +155,24 @@ func callRemotePattern(ctx context.Context, c *gatewayclient.Client, b worker.Ha
 		return localGatewayToolResult(nil, err)
 	}
 	return localGatewayToolResult(json.Marshal(out))
+}
+
+type boundPatternGateway struct {
+	client  *gatewayclient.Client
+	binding worker.HandoffBinding
+}
+
+func (g boundPatternGateway) Get(ctx context.Context, id string) (*storage.Pattern, error) {
+	p, err := g.client.GetPattern(ctx, g.binding.Owner, id)
+	var response *gatewayclient.HTTPError
+	if errors.As(err, &response) && response.Status == 404 {
+		return nil, nil
+	}
+	return p, err
+}
+func (g boundPatternGateway) Create(ctx context.Context, p tools.Pattern) (*storage.Pattern, error) {
+	return g.client.CreatePreparedPattern(ctx, g.binding.Owner, gatewayclient.PatternCreate{Title: p.Title, Slug: p.Slug, Summary: p.Summary, Body: p.Body, Labels: tools.PatternLabels(p.Labels, p.Categories), Version: *p.Version, State: *p.State}, p.Author)
+}
+func (g boundPatternGateway) Update(ctx context.Context, id string, p tools.Pattern) (*storage.Pattern, error) {
+	return g.client.UpdatePattern(ctx, g.binding.Owner, id, gatewayclient.PatternUpdate{Title: &p.Title, Slug: p.Slug, Summary: p.Summary, Body: &p.Body, Labels: tools.PatternLabels(p.Labels, p.Categories), Version: p.Version, State: p.State})
 }

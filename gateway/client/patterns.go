@@ -87,16 +87,30 @@ func (c *Client) GetPattern(ctx context.Context, origin agent.Origin, id string)
 	return &out, nil
 }
 func (c *Client) CreatePattern(ctx context.Context, origin agent.Origin, input PatternCreate) (*storage.Pattern, error) {
+	return c.CreatePreparedPattern(ctx, origin, input, nil)
+}
+
+// CreatePreparedPattern retains the author metadata of a local pattern file.
+// The request origin remains the bound native session.
+func (c *Client) CreatePreparedPattern(ctx context.Context, origin agent.Origin, input PatternCreate, author *string) (*storage.Pattern, error) {
 	actor, err := agent.NormalizeOrigin(&origin)
 	if err != nil {
 		return nil, err
 	}
 	var out storage.Pattern
-	err = c.patternRequest(ctx, http.MethodPost, "/v1/patterns", input, *actor, &out)
+	wire := struct {
+		PatternCreate
+		Author *string `json:"author,omitempty"`
+	}{input, author}
+	err = c.patternRequest(ctx, http.MethodPost, "/v1/patterns", wire, *actor, &out)
 	if err != nil {
 		return nil, fmt.Errorf("pattern creation not confirmed; inspect patterns before retrying: %w", err)
 	}
-	if out.ID == "" || out.Slug == "" || out.Author != actor.SessionID {
+	expectedAuthor := actor.SessionID
+	if author != nil && strings.TrimSpace(*author) != "" {
+		expectedAuthor = strings.TrimSpace(*author)
+	}
+	if out.ID == "" || out.Slug == "" || out.Author != expectedAuthor {
 		return nil, fmt.Errorf("pattern creation uncertain; inspect patterns before retrying")
 	}
 	return &out, nil

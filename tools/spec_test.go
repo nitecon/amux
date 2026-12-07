@@ -2,12 +2,38 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestSpecYAMLPreservesDateTextAndNumbers(t *testing.T) {
+	root := t.TempDir()
+	manifest := "metadata:\n  title: YAML\n  date: &date 2026-01-01\n  repeated: *date\n  large: 9007199254740993\nitems: []\n"
+	if err := os.WriteFile(filepath.Join(root, "manifest.yaml"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source, err := LoadSpecSource(t.Context(), root, "manifest.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Metadata struct {
+			Date     string      `json:"date"`
+			Repeated string      `json:"repeated"`
+			Large    json.Number `json:"large"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(source.Manifest, &document); err != nil {
+		t.Fatal(err)
+	}
+	if document.Metadata.Date != "2026-01-01" || document.Metadata.Repeated != "2026-01-01" || document.Metadata.Large.String() != "9007199254740993" {
+		t.Fatalf("manifest: %s", source.Manifest)
+	}
+}
 
 func TestLoadSpecSource(t *testing.T) {
 	roots := []string{t.TempDir(), t.TempDir()}
