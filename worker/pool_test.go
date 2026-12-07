@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -61,15 +62,56 @@ func (s *poolFixtureSession) Close() error {
 }
 
 type poolOfflineTransport struct {
-	base    http.RoundTripper
-	offline atomic.Bool
+	base           http.RoundTripper
+	offline        atomic.Bool
+	recalls        atomic.Int32
+	invalidRecall  atomic.Bool
+	followUpRecall atomic.Bool
 }
 
 func (t *poolOfflineTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if t.offline.Load() {
 		return nil, errors.New("temporary gateway outage")
 	}
+	// This pool lifecycle fixture does not depend on model installation or
+	// inference latency. The separate recall tests exercise those failures.
+	if r.Method == http.MethodPost && r.URL.Path == "/v1/projects/pool-flow/memories/search" {
+		t.recalls.Add(1)
+		defer r.Body.Close()
+		var query struct {
+			Query string `json:"query"`
+			Limit int    `json:"limit"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&query); err != nil || strings.TrimSpace(query.Query) == "" || query.Limit != 5 {
+			t.invalidRecall.Store(true)
+			return nil, errors.New("invalid pool fixture recall request")
+		}
+		if query.Query == "What did you change?" {
+			t.followUpRecall.Store(true)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"project_ident":"pool-flow","model_identity":"fixture","results":[]}`)), Request: r}, nil
+	}
 	return t.base.RoundTrip(r)
+}
+
+func TestPoolFixtureRecallRespectsOfflineState(t *testing.T) {
+	transport := &poolOfflineTransport{base: http.DefaultTransport}
+	request := httptest.NewRequest(http.MethodPost, "http://fixture.invalid/v1/projects/pool-flow/memories/search", strings.NewReader(`{"query":"fixture prompt","limit":5}`))
+	response, err := transport.RoundTrip(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var body struct {
+		Results []json.RawMessage `json:"results"`
+	}
+	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&body) != nil || body.Results == nil || len(body.Results) != 0 || transport.recalls.Load() != 1 {
+		t.Fatalf("response=%d body=%+v count=%d", response.StatusCode, body, transport.recalls.Load())
+	}
+	transport.offline.Store(true)
+	if _, err := transport.RoundTrip(request); err == nil || transport.recalls.Load() != 1 {
+		t.Fatalf("offline recall: count=%d err=%v", transport.recalls.Load(), err)
+	}
 }
 
 type loseFirstPresenceAck struct {
@@ -264,6 +306,7 @@ func testRunPoolFollowUps(t *testing.T, streamed bool) {
 	// server startup time does not reduce the time allowed for pool behavior.
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
+	executionStarted := time.Now()
 	firstRelease := make(chan struct{})
 	secondRelease := make(chan struct{})
 	close(secondRelease)
@@ -414,7 +457,7 @@ func testRunPoolFollowUps(t *testing.T, streamed bool) {
 			t.Fatalf("resumed provider received %q, want %q", text, followUp)
 		}
 	case <-ctx.Done():
-		t.Fatal("follow-up did not reach the original provider session")
+		t.Fatalf("follow-up did not reach the original provider session after %s (recall requests: %d)", time.Since(executionStarted), transport.recalls.Load())
 	}
 	waitFor("follow-up result in the original conversation", func() (bool, error) {
 		commands, err := remote.ConversationCommands(ctx, pool.Project, firstConversation, 0, 100)
@@ -455,7 +498,7 @@ func testRunPoolFollowUps(t *testing.T, streamed bool) {
 	select {
 	case <-secondSession.started:
 	case <-ctx.Done():
-		t.Fatal("second prompt did not start")
+		t.Fatalf("second prompt did not start after %s (recall requests: %d)", time.Since(executionStarted), transport.recalls.Load())
 	}
 	secondConversations, err := remote.TaskConversations(ctx, pool.Project, second.ID, "", 10)
 	if err != nil || len(secondConversations) != 1 {
@@ -476,6 +519,9 @@ func testRunPoolFollowUps(t *testing.T, streamed bool) {
 	})
 	if readyCount != 1 || opened.Load() != 3 {
 		t.Fatalf("second task native session_ready events = %d, open calls = %d, want 1 and 3", readyCount, opened.Load())
+	}
+	if got := transport.recalls.Load(); got != 3 || transport.invalidRecall.Load() || !transport.followUpRecall.Load() {
+		t.Fatalf("recall requests = %d, invalid=%v, follow-up=%v; want one valid request per prompt", got, transport.invalidRecall.Load(), transport.followUpRecall.Load())
 	}
 	stopPool()
 	select {
