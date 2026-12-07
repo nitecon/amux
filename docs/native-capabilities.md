@@ -158,6 +158,13 @@ a verified current snapshot or current plain-import metadata. Stale source
 metadata is ignored; conflicting current sources produce an error. An
 authenticated execution ID is separate from this descriptive field.
 
+Native `memory store` creates a fresh structured record and a known zero
+access baseline in one transaction, including deterministic title, description
+and source enrichment. Identical content stored twice receives distinct IDs,
+as in the pinned memory application. The complete OKF document, including
+metadata, is limited to 1 MiB; content is never truncated. Legacy push and
+import retain their existing identity and unknown-baseline rules.
+
 ## Pinned references
 
 | Reference | Pinned release and artifact evidence | Source and license evidence |

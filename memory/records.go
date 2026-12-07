@@ -213,7 +213,13 @@ func walkCurrentRecordPages(ctx context.Context, gateway RecordTransport, projec
 
 // StoreCurrent creates one durable current record. The historical user default
 // applies to explicit project and global scopes.
-func StoreCurrent(ctx context.Context, gateway RecordTransport, project, content, memoryType string, tags []string) (PushResult, error) {
+func StoreCurrent(ctx context.Context, gateway OKFDocumentTransport, project, content, memoryType string, tags []string) (PushResult, error) {
+	if err := ctx.Err(); err != nil {
+		return PushResult{}, err
+	}
+	if gateway == nil {
+		return PushResult{}, errors.New("gateway memory transport is required")
+	}
 	project = projectid.NormalizeIdent(project)
 	if project == "" {
 		return PushResult{}, errors.New("gateway memory project is required")
@@ -225,18 +231,43 @@ func StoreCurrent(ctx context.Context, gateway RecordTransport, project, content
 	if memoryType == "" {
 		memoryType = "user"
 	}
-	projectField, scopeField := project, string(ProjectScope)
-	if project == GlobalScopeIdent {
-		scopeField = string(GlobalScope)
+	memoryType, err := normalizedGatewayMemoryType(memoryType, project == GlobalScopeIdent)
+	if err != nil {
+		return PushResult{}, err
 	}
-	result, err := pushCurrent(ctx, gateway, project, PushSource{}, PushItem{
-		ProjectIdent: &projectField,
-		Scope:        &scopeField,
-		Content:      &content,
-		MemoryType:   &memoryType,
-		Tags:         &tags,
-	})
-	return result, err
+	tags = cleanGatewayMemoryTags(tags)
+	encodedType, err := json.Marshal(memoryType)
+	if err != nil {
+		return PushResult{}, err
+	}
+	encodedConceptType, err := json.Marshal("Agent Memory/" + memoryType)
+	if err != nil {
+		return PushResult{}, err
+	}
+	encodedTags, err := json.Marshal(tags)
+	if err != nil {
+		return PushResult{}, err
+	}
+	document := "---\ntype: " + string(encodedConceptType) + "\ntags: " + string(encodedTags) + "\nx-agent-memory:\n  memory_type: " + string(encodedType) + "\n---\n" + content
+	if len(document) > okfCodecMaxDocumentBytes {
+		return PushResult{}, fmt.Errorf("memory document exceeds OKF byte limit")
+	}
+	parsed, err := semanticParseConcept(document)
+	if err != nil {
+		return PushResult{}, err
+	}
+	if parsed.fields["body"] != content {
+		return PushResult{}, errors.New("memory content cannot be represented exactly")
+	}
+	created, err := gateway.CreateMemoryOKF(ctx, project, OKFCreateRequest{Document: document, Enrich: true})
+	if err != nil {
+		return PushResult{}, err
+	}
+	if created == nil || !created.Created || created.DryRun || created.SemanticRevision != 1 || created.ServerRevision < 1 || ValidateRecordID(created.GatewayMemoryID) != nil {
+		return PushResult{}, errors.New("memory store outcome uncertain: invalid gateway response")
+	}
+	id, revision, hash := created.GatewayMemoryID, created.ServerRevision, memoryHash(content)
+	return PushResult{Action: "created", GatewayMemoryID: &id, ServerRevision: &revision, ContentHash: &hash}, nil
 }
 
 // UpdateCurrent replaces supplied current fields using the revision read from

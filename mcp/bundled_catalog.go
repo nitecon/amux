@@ -37,7 +37,7 @@ var bundledToolCatalog = []bundledToolSpec{
 		Args: []bundledArg{{Name: "query", Description: "Search query", Required: true}, {Name: "limit", Description: "Number of results (default 10)", Flag: "--limit", Kind: bundledOption}},
 	},
 	{
-		Name: "memory_store", Description: "Store a durable memory for this project, or globally with scope global.", Binary: "memory", Command: []string{"store"},
+		Name: "memory_store", Description: "Store a fresh durable memory for this project, or globally with scope global. The complete structured document is limited to 1 MiB.", Binary: "memory", Command: []string{"store"},
 		Args: []bundledArg{{Name: "content", Description: "Memory content", Required: true}, {Name: "memory_type", Description: "user, feedback, project or reference (default user)", Flag: "--memory-type", Kind: bundledOption}, {Name: "tags", Description: "Comma-separated tags", Flag: "--tags", Kind: bundledOption}, {Name: "scope", Description: "project (default) or global", Flag: "--scope", Kind: bundledOption}},
 	},
 	{

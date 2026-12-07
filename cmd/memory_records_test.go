@@ -162,10 +162,12 @@ func TestMemoryRecordCommandsUseAuthenticatedGatewayAndEmitJSON(t *testing.T) {
 	if output, err = runMemoryCLI(ctx, "memory", "okf", "get", "--project", "live-project", documentID); !errors.Is(err, memory.ErrRecordNotFound) || output != "" {
 		t.Fatalf("tombstone output=%q err=%v", output, err)
 	}
-	plain, err := memory.StoreCurrent(ctx, client, "live-project", "ordinary memory", "reference", nil)
-	if err != nil || plain.GatewayMemoryID == nil {
-		t.Fatalf("seed plain memory=%+v err=%v", plain, err)
+	plainContent, plainType := "ordinary memory", "reference"
+	plainResponse, err := client.PushMemories(ctx, "live-project", []memory.PushItem{{Content: &plainContent, MemoryType: &plainType}})
+	if err != nil || plainResponse == nil || len(plainResponse.Results) != 1 || plainResponse.Results[0].GatewayMemoryID == nil {
+		t.Fatalf("seed plain memory=%+v err=%v", plainResponse, err)
 	}
+	plain := plainResponse.Results[0]
 	if output, err = runMemoryCLI(ctx, "memory", "okf", "get", "--project", "live-project", *plain.GatewayMemoryID); !errors.Is(err, memory.ErrRecordNoOKF) || output != "" {
 		t.Fatalf("missing envelope output=%q err=%v", output, err)
 	}

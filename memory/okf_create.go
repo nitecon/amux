@@ -17,6 +17,7 @@ type OKFCreateRequest struct {
 	GatewayMemoryID string `json:"gateway_memory_id,omitempty"`
 	BaseRevision    *int64 `json:"base_gateway_revision,omitempty"`
 	DryRun          bool   `json:"dry_run,omitempty"`
+	Enrich          bool   `json:"enrich,omitempty"`
 }
 type OKFCreateResult struct {
 	GatewayMemoryID  string `json:"gateway_memory_id,omitempty"`
@@ -38,7 +39,7 @@ func CreateOrBootstrapOKF(ctx context.Context, store *storage.Store, project str
 		return nil, ErrOKFCreateRequest
 	}
 	create := request.GatewayMemoryID == ""
-	if create && request.BaseRevision != nil {
+	if create && request.BaseRevision != nil || !create && request.Enrich {
 		return nil, ErrOKFCreateRequest
 	}
 	if !create && (ValidateRecordID(request.GatewayMemoryID) != nil || request.BaseRevision == nil || *request.BaseRevision < 1) {
@@ -135,6 +136,12 @@ func CreateOrBootstrapOKF(ctx context.Context, store *storage.Store, project str
 		updated, err := projectOKFPut(snapshot, concept, records, project)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrOKFCreateRequest, err)
+		}
+		if request.Enrich {
+			updated, _, err = enrichSnapshot(updated, concept.fields["body"].(string))
+			if err != nil {
+				return fmt.Errorf("%w: %v", ErrOKFCreateRequest, err)
+			}
 		}
 		sum := sha256.Sum256(updated.Raw)
 		hash := fmt.Sprintf("%x", sum)

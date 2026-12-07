@@ -73,7 +73,8 @@ func memoryRecordCommands() []*cli.Command {
 		},
 		{
 			Name: "store", Usage: "Store one current gateway memory as JSON", ArgsUsage: "CONTENT",
-			Flags: append(memoryScopeFlags(), &cli.StringFlag{Name: "memory-type", Aliases: []string{"m"}, Usage: "Memory type (default user)"}, &cli.StringFlag{Name: "tags", Aliases: []string{"t"}, Usage: "Comma-separated tags"}),
+			Description: "Creates a fresh structured memory; its complete OKF document, including metadata, is limited to 1 MiB.",
+			Flags:       append(memoryScopeFlags(), &cli.StringFlag{Name: "memory-type", Aliases: []string{"m"}, Usage: "Memory type (default user)"}, &cli.StringFlag{Name: "tags", Aliases: []string{"t"}, Usage: "Comma-separated tags"}),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if err := exactArguments(cmd, 1); err != nil {
 					return err
