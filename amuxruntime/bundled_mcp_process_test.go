@@ -265,7 +265,7 @@ func TestNativeMCPInitializeUsesMemoryOnlyRecallAndCapabilityHints(t *testing.T)
 	if err := json.Unmarshal([]byte(lines[0]), &initialized); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"[Amux session guidance]", "code_symbols", "amux memory_search", "memory_update", recalled} {
+	for _, want := range []string{"[Amux session guidance]", "code_symbols", "memory_search and memory_get MCP tools", "memory_update", recalled} {
 		if !strings.Contains(initialized.Result.Instructions, want) {
 			t.Fatalf("initialize instructions missing %q: %q", want, initialized.Result.Instructions)
 		}

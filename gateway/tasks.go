@@ -427,7 +427,7 @@ func (a *Gateway) confirmTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if result.NeedsChangeset {
 		id := r.PathValue("id")
-		writeJSON(w, map[string]any{"task_id": id, "message": "Task mutation confirmed; the task has not moved. Submit every modified, added or deleted path using `amux set-changeset " + id + " '[\"path/to/file\"]'` (MCP `task_set_changeset`).", "next_tool": "task_set_changeset"})
+		writeJSON(w, map[string]any{"task_id": id, "message": "Task mutation confirmed; the task has not moved. Call `task_set_changeset` with `id: " + id + "` and `changeset: [every modified, added or deleted path]`.", "next_tool": "task_set_changeset"})
 		return
 	}
 	writeJSON(w, result.Task)

@@ -28,7 +28,7 @@ func TestMCPStartupInstructionsRespectCodexAndDesktopPrecedence(t *testing.T) {
 	if got := mcpStartupInstructionsFor(context.Background(), "", "codex", runner, false, nil); got != "" {
 		t.Fatalf("standalone Codex got duplicate MCP instructions: %q", got)
 	}
-	if got := mcpStartupInstructionsFor(context.Background(), "claude", "codex", runner, false, nil); !strings.Contains(got, "Finish code with amux submit-work") {
+	if got := mcpStartupInstructionsFor(context.Background(), "claude", "codex", runner, false, nil); !strings.Contains(got, "submit_work") {
 		t.Fatal("explicit native provider did not take precedence over inherited provider")
 	}
 	if err := os.Setenv(key, ""); err != nil {
