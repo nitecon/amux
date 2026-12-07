@@ -78,6 +78,8 @@ func TestNativeCheckoutToolsOverProductionMCPWithoutHelpers(t *testing.T) {
 		"build_index": true, "search_symbols": true, "knowledge_refs": true, "memory_projects": true,
 		"code_search": true, "knowledge_get": true, "knowledge_graph": true,
 		"memory_get": true, "memory_search": true, "memory_store": true, "memory_update": true,
+		"memory_context": true, "memory_recall": true, "memory_forget": true, "memory_move": true, "memory_copy": true,
+		"memory_prune": true, "memory_okf_get": true, "memory_okf_list": true, "memory_okf_graph": true, "memory_okf_put": true,
 		"code_read": true, "code_symbol": true, "code_symbols": true,
 		"doc_outline": true, "doc_section": true, "file_ops": true, "find_files": true,
 		"grep": true, "list": true, "memory_okf_validate": true, "okf_validate": true,

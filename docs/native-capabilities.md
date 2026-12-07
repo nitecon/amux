@@ -55,6 +55,17 @@ credentials lazily and require a unique authenticated gateway project whose
 canonical remote matches the selected Git checkout; missing or ambiguous
 bindings fail without guessing from a directory name.
 
+Native MCP also exposes `memory_context`, `memory_recall`, `memory_forget`,
+`memory_move`, `memory_copy`, `memory_prune`, and current
+`memory_okf_get`, `memory_okf_list`, `memory_okf_graph`, and
+`memory_okf_put`. They use the bound project or explicit global scope;
+bundle URIs outside those scopes are rejected. Copy and prune default to
+preview, as does OKF put. Move requires one ID and a base revision; bulk
+move and move preview are unavailable. Copy requires a source revision (or
+scope clock for bulk). Forget returns the existing `tombstoned` wire
+receipt after physical deletion. These tools do not expose WorkingContext,
+memory history, or legacy local synchronization.
+
 Legacy OKF-backed edits remain guarded when the stored envelope lacks the full
 source snapshot needed to recompute its semantic hash. Import must restore
 that metadata before complete structured-edit parity; neither a stale hash nor
@@ -550,7 +561,10 @@ CMUX peer discovery, or retirement of the remaining helper workflows. Artifact,
 design-review, specification and pattern HTTP handlers still need their native
 adapter and workflow acceptance work.
 
-## Native current gateway-memory CLI slice
+## Initial gateway-memory CLI slice
+
+This section records the first CLI implementation and its validation scope.
+The current behavior described above supersedes these initial limitations.
 
 The current CLI now has `amux memory projects`, `list`, `get`, `store`, `update`,
 and `forget`, plus the separate `memory models install/check` commands. Record

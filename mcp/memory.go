@@ -95,16 +95,7 @@ func callNativeMemory(ctx context.Context, client *gatewayclient.Client, project
 		output, err = memory.UpdateCurrent(ctx, client, items[0].Memory.ProjectIdent, items[0].Memory.ID, &content, nil, tags)
 	}
 	if err != nil {
-		if receipt, ok := output.(memory.PushResult); ok && (receipt.Action != "" || receipt.Conflict != nil || receipt.Error != nil) {
-			encoded, marshalErr := json.Marshal(struct {
-				Error  string            `json:"error"`
-				Result memory.PushResult `json:"result"`
-			}{Error: err.Error(), Result: receipt})
-			if marshalErr == nil {
-				return storage.ToolResult{IsError: true, Content: []storage.ToolText{{Type: "text", Text: string(encoded)}}}
-			}
-		}
-		return bundledToolError(err.Error())
+		return memoryToolError(output, err)
 	}
 	encoded, err := json.Marshal(output)
 	if err != nil {

@@ -125,6 +125,16 @@ func (b *OKFCurrentBundle) Document(target string) (string, error) {
 	return currentRecordOKFDocument(*record)
 }
 
+// ResolveID resolves an exact ID, prefix, scoped URI or memory document path
+// against this bundle without counting it as an access.
+func (b *OKFCurrentBundle) ResolveID(target string) (string, error) {
+	record, err := b.resolve(target)
+	if err != nil {
+		return "", err
+	}
+	return record.ID, nil
+}
+
 type OKFBundleEntry struct {
 	Path, Kind string
 	ReadOnly   bool

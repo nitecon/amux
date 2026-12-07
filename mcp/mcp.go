@@ -174,6 +174,9 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	}
 	tools = append(tools, indexedQueryTools...)
 	tools = append(tools, knowledgeRefsTool, memoryProjectsTool)
+	for _, spec := range memoryExtraSpecs {
+		tools = append(tools, bundledToolDefinition(spec))
+	}
 	for _, spec := range bundledToolCatalog {
 		if isCheckoutTool(spec.Name) || spec.Name == "code_search" || spec.Name == "knowledge_get" || spec.Name == "knowledge_graph" || isNativeMemoryTool(spec.Name) {
 			if spec.Name == "code_symbol" && !nativeRequested {
@@ -214,7 +217,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		instructions = startupguidance.UnboundContext(mcpStartupCapabilities(tools)) + startupguidance.CheckoutInstruction(runner.workingDirectory())
 	}
 	return toolCatalog{tools: tools, instructions: instructions, call: func(callCtx context.Context, name string, args json.RawMessage) (storage.ToolResult, error) {
-		if isNativeMemoryTool(name) || name == "memory_projects" {
+		if isNativeMemoryTool(name) || isMemoryExtra(name) || name == "memory_projects" {
 			memoryClient, memoryProject := client, project
 			if !nativeRequested {
 				var err error
@@ -225,6 +228,9 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 			}
 			if name == "memory_projects" {
 				return callMemoryProjects(callCtx, memoryClient, memoryProject), nil
+			}
+			if isMemoryExtra(name) {
+				return callMemoryExtra(callCtx, memoryClient, memoryProject, name, args), nil
 			}
 			return callNativeMemory(callCtx, memoryClient, memoryProject, name, args), nil
 		}
