@@ -297,12 +297,6 @@ func pushGatewayMemoryItem(ctx context.Context, tx *storage.GatewayMemoryTx, pro
 		if item.BaseRevision != nil && *item.BaseRevision != record.ServerRevision {
 			return memoryConflictResult(item, clientID, record), nil
 		}
-		if record.TombstonedAt != nil {
-			if err := upsertGatewayMemoryLink(ctx, tx, project, clientID, localID, record.ID); err != nil {
-				return PushResult{}, err
-			}
-			return gatewayMemoryResult("linked", item, clientID, record), nil
-		}
 		record, err = tombstoneGatewayMemory(ctx, tx, project, record, source, clientID, localID)
 		if err != nil {
 			return PushResult{}, err
