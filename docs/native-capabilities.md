@@ -453,3 +453,13 @@ without automatic retries. Artifact scope headers follow the existing gateway
 contract and are caller claims, not server-issued entitlements. Antigravity
 uses the existing `other` artifact-system category. Design-review, specification,
 pattern workflows and legacy CLI rendering remain outside this slice.
+
+## Native offline pattern files
+
+`amux tools patterns validate --file FILE` and `amux tools patterns preview
+--file FILE` inspect pattern files offline without gateway configuration. They
+support JSON and YAML single patterns, arrays and catalogs, plus Markdown
+catalogs with pattern-slug markers; extensionless files use YAML. Preview
+supports the pinned metadata overrides, and retains categories in its local
+output. The gateway pattern schema does not currently expose categories; remote
+pattern operations and their schema mapping remain separate work.

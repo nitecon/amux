@@ -20,6 +20,7 @@ func toolsCommand() *cli.Command {
 		},
 		Commands: append(append(codeGraphCommands(), textToolCommands()...), []*cli.Command{
 			toolsOKFCommand(),
+			toolsPatternsCommand(),
 			{
 				Name: "summary", Usage: "Summarize current checkout files", ArgsUsage: "[PATH]",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
