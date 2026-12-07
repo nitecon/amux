@@ -23,10 +23,14 @@ type TaskCheckoutRequest struct {
 	Path, Branch, BaseBranch, BaseCommit string
 	IntegrationCommit, IntegrationTarget string
 	Published, LargeRepository           bool
-	HandoffID, HandoffCommit             string
-	ExactBase                            bool
-	BaseFallback                         string
-	RecoveryBranch, RecoveryCommit       string
+	// OwnedFollowUp is set only after verifying a saved conversation's owner,
+	// generation and native session. It does not authorize adopting another
+	// worker's checkout.
+	OwnedFollowUp                  bool
+	HandoffID, HandoffCommit       string
+	ExactBase                      bool
+	BaseFallback                   string
+	RecoveryBranch, RecoveryCommit string
 }
 
 // WorktreeRoot returns the durable root shared by provisioning and maintenance.
@@ -313,7 +317,7 @@ func (w *Worktrees) checkDefaultCheckout(ctx context.Context, branch string) err
 		return err
 	}
 	defer mutation.Close()
-	head, err := validateTaskCheckout(ctx, directory, directory, branch, true)
+	head, _, err := validateTaskCheckout(ctx, directory, directory, branch, true, false)
 	if err != nil {
 		return err
 	}
@@ -361,6 +365,7 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 		return statErr
 	}
 	var head string
+	var dirty bool
 	var intent *checkoutIntent
 	if !request.LargeRepository {
 		intent, err = readCheckoutIntent(lease)
@@ -383,7 +388,8 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 				return fmt.Errorf("checkout creation intent does not own the Git worktree: %v", err)
 			}
 		}
-		head, err = validateTaskCheckout(ctx, directory, path, branch, request.LargeRepository || (!managed && intentLocked))
+		ownedResume := request.OwnedFollowUp && request.Published && !request.LargeRepository && managed && intent == nil && handoffMarker == ""
+		head, dirty, err = validateTaskCheckout(ctx, directory, path, branch, request.LargeRepository || (!managed && intentLocked), ownedResume)
 		if err != nil {
 			return err
 		}
@@ -472,6 +478,12 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 	}
 	if intent != nil && intent.Base != base {
 		return errors.New("checkout creation intent does not match the current base")
+	}
+	if dirty {
+		if head != base || head != tip {
+			return fmt.Errorf("checkout at %s has pending changes and requires a different published commit", path)
+		}
+		return nil
 	}
 	if !exists {
 		local, localErr := gitValue(ctx, directory, "rev-parse", "--verify", ref)
@@ -631,45 +643,52 @@ func (w *Worktrees) VerifyIntegrationHead(ctx context.Context, submitted, target
 	return nil
 }
 
-func validateTaskCheckout(ctx context.Context, directory, path, branch string, allowUnmarked bool) (string, error) {
+func validateTaskCheckout(ctx context.Context, directory, path, branch string, allowUnmarked, allowDirty bool) (string, bool, error) {
 	canonical, err := projectid.CanonicalDirectory(path)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	root, err := gitValue(ctx, path, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	root, err = projectid.CanonicalDirectory(root)
 	if err != nil || root != canonical {
-		return "", fmt.Errorf("%s is not a checkout root", path)
+		return "", false, fmt.Errorf("%s is not a checkout root", path)
 	}
 	main, err := commonGitDirectory(ctx, directory)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	linked, err := commonGitDirectory(ctx, path)
 	if err != nil || linked != main || (!allowUnmarked && !New(path).IsManagedWorktree(ctx)) {
-		return "", fmt.Errorf("%s is not this repository's managed worktree", path)
+		return "", false, fmt.Errorf("%s is not this repository's managed worktree", path)
 	}
 	current, err := gitValue(ctx, path, "symbolic-ref", "--short", "HEAD")
 	if err != nil || current != branch {
-		return "", fmt.Errorf("checkout at %s must be on branch %q", path, branch)
+		return "", false, fmt.Errorf("checkout at %s must be on branch %q", path, branch)
 	}
 	status, err := gitValue(ctx, path, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=all")
-	if err != nil || status != "" {
-		return "", fmt.Errorf("checkout at %s has pending changes or unreadable status", path)
+	if err != nil || (status != "" && !allowDirty) {
+		return "", false, fmt.Errorf("checkout at %s has pending changes or unreadable status", path)
+	}
+	if status != "" {
+		unmerged, err := gitValue(ctx, path, "ls-files", "--unmerged")
+		if err != nil || unmerged != "" {
+			return "", false, fmt.Errorf("checkout at %s has unresolved or unreadable index entries", path)
+		}
 	}
 	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer"} {
 		gitPath, err := gitValue(ctx, path, "rev-parse", "--path-format=absolute", "--git-path", name)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		if _, err := os.Lstat(gitPath); !errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("checkout at %s has an unfinished Git operation", path)
+			return "", false, fmt.Errorf("checkout at %s has an unfinished Git operation", path)
 		}
 	}
-	return gitValue(ctx, path, "rev-parse", "--verify", "HEAD")
+	head, err := gitValue(ctx, path, "rev-parse", "--verify", "HEAD")
+	return head, status != "", err
 }
 
 func markManagedWorktree(ctx context.Context, directory string) error {

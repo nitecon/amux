@@ -92,7 +92,7 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	run := storage.WorkerRun{Project: pool.Project, Directory: root, Owner: slot.Owner}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer func() { cancel() }()
-	lease, err := waitForTaskCheckout(ctx, client, &run, child.ID, nil)
+	lease, err := waitForTaskCheckout(ctx, client, &run, child.ID, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 		phaseCtx, phaseCancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer phaseCancel()
 		second := storage.WorkerRun{Project: pool.Project, Directory: clone, Owner: slot.Owner}
-		secondLease, err := waitForTaskCheckout(phaseCtx, client, &second, child.ID, nil)
+		secondLease, err := waitForTaskCheckout(phaseCtx, client, &second, child.ID, nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -175,7 +175,7 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 		t.Fatal(err)
 	}
 	reviewRun := storage.WorkerRun{Project: pool.Project, Directory: root, Owner: reviewer}
-	reviewLease, err := waitForTaskCheckout(ctx, client, &reviewRun, review.ID, nil)
+	reviewLease, err := waitForTaskCheckout(ctx, client, &reviewRun, review.ID, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
