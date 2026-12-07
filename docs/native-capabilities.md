@@ -85,6 +85,21 @@ metadata is retained. For plain imports edited since import, current content,
 type and tags are authoritative; unverified old agent, source-file and condenser
 metadata is left unset. Copy creates no history tables or deletion markers.
 
+`amux memory okf get --project ID MEMORY_ID_OR_PREFIX` reads the current stored
+document. Native `okf read`, `list`, and `index` accept an explicit bundle URI:
+`okf+memory://project/ENCODED_PROJECT/` or `okf+memory://global/`. Read paths
+include `/index.md`, `/memories/ID.md`, and the listed type/tag indexes. Plain
+records remain listable without an invented OKF document. Reads are
+non-counting and expose current data only.
+
+`amux memory okf graph --project ID MEMORY_ID_OR_PREFIX` traverses current
+relationships with direction, relation, depth and limit options. Resolved IDs
+come from verified current snapshots and remain within the selected scope.
+Unverified envelope references and missing targets remain unresolved. Canonical
+gateway IDs and verified legacy aliases cannot silently override each other.
+Memory URIs must name the selected project or global scope. History/log/diff
+are excluded; Git and tasks retain their separate responsibilities.
+
 ## Pinned references
 
 | Reference | Pinned release and artifact evidence | Source and license evidence |

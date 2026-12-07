@@ -29,6 +29,8 @@ type LookupResult struct {
 	Error  string                 `json:"error,omitempty"`
 }
 
+const lookupMissing = "memory ID was not found"
+
 // ResolveCurrentIDs preserves input order and reports missing and ambiguous
 // prefixes per item. It accepts 1–100 IDs, uses pull pages only, and never
 // increments access counts. Pages reconcile current records rather than
@@ -90,7 +92,7 @@ func matchCurrentIDs(all []storage.GatewayMemory, ids []string) []LookupResult {
 		}
 		switch len(matches) {
 		case 0:
-			results[i].Error = "memory ID was not found"
+			results[i].Error = lookupMissing
 		case 1:
 			value := matches[0]
 			results[i].Memory = &value

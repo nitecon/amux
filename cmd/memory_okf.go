@@ -16,7 +16,7 @@ import (
 )
 
 func memoryOKFCommand() *cli.Command {
-	return &cli.Command{Name: "okf", Usage: "Read or validate memory OKF documents", Commands: []*cli.Command{{
+	commands := []*cli.Command{{
 		Name: "get", Usage: "Read the stored gateway OKF document snapshot", ArgsUsage: "MEMORY_ID",
 		Flags: memoryScopeFlags(),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -31,7 +31,11 @@ func memoryOKFCommand() *cli.Command {
 			if err != nil {
 				return err
 			}
-			document, err := memory.CurrentOKFDocument(ctx, gateway, project, cmd.Args().First())
+			bundle, err := memory.LoadOKFCurrentBundle(ctx, gateway, project)
+			if err != nil {
+				return err
+			}
+			document, err := bundle.Document(cmd.Args().First())
 			if err != nil {
 				return err
 			}
@@ -61,7 +65,8 @@ func memoryOKFCommand() *cli.Command {
 			_, err = fmt.Fprintf(cmd.Writer, "<result status=\"okf_valid\" diagnostics=\"%d\"/>\n", count)
 			return err
 		},
-	}}}
+	}}
+	return &cli.Command{Name: "okf", Usage: "Read or validate memory OKF documents", Commands: append(commands, memoryOKFReadCommands()...)}
 }
 
 func memoryOKFError(cmd *cli.Command, err error, validation bool) error {

@@ -70,6 +70,10 @@ func CurrentOKFDocument(ctx context.Context, gateway RecordTransport, project, i
 	if err != nil {
 		return "", err
 	}
+	return currentRecordOKFDocument(record)
+}
+
+func currentRecordOKFDocument(record storage.GatewayMemory) (string, error) {
 	item := PushItem{OKF: record.OKF, ConceptHash: record.ConceptHash}
 	if !item.okfPresent() {
 		return "", ErrRecordNoOKF
