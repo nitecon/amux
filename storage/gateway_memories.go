@@ -32,6 +32,25 @@ type GatewayMemory struct {
 	Tombstone           bool            `json:"tombstone"`
 }
 
+// UnmarshalJSON keeps provenance as JSON so gateway clients can return
+// arbitrary metadata without rounding its numbers during later writes.
+func (item *GatewayMemory) UnmarshalJSON(data []byte) error {
+	type wire GatewayMemory
+	var value wire
+	decoded := struct {
+		*wire
+		Provenance json.RawMessage `json:"provenance"`
+	}{wire: &value}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if decoded.Provenance != nil {
+		value.Provenance = decoded.Provenance
+	}
+	*item = GatewayMemory(value)
+	return nil
+}
+
 func migrateGatewayMemories(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS gateway_memories (
 		id TEXT PRIMARY KEY,
