@@ -130,8 +130,8 @@ func toolsCommand() *cli.Command {
 				},
 			},
 			{
-				Name: "search", Usage: "Search symbols or files in this checkout's gateway index", ArgsUsage: "QUERY",
-				Flags: []cli.Flag{&cli.StringFlag{Name: "project", Required: true}, &cli.StringFlag{Name: "type", Value: "symbol"}, &cli.StringFlag{Name: "file"}, &cli.StringFlag{Name: "kind"}, &cli.IntFlag{Name: "limit", Value: 20}},
+				Name: "search", Usage: "Search symbols, files or knowledge in this checkout", ArgsUsage: "QUERY",
+				Flags: []cli.Flag{&cli.StringFlag{Name: "project", Required: true}, &cli.StringFlag{Name: "type", Value: "symbol"}, &cli.StringFlag{Name: "file"}, &cli.StringFlag{Name: "kind"}, &cli.StringFlag{Name: "namespace"}, &cli.StringFlag{Name: "status"}, &cli.StringFlag{Name: "origin"}, &cli.StringFlag{Name: "language"}, &cli.StringFlag{Name: "relation"}, &cli.IntFlag{Name: "limit", Value: 20}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := exactArguments(cmd, 1); err != nil {
 						return err
@@ -140,12 +140,14 @@ func toolsCommand() *cli.Command {
 					if err != nil {
 						return err
 					}
-					var kind *string
-					if cmd.IsSet("kind") {
-						value := cmd.String("kind")
-						kind = &value
+					optional := func(name string) *string {
+						if !cmd.IsSet(name) {
+							return nil
+						}
+						value := cmd.String(name)
+						return &value
 					}
-					output, err := tools.Search(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), tools.SearchOptions{Type: cmd.String("type"), File: cmd.String("file"), Kind: kind, Limit: cmd.Int("limit")})
+					output, err := tools.Search(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), tools.SearchOptions{Type: cmd.String("type"), File: optional("file"), Kind: optional("kind"), Namespace: optional("namespace"), Status: optional("status"), Origin: optional("origin"), Language: optional("language"), Relation: optional("relation"), Limit: cmd.Int("limit")})
 					if err != nil {
 						return err
 					}

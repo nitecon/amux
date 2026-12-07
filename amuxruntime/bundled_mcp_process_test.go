@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/bundledtools"
+	"github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/testfixture"
 )
@@ -108,7 +109,7 @@ func TestStandaloneMCPListsAndRunsOnlyAvailableBundledTools(t *testing.T) {
 	}
 }
 
-func TestNativeMCPRunsBundledToolsLocallyWithoutGatewayRequest(t *testing.T) {
+func TestNativeMCPUsesGatewaySearchWithoutLaunchingAvailableHelper(t *testing.T) {
 	binDirectory := t.TempDir()
 	executable, err := os.Executable()
 	if err != nil {
@@ -116,16 +117,47 @@ func TestNativeMCPRunsBundledToolsLocallyWithoutGatewayRequest(t *testing.T) {
 	}
 	testfixture.CopyExecutable(t, executable, filepath.Join(binDirectory, bundledtools.FileName("agent-tools")))
 	workDirectory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workDirectory, "selected.go"), []byte("package fixture\nfunc NativeFixture() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	knowledge := filepath.Join(workDirectory, ".agents", "knowledge")
+	if err := os.MkdirAll(knowledge, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(knowledge, "guide.md"), []byte("---\ntype: Guide\ntitle: Selected guide\n---\n# Selected guide\nneedle shared\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	decoy := t.TempDir()
+	if err := os.WriteFile(filepath.Join(decoy, "selected.go"), []byte("package fixture\nfunc ForeignFixture() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	marker := filepath.Join(t.TempDir(), "native-child.json")
+	store, err := storage.Open(t.Context(), filepath.Join(t.TempDir(), "gateway.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.InsertProject(t.Context(), storage.Project{Ident: "native-project", ChannelName: "native-project", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := gateway.NewHandler(store, "fixture-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
 	var gatewayRequests atomic.Int32
+	var unauthorizedRequests atomic.Int32
 	trap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gatewayRequests.Add(1)
-		http.Error(w, "bundled tools must stay local", http.StatusInternalServerError)
+		if r.Header.Get("Authorization") != "Bearer fixture-key" {
+			unauthorizedRequests.Add(1)
+		}
+		handler.ServeHTTP(w, r)
 	}))
 	defer trap.Close()
 	t.Setenv("AMUX_MCP_PROCESS_TEST", "1")
 	t.Setenv("AMUX_BUNDLED_DIR", binDirectory)
-	t.Setenv("AMUX_AGENT_PROJECT", t.TempDir()) // explicit saved directory must take precedence
+	t.Setenv("AMUX_AGENT_PROJECT", decoy) // explicit saved directory must take precedence
 	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE", "1")
 	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE_MARKER", marker)
 	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE_STDOUT", "native local fixture")
@@ -138,8 +170,9 @@ func TestNativeMCPRunsBundledToolsLocallyWithoutGatewayRequest(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"code_search","arguments":{"query":"-literal $(touch should-not-exist) Î»","type":"knowledge"}}}`,
-		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"code_search","arguments":{"query":"all fixture","type":"all"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"code_read","arguments":{"file":"selected.go"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"code_search","arguments":{"query":"needle AND shared","type":"knowledge"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"code_search","arguments":{"query":"NativeFixture","type":"all"}}}`,
 		"",
 	}, "\n")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -157,15 +190,28 @@ func TestNativeMCPRunsBundledToolsLocallyWithoutGatewayRequest(t *testing.T) {
 		t.Fatalf("native MCP process: %v stderr=%s", err, stderr.String())
 	}
 	lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("MCP responses=%d, want initialize/list/two calls: %s", len(lines), output)
+	if len(lines) != 5 {
+		t.Fatalf("MCP responses=%d, want initialize/list/three calls: %s", len(lines), output)
+	}
+	responses := map[int][]byte{}
+	for _, line := range lines {
+		var envelope struct {
+			ID int `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(line), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := responses[envelope.ID]; exists {
+			t.Fatalf("duplicate response ID %d", envelope.ID)
+		}
+		responses[envelope.ID] = []byte(line)
 	}
 	var listed struct {
 		Result struct {
 			Tools []storage.TaskTool `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal([]byte(lines[1]), &listed); err != nil {
+	if err := json.Unmarshal(responses[2], &listed); err != nil {
 		t.Fatal(err)
 	}
 	toolNames := make(map[string]bool, len(listed.Result.Tools))
@@ -175,7 +221,8 @@ func TestNativeMCPRunsBundledToolsLocallyWithoutGatewayRequest(t *testing.T) {
 	if !toolNames["task_list"] || !toolNames["submit_work"] || !toolNames["code_read"] || !toolNames["code_symbol"] {
 		t.Fatalf("native catalog lost task, submission, or bundled tools: %v", toolNames)
 	}
-	var called struct {
+	type callResponse struct {
+		ID     int `json:"id"`
 		Result struct {
 			IsError bool `json:"isError"`
 			Content []struct {
@@ -183,23 +230,25 @@ func TestNativeMCPRunsBundledToolsLocallyWithoutGatewayRequest(t *testing.T) {
 			} `json:"content"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal([]byte(lines[2]), &called); err != nil || called.Result.IsError || len(called.Result.Content) != 1 || called.Result.Content[0].Text != "native local fixture" {
-		t.Fatalf("native bundled call response=%+v err=%v line=%s", called, err, lines[2])
+	results := map[int]callResponse{}
+	for _, id := range []int{3, 4, 5} {
+		var called callResponse
+		if err := json.Unmarshal(responses[id], &called); err != nil {
+			t.Fatal(err)
+		}
+		results[id] = called
 	}
-	called.Result.Content = nil
-	if err := json.Unmarshal([]byte(lines[3]), &called); err != nil || called.Result.IsError || len(called.Result.Content) != 1 || called.Result.Content[0].Text != "native local fixture" {
-		t.Fatalf("native all-search response=%+v err=%v line=%s", called, err, lines[3])
+	for id, want := range map[int]string{3: "func NativeFixture", 4: "guide.md", 5: "NativeFixture"} {
+		called, ok := results[id]
+		if !ok || called.Result.IsError || len(called.Result.Content) != 1 || !strings.Contains(called.Result.Content[0].Text, want) || strings.Contains(called.Result.Content[0].Text, "ForeignFixture") {
+			t.Fatalf("native response %d=%+v", id, called)
+		}
 	}
-	if got := gatewayRequests.Load(); got != 0 {
-		t.Fatalf("bundled call made %d gateway requests, want 0", got)
+	if gatewayRequests.Load() == 0 || unauthorizedRequests.Load() != 0 {
+		t.Fatalf("gateway requests=%d unauthorized=%d", gatewayRequests.Load(), unauthorizedRequests.Load())
 	}
-	record := readBundledRunnerFixtureRecord(t, marker)
-	canonicalWorkDirectory, err := filepath.EvalSymlinks(workDirectory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !testfixture.SameDirectory(record.Directory, canonicalWorkDirectory) || !record.StdinEOF || record.MemoryNoUpdate != "1" || record.ToolsNoUpdate != "1" {
-		t.Fatalf("native bundled child context=%+v", record)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("available helper unexpectedly launched: %v", err)
 	}
 }
 

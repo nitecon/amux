@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -63,6 +64,30 @@ CREATE TABLE resource_access(resource_id INTEGER,tool TEXT,access_count INTEGER,
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestKnowledgeSourceRejectsTextThatJSONWouldReplace(t *testing.T) {
+	path := knowledgeSourceFixture(t, 2, false)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, updateErr := db.Exec(`UPDATE resources SET description=CAST(x'FF' AS TEXT) WHERE id=1`)
+	closeErr := db.Close()
+	if updateErr != nil || closeErr != nil {
+		t.Fatalf("fixture update=%v close=%v", updateErr, closeErr)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadKnowledgeSource(t.Context(), path); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Fatalf("lossy source text was accepted: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("source changed: %v", err)
+	}
 }
 
 func TestKnowledgeSourcePreservesRowsAndReferences(t *testing.T) {

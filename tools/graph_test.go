@@ -136,8 +136,12 @@ func TestCodeGraphUsesFreshCheckoutSnapshot(t *testing.T) {
 	if err != nil || !strings.Contains(after, "-> ?Bar [extracted]") || strings.Contains(after, "#Bar:fn [resolved]") {
 		t.Fatalf("edited graph=%q err=%v", after, err)
 	}
-	if _, err := Graph(ctx, gateway, "demo", dir, "Foo", GraphOptions{Depth: 1, Limit: 20}); err == nil || !strings.Contains(err.Error(), "canonical") {
+	if _, err := Graph(ctx, gateway, "demo", dir, "Foo", GraphOptions{Depth: 1, Limit: 20}); err == nil || !strings.Contains(err.Error(), "ambiguous") {
 		t.Fatalf("name lookup=%v", err)
+	}
+	writeFixture(t, dir, ".agents/knowledge/flow.md", "---\ntype: Runbook\ntitle: Local call map\n---\n# Local call map\n[Foo]("+foo+")\n")
+	if got, err := Graph(ctx, gateway, "demo", dir, "Local call map", GraphOptions{Depth: 1, Limit: 20}); err != nil || !strings.Contains(got, "cites") || !strings.Contains(got, foo) {
+		t.Fatalf("authored graph=%q err=%v", got, err)
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()

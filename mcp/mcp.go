@@ -175,16 +175,16 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		available[tool.Name] = true
 	}
 	for _, spec := range bundledToolCatalog {
-		if isCheckoutTool(spec.Name) || ((spec.Name == "code_search" || spec.Name == "knowledge_graph" || isNativeMemoryTool(spec.Name)) && nativeRequested) || available[spec.Name] {
+		if isCheckoutTool(spec.Name) || ((spec.Name == "code_search" || spec.Name == "knowledge_get" || spec.Name == "knowledge_graph" || isNativeMemoryTool(spec.Name)) && nativeRequested) || available[spec.Name] {
 			tool := bundledToolDefinition(spec)
 			if spec.Name == "memory_search" && nativeRequested {
 				tool.Description = "Search authorized gateway memories by meaning and keywords, ranking the bound project above global guidance and other-project prior art."
 			}
 			if spec.Name == "code_search" && nativeRequested {
-				tool.Description = "Search the selected checkout's gateway index for symbols (default) or files. Knowledge and all searches require the agent-tools helper."
+				tool.Description = "Search the selected checkout for symbols (default), files, current knowledge, or all three through native tools."
 			}
 			if spec.Name == "knowledge_graph" && nativeRequested {
-				tool.Description = "Traverse canonical repo:// or symbol:// code resources in the selected checkout. Authored knowledge and name lookup require the agent-tools helper."
+				tool.Description = "Traverse current authored, imported, synthesized and code knowledge in the selected checkout."
 			}
 			tools = append(tools, tool)
 		}
@@ -220,12 +220,16 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		if isFilesystemTool(name) {
 			return callFilesystemTool(callCtx, runner.workingDirectory(), name, args), nil
 		}
-		if (name == "code_search" || name == "knowledge_graph") && nativeRequested {
+		if (name == "knowledge_get" || name == "knowledge_graph") && nativeRequested {
 			for _, spec := range bundledToolCatalog {
 				if spec.Name == name {
-					if name == "knowledge_graph" {
-						return callCodeGraph(callCtx, client, project, runner, spec, args)
-					}
+					return callNativeKnowledge(callCtx, client, project, runner.workingDirectory(), spec, args), nil
+				}
+			}
+		}
+		if name == "code_search" && nativeRequested {
+			for _, spec := range bundledToolCatalog {
+				if spec.Name == name {
 					return callCodeSearch(callCtx, client, project, runner, spec, args)
 				}
 			}
@@ -239,6 +243,9 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 							return bundledToolError(err.Error()), nil
 						}
 						if !checkouttools.CheckoutTargetExists(runner.workingDirectory(), values["file"]) {
+							if nativeRequested {
+								return callNativeKnowledgeDocument(callCtx, client, project, runner.workingDirectory(), spec, args), nil
+							}
 							if _, ok := runner.binaryPath(spec.Binary); !ok {
 								return bundledToolError("no file at target; knowledge resource lookup requires the agent-tools helper"), nil
 							}

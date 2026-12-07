@@ -21,10 +21,11 @@ type IndexGateway interface {
 }
 
 type SearchOptions struct {
-	Type  string
-	File  string
-	Kind  *string
-	Limit int
+	Type                                          string
+	File                                          *string
+	Kind                                          *string
+	Limit                                         int
+	Namespace, Status, Origin, Language, Relation *string
 }
 
 // currentIndex publishes current checkout contents and retrieves the matching
@@ -53,27 +54,75 @@ func Search(ctx context.Context, gateway IndexGateway, project, directory, query
 	if kind == "" {
 		kind = "symbol"
 	}
-	if kind != "symbol" && kind != "file" {
+	if kind != "symbol" && kind != "file" && kind != "knowledge" && kind != "all" {
 		return "", fmt.Errorf("search type %q is not supported", kind)
 	}
 	if options.Limit < 0 {
 		return "", fmt.Errorf("search limit must be nonnegative")
 	}
-	index, err := currentIndex(ctx, gateway, project, directory)
-	if err != nil {
-		return "", err
-	}
-	if kind == "symbol" {
-		symbols, err := findIndexedSymbols(ctx, index, query, options.File, options.Kind, options.Limit)
+	var index *storage.CodeIndex
+	var out strings.Builder
+	if kind == "knowledge" || kind == "all" {
+		snapshot, err := LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
 		if err != nil {
 			return "", err
 		}
-		var out strings.Builder
+		index = snapshot.index
+		matches, err := snapshot.Search(ctx, query, KnowledgeSearchOptions{Namespace: options.Namespace, Kind: options.Kind, Status: options.Status, Origin: options.Origin, Path: options.File, Language: options.Language, Relation: options.Relation, Limit: options.Limit})
+		if err != nil {
+			return "", err
+		}
+		for _, item := range matches {
+			fmt.Fprintf(&out, "%-10s %-18s %s [%s:%s] %s\n", item.Resource.Namespace, item.Resource.Kind, item.Resource.URI, item.Resource.Status, item.Resource.Authority, item.Heading)
+		}
+		if kind == "knowledge" || options.Namespace != nil {
+			return out.String(), nil
+		}
+	} else {
+		var err error
+		index, err = currentIndex(ctx, gateway, project, directory)
+		if err != nil {
+			return "", err
+		}
+	}
+	file := ""
+	if options.File != nil {
+		file = *options.File
+	}
+	if kind == "symbol" {
+		symbols, err := findIndexedSymbols(ctx, index, query, file, options.Kind, options.Limit)
+		if err != nil {
+			return "", err
+		}
 		for _, s := range symbols {
 			fmt.Fprintf(&out, "%-10s %-30s %s:%d-%d\n", s.Kind, s.Name, s.File, s.StartLine, s.EndLine)
 		}
 		return out.String(), nil
 	}
+	if kind == "all" {
+		symbols, err := findIndexedSymbols(ctx, index, query, file, options.Kind, options.Limit)
+		if err != nil {
+			return "", err
+		}
+		for _, symbol := range symbols {
+			fmt.Fprintf(&out, "symbol     %s %s:%d %s\n", symbol.Kind, symbol.File, symbol.StartLine, symbol.Name)
+		}
+	}
+	files, err := findIndexedFiles(ctx, index, query, options.Limit)
+	if err != nil {
+		return "", err
+	}
+	for _, name := range files {
+		if kind == "all" {
+			fmt.Fprintf(&out, "file       file               %s\n", name)
+		} else {
+			fmt.Fprintln(&out, name)
+		}
+	}
+	return out.String(), nil
+}
+
+func findIndexedFiles(ctx context.Context, index *storage.CodeIndex, query string, limit int) ([]string, error) {
 	type match struct {
 		path     string
 		modified int64
@@ -81,7 +130,7 @@ func Search(ctx context.Context, gateway IndexGateway, project, directory, query
 	var matches []match
 	for _, file := range index.Files {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return nil, err
 		}
 		if !sqliteLike(file.Path, "%"+query+"%") {
 			continue
@@ -89,14 +138,14 @@ func Search(ctx context.Context, gateway IndexGateway, project, directory, query
 		matches = append(matches, match{file.Path, file.ModifiedAt})
 	}
 	sort.SliceStable(matches, func(i, j int) bool { return matches[i].modified > matches[j].modified })
-	var out strings.Builder
+	var out []string
 	for i, m := range matches {
-		if i >= options.Limit {
+		if i >= limit {
 			break
 		}
-		fmt.Fprintln(&out, m.path)
+		out = append(out, m.path)
 	}
-	return out.String(), nil
+	return out, nil
 }
 
 func findIndexedSymbols(ctx context.Context, index *storage.CodeIndex, query, filePattern string, kind *string, limit int) ([]SymbolRecord, error) {

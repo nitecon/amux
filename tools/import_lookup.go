@@ -37,7 +37,7 @@ type ImportedKnowledge struct {
 
 // LoadImportedKnowledge reads only the explicitly selected import directory.
 // Incomplete imports and project mismatches are rejected; inactive resources
-// remain available in Resources but are not returned by lookup or traversal.
+// remain available for lookup and graph references without a current document.
 func LoadImportedKnowledge(ctx context.Context, checkout, directory, project string) (*ImportedKnowledge, error) {
 	directory = filepath.FromSlash(directory)
 	if filepath.IsAbs(directory) || directory == "" || filepath.Clean(directory) != directory || directory == "." || directory == ".." || strings.HasPrefix(directory, ".."+string(filepath.Separator)) {
@@ -329,9 +329,6 @@ func (catalog *ImportedKnowledge) Resolve(query string) (*ImportedKnowledgeResou
 	var matches []candidate
 	for i := range catalog.Resources {
 		item := &catalog.Resources[i]
-		if item.CurrentVersion == nil {
-			continue
-		}
 		rank := 4
 		aliasMatch := false
 		for _, alias := range item.Aliases {
@@ -386,13 +383,26 @@ func (catalog *ImportedKnowledge) Graph(ctx context.Context, query string, optio
 	if start == nil {
 		return "", fmt.Errorf("imported knowledge resource not found: %s", query)
 	}
+	g, err := catalog.graph(ctx)
+	if err != nil {
+		return "", err
+	}
+	edges, err := g.traverse(ctx, start.URI, options.Relation, options.Direction, options.Depth, options.Limit)
+	if err != nil {
+		return "", err
+	}
+	if len(edges) == 0 {
+		return fmt.Sprintf("No matching relationships from %s\n", start.URI), nil
+	}
+	return renderGraphEdges(edges), nil
+}
+
+func (catalog *ImportedKnowledge) graph(ctx context.Context) (*codeGraph, error) {
 	g := &codeGraph{resources: map[string]struct{}{}, outgoing: map[string][]int{}, incoming: map[string][]int{}}
 	ids := map[int64]string{}
 	for _, item := range catalog.Resources {
 		ids[item.SourceID] = item.URI
-		if item.CurrentVersion != nil {
-			g.resources[item.URI] = struct{}{}
-		}
+		g.resources[item.URI] = struct{}{}
 	}
 	for _, item := range catalog.Resources {
 		if item.CurrentVersion == nil {
@@ -401,30 +411,30 @@ func (catalog *ImportedKnowledge) Graph(ctx context.Context, query string, optio
 		table := item.data.Tables["edges"]
 		for _, cells := range table.Rows {
 			if err := ctx.Err(); err != nil {
-				return "", err
+				return nil, err
 			}
 			row, err := importedCells(table, cells)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			edgeVersion, err := importedNullableInt(row, "source_version_id")
 			if err != nil || edgeVersion == nil || *edgeVersion != *item.CurrentVersion {
-				return "", errors.New("imported edge belongs to a different source version")
+				return nil, errors.New("imported edge belongs to a different source version")
 			}
 			src, err := importedNullableInt(row, "src_resource_id")
 			if err != nil || src == nil {
-				return "", errors.New("invalid imported edge source")
+				return nil, errors.New("invalid imported edge source")
 			}
 			source := ids[*src]
 			if source == "" {
 				source = item.data.References[strconv.FormatInt(*src, 10)]
 			}
 			if source == "" {
-				return "", errors.New("imported edge source is unknown")
+				return nil, errors.New("imported edge source is unknown")
 			}
 			dst, err := importedNullableInt(row, "dst_resource_id")
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			target, raw := "", ""
 			if dst != nil {
@@ -444,17 +454,17 @@ func (catalog *ImportedKnowledge) Graph(ctx context.Context, query string, optio
 				}
 			}
 			if target == "" && raw == "" {
-				return "", errors.New("imported edge destination is unknown")
+				return nil, errors.New("imported edge destination is unknown")
 			}
 			kind, err := importedText(row, "relation")
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			confidence, err := importedText(row, "confidence")
 			if err != nil {
-				return "", err
+				return nil, err
 			}
-			edge := graphEdge{source: source, target: target, rawTarget: raw, kind: kind, confidence: confidence, ordinal: len(g.edges)}
+			edge := graphEdge{source: source, target: target, rawTarget: raw, kind: kind, confidence: confidence, ordinal: len(g.edges), resolveReference: dst != nil}
 			g.edges = append(g.edges, edge)
 			g.outgoing[source] = append(g.outgoing[source], edge.ordinal)
 			if target != "" {
@@ -462,12 +472,5 @@ func (catalog *ImportedKnowledge) Graph(ctx context.Context, query string, optio
 			}
 		}
 	}
-	edges, err := g.traverse(ctx, start.URI, options.Relation, options.Direction, options.Depth, options.Limit)
-	if err != nil {
-		return "", err
-	}
-	if len(edges) == 0 {
-		return fmt.Sprintf("No matching relationships from %s\n", start.URI), nil
-	}
-	return renderGraphEdges(edges), nil
+	return g, nil
 }

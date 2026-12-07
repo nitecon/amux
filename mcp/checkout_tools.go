@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
@@ -29,55 +28,11 @@ func callCodeRefs(ctx context.Context, client *gatewayclient.Client, project, di
 		return bundledToolError("resource is required")
 	}
 	resource := *args.Resource
-	if !strings.HasPrefix(resource, "repo://") && !strings.HasPrefix(resource, "symbol://") {
-		return bundledToolError("authored knowledge and name lookup require the agent-tools helper")
-	}
 	output, err := tools.Graph(ctx, client, project, directory, resource, tools.GraphOptions{Relation: "calls", Direction: "both", Depth: 1, Limit: 100})
 	if err != nil {
 		return bundledToolError(err.Error())
 	}
 	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}
-}
-
-func callCodeGraph(ctx context.Context, client *gatewayclient.Client, project string, runner bundledToolRunner, spec bundledToolSpec, raw json.RawMessage) (storage.ToolResult, error) {
-	var supplied map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &supplied); err != nil || supplied == nil {
-		return bundledToolError("arguments must be an object"), nil
-	}
-	for name := range supplied {
-		if name != "resource" && name != "relation" && name != "depth" && name != "direction" && name != "limit" {
-			return bundledToolError("unknown argument: " + name), nil
-		}
-	}
-	args, err := toolArguments(spec, raw)
-	if err != nil {
-		return bundledToolError(err.Error()), nil
-	}
-	resource := args["resource"]
-	if !strings.HasPrefix(resource, "repo://") && !strings.HasPrefix(resource, "symbol://") {
-		if _, ok := runner.binaryPath(spec.Binary); !ok {
-			return bundledToolError("authored knowledge and name lookup require the agent-tools helper"), nil
-		}
-		return runner.Call(ctx, spec.Name, raw)
-	}
-	options := tools.GraphOptions{Relation: args["relation"], Direction: args["direction"], Depth: 1, Limit: 20}
-	if value := args["depth"]; value != "" {
-		options.Depth, err = strconv.Atoi(value)
-		if err != nil || options.Depth < 0 {
-			return bundledToolError("graph depth must be a nonnegative integer"), nil
-		}
-	}
-	if value := args["limit"]; value != "" {
-		options.Limit, err = strconv.Atoi(value)
-		if err != nil || options.Limit < 0 {
-			return bundledToolError("graph limit must be a nonnegative integer"), nil
-		}
-	}
-	output, err := tools.Graph(ctx, client, project, runner.workingDirectory(), resource, options)
-	if err != nil {
-		return bundledToolError(err.Error()), nil
-	}
-	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}, nil
 }
 
 func callCodeSearch(ctx context.Context, client *gatewayclient.Client, project string, runner bundledToolRunner, spec bundledToolSpec, raw json.RawMessage) (storage.ToolResult, error) {
@@ -86,13 +41,7 @@ func callCodeSearch(ctx context.Context, client *gatewayclient.Client, project s
 		return bundledToolError(err.Error()), nil
 	}
 	kind := args["type"]
-	if kind == "knowledge" || kind == "all" {
-		if _, ok := runner.binaryPath(spec.Binary); !ok {
-			return bundledToolError("knowledge and all searches require the agent-tools helper"), nil
-		}
-		return runner.Call(ctx, spec.Name, raw)
-	}
-	if kind != "" && kind != "symbol" && kind != "file" {
+	if kind != "" && kind != "symbol" && kind != "file" && kind != "knowledge" && kind != "all" {
 		return bundledToolError(fmt.Sprintf("search type %q is not supported", kind)), nil
 	}
 	limit := 20

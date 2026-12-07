@@ -112,6 +112,10 @@ func TestToolsKnowledgeImportedAndAuthoredCLI(t *testing.T) {
 	if err != nil || !strings.Contains(out, "uri: okf://") || !strings.Contains(out, "Alpha service") {
 		t.Fatalf("authored get=%q %v", out, err)
 	}
+	out, err = run("--project", "target", "get", uri)
+	if err != nil || !strings.Contains(out, "current private body") {
+		t.Fatalf("composed imported get=%q %v", out, err)
+	}
 	out, err = run("--project", "target", "graph", "Alpha service")
 	if err != nil || !strings.Contains(out, "links_to") || !strings.Contains(out, "b.md") {
 		t.Fatalf("authored graph=%q %v", out, err)

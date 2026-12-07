@@ -61,7 +61,7 @@ func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	for _, tool := range list.Tools {
 		if tool.Name == "knowledge_graph" {
 			found = true
-			if !strings.Contains(tool.Description, "require the agent-tools helper") {
+			if !strings.Contains(tool.Description, "authored, imported, synthesized") {
 				t.Fatalf("description %q", tool.Description)
 			}
 		}
@@ -197,7 +197,7 @@ func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 		t.Fatalf("file graph: %v %q", file.IsError, codeSymbolText(t, file))
 	}
 	foreign := call(ca, a, map[string]string{"resource": "symbol://github.com/foreign/repo/main.go#Foo:fn"})
-	if text := codeSymbolText(t, foreign); !foreign.IsError || !strings.Contains(text, "not found in the selected checkout") || strings.Contains(text, "agent-tools index") {
+	if text := codeSymbolText(t, foreign); !foreign.IsError || !strings.Contains(text, "not found") || strings.Contains(text, "agent-tools index") {
 		t.Fatalf("foreign resource: error=%v text=%q", foreign.IsError, text)
 	}
 	if r := callRefs(ca, a, "symbol://github.com/foreign/repo/main.go#Foo:fn"); !r.IsError {
@@ -212,8 +212,17 @@ func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 			t.Fatalf("accepted %v: %q", args, codeSymbolText(t, r))
 		}
 	}
-	if r := callRefs(ca, a, "Some authored title"); !r.IsError || !strings.Contains(codeSymbolText(t, r), "require the agent-tools helper") {
+	if r := callRefs(ca, a, "Some authored title"); !r.IsError || !strings.Contains(codeSymbolText(t, r), "not found") {
 		t.Fatalf("authored refs=%+v", r)
+	}
+	if err := os.MkdirAll(filepath.Join(main, ".agents", "knowledge"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(main, ".agents", "knowledge", "calls.md"), []byte("---\ntype: Runbook\ntitle: Local call reference\n---\n# Local call reference\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if r := callRefs(ca, a, "Local call reference"); r.IsError || !strings.Contains(codeSymbolText(t, r), ".agents/knowledge/calls.md") {
+		t.Fatalf("authored name refs=%q error=%v", codeSymbolText(t, r), r.IsError)
 	}
 	local, localCtx := connectCodeSymbolMCP(t, home, bundles, main, false)
 	defer local.Close()
@@ -246,14 +255,7 @@ func TestCodeGraphAuthoredResourceUsesHelper(t *testing.T) {
 	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE", "1")
 	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE_MARKER", marker)
 	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE_STDOUT", "authored graph")
-	var spec bundledToolSpec
-	for _, s := range bundledToolCatalog {
-		if s.Name == "knowledge_graph" {
-			spec = s
-			break
-		}
-	}
-	result, err := callCodeGraph(t.Context(), nil, "demo", bundledToolRunner{OverrideDirectory: dir, Directory: t.TempDir()}, spec, json.RawMessage(`{"resource":"Authored title","depth":"2","direction":"in","limit":"3"}`))
+	result, err := (bundledToolRunner{OverrideDirectory: dir, Directory: t.TempDir()}).Call(t.Context(), "knowledge_graph", json.RawMessage(`{"resource":"Authored title","depth":"2","direction":"in","limit":"3"}`))
 	if err != nil || result.IsError || len(result.Content) != 1 || result.Content[0].Text != "authored graph" {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}

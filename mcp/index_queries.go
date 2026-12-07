@@ -72,11 +72,7 @@ func callIndexQuery(ctx context.Context, c *gatewayclient.Client, project, direc
 			err = fmt.Errorf("search limit exceeds supported range")
 			break
 		}
-		file := ""
-		if a.File != nil {
-			file = *a.File
-		}
-		out, err = tools.Search(ctx, c, project, directory, *a.Query, tools.SearchOptions{File: file, Kind: a.Kind, Limit: int(limit)})
+		out, err = tools.Search(ctx, c, project, directory, *a.Query, tools.SearchOptions{File: a.File, Kind: a.Kind, Limit: int(limit)})
 		if err == nil && out == "" {
 			out = fmt.Sprintf("No symbols found matching '%s'", *a.Query)
 		}

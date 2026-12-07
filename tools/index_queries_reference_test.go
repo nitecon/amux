@@ -141,7 +141,7 @@ func TestIndexQueriesPinnedMCP(t *testing.T) {
 	} {
 		t.Run("symbols/"+tc.name, func(t *testing.T) {
 			expected := call(t, "search_symbols", tc.args)
-			got, e := Search(ctx, gateway, "project", checkout, tc.query, SearchOptions{Kind: tc.kind, File: tc.file, Limit: tc.limit})
+			got, e := Search(ctx, gateway, "project", checkout, tc.query, SearchOptions{Kind: tc.kind, File: &tc.file, Limit: tc.limit})
 			if e == nil && got == "" {
 				got = fmt.Sprintf("No symbols found matching '%s'", tc.query)
 			}

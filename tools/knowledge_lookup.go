@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/nitecon/amux/storage"
 )
 
 // CheckoutAuthoredKnowledge is the selected checkout's conventional authored
@@ -22,6 +24,10 @@ func LoadCheckoutAuthoredKnowledge(ctx context.Context, gateway IndexGateway, pr
 	if err != nil {
 		return nil, err
 	}
+	return loadCheckoutAuthoredKnowledge(ctx, index, directory)
+}
+
+func loadCheckoutAuthoredKnowledge(ctx context.Context, index *storage.CodeIndex, directory string) (*CheckoutAuthoredKnowledge, error) {
 	checkout, err := indexedCheckout(ctx, index, directory)
 	if err != nil {
 		return nil, err
@@ -95,6 +101,21 @@ func (k *CheckoutAuthoredKnowledge) GraphAuthored(ctx context.Context, query str
 	if doc == nil {
 		return "", fmt.Errorf("authored knowledge resource %q was not found in the selected checkout", query)
 	}
+	graph, err := k.graph(ctx)
+	if err != nil {
+		return "", err
+	}
+	edges, err := graph.traverse(ctx, uri, options.Relation, options.Direction, options.Depth, options.Limit)
+	if err != nil {
+		return "", err
+	}
+	if len(edges) == 0 {
+		return fmt.Sprintf("No matching relationships from %s\n", uri), nil
+	}
+	return renderGraphEdges(edges), nil
+}
+
+func (k *CheckoutAuthoredKnowledge) graph(ctx context.Context) (*codeGraph, error) {
 	graph := &codeGraph{resources: map[string]struct{}{}, outgoing: map[string][]int{}, incoming: map[string][]int{}}
 	docs := map[string]KnowledgeDocument{}
 	for _, item := range k.bundle.Documents {
@@ -102,7 +123,7 @@ func (k *CheckoutAuthoredKnowledge) GraphAuthored(ctx context.Context, query str
 	}
 	for _, item := range k.bundle.Documents {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return nil, err
 		}
 		// Bundle resolution indexes the last document for each canonical ID.
 		current := docs[item.ID]
@@ -129,14 +150,7 @@ func (k *CheckoutAuthoredKnowledge) GraphAuthored(ctx context.Context, query str
 			}
 		}
 	}
-	edges, err := graph.traverse(ctx, uri, options.Relation, options.Direction, options.Depth, options.Limit)
-	if err != nil {
-		return "", err
-	}
-	if len(edges) == 0 {
-		return fmt.Sprintf("No matching relationships from %s\n", uri), nil
-	}
-	return renderGraphEdges(edges), nil
+	return graph, nil
 }
 
 // AuthoredKnowledgeDocument returns the original frontmatter and body.

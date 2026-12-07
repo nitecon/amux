@@ -32,6 +32,10 @@ func Read(ctx context.Context, directory, file, lines string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return readTextRange(text, lines)
+}
+
+func readTextRange(text, lines string) (string, error) {
 	if lines == "" {
 		return text, nil
 	}
@@ -100,11 +104,15 @@ func Outline(ctx context.Context, directory, file string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return outlineText(text), nil
+}
+
+func outlineText(text string) string {
 	var out strings.Builder
 	for _, h := range headings(text) {
 		fmt.Fprintf(&out, "%s%s %s (L%d)\n", strings.Repeat("  ", h.level-1), strings.Repeat("#", h.level), h.text, h.line)
 	}
-	return out.String(), nil
+	return out.String()
 }
 
 // Section returns the first case-insensitive matching heading and its section.
@@ -113,6 +121,10 @@ func Section(ctx context.Context, directory, file, section string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	return sectionText(text, file, section)
+}
+
+func sectionText(text, file, section string) (string, error) {
 	lines := markdownLines(text)
 	hs := headings(text)
 	for i, h := range hs {

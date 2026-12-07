@@ -35,6 +35,15 @@ func TestNativeCodeSearchUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(task, "task-note.txt"), []byte("task dirty file\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	for _, fixture := range []struct{ dir, title string }{{main, "MainGuidance"}, {task, "TaskGuidance"}} {
+		name := filepath.Join(fixture.dir, ".agents", "knowledge")
+		if err := os.MkdirAll(name, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(name, "guide.md"), []byte("---\ntype: Guide\ntitle: "+fixture.title+"\n---\n# "+fixture.title+"\nneedle shared\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -67,9 +76,6 @@ func TestNativeCodeSearchUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	for _, tool := range list.Tools {
 		if tool.Name == "code_search" {
 			found = true
-			if !strings.Contains(tool.Description, "Knowledge and all searches require") {
-				t.Fatalf("description=%q", tool.Description)
-			}
 		}
 	}
 	if !found {
@@ -95,6 +101,28 @@ func TestNativeCodeSearchUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	if y.IsError || !strings.Contains(codeSymbolText(t, y), "TaskOnly") || strings.Contains(codeSymbolText(t, y), "MainOnly") {
 		t.Fatalf("task search error=%v text=%q", y.IsError, codeSymbolText(t, y))
 	}
+	knowledge := call(ca, a, map[string]string{"query": "needle AND shared", "type": "knowledge"})
+	if knowledge.IsError || !strings.Contains(codeSymbolText(t, knowledge), "guide.md") {
+		t.Fatalf("main knowledge=%q error=%v", codeSymbolText(t, knowledge), knowledge.IsError)
+	}
+	other := call(cb, b, map[string]string{"query": "TaskGuidance OR absent", "type": "knowledge"})
+	if other.IsError || !strings.Contains(codeSymbolText(t, other), "guide.md") || strings.Contains(codeSymbolText(t, other), "MainGuidance") {
+		t.Fatalf("task knowledge=%q error=%v", codeSymbolText(t, other), other.IsError)
+	}
+	foreign := call(ca, a, map[string]string{"query": "TaskGuidance", "type": "knowledge"})
+	if foreign.IsError || codeSymbolText(t, foreign) != "" {
+		t.Fatalf("foreign knowledge=%q error=%v", codeSymbolText(t, foreign), foreign.IsError)
+	}
+	combined := call(ca, a, map[string]string{"query": "MainOnly", "type": "all"})
+	if combined.IsError || !strings.Contains(codeSymbolText(t, combined), "symbol") || !strings.Contains(codeSymbolText(t, combined), "MainOnly") {
+		t.Fatalf("all=%q error=%v", codeSymbolText(t, combined), combined.IsError)
+	}
+	if invalid := call(ca, a, map[string]string{"query": `"unfinished`, "type": "knowledge"}); !invalid.IsError {
+		t.Fatalf("invalid FTS accepted: %q", codeSymbolText(t, invalid))
+	}
+	if limited := call(ca, a, map[string]string{"query": "needle", "type": "knowledge", "limit": "0"}); limited.IsError || codeSymbolText(t, limited) != "" {
+		t.Fatalf("zero FTS=%q error=%v", codeSymbolText(t, limited), limited.IsError)
+	}
 	f := call(cb, b, map[string]string{"query": "task-note", "type": "file"})
 	if f.IsError || !strings.Contains(codeSymbolText(t, f), "task-note.txt") {
 		t.Fatalf("file search error=%v text=%q", f.IsError, codeSymbolText(t, f))
@@ -114,7 +142,7 @@ func TestNativeCodeSearchUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	if zero.IsError || codeSymbolText(t, zero) != "" {
 		t.Fatalf("zero limit error=%v text=%q", zero.IsError, codeSymbolText(t, zero))
 	}
-	for _, args := range []map[string]string{{"query": "x", "type": "knowledge"}, {"query": "x", "type": "all"}, {"query": "x", "type": "bogus"}, {"query": "x", "limit": "-1"}, {"query": "x", "limit": "bad"}, {"query": ""}} {
+	for _, args := range []map[string]string{{"query": "x", "type": "bogus"}, {"query": "x", "limit": "-1"}, {"query": "x", "limit": "bad"}, {"query": ""}} {
 		r := call(cb, b, args)
 		if !r.IsError {
 			t.Fatalf("accepted unsupported args=%v output=%q", args, codeSymbolText(t, r))

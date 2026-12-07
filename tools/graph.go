@@ -27,6 +27,7 @@ type GraphOptions struct {
 type graphEdge struct {
 	source, target, rawTarget, kind, confidence, file string
 	line, ordinal                                     int
+	resolveReference                                  bool
 }
 type codeGraph struct {
 	resources map[string]struct{}
@@ -40,8 +41,7 @@ type traversedEdge struct {
 	direction string
 }
 
-// Graph traverses code relationships from a canonical repo:// or symbol:// URI.
-// The code graph does not yet include authored or synthesized knowledge nodes.
+// Graph traverses current knowledge and code relationships in this checkout.
 func Graph(ctx context.Context, gateway IndexGateway, project, directory, query string, options GraphOptions) (string, error) {
 	if options.Direction == "" {
 		options.Direction = "both"
@@ -52,7 +52,7 @@ func Graph(ctx context.Context, gateway IndexGateway, project, directory, query 
 	if options.Depth < 0 || options.Limit < 0 {
 		return "", fmt.Errorf("graph depth and limit must be non-negative")
 	}
-	g, err := loadCodeGraph(ctx, gateway, project, directory, query)
+	g, query, err := loadKnowledgeGraph(ctx, gateway, project, directory, query)
 	if err != nil {
 		return "", err
 	}
@@ -66,12 +66,12 @@ func Graph(ctx context.Context, gateway IndexGateway, project, directory, query 
 	return renderGraphEdges(edges), nil
 }
 
-// Refs returns incoming and outgoing calls for a canonical code resource.
+// Refs returns incoming and outgoing calls for a current resource.
 func Refs(ctx context.Context, gateway IndexGateway, project, directory, query string, limit int, all bool) (string, error) {
 	if limit < 0 {
 		return "", fmt.Errorf("graph limit must be non-negative")
 	}
-	g, err := loadCodeGraph(ctx, gateway, project, directory, query)
+	g, query, err := loadKnowledgeGraph(ctx, gateway, project, directory, query)
 	if err != nil {
 		return "", err
 	}
@@ -124,7 +124,7 @@ func Implementations(ctx context.Context, gateway IndexGateway, project, directo
 	if limit < 0 {
 		return "", fmt.Errorf("graph limit must be non-negative")
 	}
-	g, err := loadCodeGraph(ctx, gateway, project, directory, query)
+	g, query, err := loadKnowledgeGraph(ctx, gateway, project, directory, query)
 	if err != nil {
 		return "", err
 	}
@@ -155,33 +155,22 @@ func Implementations(ctx context.Context, gateway IndexGateway, project, directo
 	return renderGraphEdges(edges), nil
 }
 
-func loadCodeGraph(ctx context.Context, gateway IndexGateway, project, directory, query string) (*codeGraph, error) {
+func loadKnowledgeGraph(ctx context.Context, gateway IndexGateway, project, directory, query string) (*codeGraph, string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if !strings.HasPrefix(query, "repo://") && !strings.HasPrefix(query, "symbol://") {
-		return nil, fmt.Errorf("code graph requires a canonical repo:// or symbol:// URI; knowledge and name lookup are not yet supported")
-	}
-	index, err := currentIndex(ctx, gateway, project, directory)
+	snapshot, err := LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	checkout, err := indexedCheckout(ctx, index, directory)
+	resource, err := snapshot.Resolve(query)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	publicRepository, err := graphPublicNamespace(ctx, checkout.Directory, index.Repository == "")
-	if err != nil {
-		return nil, err
+	if resource == nil {
+		return nil, "", fmt.Errorf("knowledge resource %q was not found in the selected checkout", query)
 	}
-	g, err := buildCodeGraph(ctx, index, publicRepository)
-	if err != nil {
-		return nil, err
-	}
-	if _, ok := g.resources[query]; !ok {
-		return nil, fmt.Errorf("code graph resource %q was not found in the selected checkout", query)
-	}
-	return g, nil
+	return snapshot.graph, resource.URI, nil
 }
 
 func indexedCheckout(ctx context.Context, index *storage.CodeIndex, directory string) (projectid.Identity, error) {

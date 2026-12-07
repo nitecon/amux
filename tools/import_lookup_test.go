@@ -20,6 +20,9 @@ func TestImportedKnowledgeReadsCurrentAndTraversesOpaqueEdges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(`UPDATE resources SET origin_id='fixture'`); err != nil {
+		t.Fatal(err)
+	}
 	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +51,14 @@ func TestImportedKnowledgeReadsCurrentAndTraversesOpaqueEdges(t *testing.T) {
 			t.Fatalf("resolve %q=%+v %v", query, got, err)
 		}
 	}
-	if got, err := catalog.Resolve("urn:opaque"); err != nil || got != nil {
+	if got, err := catalog.Resolve("urn:opaque"); err != nil || got == nil || got.CurrentVersion != nil {
 		t.Fatalf("inactive lookup=%+v %v", got, err)
+	}
+	if card, err := catalog.Card(t.Context(), "urn:opaque"); err != nil || !strings.Contains(card, "# Retired") || strings.Contains(card, "actor body") {
+		t.Fatalf("inactive card=%q err=%v", card, err)
+	}
+	if graph, err := catalog.Graph(t.Context(), "urn:opaque", GraphOptions{Depth: 1, Limit: 10}); err != nil || !strings.Contains(graph, "No matching relationships") {
+		t.Fatalf("inactive graph=%q err=%v", graph, err)
 	}
 	graph, err := catalog.Graph(t.Context(), "okf://project/path", GraphOptions{Direction: "both", Depth: 1, Limit: 10})
 	if err != nil || !strings.Contains(graph, "uses okf://project/path -> ?external:unresolved") {

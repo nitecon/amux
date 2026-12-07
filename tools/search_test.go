@@ -114,8 +114,8 @@ func TestSearchAndLookupFollowCurrentCheckout(t *testing.T) {
 	if source, err := SymbolLookup(ctx, gateway, "project", nested, "Edited"); err != nil || !strings.Contains(source, "3 | func Edited()") {
 		t.Fatalf("lookup from nested checkout directory = %q %v", source, err)
 	}
-	if _, err := Search(ctx, gateway, "project", root, "x", SearchOptions{Type: "all", Limit: 20}); err == nil {
-		t.Fatal("unsupported search type accepted")
+	if _, err := Search(ctx, nil, "", "", "x", SearchOptions{Type: "invalid", Limit: 20}); err == nil || !strings.Contains(err.Error(), "search type") {
+		t.Fatalf("unsupported search type validation: %v", err)
 	}
 	gateway.alter = true
 	if _, err := Search(ctx, gateway, "project", root, "Edited", options); err == nil {
@@ -173,7 +173,7 @@ func TestReferenceSearchParity(t *testing.T) {
 			args = append(args, "--file", tc.file)
 		}
 		want, refErr := run(args...)
-		got, err := Search(context.Background(), gateway, "project", root, tc.query, SearchOptions{Type: tc.kind, File: tc.file, Limit: tc.limit})
+		got, err := Search(context.Background(), gateway, "project", root, tc.query, SearchOptions{Type: tc.kind, File: &tc.file, Limit: tc.limit})
 		if err != nil || refErr != nil || got != want {
 			t.Errorf("%v: got %q (%v), reference %q (%v)", args, got, err, want, refErr)
 		}

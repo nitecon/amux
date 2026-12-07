@@ -9,7 +9,7 @@ import (
 )
 
 func knowledgeCommand() *cli.Command {
-	return &cli.Command{Name: "knowledge", Usage: "Read checkout-authored or explicitly imported knowledge", Description: "Without --import-directory, reads the selected checkout's .agents/knowledge via its gateway binding. With --import-directory, reads that completed Git-backed import only.", Flags: []cli.Flag{
+	return &cli.Command{Name: "knowledge", Usage: "Read knowledge from the selected checkout", Description: "Without --import-directory, reads the composed selected checkout using its gateway binding. With --import-directory, reads that completed Git-backed import only.", Flags: []cli.Flag{
 		&cli.StringFlag{Name: "project", Required: true, Usage: "Destination gateway project identifier"},
 		&cli.StringFlag{Name: "import-directory", Usage: "Relative checkout path of a completed knowledge import"},
 	}, Commands: []*cli.Command{
@@ -36,7 +36,7 @@ func runKnowledgeCommand(ctx context.Context, cmd *cli.Command) error {
 			return e
 		}
 		if cmd.Name == "get" {
-			output, err = catalog.Card(query)
+			output, err = catalog.Card(ctx, query)
 		} else {
 			output, err = catalog.Graph(ctx, query, tools.GraphOptions{Relation: cmd.String("relation"), Direction: cmd.String("direction"), Depth: cmd.Int("depth"), Limit: cmd.Int("limit")})
 		}
@@ -45,14 +45,14 @@ func runKnowledgeCommand(ctx context.Context, cmd *cli.Command) error {
 		if e != nil {
 			return e
 		}
-		catalog, e := tools.LoadCheckoutAuthoredKnowledge(ctx, gateway, project, directory)
+		catalog, e := tools.LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
 		if e != nil {
 			return e
 		}
 		if cmd.Name == "get" {
-			output, err = catalog.AuthoredKnowledgeCard(query)
+			output, err = catalog.Card(ctx, query)
 		} else {
-			output, err = catalog.GraphAuthored(ctx, query, tools.GraphOptions{Relation: cmd.String("relation"), Direction: cmd.String("direction"), Depth: cmd.Int("depth"), Limit: cmd.Int("limit")})
+			output, err = catalog.Graph(ctx, query, tools.GraphOptions{Relation: cmd.String("relation"), Direction: cmd.String("direction"), Depth: cmd.Int("depth"), Limit: cmd.Int("limit")})
 		}
 	}
 	if err != nil {

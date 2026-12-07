@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/nitecon/amux/storage"
 )
@@ -49,6 +50,13 @@ func ReadKnowledgeSource(ctx context.Context, path string) (KnowledgeSource, err
 		for _, col := range knowledgeSourceColumns[name] {
 			if _, ok := index[col]; !ok {
 				return KnowledgeSource{}, fmt.Errorf("unsupported knowledge source: %s missing column %s", name, col)
+			}
+		}
+		for _, row := range table.Rows {
+			for i, value := range row {
+				if text, ok := value.(string); ok && !utf8.ValidString(text) {
+					return KnowledgeSource{}, fmt.Errorf("knowledge source %s.%s is not valid UTF-8", name, table.Columns[i])
+				}
 			}
 		}
 		columns[name] = index

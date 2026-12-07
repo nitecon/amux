@@ -1,8 +1,9 @@
 # Native Git-backed knowledge direction
 
-**Status:** repository-knowledge import and current-view CLI are implemented;
-full corpus search, MCP composition, source reconciliation and retirement
-remain incomplete. No legacy installation has been cleaned up.
+**Status:** repository-knowledge import, composed checkout reads/graphs and
+native full-text search are implemented. Source reconciliation, live knowledge
+access tracking, remaining authoring workflows and retirement are incomplete.
+No legacy installation has been cleaned up.
 
 ## Decisions
 
@@ -39,9 +40,9 @@ per-file hashes validate that source positions match the selected checkout.
 This remains appropriate for active code positions, symbols and extracted
 relationships.
 
-The current gateway memory record is a flat current-record store with revisions,
-tombstones, provenance and optional OKF JSON. It is not yet the Git-backed
-knowledge workflow. The existing `tools/` and `memory/` packages own parsing,
+Gateway memories are separate current records with revision checks, provenance
+and optional OKF JSON; removal physically deletes their rows and search data.
+They are separate from Git-backed knowledge. The `tools/` and `memory/` packages own parsing,
 projection, graph and ranking behavior; `storage/` remains CRUD-only. No
 canonical knowledge database table is authorized or needed for the approved
 direction.
@@ -129,13 +130,66 @@ amux tools --directory /path/to/checkout knowledge --project PROJECT \
   --import-directory knowledge/imported graph RESOURCE_URI
 ```
 
-Without `--import-directory`, these commands use the selected checkout's
-conventional `.agents/knowledge` authored bundle and its gateway checkout
-binding. Imported mode preserves original URI/title/alias/external-ID lookup,
-body and metadata; null-current rows remain inactive. These scoped views do
-not yet replace whole-corpus mixed search or all legacy MCP knowledge behavior.
+Without `--import-directory`, these commands compose the selected checkout's
+authored `.agents/knowledge` bundle, tracked imports, Markdown, synthesized
+concepts, and indexed code resources using the gateway checkout binding.
+Explicit imported mode remains available without gateway access and preserves
+original URI/title/alias/external-ID lookup, body and metadata. Null-current
+rows remain available for lookup and graph references; they have no readable
+document or searchable current segments.
 `cleanup_ready` remains false until full reconciliation and remaining workflows
 pass.
+
+## Composed current checkout
+
+Bound MCP `knowledge_get`, `knowledge_graph`, and all `code_search` modes use
+native tools even when a helper binary is available. Missing-path `code_read`,
+`doc_outline` and `doc_section` can resolve knowledge resources; an existing
+checkout file takes precedence. Public CLI graph, references, imports and
+implementation queries use the same current corpus.
+
+Default import discovery inspects tracked manifests, including hidden paths.
+Staged format data, an existing valid HEAD marker and retained typed resource
+files identify imports; damaged recognized manifests fail explicitly. Ordinary
+manifest files remain unrelated. Git observations ignore inherited directory,
+worktree and index overrides. Explicit roots still permit intentional offline
+selection. No history scan or general filesystem crawler is used.
+
+The snapshot fences checkout identity and indexed source hashes. It retains
+exact authored frontmatter and typed imported metadata. Current verifier and
+external-link resources follow the pinned producers, including coalescing
+existing referenced identities while preserving their current document and
+edges. Unrelated duplicate imported canonical URIs remain errors.
+
+Get and graph prefer repository authority, then gateway authority, then other
+resources, and reject remaining same-tier ambiguity within the pinned candidate
+limit. Virtual document reads give an exact canonical URI priority and reject
+other ambiguous matches. Cards include available lifecycle, verification,
+tags, source location and relationships. Captured imported access totals are
+labeled as imported; live native knowledge access counts are unavailable.
+Memory access counters remain separate. No new durable counter storage is
+implemented by this change.
+
+## Native current-corpus search
+
+`amux tools --directory CHECKOUT search --project PROJECT --type knowledge QUERY`
+searches current knowledge; `--type all` also appends symbol and file results.
+Namespace, kind, status, origin, file, language and relation filters retain
+their pinned meaning, including explicitly empty filter values.
+
+The domain package supplies current segments to a temporary in-memory SQLite
+FTS5 index. Storage only saves and queries rows and returns raw SQLite scores;
+segmentation, filtering and ranking remain in `tools/`. Imported current
+segments are retained exactly, including text that differs from the stored
+body. A code-file body alone does not invent searchable segments. Search uses
+raw MATCH syntax and errors, the pinned default tokenizer, one best segment
+per resource, and authority/status/BM25/URI ordering. Filters do not alter
+corpus-wide scoring statistics. Mixed search uses the same checkout snapshot
+for all result groups.
+
+Only current content contributes to statistics; obsolete database versions
+are not indexed to reproduce historical BM25 statistics. Git owns that history.
+This adds no canonical resource/version/history database tables or migrations.
 
 ## Required acceptance
 

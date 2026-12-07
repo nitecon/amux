@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"strings"
 )
@@ -18,7 +19,7 @@ func (catalog *CheckoutAuthoredKnowledge) AuthoredKnowledgeCard(query string) (s
 }
 
 // Card returns a compact card while retaining the imported source URI.
-func (catalog *ImportedKnowledge) Card(query string) (string, error) {
+func (catalog *ImportedKnowledge) Card(ctx context.Context, query string) (string, error) {
 	item, err := catalog.Resolve(query)
 	if err != nil {
 		return "", err
@@ -26,29 +27,23 @@ func (catalog *ImportedKnowledge) Card(query string) (string, error) {
 	if item == nil {
 		return "", fmt.Errorf("imported knowledge resource %q was not found", query)
 	}
-	row, err := importedKnowledgeRow(item.data.Tables["resources"], "id", item.SourceID)
+	graph, err := catalog.graph(ctx)
 	if err != nil {
 		return "", err
 	}
-	authority, err := importedText(row, "authority")
-	if err != nil {
-		return "", err
-	}
-	origin, err := importedText(row, "origin_kind")
-	if err != nil {
-		return "", err
-	}
-	originID, err := importedText(row, "origin_id")
-	if err != nil {
-		return "", err
-	}
-	var description *string
-	if cell, ok := row["description"]; ok && cell.Type == "text" {
-		if value, ok := cell.Value.(string); ok {
-			description = &value
+	snapshot := &KnowledgeSnapshot{graph: graph}
+	for _, candidate := range catalog.Resources {
+		resource, err := importedSnapshotResource(candidate)
+		if err != nil {
+			return "", err
 		}
+		snapshot.Resources = append(snapshot.Resources, resource)
 	}
-	return renderKnowledgeCard(item.URI, item.Title, item.Kind, item.Status, authority, origin, originID, description, string(item.Body)), nil
+	resource, err := importedSnapshotResource(*item)
+	if err != nil {
+		return "", err
+	}
+	return snapshot.renderCard(ctx, &resource)
 }
 
 func renderKnowledgeCard(uri, title, kind, status, authority, origin, originID string, description *string, body string) string {

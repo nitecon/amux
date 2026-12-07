@@ -38,10 +38,12 @@ using those installed models and the request deadline, then reads a fresh
 consistent snapshot. Concurrent writes that prevent readiness return an
 explicit retry error. Search never drops projects or becomes keyword-only.
 
-Startup recall uses the stable gateway project binding, with five results,
-a five-second deadline and a 10,000-byte UTF-8 output limit. Retrieval failure
-leaves ordinary startup guidance available. It no longer launches the memory
-helper. Bound MCP search/store/get/update now all use gateway records, even
+Managed task dispatch recalls against the original accepted prompt and stable
+gateway project binding, with five results, a five-second deadline and a
+10,000-byte UTF-8 output limit. It leaves the durable user message unchanged.
+Managed startup avoids a duplicate query; standalone startup retains initial
+project recall. Retrieval failure preserves ordinary guidance and task dispatch.
+It no longer launches the memory helper. Bound MCP search/store/get/update use gateway records, even
 with the helper absent. Get resolves current full IDs and prefixes across
 authorized scopes, reports ambiguous/missing inputs per item, and accepts
 1–100 IDs per call. Duplicate aliases count the resolved record once. Mutation
@@ -197,10 +199,11 @@ headings. Reference execution compares stdout, stderr, and error status from
 isolated environments. CI enables it for the pinned binary on each platform.
 The production-MCP test removes helper discovery, selects a checkout explicitly,
 and verifies the three tools, literal filenames, CRLF ranges, and tool errors.
-MCP delegates missing filesystem targets to the agent-tools helper for indexed
-knowledge URI, title, and identifier reads; without the helper it reports that
-resource lookup is unavailable. Existing filesystem targets keep native reads.
-The native CLI reads files only; native indexed knowledge remains pending.
+Bound MCP resolves missing filesystem targets through the composed native
+knowledge corpus, using exact-URI priority and explicit ambiguity errors.
+Existing filesystem targets keep native reads. Unbound resource lookup still
+uses the helper, and the basic native CLI read commands remain file-only;
+those remaining entry points are not claimed retired.
 
 Reads and file mutations preserve user path components during rebasing, so the
 filesystem resolves a symlink followed by `..` in its original order. Pinned
@@ -267,9 +270,9 @@ canonical selected directory when the origin command fails or returns no value.
 This display namespace is not an authorization binding; malformed nonempty
 origins, cancellation, and oversized Git output remain errors. Windows local
 graph URI spelling is covered by the pinned CI fixture but remains unverified
-until that platform runs it. Knowledge and all searches still require the
-helper. Local MCP continues to use the helper for `code_search`. Knowledge
-integration remains pending.
+until that platform runs it. Bound knowledge and all searches now use the
+composed native current corpus described below. Local/unbound MCP continues
+to use the helper for `code_search`; that retirement path remains incomplete.
 
 Gateway-bound MCP also exposes `build_index` and `search_symbols`; the latter
 filters by exact symbol kind and file pattern before applying its limit.
@@ -291,21 +294,20 @@ and Windows Go suites; release packaging passed on Windows and macOS at
 ## Native code relationships
 
 `amux tools graph`, `refs`, `imports`, and `impls` traverse the selected
-checkout's current gateway snapshot. They currently accept `repo://`
-and `symbol://` code URIs. Authored knowledge resources and name lookup remain
-incomplete; these commands do not establish full knowledge-tool parity.
-Gateway-bound MCP `knowledge_graph` uses the same native graph for these code
-URIs, including when helpers are absent. Authored resources and name lookup
-continue to require the agent-tools helper; unbound MCP retains helper routing.
+checkout's composed current snapshot. Canonical URIs and unambiguous names can
+resolve authored, imported, synthesized and indexed resources. Get/graph apply
+the pinned authority preference; same-tier matches remain ambiguous.
+Gateway-bound MCP `knowledge_get` and `knowledge_graph` use this corpus even
+when a helper is available. Unbound MCP retains helper routing.
 The Amux alias accepts string or integer `depth` and `limit`, optional string
 `direction` and `relation`, and null for each option; it returns text. The
 standalone reference MCP uses numeric depth and limit and renders knowledge
 results as JSON. These are distinct protocol envelopes.
 
-Gateway-bound MCP `knowledge_refs` accepts a code URI and traverses incoming
+Gateway-bound MCP `knowledge_refs` resolves a current resource and traverses incoming
 and outgoing calls to depth one, including unresolved references, with a limit
 of 100. It returns native graph text; the standalone reference returns a JSON
-relationship array. Authored resources and name lookup require the helper.
+relationship array. Authored resources and name lookup use native resolution.
 
 Public code URIs follow the pinned tool's origin spelling, including case and
 the `.git` suffix, using Git's resolved origin URL (including `insteadOf`).
