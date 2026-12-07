@@ -134,7 +134,7 @@ func TestMemoryGetScopedBatchAndAccessCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	global, err := memory.StoreCurrent(ctx, api, memory.GlobalScopeIdent, "global record", "user", nil)
+	global, err := memory.StoreCurrent(ctx, api, memory.GlobalScopeIdent, memory.StoreRequest{Content: "global record", MemoryType: "user"})
 	if err != nil || global.GatewayMemoryID == nil {
 		t.Fatalf("global seed=%+v %v", global, err)
 	}

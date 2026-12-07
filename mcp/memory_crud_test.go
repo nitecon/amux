@@ -77,7 +77,7 @@ func TestNativeMemoryCRUDUsesOneGatewayAcrossScopes(t *testing.T) {
 		}
 		return codeSymbolText(t, result)
 	}
-	created := call("memory_store", map[string]any{"content": "bound lesson", "tags": "one, two"}, false)
+	created := call("memory_store", map[string]any{"content": "bound lesson", "tags": "one, two", "agent": "", "source_file": "../missing.md"}, false)
 	var receipt memory.PushResult
 	if err := json.Unmarshal([]byte(created), &receipt); err != nil || receipt.GatewayMemoryID == nil {
 		t.Fatalf("store=%s err=%v", created, err)
@@ -93,7 +93,7 @@ func TestNativeMemoryCRUDUsesOneGatewayAcrossScopes(t *testing.T) {
 	if err := json.Unmarshal([]byte(globalOutput), &global); err != nil || global.GatewayMemoryID == nil {
 		t.Fatalf("global=%s err=%v", globalOutput, err)
 	}
-	prior, err := memory.StoreCurrent(ctx, api, "prior", "prior lesson", "user", nil)
+	prior, err := memory.StoreCurrent(ctx, api, "prior", memory.StoreRequest{Content: "prior lesson", MemoryType: "user"})
 	if err != nil || prior.GatewayMemoryID == nil {
 		t.Fatalf("prior=%+v err=%v", prior, err)
 	}
@@ -104,6 +104,26 @@ func TestNativeMemoryCRUDUsesOneGatewayAcrossScopes(t *testing.T) {
 	}
 	if results[2].Memory.ProjectIdent != memory.GlobalScopeIdent || results[2].Memory.MemoryType != "user" || results[3].Memory.ProjectIdent != "prior" {
 		t.Fatalf("wrong scopes: %s", got)
+	}
+	var provenance struct {
+		Current struct {
+			Snapshot string `json:"snapshot_json"`
+		} `json:"_amux_memory_current"`
+	}
+	storedRecord, err := memory.CurrentRecord(ctx, api, "demo", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(storedRecord.Provenance)
+	if err != nil || json.Unmarshal(raw, &provenance) != nil {
+		t.Fatalf("provenance=%s err=%v", raw, err)
+	}
+	var snapshot struct {
+		Agent      *string `json:"agent"`
+		SourceFile *string `json:"source_file"`
+	}
+	if err := json.Unmarshal([]byte(provenance.Current.Snapshot), &snapshot); err != nil || snapshot.Agent == nil || *snapshot.Agent != "" || snapshot.SourceFile == nil || *snapshot.SourceFile != "../missing.md" || storedRecord.SourceAgentID != nil {
+		t.Fatalf("snapshot=%+v err=%v", snapshot, err)
 	}
 	checkAccess := func(want int64) {
 		t.Helper()

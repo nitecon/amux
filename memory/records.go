@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	projectid "github.com/nitecon/amux/identity/project"
@@ -211,9 +212,19 @@ func walkCurrentRecordPages(ctx context.Context, gateway RecordTransport, projec
 	return errors.New("gateway memory snapshot changed during pagination")
 }
 
+// StoreRequest describes new content and optional descriptive source metadata.
+type StoreRequest struct {
+	Content    string
+	MemoryType string
+	Tags       []string
+	Agent      *string
+	SourceFile *string
+}
+
 // StoreCurrent creates one durable current record. The historical user default
 // applies to explicit project and global scopes.
-func StoreCurrent(ctx context.Context, gateway OKFDocumentTransport, project, content, memoryType string, tags []string) (PushResult, error) {
+func StoreCurrent(ctx context.Context, gateway OKFDocumentTransport, project string, request StoreRequest) (PushResult, error) {
+	content, memoryType, tags := request.Content, request.MemoryType, request.Tags
 	if err := ctx.Err(); err != nil {
 		return PushResult{}, err
 	}
@@ -226,6 +237,9 @@ func StoreCurrent(ctx context.Context, gateway OKFDocumentTransport, project, co
 	}
 	if strings.TrimSpace(content) == "" {
 		return PushResult{}, errors.New("memory content is required")
+	}
+	if !validStoreSource(request.Agent, request.SourceFile) {
+		return PushResult{}, errors.New("memory source metadata must be valid UTF-8")
 	}
 	memoryType = strings.TrimSpace(memoryType)
 	if memoryType == "" {
@@ -259,7 +273,7 @@ func StoreCurrent(ctx context.Context, gateway OKFDocumentTransport, project, co
 	if parsed.fields["body"] != content {
 		return PushResult{}, errors.New("memory content cannot be represented exactly")
 	}
-	created, err := gateway.CreateMemoryOKF(ctx, project, OKFCreateRequest{Document: document, Enrich: true})
+	created, err := gateway.CreateMemoryOKF(ctx, project, OKFCreateRequest{Document: document, Enrich: true, Agent: request.Agent, SourceFile: request.SourceFile})
 	if err != nil {
 		return PushResult{}, err
 	}
@@ -268,6 +282,10 @@ func StoreCurrent(ctx context.Context, gateway OKFDocumentTransport, project, co
 	}
 	id, revision, hash := created.GatewayMemoryID, created.ServerRevision, memoryHash(content)
 	return PushResult{Action: "created", GatewayMemoryID: &id, ServerRevision: &revision, ContentHash: &hash}, nil
+}
+
+func validStoreSource(agent, sourceFile *string) bool {
+	return (agent == nil || utf8.ValidString(*agent)) && (sourceFile == nil || utf8.ValidString(*sourceFile))
 }
 
 // UpdateCurrent replaces supplied current fields using the revision read from

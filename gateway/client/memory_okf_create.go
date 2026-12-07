@@ -12,7 +12,7 @@ import (
 // CreateMemoryOKF performs a single create or plain-record bootstrap request.
 // An uncertain write must be inspected before retrying.
 func (c *Client) CreateMemoryOKF(ctx context.Context, project string, req memory.OKFCreateRequest) (*memory.OKFCreateResult, error) {
-	if project == "" || project != projectid.NormalizeIdent(project) || (req.GatewayMemoryID == "" && req.BaseRevision != nil) || (req.GatewayMemoryID != "" && (memory.ValidateRecordID(req.GatewayMemoryID) != nil || req.BaseRevision == nil || *req.BaseRevision < 1)) {
+	if project == "" || project != projectid.NormalizeIdent(project) || (req.GatewayMemoryID == "" && req.BaseRevision != nil) || (req.GatewayMemoryID != "" && (memory.ValidateRecordID(req.GatewayMemoryID) != nil || req.BaseRevision == nil || *req.BaseRevision < 1 || req.Agent != nil || req.SourceFile != nil)) {
 		return nil, memory.ErrOKFCreateRequest
 	}
 	var wire struct {

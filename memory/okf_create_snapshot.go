@@ -32,3 +32,27 @@ func initialOKFSnapshot(record storage.GatewayMemory, project string, concept *s
 	sum := sha256.Sum256(raw)
 	return ParseLegacySnapshot(raw, fmt.Sprintf("%x", sum))
 }
+
+// applyStoreMetadata preserves descriptive store fields in the current source
+// snapshot. These are not authenticated gateway agent identity fields.
+func applyStoreMetadata(snapshot *LegacySnapshot, agent, sourceFile *string) (*LegacySnapshot, error) {
+	fields := make(map[string]json.RawMessage, len(snapshot.Fields))
+	for key, value := range snapshot.Fields {
+		fields[key] = append(json.RawMessage(nil), value...)
+	}
+	if agent != nil {
+		fields["agent"] = appendLegacyJSONString(nil, *agent)
+		okf, err := legacyJSONObject(fields["okf"], "okf")
+		if err != nil {
+			return nil, err
+		}
+		okf["generated_by"] = appendLegacyJSONString(nil, *agent)
+		fields["okf"] = appendLegacyOrderedObject(nil, okf, legacyOKFFieldOrder)
+	}
+	if sourceFile != nil {
+		fields["source_file"] = appendLegacyJSONString(nil, *sourceFile)
+	}
+	raw := appendLegacyOrderedObject(nil, fields, legacySnapshotFieldOrder)
+	sum := sha256.Sum256(raw)
+	return ParseLegacySnapshot(raw, fmt.Sprintf("%x", sum))
+}

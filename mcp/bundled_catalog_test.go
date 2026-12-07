@@ -39,6 +39,9 @@ func TestBundledCatalogHasExactUniqueSourceTools(t *testing.T) {
 		}
 		for _, arg := range spec.Args {
 			wantType := `"string"`
+			if spec.Name == "memory_store" && (arg.Name == "agent" || arg.Name == "source_file") {
+				wantType = `["string","null"]`
+			}
 			if spec.Name == "knowledge_graph" {
 				switch arg.Name {
 				case "depth", "limit":

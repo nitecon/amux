@@ -8,7 +8,7 @@ func TestStoreCurrentConceptTypeFiltersRetrieval(t *testing.T) {
 	gateway := &okfImportFixtureTransport{structuredFixtureTransport: &structuredFixtureTransport{store: store}}
 	ids := map[string]string{}
 	for _, typ := range []string{"user", "reference"} {
-		result, err := StoreCurrent(ctx, gateway, "alpha", "canine guidance "+typ, typ, nil)
+		result, err := StoreCurrent(ctx, gateway, "alpha", StoreRequest{Content: "canine guidance " + typ, MemoryType: typ})
 		if err != nil {
 			t.Fatal(err)
 		}

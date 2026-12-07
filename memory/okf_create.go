@@ -13,11 +13,13 @@ import (
 )
 
 type OKFCreateRequest struct {
-	Document        string `json:"document"`
-	GatewayMemoryID string `json:"gateway_memory_id,omitempty"`
-	BaseRevision    *int64 `json:"base_gateway_revision,omitempty"`
-	DryRun          bool   `json:"dry_run,omitempty"`
-	Enrich          bool   `json:"enrich,omitempty"`
+	Document        string  `json:"document"`
+	GatewayMemoryID string  `json:"gateway_memory_id,omitempty"`
+	BaseRevision    *int64  `json:"base_gateway_revision,omitempty"`
+	DryRun          bool    `json:"dry_run,omitempty"`
+	Enrich          bool    `json:"enrich,omitempty"`
+	Agent           *string `json:"agent,omitempty"`
+	SourceFile      *string `json:"source_file,omitempty"`
 }
 type OKFCreateResult struct {
 	GatewayMemoryID  string `json:"gateway_memory_id,omitempty"`
@@ -35,11 +37,11 @@ func CreateOrBootstrapOKF(ctx context.Context, store *storage.Store, project str
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if store == nil || project == "" || project != projectid.NormalizeIdent(project) || len(request.Document) > okfCodecMaxDocumentBytes {
+	if store == nil || project == "" || project != projectid.NormalizeIdent(project) || len(request.Document) > okfCodecMaxDocumentBytes || !validStoreSource(request.Agent, request.SourceFile) {
 		return nil, ErrOKFCreateRequest
 	}
 	create := request.GatewayMemoryID == ""
-	if create && request.BaseRevision != nil || !create && request.Enrich {
+	if create && request.BaseRevision != nil || !create && (request.Enrich || request.Agent != nil || request.SourceFile != nil) {
 		return nil, ErrOKFCreateRequest
 	}
 	if !create && (ValidateRecordID(request.GatewayMemoryID) != nil || request.BaseRevision == nil || *request.BaseRevision < 1) {
@@ -139,6 +141,12 @@ func CreateOrBootstrapOKF(ctx context.Context, store *storage.Store, project str
 		}
 		if request.Enrich {
 			updated, _, err = enrichSnapshot(updated, concept.fields["body"].(string))
+			if err != nil {
+				return fmt.Errorf("%w: %v", ErrOKFCreateRequest, err)
+			}
+		}
+		if create && (request.Agent != nil || request.SourceFile != nil) {
+			updated, err = applyStoreMetadata(updated, request.Agent, request.SourceFile)
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrOKFCreateRequest, err)
 			}

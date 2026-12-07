@@ -64,7 +64,7 @@ func TestMemoryRecordCommandsUseAuthenticatedGatewayAndEmitJSON(t *testing.T) {
 		t.Fatalf("projects extra argument output=%q err=%v", output, err)
 	}
 
-	output, err = runMemoryCLI(ctx, "memory", "store", "--project", "cli-project", "Lesson from the gateway")
+	output, err = runMemoryCLI(ctx, "memory", "store", "--project", "cli-project", "--agent", "agent: Ω ", "--source-file", "../missing file.md", "Lesson from the gateway")
 	if err != nil {
 		t.Fatalf("store: %v, output=%s", err, output)
 	}
@@ -81,6 +81,22 @@ func TestMemoryRecordCommandsUseAuthenticatedGatewayAndEmitJSON(t *testing.T) {
 	var record storage.GatewayMemory
 	if err := json.Unmarshal([]byte(output), &record); err != nil || record.ID != id || record.Content != "Lesson from the gateway" {
 		t.Fatalf("get JSON=%q parsed=%+v err=%v", output, record, err)
+	}
+	var provenance struct {
+		Current struct {
+			Snapshot string `json:"snapshot_json"`
+		} `json:"_amux_memory_current"`
+	}
+	raw, err := json.Marshal(record.Provenance)
+	if err != nil || json.Unmarshal(raw, &provenance) != nil {
+		t.Fatalf("provenance=%s err=%v", raw, err)
+	}
+	var snapshot struct {
+		Agent      *string `json:"agent"`
+		SourceFile *string `json:"source_file"`
+	}
+	if err := json.Unmarshal([]byte(provenance.Current.Snapshot), &snapshot); err != nil || snapshot.Agent == nil || *snapshot.Agent != "agent: Ω " || snapshot.SourceFile == nil || *snapshot.SourceFile != "../missing file.md" || record.SourceAgentID != nil {
+		t.Fatalf("snapshot=%+v record=%+v err=%v", snapshot, record, err)
 	}
 
 	output, err = runMemoryCLI(ctx, "memory", "update", "--project", "cli-project", id, "--content", "Updated gateway lesson")

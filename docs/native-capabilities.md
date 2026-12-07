@@ -889,3 +889,14 @@ above. The active `session-start` and
 `prompt-submit` hooks also add deduplicated knowledge and pattern guidance to
 their envelopes. Existing startup guidance alone does not establish parity
 with those hook behaviors.
+# Native memory store source metadata
+
+`amux memory store` accepts `--agent` (`-a`) and `--source-file` as descriptive
+metadata, and the native MCP `memory_store` accepts the corresponding fields.
+These values are preserved exactly in the current snapshot; the source file is
+not read and the agent is not treated as an authenticated source identity.
+For an empty or whitespace-only agent, the snapshot retains the value while
+the valid OKF projection omits `generated.by`; the pinned helper instead
+produces an invalid OKF document for that case. The OKF export format carries
+nonblank `generated.by`, but has no source-file field and cannot preserve a
+blank agent through export and reimport.

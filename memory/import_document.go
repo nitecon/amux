@@ -72,17 +72,22 @@ func LegacySnapshotEnvelope(snapshot *LegacySnapshot, semanticRevision int64) (j
 	}
 	if raw, exists := okf["generated_by"]; exists && !legacyJSONNull(raw) {
 		by, err := legacyString(raw, "okf.generated_by")
-		if err != nil || strings.TrimSpace(by) == "" {
+		if err != nil {
 			return nil, fmt.Errorf("legacy OKF generated identity is invalid")
 		}
-		generated := map[string]json.RawMessage{"by": mustJSONRaw(by)}
-		if at, exists := okf["generated_at"]; exists && !legacyJSONNull(at) {
-			generated["at"] = bytes.Clone(at)
+		// A legacy store may retain a blank agent/generated_by. Its full
+		// snapshot remains authoritative; a blank generated.by cannot be
+		// represented in a valid projected OKF document.
+		if strings.TrimSpace(by) != "" {
+			generated := map[string]json.RawMessage{"by": mustJSONRaw(by)}
+			if at, exists := okf["generated_at"]; exists && !legacyJSONNull(at) {
+				generated["at"] = bytes.Clone(at)
+			}
+			if err := mergeRawObjects(generated, generatedExtensions); err != nil {
+				return nil, fmt.Errorf("legacy generated extensions conflict: %w", err)
+			}
+			okf["generated"] = mustJSONRaw(generated)
 		}
-		if err := mergeRawObjects(generated, generatedExtensions); err != nil {
-			return nil, fmt.Errorf("legacy generated extensions conflict: %w", err)
-		}
-		okf["generated"] = mustJSONRaw(generated)
 	}
 	delete(okf, "generated_by")
 	delete(okf, "generated_at")

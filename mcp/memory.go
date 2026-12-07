@@ -77,7 +77,14 @@ func callNativeMemory(ctx context.Context, client *gatewayclient.Client, project
 			return bundledToolError("scope must be project or global")
 		}
 		tags := memoryTags(args["tags"])
-		output, err = memory.StoreCurrent(ctx, client, project, args["content"], args["memory_type"], tags)
+		var source struct {
+			Agent      *string `json:"agent"`
+			SourceFile *string `json:"source_file"`
+		}
+		if err := json.Unmarshal(raw, &source); err != nil {
+			return bundledToolError(err.Error())
+		}
+		output, err = memory.StoreCurrent(ctx, client, project, memory.StoreRequest{Content: args["content"], MemoryType: args["memory_type"], Tags: tags, Agent: source.Agent, SourceFile: source.SourceFile})
 	case "memory_update":
 		items, resolveErr := memory.ResolveCurrentIDs(ctx, client, []string{args["id"]})
 		if resolveErr != nil {

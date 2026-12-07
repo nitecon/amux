@@ -22,7 +22,7 @@ func TestStoreCurrentCreatesStructuredRecordWithKnownBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, body := range []string{"---\r\nA headline: explanation\r\nhttps://example.test/a", "No final newline \u2028 <>&", "Heading\n"} {
-		result, err := memory.StoreCurrent(ctx, client, "records", body, " REFERENCE ", []string{" first ", "first", "second"})
+		result, err := memory.StoreCurrent(ctx, client, "records", memory.StoreRequest{Content: body, MemoryType: " REFERENCE ", Tags: []string{" first ", "first", "second"}})
 		if err != nil || result.Action != "created" || result.GatewayMemoryID == nil || result.ServerRevision == nil || result.ContentHash == nil {
 			t.Fatalf("store %+v %v", result, err)
 		}
@@ -60,11 +60,11 @@ func TestStoreCurrentCreatesStructuredRecordWithKnownBaseline(t *testing.T) {
 		}
 	}
 	same := "Synthetic duplicate store"
-	a, err := memory.StoreCurrent(ctx, client, "records", same, "user", nil)
+	a, err := memory.StoreCurrent(ctx, client, "records", memory.StoreRequest{Content: same, MemoryType: "user"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := memory.StoreCurrent(ctx, client, "records", same, "user", nil)
+	b, err := memory.StoreCurrent(ctx, client, "records", memory.StoreRequest{Content: same, MemoryType: "user"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestStoreCurrentUncertainReceiptDoesNotRetryOrAttachSourceHeaders(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = memory.StoreCurrent(ctx, client, "records", body, typ, nil)
+	_, err = memory.StoreCurrent(ctx, client, "records", memory.StoreRequest{Content: body, MemoryType: typ})
 	if err == nil || !strings.Contains(err.Error(), "uncertain") || calls != 2 {
 		t.Fatalf("err=%v calls=%d", err, calls)
 	}
@@ -117,7 +117,7 @@ func TestStoreCurrentRejectsOversizeBeforeRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = memory.StoreCurrent(t.Context(), client, "alpha", strings.Repeat("x", 1<<20), "user", nil)
+	_, err = memory.StoreCurrent(t.Context(), client, "alpha", memory.StoreRequest{Content: strings.Repeat("x", 1<<20), MemoryType: "user"})
 	if err == nil || !strings.Contains(err.Error(), "byte limit") || calls != 0 {
 		t.Fatalf("err=%v calls=%d", err, calls)
 	}

@@ -74,7 +74,7 @@ func memoryRecordCommands() []*cli.Command {
 		{
 			Name: "store", Usage: "Store one current gateway memory as JSON", ArgsUsage: "CONTENT",
 			Description: "Creates a fresh structured memory; its complete OKF document, including metadata, is limited to 1 MiB.",
-			Flags:       append(memoryScopeFlags(), &cli.StringFlag{Name: "memory-type", Aliases: []string{"m"}, Usage: "Memory type (default user)"}, &cli.StringFlag{Name: "tags", Aliases: []string{"t"}, Usage: "Comma-separated tags"}),
+			Flags:       append(memoryScopeFlags(), &cli.StringFlag{Name: "memory-type", Aliases: []string{"m"}, Usage: "Memory type (default user)"}, &cli.StringFlag{Name: "tags", Aliases: []string{"t"}, Usage: "Comma-separated tags"}, &cli.StringFlag{Name: "agent", Aliases: []string{"a"}, Usage: "Descriptive source agent"}, &cli.StringFlag{Name: "source-file", Aliases: []string{"f"}, Usage: "Descriptive source file path"}),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if err := exactArguments(cmd, 1); err != nil {
 					return err
@@ -91,7 +91,16 @@ func memoryRecordCommands() []*cli.Command {
 				if cmd.String("tags") != "" {
 					tags = strings.Split(cmd.String("tags"), ",")
 				}
-				result, err := memory.StoreCurrent(ctx, gateway, project, cmd.Args().First(), cmd.String("memory-type"), tags)
+				request := memory.StoreRequest{Content: cmd.Args().First(), MemoryType: cmd.String("memory-type"), Tags: tags}
+				if cmd.IsSet("agent") {
+					value := cmd.String("agent")
+					request.Agent = &value
+				}
+				if cmd.IsSet("source-file") {
+					value := cmd.String("source-file")
+					request.SourceFile = &value
+				}
+				result, err := memory.StoreCurrent(ctx, gateway, project, request)
 				if writeErr := writeMemoryMutationJSON(cmd, result); writeErr != nil {
 					return writeErr
 				}
