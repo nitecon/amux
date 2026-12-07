@@ -131,6 +131,72 @@ func TestNativeHybridSearchUsesBothChannels(t *testing.T) {
 	}
 }
 
+func TestNativeSearchRefreshesNewAndChangedRecordsOnDemand(t *testing.T) {
+	store := searchFixtureStore(t)
+	alpha := insertSearchFixture(t, store, "alpha", "alpha", "dog initial", 1)
+	insertSearchFixture(t, store, "global", GlobalScopeIdent, "dog global", 1)
+	insertSearchFixture(t, store, "prior", "private", "dog prior art", 1)
+	model := &searchFixtureModel{}
+	request := searchFixtureRequest("dog")
+	request.Limit = 3
+	response, err := retrieveWithModel(t.Context(), store, "alpha", request, model)
+	if err != nil || len(response.Results) != 3 {
+		t.Fatalf("first search=%+v %v", response, err)
+	}
+	before := model.embedCalls
+	if _, err := retrieveWithModel(t.Context(), store, "alpha", request, model); err != nil || model.embedCalls != before+1 {
+		t.Fatalf("ready search rebuilt unchanged records: %v embeds=%d", err, model.embedCalls-before)
+	}
+	content, tags := "dog updated", []string{"new-tag"}
+	updated, err := Push(t.Context(), store, "alpha", PushSource{}, []PushItem{{GatewayMemoryID: &alpha.ID, BaseRevision: &alpha.ServerRevision, Content: &content, Tags: &tags}})
+	if err != nil || updated.Results[0].Action != "updated" {
+		t.Fatalf("update=%+v %v", updated, err)
+	}
+	before = model.embedCalls
+	response, err = retrieveWithModel(t.Context(), store, "alpha", request, model)
+	if err != nil || model.embedCalls != before+3 {
+		t.Fatalf("refresh=%+v %v embeds=%d", response, err, model.embedCalls-before)
+	}
+	found := false
+	for _, result := range response.Results {
+		if result.Memory.ID == alpha.ID {
+			found = result.Memory.Content == content && reflect.DeepEqual(result.Memory.Tags, tags) && result.Memory.ServerRevision == *updated.Results[0].ServerRevision
+		}
+	}
+	if !found {
+		t.Fatalf("refreshed result did not use current record: %+v", response)
+	}
+}
+
+func TestNativeSearchRefreshDoesNotLoopThroughConcurrentWrites(t *testing.T) {
+	store := searchFixtureStore(t)
+	alpha := insertSearchFixture(t, store, "alpha", "alpha", "dog initial", 1)
+	model := &searchFixtureModel{}
+	changed := false
+	model.embedHook = func(text string) {
+		if changed || !strings.Contains(text, "dog initial") {
+			return
+		}
+		changed = true
+		content := "dog concurrent change"
+		result, err := Push(t.Context(), store, "alpha", PushSource{}, []PushItem{{GatewayMemoryID: &alpha.ID, BaseRevision: &alpha.ServerRevision, Content: &content}})
+		if err != nil || result.Results[0].Action != "updated" {
+			t.Fatalf("concurrent update=%+v %v", result, err)
+		}
+	}
+	if result, err := retrieveWithModel(t.Context(), store, "alpha", searchFixtureRequest("dog"), model); !errors.Is(err, ErrSearchIndexIncomplete) || result != nil || !changed {
+		t.Fatalf("racing refresh=%+v %v changed=%v", result, err, changed)
+	}
+	if model.embedCalls != 2 {
+		t.Fatalf("refresh looped after a guarded publication conflict: embeds=%d", model.embedCalls)
+	}
+	model.embedHook = nil
+	result, err := retrieveWithModel(t.Context(), store, "alpha", searchFixtureRequest("dog"), model)
+	if err != nil || len(result.Results) != 1 || result.Results[0].Memory.Content != "dog concurrent change" {
+		t.Fatalf("retry after concurrent write=%+v %v", result, err)
+	}
+}
+
 func TestNativeHybridSearchRanksProjectGlobalAndPriorArt(t *testing.T) {
 	store := searchFixtureStore(t)
 	// Reverse ID order makes the unboosted ranks favor prior art, so this

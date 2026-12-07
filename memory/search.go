@@ -21,7 +21,7 @@ const searchProjectionVersion = 1
 const searchDimension = 384
 
 var (
-	ErrSearchIndexIncomplete = errors.New("native memory index is incomplete; rebuild memory search for this scope")
+	ErrSearchIndexIncomplete = errors.New("native memory search could not refresh a complete index; retry the search")
 	ErrSearchUnavailable     = errors.New("native memory inference is unavailable; install and check models on the gateway")
 	ErrSearchRequest         = errors.New("invalid memory search request")
 )
@@ -135,6 +135,10 @@ func RebuildSearch(ctx context.Context, store *storage.Store, project string) (*
 		return nil, fmt.Errorf("%w: %w", ErrSearchUnavailable, err)
 	}
 	defer engine.Close()
+	return rebuildCorpusWithModel(ctx, store, project, engine)
+}
+
+func rebuildCorpusWithModel(ctx context.Context, store *storage.Store, project string, model retrievalModel) (*RebuildResult, error) {
 	var scopes []string
 	if err := store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
 		var err error
@@ -145,7 +149,7 @@ func RebuildSearch(ctx context.Context, store *storage.Store, project string) (*
 	}
 	result := &RebuildResult{ProjectIdent: project}
 	for _, scope := range scopes {
-		rebuilt, err := rebuildSearchWithModel(ctx, store, scope, engine)
+		rebuilt, err := rebuildSearchWithModel(ctx, store, scope, model)
 		if err != nil {
 			return nil, err
 		}
@@ -218,8 +222,9 @@ func rebuildSearchWithModel(ctx context.Context, store *storage.Store, project s
 }
 
 // HybridSearch reads lexical and vector candidates with current canonical
-// records in one snapshot. It fails explicitly for missing/stale projections;
-// it neither downloads models nor returns lexical-only fallback results.
+// records in one snapshot. Missing/stale projections are refreshed once using
+// installed models. It never downloads models or falls back to lexical-only
+// results, and concurrent writes that prevent readiness remain explicit errors.
 func HybridSearch(ctx context.Context, store *storage.Store, project string, request RetrievalRequest) (*RetrievalResponse, error) {
 	if err := ValidateRetrievalRequest(request); err != nil {
 		return nil, err
@@ -233,7 +238,22 @@ func HybridSearch(ctx context.Context, store *storage.Store, project string, req
 		return nil, fmt.Errorf("%w: %w", ErrSearchUnavailable, err)
 	}
 	defer engine.Close()
-	return hybridSearchWithModel(ctx, store, project, request, engine)
+	return retrieveWithModel(ctx, store, project, request, engine)
+}
+
+func retrieveWithModel(ctx context.Context, store *storage.Store, project string, request RetrievalRequest, model retrievalModel) (*RetrievalResponse, error) {
+	result, err := hybridSearchWithModel(ctx, store, project, request, model)
+	if !errors.Is(err, ErrSearchIndexIncomplete) {
+		return result, err
+	}
+	rebuilt, err := rebuildCorpusWithModel(ctx, store, project, model)
+	if err != nil {
+		return nil, err
+	}
+	if rebuilt.Conflicts != 0 {
+		return nil, ErrSearchIndexIncomplete
+	}
+	return hybridSearchWithModel(ctx, store, project, request, model)
 }
 
 func hybridSearchWithModel(ctx context.Context, store *storage.Store, project string, request RetrievalRequest, model retrievalModel) (*RetrievalResponse, error) {

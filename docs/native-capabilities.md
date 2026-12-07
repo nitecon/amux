@@ -33,8 +33,10 @@ gateway hybrid retrieval path as provider startup recall. Search retains the
 existing 1.5 bound-project and 1.25 global score multipliers; other authorized
 projects provide prior art without a scope multiplier. Explicit `--scope global`
 searches only global memory. Rebuild uses the same corpus; models must already
-be installed on the gateway. An incomplete corpus fails explicitly rather than
-silently dropping projects or switching to keyword-only retrieval.
+be installed on the gateway. Search refreshes missing/stale projections once,
+using those installed models and the request deadline, then reads a fresh
+consistent snapshot. Concurrent writes that prevent readiness return an
+explicit retry error. Search never drops projects or becomes keyword-only.
 
 Startup recall uses the stable gateway project binding, with five results,
 a five-second deadline and a 10,000-byte UTF-8 output limit. Retrieval failure

@@ -8,7 +8,8 @@ including both model tests in the isolated offline scratch image. Explicit
 provisioning and readiness checks passed all three platforms at `6de6253`
 (CI run `47647070853`), including actual offline execution in the production
 Linux Docker image. The gateway now provides native hybrid retrieval, while
-MCP retrieval, startup recall and a local offline memory store remain incomplete. The existing product
+bound MCP retrieval and startup recall now share that native path. A local
+offline memory store and complete legacy-data import remain incomplete. The existing product
 minimum remains macOS 12.0. These fixtures do not establish full retrieval parity.
 
 ## Backend and observed evidence

@@ -307,8 +307,10 @@ installed model.
 
 Search and rebuild select the bound project's authorized gateway corpus,
 including global memory and other-project prior art. Explicit global scope
-selects global memory only. Search returns an incomplete-index error until all
-live records in the corpus have current projections. Neither operation downloads
+selects global memory only. Search refreshes missing/stale projections once and
+retries a consistent snapshot, using the same installed model and request
+context. A guarded publication conflict or another concurrent change that
+prevents readiness returns an explicit retry error. Neither operation downloads
 models. Bound-project and global score multipliers are 1.5 and 1.25 respectively;
 prior art has no scope multiplier. Current amux record content and tags
 remain authoritative even when a retained OKF snapshot has older body or tags;
@@ -393,7 +395,8 @@ incomplete indexing for its authorized corpus and report the chosen explicit
 unavailable/incomplete state rather than silently presenting lexical-only
 results as hybrid. Concurrent updates after the snapshot must not attach old
 scores to a newly loaded revision. The approved current-record implementation
-returns an explicit indexing error instead of rebuilding within a search;
+refreshes missing/stale projections once within the search context, then returns
+an explicit retry error if concurrent changes still prevent readiness;
 startup recall applies a five-second deadline and fails softly without a helper
 fallback.
 

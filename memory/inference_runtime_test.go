@@ -248,9 +248,6 @@ func testReferenceHybrid(t *testing.T, ctx context.Context, engine *Inference) {
 			t.Fatal(err)
 		}
 	}
-	if rebuilt, err := rebuildSearchWithModel(ctx, store, "alpha", engine); err != nil || rebuilt.Indexed != len(fixture.Documents) {
-		t.Fatalf("reference fixture rebuild: %+v %v", rebuilt, err)
-	}
 	for _, tc := range []struct {
 		name, query string
 		rerank      bool
@@ -260,7 +257,7 @@ func testReferenceHybrid(t *testing.T, ctx context.Context, engine *Inference) {
 		{"rerank-off", fixture.Query, false, fixture.RerankOff},
 		{"invalid-fts", fixture.InvalidQuery, false, fixture.InvalidRerankOff},
 	} {
-		result, err := hybridSearchWithModel(ctx, store, "alpha", RetrievalRequest{Query: tc.query, Limit: 10, Rerank: &tc.rerank}, engine)
+		result, err := retrieveWithModel(ctx, store, "alpha", RetrievalRequest{Query: tc.query, Limit: 10, Rerank: &tc.rerank}, engine)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -304,11 +301,8 @@ func testReferenceHybrid(t *testing.T, ctx context.Context, engine *Inference) {
 			t.Fatal(err)
 		}
 	}
-	if rebuilt, err := rebuildSearchWithModel(ctx, store, "alpha", engine); err != nil || rebuilt.Indexed != 2 {
-		t.Fatalf("lifecycle fixture rebuild: %+v %v", rebuilt, err)
-	}
 	off := false
-	result, err := hybridSearchWithModel(ctx, store, "alpha", RetrievalRequest{Query: fixture.InvalidQuery, Limit: 10, Rerank: &off}, engine)
+	result, err := retrieveWithModel(ctx, store, "alpha", RetrievalRequest{Query: fixture.InvalidQuery, Limit: 10, Rerank: &off}, engine)
 	if err != nil {
 		t.Fatal(err)
 	}

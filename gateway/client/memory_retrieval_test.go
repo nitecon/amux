@@ -59,7 +59,7 @@ func TestMemoryRetrievalErrorsAreAllowlistedAndRedacted(t *testing.T) {
 		want       error
 		guidance   string
 	}{
-		{"incomplete", "memory_search_index_incomplete", 503, false, memory.ErrSearchIndexIncomplete, "rebuild"},
+		{"incomplete", "memory_search_index_incomplete", 503, false, memory.ErrSearchIndexIncomplete, "retry"},
 		{"unavailable", "memory_search_unavailable", 503, true, memory.ErrSearchUnavailable, "models"},
 		{"oversize", "memory_search_response_too_large", 400, false, ErrResponseTooLarge, "reduce the result limit"},
 		{"unknown", "private-secret", 503, false, nil, ""},
