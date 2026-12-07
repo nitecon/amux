@@ -156,9 +156,15 @@ func TestNavigationStreamServerShutdownDrainsConnection(t *testing.T) {
 }
 
 func TestNavigationStreamSeesCommittedTaskMetadata(t *testing.T) {
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
+	defer func() {
+		t.Logf("navigation elapsed %s; budget remaining %s", time.Since(started), time.Until(deadline))
+	}()
 	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "nav.db"))
+	t.Logf("storage setup took %s; budget remaining %s", time.Since(started), time.Until(deadline))
 	if err != nil {
 		t.Fatal(err)
 	}
