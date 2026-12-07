@@ -328,21 +328,49 @@ func syncWriteTarget(root *os.Root, name string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		targetPath, err = resolveFilesystemPath(targetPath)
-		if err != nil {
-			return "", err
-		}
 		rootPath, err = filepath.Abs(rootPath)
 		if err != nil {
 			return "", err
 		}
-		targetPath, err = filepath.Abs(targetPath)
-		if err != nil {
-			return "", err
-		}
-		writeName, err = filepath.Rel(rootPath, targetPath)
-		if err != nil || !filepath.IsLocal(writeName) {
-			return "", fmt.Errorf("destination link escapes sync directory")
+		for followed := 0; ; followed++ {
+			parent, base := filepath.Split(targetPath)
+			if base == "" || base == "." || base == ".." {
+				return "", fmt.Errorf("destination link does not name a file")
+			}
+			physicalParent, err := resolveFilesystemPath(parent)
+			if err != nil {
+				return "", err
+			}
+			physicalParent, err = filepath.Abs(physicalParent)
+			if err != nil {
+				return "", err
+			}
+			relativeParent, err := filepath.Rel(rootPath, physicalParent)
+			if err != nil || !filepath.IsLocal(relativeParent) {
+				return "", fmt.Errorf("destination link escapes sync directory")
+			}
+			writeName = filepath.Join(relativeParent, base)
+			info, err := root.Lstat(writeName)
+			if os.IsNotExist(err) {
+				return writeName, nil
+			}
+			if err != nil {
+				return "", err
+			}
+			if info.Mode()&os.ModeSymlink == 0 {
+				return writeName, nil
+			}
+			if followed >= 40 {
+				return "", fmt.Errorf("too many destination symlinks")
+			}
+			link, err := root.Readlink(writeName)
+			if err != nil {
+				return "", err
+			}
+			targetPath, err = checkoutPath(physicalParent, link)
+			if err != nil {
+				return "", err
+			}
 		}
 	}
 	return writeName, nil

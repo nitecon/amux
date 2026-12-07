@@ -484,8 +484,9 @@ names without deleting either side. Explicit pull can replace local files.
 Archives are limited to the gateway's 2 MiB upload/download bound, 16 MiB
 expanded content and 4096 entries; unsafe paths, archive symlinks and ambiguous
 entries are rejected. Non-regular entries within a source skill are skipped.
-An existing destination symlink is preserved when its target exists within
-the destination directory. Dangling destination symlinks fail closed.
+An existing destination symlink is preserved when its target is within the
+destination directory. A missing final target is created only when its parent
+already exists inside that directory; cycles and escaping links are rejected.
 Equivalent validated skill contents are treated as unchanged even when ZIP
 encoding differs.
 

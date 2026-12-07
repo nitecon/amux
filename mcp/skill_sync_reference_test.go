@@ -104,7 +104,7 @@ func TestPinnedSkillSyncInteroperability(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
-	call := func(name string, args map[string]any) string {
+	call := func(t *testing.T, name string, args map[string]any) string {
 		t.Helper()
 		result, err := session.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: args})
 		if err != nil || result.IsError {
@@ -117,9 +117,9 @@ func TestPinnedSkillSyncInteroperability(t *testing.T) {
 		return text
 	}
 	for _, item := range []struct{ path, kind string }{{skill, "skill"}, {command, "command"}, {agent, "agent"}} {
-		call("sync_push", map[string]any{"path": item.path, "kind": item.kind})
+		call(t, "sync_push", map[string]any{"path": item.path, "kind": item.kind})
 	}
-	list := call("sync_list", map[string]any{})
+	list := call(t, "sync_list", map[string]any{})
 	for _, name := range []string{"sample", "command", "agent"} {
 		if !strings.Contains(list, name) {
 			t.Fatalf("list missing %s: %q", name, list)
@@ -128,6 +128,36 @@ func TestPinnedSkillSyncInteroperability(t *testing.T) {
 	before, err := store.Skill(ctx, "sample")
 	if err != nil || before == nil {
 		t.Fatalf("legacy push: %+v %v", before, err)
+	}
+	for _, tc := range []struct{ name, link, target, content string }{
+		{"command", "command.md", "command-target.md", "command body\n"},
+		{"sample", "sample/SKILL.md", "sample/skill-target.md", "original skill\n"},
+	} {
+		t.Run("dangling_"+tc.name, func(t *testing.T) {
+			for _, reference := range []bool{false, true} {
+				dest := t.TempDir()
+				link := filepath.Join(dest, filepath.FromSlash(tc.link))
+				if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Base(tc.target), link); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+				if reference {
+					call(t, "sync_pull", map[string]any{"name": tc.name, "destination": dest})
+				} else if _, err := tools.SyncPull(ctx, client, dir, tc.name, dest); err != nil {
+					t.Fatal(err)
+				}
+				info, err := os.Lstat(link)
+				if err != nil || info.Mode()&os.ModeSymlink == 0 {
+					t.Fatalf("reference=%v link=%v err=%v", reference, info, err)
+				}
+				body, err := os.ReadFile(filepath.Join(dest, filepath.FromSlash(tc.target)))
+				if err != nil || string(body) != tc.content {
+					t.Fatalf("reference=%v body=%q err=%v", reference, body, err)
+				}
+			}
+		})
 	}
 	destination := t.TempDir()
 	for _, item := range []struct{ name, rel, want string }{{"sample", "sample/SKILL.md", "original skill\n"}, {"command", "command.md", "command body\n"}, {"agent", "agent.md", "agent body\n"}} {
@@ -156,12 +186,12 @@ func TestPinnedSkillSyncInteroperability(t *testing.T) {
 		t.Fatalf("edited sync: %q %v uploads=%d", out, err, uploads.Load())
 	}
 	refDest := t.TempDir()
-	call("sync_pull", map[string]any{"name": "sample", "destination": refDest})
+	call(t, "sync_pull", map[string]any{"name": "sample", "destination": refDest})
 	body, err := os.ReadFile(filepath.Join(refDest, "sample", "SKILL.md"))
 	if err != nil || string(body) != "changed skill\n" {
 		t.Fatalf("legacy pull %q %v", body, err)
 	}
-	call("sync_delete", map[string]any{"name": "agent"})
+	call(t, "sync_delete", map[string]any{"name": "agent"})
 	agentRecord, err := store.Skill(ctx, "agent")
 	if err != nil || agentRecord != nil {
 		t.Fatalf("legacy delete %+v %v", agentRecord, err)
