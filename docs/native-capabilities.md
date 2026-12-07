@@ -593,7 +593,14 @@ selected checkout's current synthesized code concepts. The destination is
 relative to that checkout; existing files are never overwritten. Metadata
 values, document bodies and relative paths are preserved, with deterministic
 frontmatter formatting; cosmetic YAML formatting may differ from the helper.
-The helper's index-only OKF import has no native equivalent yet.
+`amux tools okf import --project PROJECT PATH` previews copying an explicit
+bundle into the selected repository checkout's `.agents/knowledge` root.
+The preview lists each newly assigned checkout URI; `--apply` exclusively
+creates the files after collision and Git ignore checks. Source bytes and
+relative paths are preserved, and the operation does not commit or push.
+This creates authored checkout knowledge rather than reproducing the helper's
+index-only import; legacy database import retains its source URIs through its
+separate workflow.
 
 MCP `memory_okf_validate` validates an in-memory document through the same
 `memory.ValidateOKF` implementation as `amux memory okf validate`. It needs no

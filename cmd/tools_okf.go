@@ -27,6 +27,24 @@ func toolsOKFCommand() *cli.Command {
 			return err
 		},
 	}, {
+		Name: "import", Usage: "Preview or create authored knowledge files in the selected Git checkout", ArgsUsage: "PATH",
+		Flags: []cli.Flag{&cli.StringFlag{Name: "project", Required: true, Usage: "Gateway repository project"}, &cli.BoolFlag{Name: "apply", Usage: "Create files after checking all paths"}},
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			if err := requiredOperand(cmd, "PATH"); err != nil {
+				return err
+			}
+			gateway, err := configuredGateway()
+			if err != nil {
+				return err
+			}
+			output, err := tools.ImportKnowledgeBundle(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), cmd.Bool("apply"))
+			if err != nil {
+				return err
+			}
+			_, err = io.WriteString(cmd.Writer, output)
+			return err
+		},
+	}, {
 		Name: "export", Usage: "Export a bundle or current synthesized knowledge without overwriting files", ArgsUsage: "[PATH]",
 		Flags: []cli.Flag{&cli.StringFlag{Name: "destination", Aliases: []string{"d"}, Required: true, Usage: "Checkout-relative destination"}, &cli.BoolFlag{Name: "with-index"}, &cli.StringFlag{Name: "project", Usage: "Gateway project for current synthesized knowledge"}},
 		Action: func(ctx context.Context, cmd *cli.Command) error {

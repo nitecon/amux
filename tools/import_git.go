@@ -102,6 +102,35 @@ func knowledgeColumn(table storage.SQLiteTable, name string) int {
 	return -1
 }
 
+// checkKnowledgeGitIgnore checks literal checkout-relative paths using the
+// caller's read-only git command and its intended environment.
+func checkKnowledgeGitIgnore(ctx context.Context, command *exec.Cmd, paths []string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	var input bytes.Buffer
+	for _, path := range paths {
+		input.WriteString(path)
+		input.WriteByte(0)
+	}
+	command.Stdin = &input
+	if err := command.Run(); err == nil {
+		return errors.New("a knowledge import file is Git-ignored")
+	} else {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return fmt.Errorf("check knowledge file ignore: %w", err)
+		}
+	}
+	return nil
+}
+
 // ImportKnowledgeGit replays a selected source project's versions as commits.
 // It never pushes, resets or overwrites a dirty or mismatching checkout. An
 // interrupted committed import resumes only after its exact files are verified.
@@ -189,26 +218,15 @@ func ImportKnowledgeGit(ctx context.Context, source KnowledgeSource, options Kno
 	if err != nil {
 		return err
 	}
-	var ignorePaths bytes.Buffer
-	ignorePaths.WriteString(filepath.Join(options.Directory, "manifest.json"))
-	ignorePaths.WriteByte(0)
-	ignorePaths.WriteString(filepath.Join(options.Directory, ".gitattributes"))
-	ignorePaths.WriteByte(0)
+	ignorePaths := []string{filepath.Join(options.Directory, "manifest.json"), filepath.Join(options.Directory, ".gitattributes")}
 	for _, fileSet := range files {
 		for name := range fileSet {
-			ignorePaths.WriteString(filepath.Join(options.Directory, name))
-			ignorePaths.WriteByte(0)
+			ignorePaths = append(ignorePaths, filepath.Join(options.Directory, name))
 		}
 	}
 	ignoreCheck := exec.CommandContext(ctx, "git", "-C", checkout, "check-ignore", "--no-index", "-q", "--stdin", "-z")
-	ignoreCheck.Stdin = &ignorePaths
-	if err := ignoreCheck.Run(); err == nil {
-		return errors.New("a knowledge import file is Git-ignored")
-	} else {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-			return fmt.Errorf("check knowledge file ignore: %w", err)
-		}
+	if err := checkKnowledgeGitIgnore(ctx, ignoreCheck, ignorePaths); err != nil {
+		return err
 	}
 	marker := knowledgeGitMarker{SourceNamespace: options.SourceNamespace, SourceProject: options.SourceProject, DestinationProject: options.DestinationProject, SourceSHA256: source.SHA256, Excluded: excluded, Total: len(steps) + 1}
 	manifestPath := filepath.Join(options.Directory, "manifest.json")

@@ -32,21 +32,9 @@ type IndexWriter interface {
 // Index publishes this checkout's current snapshot to its gateway.
 // The caller supplies the gateway project binding, independently of directory.
 func Index(ctx context.Context, gateway IndexWriter, project, directory string) (*storage.CodeIndex, error) {
-	projects, err := gateway.Projects(ctx)
+	selected, err := selectedIndexProject(ctx, gateway, project)
 	if err != nil {
-		return nil, fmt.Errorf("load selected project: %w", err)
-	}
-	var selected *storage.Project
-	for i := range projects {
-		if projects[i].Ident == project {
-			if selected != nil {
-				return nil, fmt.Errorf("selected project %q is ambiguous", project)
-			}
-			selected = &projects[i].Project
-		}
-	}
-	if selected == nil {
-		return nil, fmt.Errorf("selected project %q was not found", project)
+		return nil, err
 	}
 	var index *storage.CodeIndex
 	if selected.Kind == "adhoc" && selected.CanonicalRemote == nil {
@@ -65,6 +53,26 @@ func Index(ctx context.Context, gateway IndexWriter, project, directory string) 
 		return nil, err
 	}
 	return index, nil
+}
+
+func selectedIndexProject(ctx context.Context, gateway IndexWriter, project string) (*storage.Project, error) {
+	projects, err := gateway.Projects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load selected project: %w", err)
+	}
+	var selected *storage.Project
+	for i := range projects {
+		if projects[i].Ident == project {
+			if selected != nil {
+				return nil, fmt.Errorf("selected project %q is ambiguous", project)
+			}
+			selected = &projects[i].Project
+		}
+	}
+	if selected == nil {
+		return nil, fmt.Errorf("selected project %q was not found", project)
+	}
+	return selected, nil
 }
 
 // BuildIndex reads one checkout's current files, including uncommitted changes.
