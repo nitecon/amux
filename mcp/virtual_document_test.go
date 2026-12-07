@@ -24,14 +24,14 @@ func TestPinnedVirtualDocumentMCPFallback(t *testing.T) {
 	if err := config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: "https://gateway.example", APIKeyEnv: "GATEWAY_API_KEY"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(root, "bundle"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, ".agents", "knowledge"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	doc := "---\ntype: Service\ntitle: Checkout Service\nx-custom: kept\n---\n# Checkout Service\n\n## Details\nVirtual content.\n"
-	if err := os.WriteFile(filepath.Join(root, "bundle", "service.md"), []byte(doc), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".agents", "knowledge", "service.md"), []byte(doc), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "bundle", "dangling.md"), []byte("---\ntype: Service\ntitle: Dangling Target\n---\n# Dangling Target\nResource body.\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".agents", "knowledge", "dangling.md"), []byte("---\ntype: Service\ntitle: Dangling Target\n---\n# Dangling Target\nResource body.\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	env := append(pinnedBundleContractEnvironment(home), "AGENT_MEMORY_GATEWAY_AUTO_SYNC=false", "XDG_CACHE_HOME="+home)
@@ -52,7 +52,7 @@ func TestPinnedVirtualDocumentMCPFallback(t *testing.T) {
 		}
 		return string(out)
 	}
-	run("okf", "import", "bundle")
+	run("okf", "import", ".agents/knowledge")
 	fields := strings.Fields(run("search", "Checkout", "--type", "knowledge"))
 	if len(fields) < 3 || !strings.HasPrefix(fields[2], "okf://") {
 		t.Fatalf("search fields=%q", fields)
@@ -114,7 +114,7 @@ func TestPinnedVirtualDocumentMCPFallback(t *testing.T) {
 	if err := json.Unmarshal(lines[0], &a); err != nil || a.Result.IsError || len(a.Result.Content) != 1 || a.Result.Content[0].Text != "# Physical file\n" {
 		t.Fatalf("collision=%s err=%v", lines[0], err)
 	}
-	if err := json.Unmarshal(lines[1], &b); err != nil || !b.Result.IsError || len(b.Result.Content) != 1 || !strings.Contains(b.Result.Content[0].Text, "no knowledge resource") {
+	if err := json.Unmarshal(lines[1], &b); err != nil || !b.Result.IsError || len(b.Result.Content) != 1 || !strings.Contains(b.Result.Content[0].Text, "was not found") {
 		t.Fatalf("missing=%s err=%v", lines[1], err)
 	}
 }
@@ -143,7 +143,7 @@ func TestVirtualDocumentMissingHelperAndExistingDirectory(t *testing.T) {
 	}
 	for _, name := range []string{"code_read", "doc_outline", "doc_section"} {
 		missing := call(ctx, name, "missing-resource")
-		if !missing.IsError || !strings.Contains(codeSymbolText(t, missing), "knowledge resource lookup requires the agent-tools helper") {
+		if !missing.IsError || !strings.Contains(codeSymbolText(t, missing), "was not found") {
 			t.Fatalf("%s missing error=%v text=%q", name, missing.IsError, codeSymbolText(t, missing))
 		}
 		directory := call(ctx, name, "existing")
@@ -167,7 +167,7 @@ func TestVirtualDocumentMissingHelperAndExistingDirectory(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" {
 		missingParent := call(ctx, "code_read", "missing/../existing")
-		if !missingParent.IsError || !strings.Contains(codeSymbolText(t, missingParent), "requires the agent-tools helper") {
+		if !missingParent.IsError || !strings.Contains(codeSymbolText(t, missingParent), "was not found") {
 			t.Fatalf("missing parent error=%v text=%q", missingParent.IsError, codeSymbolText(t, missingParent))
 		}
 	}

@@ -39,6 +39,10 @@ type ImportedKnowledge struct {
 // Incomplete imports and project mismatches are rejected; inactive resources
 // remain available for lookup and graph references without a current document.
 func LoadImportedKnowledge(ctx context.Context, checkout, directory, project string) (*ImportedKnowledge, error) {
+	return loadImportedKnowledge(ctx, checkout, directory, project, false)
+}
+
+func loadImportedKnowledge(ctx context.Context, checkout, directory, project string, local bool) (*ImportedKnowledge, error) {
 	directory = filepath.FromSlash(directory)
 	if filepath.IsAbs(directory) || directory == "" || filepath.Clean(directory) != directory || directory == "." || directory == ".." || strings.HasPrefix(directory, ".."+string(filepath.Separator)) {
 		return nil, errors.New("knowledge import directory must be a clean relative path")
@@ -86,7 +90,7 @@ func LoadImportedKnowledge(ctx context.Context, checkout, directory, project str
 		return nil, err
 	}
 	var marker knowledgeGitMarker
-	if err := json.Unmarshal(manifest, &marker); err != nil || !marker.Complete || marker.Total < 1 || marker.Step != marker.Total || strings.TrimSpace(project) == "" || marker.DestinationProject != project || marker.SourceNamespace == "" || len(marker.SourceSHA256) != 64 {
+	if err := json.Unmarshal(manifest, &marker); err != nil || !marker.Complete || marker.Total < 1 || marker.Step != marker.Total || strings.TrimSpace(marker.DestinationProject) == "" || (!local && (strings.TrimSpace(project) == "" || marker.DestinationProject != project)) || marker.SourceNamespace == "" || len(marker.SourceSHA256) != 64 {
 		return nil, errors.New("knowledge import manifest is incomplete or does not match the selected project")
 	}
 	if _, err := hex.DecodeString(marker.SourceSHA256); err != nil {

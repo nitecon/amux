@@ -68,7 +68,7 @@ func TestNativeCodeSymbolMCPUsesBoundCheckoutWithoutHelpers(t *testing.T) {
 	if schema == nil {
 		t.Fatal("helper-free gateway-bound MCP did not expose code_symbol")
 	}
-	if !strings.Contains(description, "gateway-bound session") || !strings.Contains(description, "in local MCP, provide file") {
+	if !strings.Contains(description, "selected checkout") {
 		t.Fatalf("code_symbol description=%q, want bound lookup and local file contract", description)
 	}
 	props, ok := schema["properties"].(map[string]any)
@@ -109,7 +109,7 @@ func TestNativeCodeSymbolMCPUsesBoundCheckoutWithoutHelpers(t *testing.T) {
 		t.Fatalf("local explicit-file result error=%v text=%q", result.IsError, codeSymbolText(t, result))
 	}
 	localMissingFile := callCodeSymbolMCP(t, localCtx, localSession, map[string]string{"name": "Shared"})
-	if !localMissingFile.IsError || !strings.Contains(codeSymbolText(t, localMissingFile), "requires file when MCP is not gateway-bound") {
+	if localMissingFile.IsError || !strings.Contains(codeSymbolText(t, localMissingFile), `return "edited"`) {
 		t.Fatalf("local missing-file result error=%v text=%q", localMissingFile.IsError, codeSymbolText(t, localMissingFile))
 	}
 }

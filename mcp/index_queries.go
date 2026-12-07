@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 
-	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
 )
@@ -17,7 +16,7 @@ var indexedQueryTools = []storage.TaskTool{
 	{Name: "search_symbols", Description: "Search indexed checkout symbols by name, kind, and file pattern.", InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"kind":{"type":["string","null"]},"file_pattern":{"type":["string","null"]},"limit":{"type":["integer","null"],"minimum":0}},"required":["query"]}`)},
 }
 
-func callIndexQuery(ctx context.Context, c *gatewayclient.Client, project, directory, name string, raw json.RawMessage) storage.ToolResult {
+func callIndexQuery(ctx context.Context, c tools.IndexGateway, project, directory, name string, raw json.RawMessage) storage.ToolResult {
 	var out string
 	var err error
 	switch name {

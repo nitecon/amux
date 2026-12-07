@@ -102,10 +102,14 @@ func TestMemoryProjectsMCPRealGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	available := false
 	for _, tool := range list.Tools {
 		if tool.Name == "memory_projects" {
-			t.Fatal("unbound tool exposed")
+			available = true
 		}
+	}
+	if !available {
+		t.Fatal("unbound memory_projects missing")
 	}
 	wrongHandler, err := gateway.NewHandler(store, "wrong-server-key")
 	if err != nil {

@@ -5,12 +5,11 @@ import (
 	"encoding/json"
 	"strconv"
 
-	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
 )
 
-func callNativeKnowledge(ctx context.Context, client *gatewayclient.Client, project, directory string, spec bundledToolSpec, raw json.RawMessage) storage.ToolResult {
+func callNativeKnowledge(ctx context.Context, client tools.IndexGateway, project, directory string, spec bundledToolSpec, raw json.RawMessage) storage.ToolResult {
 	if spec.Name == "knowledge_graph" {
 		var supplied map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &supplied); err != nil || supplied == nil {
@@ -55,7 +54,7 @@ func callNativeKnowledge(ctx context.Context, client *gatewayclient.Client, proj
 	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}
 }
 
-func callNativeKnowledgeDocument(ctx context.Context, client *gatewayclient.Client, project, directory string, spec bundledToolSpec, raw json.RawMessage) storage.ToolResult {
+func callNativeKnowledgeDocument(ctx context.Context, client tools.IndexGateway, project, directory string, spec bundledToolSpec, raw json.RawMessage) storage.ToolResult {
 	args, err := toolArguments(spec, raw)
 	if err != nil {
 		return bundledToolError(err.Error())

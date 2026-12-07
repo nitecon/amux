@@ -50,6 +50,10 @@ authorized scopes, reports ambiguous/missing inputs per item, and accepts
 preflight does not count as a read, and mutation errors retain conflict receipts.
 These tools return native JSON records and receipts. Explicit global stores
 retain the legacy `user` default and supported memory types.
+Unbound MCP initializes without gateway configuration. Its memory tools load
+credentials lazily and require a unique authenticated gateway project whose
+canonical remote matches the selected Git checkout; missing or ambiguous
+bindings fail without guessing from a directory name.
 
 Legacy OKF-backed edits remain guarded when the stored envelope lacks the full
 source snapshot needed to recompute its semantic hash. Import must restore
@@ -342,10 +346,10 @@ ignored files, rename/removal, retained data after worktree removal, and
 cross-project writes. Native CLI symbol/file search and indexed name lookup
 verify the stored snapshot against current checkout content before reading
 positions. MCP `code_symbols` and `code_symbol` use native parsing. `code_symbol`
-reads an explicit file directly; when `file` is omitted in a gateway-bound
-session it searches and auto-indexes the selected checkout using the bound
-gateway project. Local/unbound MCP requires `file`, with no inferred project
-mapping or helper fallback. A production stdio regression with both helper
+reads an explicit file directly; when `file` is omitted it searches the selected
+checkout. Bound sessions publish the checkout index through the gateway;
+unbound sessions build a fresh in-memory snapshot without inferring a gateway
+project or invoking a helper. A production stdio regression with both helper
 binaries absent covers conflicting worktrees, checkout edits, and the
 current-checkout miss message. In gateway-bound MCP, `code_search` uses that
 same fresh selected-checkout index for symbol (the default) and file searches
@@ -357,11 +361,12 @@ canonical selected directory when the origin command fails or returns no value.
 This display namespace is not an authorization binding; malformed nonempty
 origins, cancellation, and oversized Git output remain errors. Windows local
 graph URI spelling is covered by the pinned CI fixture but remains unverified
-until that platform runs it. Bound knowledge and all searches now use the
-composed native current corpus described below. Local/unbound MCP continues
-to use the helper for `code_search`; that retirement path remains incomplete.
+until that platform runs it. Bound and unbound knowledge and all searches use
+the composed native current corpus described below. An unbound checkout may
+read a verified tracked import's recorded destination scope as local data;
+inconsistent import scopes are rejected and never become gateway authority.
 
-Gateway-bound MCP also exposes `build_index` and `search_symbols`; the latter
+MCP also exposes `build_index` and `search_symbols`; the latter
 filters by exact symbol kind and file pattern before applying its limit.
 `amux tools search --kind KIND` uses the same filter. `build_index` refreshes
 the complete scoped native snapshot for either value of `rebuild`, without

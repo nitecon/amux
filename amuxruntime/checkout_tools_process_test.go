@@ -75,6 +75,9 @@ func TestNativeCheckoutToolsOverProductionMCPWithoutHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTools := map[string]bool{
+		"build_index": true, "search_symbols": true, "knowledge_refs": true, "memory_projects": true,
+		"code_search": true, "knowledge_get": true, "knowledge_graph": true,
+		"memory_get": true, "memory_search": true, "memory_store": true, "memory_update": true,
 		"code_read": true, "code_symbol": true, "code_symbols": true,
 		"doc_outline": true, "doc_section": true, "file_ops": true, "find_files": true,
 		"grep": true, "list": true, "memory_okf_validate": true, "okf_validate": true,

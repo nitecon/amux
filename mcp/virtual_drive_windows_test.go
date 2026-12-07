@@ -43,7 +43,7 @@ func TestVirtualDocumentDriveStateRouting(t *testing.T) {
 	for _, tc := range []struct {
 		name, state, want string
 	}{
-		{"valid missing target", other + `\owned-fixture`, "knowledge resource lookup requires the agent-tools helper"},
+		{"valid missing target", other + `\owned-fixture`, "was not found"},
 		{"malformed state", "not-an-absolute-drive-path", "invalid current directory for drive"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

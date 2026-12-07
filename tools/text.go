@@ -45,7 +45,7 @@ func TextPayload(ctx context.Context, directory, path string) (string, error) {
 // SedRead returns selected lines from explicit files without modifying them.
 func SedRead(ctx context.Context, directory string, paths []string, lines string) (TextResult, error) {
 	if len(paths) == 0 {
-		return TextResult{}, fmt.Errorf("error: unsupported: we do not have this implemented; you may use similar functionality with `agent-tools read <path> --lines %s` for line ranges or `agent-tools grep <pattern> <path>` for matching lines", lines)
+		return TextResult{}, fmt.Errorf("error: unsupported: use `amux tools read --lines %s <path>` for line ranges or `amux tools grep <pattern> <path>` for matching lines", lines)
 	}
 	if lines == "" {
 		return TextResult{}, fmt.Errorf("error: invalid-input: missing line range")
@@ -82,11 +82,11 @@ func SedPrint(ctx context.Context, directory string, paths []string, script stri
 			return SedRead(ctx, directory, paths, body)
 		}
 	}
-	readHint := "`agent-tools read <path> --lines START:END`"
+	readHint := "`amux tools read --lines START:END <path>`"
 	if len(paths) > 0 {
-		readHint = fmt.Sprintf("`agent-tools read %s --lines START:END`", paths[0])
+		readHint = fmt.Sprintf("`amux tools read --lines START:END %s`", paths[0])
 	}
-	return TextResult{}, fmt.Errorf("error: unsupported: we do not have this implemented; you may use similar functionality with %s for line ranges or `agent-tools grep <pattern> <path>` for matching lines", readHint)
+	return TextResult{}, fmt.Errorf("error: unsupported: use %s for line ranges or `amux tools grep <pattern> <path>` for matching lines", readHint)
 }
 
 // ParseSedExpression decodes the reference s<delimiter>pattern<delimiter>replacement<delimiter>flags form.

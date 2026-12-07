@@ -96,7 +96,7 @@ func TestMCPStartupGuidanceMatchesHelperFreeCatalog(t *testing.T) {
 		client     *gatewayclient.Client
 		wantSearch bool
 	}{
-		{"local", nil, false}, {"gateway", &gatewayclient.Client{}, true},
+		{"local", nil, true}, {"gateway", &gatewayclient.Client{}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			catalog := mcpTools(context.Background(), tc.client, binding, project, "", nil, tc.client == nil)
@@ -106,8 +106,11 @@ func TestMCPStartupGuidanceMatchesHelperFreeCatalog(t *testing.T) {
 			if got := strings.Contains(catalog.instructions, "code_search"); got != tc.wantSearch {
 				t.Fatalf("search hint=%v, want %v: %q", got, tc.wantSearch, catalog.instructions)
 			}
-			if got := strings.Contains(catalog.instructions, "memory_get"); got != (tc.client != nil) {
+			if got := strings.Contains(catalog.instructions, "memory_get"); !got {
 				t.Fatalf("native memory guidance=%v, client=%v: %q", got, tc.client != nil, catalog.instructions)
+			}
+			if tc.client == nil && (strings.Contains(catalog.instructions, "task_claim") || strings.Contains(catalog.instructions, "task_create") || strings.Contains(catalog.instructions, "submit_work")) {
+				t.Fatalf("unbound instructions mention unavailable task mutations: %q", catalog.instructions)
 			}
 			if got := strings.Contains(catalog.instructions, "authorized project communication"); got != (tc.client != nil) {
 				t.Fatalf("message guidance=%v, client=%v: %q", got, tc.client != nil, catalog.instructions)

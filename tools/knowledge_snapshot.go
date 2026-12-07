@@ -112,15 +112,22 @@ func LoadKnowledgeSnapshot(ctx context.Context, gateway IndexGateway, project, d
 	}
 	exclude := []string{".agents/knowledge"}
 	rootsSeen := map[string]bool{}
+	localScope := ""
 	for _, root := range roots {
 		root = filepath.ToSlash(root)
 		if rootsSeen[root] {
 			return nil, fmt.Errorf("duplicate knowledge import root %q", root)
 		}
 		rootsSeen[root] = true
-		imported, err := LoadImportedKnowledge(ctx, checkout.Directory, root, project)
+		imported, err := loadImportedKnowledge(ctx, checkout.Directory, root, project, gateway == nil)
 		if err != nil {
 			return nil, fmt.Errorf("knowledge import %q: %w", root, err)
+		}
+		if gateway == nil {
+			if localScope != "" && localScope != imported.DestinationProject {
+				return nil, fmt.Errorf("checkout knowledge imports have inconsistent destination projects")
+			}
+			localScope = imported.DestinationProject
 		}
 		exclude = append(exclude, root)
 		graph, err := imported.graph(ctx)

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/nitecon/amux/storage"
 )
 
 // RefreshIndex replaces the native checkout snapshot. Both values of rebuild
@@ -22,7 +24,12 @@ func RefreshIndex(ctx context.Context, gateway IndexWriter, project, directory s
 	if err != nil {
 		return "", err
 	}
-	index, err := Index(ctx, gateway, project, root)
+	var index *storage.CodeIndex
+	if gateway == nil {
+		index, err = localIndex(ctx, root)
+	} else {
+		index, err = Index(ctx, gateway, project, root)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -34,7 +41,11 @@ func RefreshIndex(ctx context.Context, gateway IndexWriter, project, directory s
 		}
 		count += len(records)
 	}
-	return fmt.Sprintf("Indexed %d files and %d symbols for %s (%s).\n", len(index.Files), count, index.ProjectIdent, index.ContentFingerprint), nil
+	label := index.ProjectIdent
+	if gateway == nil {
+		label = "local checkout"
+	}
+	return fmt.Sprintf("Indexed %d files and %d symbols for %s (%s).\n", len(index.Files), count, label, index.ContentFingerprint), nil
 }
 
 type FindFilesOptions struct {

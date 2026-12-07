@@ -28,9 +28,12 @@ type SearchOptions struct {
 	Namespace, Status, Origin, Language, Relation *string
 }
 
-// currentIndex publishes current checkout contents and retrieves the matching
-// gateway snapshot before using any stored source positions.
+// currentIndex builds a fresh local snapshot or publishes and verifies the
+// matching gateway snapshot before using stored source positions.
 func currentIndex(ctx context.Context, gateway IndexGateway, project, directory string) (*storage.CodeIndex, error) {
+	if gateway == nil {
+		return localIndex(ctx, directory)
+	}
 	snapshot, err := Index(ctx, gateway, project, directory)
 	if err != nil {
 		return nil, err
@@ -46,6 +49,14 @@ func currentIndex(ctx context.Context, gateway IndexGateway, project, directory 
 		return nil, err
 	}
 	return saved, nil
+}
+
+func localIndex(ctx context.Context, directory string) (*storage.CodeIndex, error) {
+	checkout, err := projectid.FromParts(directory, "")
+	if err != nil {
+		return nil, err
+	}
+	return buildIndex(ctx, "", checkout, "", true)
 }
 
 // Search searches the current checkout's stored symbol or file index.

@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,7 +22,7 @@ import (
 	"github.com/nitecon/amux/testfixture"
 )
 
-func TestStandaloneMCPListsAndRunsOnlyAvailableBundledTools(t *testing.T) {
+func TestStandaloneMCPUsesNativeToolsDespiteAvailableHelpers(t *testing.T) {
 	writeMCPTestSettings(t, config.Client{GatewayEndpoint: "https://gateway.example"})
 	binDirectory := t.TempDir()
 	executable, err := os.Executable()
@@ -70,6 +69,7 @@ func TestStandaloneMCPListsAndRunsOnlyAvailableBundledTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTools := map[string]bool{
+		"build_index": true, "search_symbols": true, "knowledge_refs": true, "memory_projects": true,
 		"code_read": true, "code_search": true, "code_symbol": true, "code_symbols": true,
 		"doc_outline": true, "doc_section": true, "file_ops": true, "find_files": true, "grep": true,
 		"knowledge_get": true, "knowledge_graph": true, "list": true, "memory_get": true,
@@ -87,22 +87,17 @@ func TestStandaloneMCPListsAndRunsOnlyAvailableBundledTools(t *testing.T) {
 	}
 	var called struct {
 		Result struct {
+			IsError bool `json:"isError"`
 			Content []struct {
 				Text string `json:"text"`
 			} `json:"content"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal([]byte(lines[2]), &called); err != nil || len(called.Result.Content) != 1 || called.Result.Content[0].Text != "fixture output" {
-		t.Fatalf("bundled call result=%+v err=%v line=%s", called, err, lines[2])
+	if err := json.Unmarshal([]byte(lines[2]), &called); err != nil || !called.Result.IsError || len(called.Result.Content) != 1 || !strings.Contains(called.Result.Content[0].Text, "Git checkout with a configured origin") {
+		t.Fatalf("native memory prerequisite result=%+v err=%v line=%s", called, err, lines[2])
 	}
-	record := readBundledRunnerFixtureRecord(t, marker)
-	canonicalWorkDirectory, err := filepath.EvalSymlinks(workDirectory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantArgs := []string{"search", "--", "-literal $(touch should-not-exist) Î»"}
-	if !reflect.DeepEqual(record.Args, wantArgs) || !testfixture.SameDirectory(record.Directory, canonicalWorkDirectory) || record.MemoryNoUpdate != "1" || record.ToolsNoUpdate != "1" || record.Inherited != "inherited" || !record.StdinEOF {
-		t.Fatalf("bundled child record=%+v, want args=%q cwd=%q with inherited env and EOF stdin", record, wantArgs, canonicalWorkDirectory)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("helper was launched: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(workDirectory, "should-not-exist")); !os.IsNotExist(err) {
 		t.Fatalf("literal argument was executed as shell: stat error=%v", err)

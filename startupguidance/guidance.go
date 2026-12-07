@@ -51,6 +51,11 @@ func LocalConversationContext(tools Tools, memories string) string {
 	return contextWithHints(guidance, tools, memories)
 }
 
+// UnboundContext describes only tools available without a task session.
+func UnboundContext(tools Tools) string {
+	return contextWithHints("[Amux session guidance] Explore the selected checkout with the available tools.", tools, "")
+}
+
 func contextWithHints(hints string, tools Tools, memories string) string {
 	if tools.Code {
 		hints += CodeToolsHint

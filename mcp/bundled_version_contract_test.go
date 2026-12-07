@@ -125,7 +125,7 @@ func TestPinnedBundledMCPReadsGoModuleOverRealStdio(t *testing.T) {
 			Tools []storage.TaskTool `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal(lines[1], &listed); err != nil || len(listed.Result.Tools) != len(bundledToolCatalog)+len(filesystemTools)+len(textTools)+2 {
+	if err := json.Unmarshal(lines[1], &listed); err != nil || len(listed.Result.Tools) != len(bundledToolCatalog)+len(filesystemTools)+len(textTools)+6 {
 		t.Fatalf("pinned tool listing: %s err=%v", lines[1], err)
 	}
 	var actualNames, expectedNames []string
@@ -143,6 +143,10 @@ func TestPinnedBundledMCPReadsGoModuleOverRealStdio(t *testing.T) {
 	}
 	expectedNames = append(expectedNames, memoryOKFValidateTool.Name)
 	expectedNames = append(expectedNames, findFilesTool.Name)
+	expectedNames = append(expectedNames, knowledgeRefsTool.Name, memoryProjectsTool.Name)
+	for _, tool := range indexedQueryTools {
+		expectedNames = append(expectedNames, tool.Name)
+	}
 	slices.Sort(actualNames)
 	slices.Sort(expectedNames)
 	if !slices.Equal(actualNames, expectedNames) {

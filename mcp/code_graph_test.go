@@ -226,14 +226,9 @@ func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	}
 	local, localCtx := connectCodeSymbolMCP(t, home, bundles, main, false)
 	defer local.Close()
-	localList, err := local.ListTools(localCtx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range localList.Tools {
-		if tool.Name == "knowledge_graph" || tool.Name == "knowledge_refs" {
-			t.Fatal("unbound MCP exposed graph without helper")
-		}
+	localGraph := call(localCtx, local, map[string]string{"resource": "Local call reference"})
+	if localGraph.IsError || !strings.Contains(codeSymbolText(t, localGraph), ".agents/knowledge/calls.md") {
+		t.Fatalf("local graph=%q err=%v", codeSymbolText(t, localGraph), localGraph.IsError)
 	}
 	cmd := exec.Command("git", "-C", main, "remote", "set-url", "origin", "https://github.com/foreign/repo")
 	if out, err := cmd.CombinedOutput(); err != nil {

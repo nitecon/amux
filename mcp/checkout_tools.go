@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strconv"
 
-	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
 )
@@ -20,7 +19,7 @@ var knowledgeRefsTool = storage.TaskTool{
 	InputSchema: json.RawMessage(`{"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"resource":{"description":"Canonical URI, exact title, or external identifier","type":"string"}},"required":["resource"],"title":"KnowledgeResourceParams","type":"object"}`),
 }
 
-func callCodeRefs(ctx context.Context, client *gatewayclient.Client, project, directory string, raw json.RawMessage) storage.ToolResult {
+func callCodeRefs(ctx context.Context, client tools.IndexGateway, project, directory string, raw json.RawMessage) storage.ToolResult {
 	var args struct {
 		Resource *string `json:"resource"`
 	}
@@ -35,7 +34,7 @@ func callCodeRefs(ctx context.Context, client *gatewayclient.Client, project, di
 	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}
 }
 
-func callCodeSearch(ctx context.Context, client *gatewayclient.Client, project string, runner bundledToolRunner, spec bundledToolSpec, raw json.RawMessage) (storage.ToolResult, error) {
+func callCodeSearch(ctx context.Context, client tools.IndexGateway, project string, runner bundledToolRunner, spec bundledToolSpec, raw json.RawMessage) (storage.ToolResult, error) {
 	args, err := toolArguments(spec, raw)
 	if err != nil {
 		return bundledToolError(err.Error()), nil
@@ -58,7 +57,7 @@ func callCodeSearch(ctx context.Context, client *gatewayclient.Client, project s
 	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}, nil
 }
 
-func callCheckoutTool(ctx context.Context, client *gatewayclient.Client, project, directory string, spec bundledToolSpec, raw json.RawMessage) storage.ToolResult {
+func callCheckoutTool(ctx context.Context, client tools.IndexGateway, project, directory string, spec bundledToolSpec, raw json.RawMessage) storage.ToolResult {
 	args, err := toolArguments(spec, raw)
 	if err != nil {
 		return bundledToolError(err.Error())
@@ -72,8 +71,6 @@ func callCheckoutTool(ctx context.Context, client *gatewayclient.Client, project
 	case "code_symbol":
 		if file := args["file"]; file != "" {
 			output, err = tools.Symbol(ctx, directory, args["name"], file)
-		} else if client == nil {
-			return bundledToolError("code_symbol requires file when MCP is not gateway-bound")
 		} else {
 			output, err = tools.SymbolLookup(ctx, client, project, directory, args["name"])
 		}

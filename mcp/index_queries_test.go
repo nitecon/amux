@@ -60,16 +60,17 @@ func TestIndexQueriesSDKSelectedCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	findAvailable := false
+	indexedAvailable := map[string]bool{}
 	for _, tool := range listed.Tools {
 		if tool.Name == "find_files" {
 			findAvailable = true
 		}
 		if tool.Name == "build_index" || tool.Name == "search_symbols" {
-			t.Fatalf("unbound tool %s exposed", tool.Name)
+			indexedAvailable[tool.Name] = true
 		}
 	}
-	if !findAvailable {
-		t.Fatal("unbound find_files missing")
+	if !findAvailable || !indexedAvailable["build_index"] || !indexedAvailable["search_symbols"] {
+		t.Fatal("unbound index query tools missing")
 	}
 	call := func(ctx context.Context, s *sdk.ClientSession, name, raw string) *sdk.CallToolResult {
 		t.Helper()
@@ -78,6 +79,10 @@ func TestIndexQueriesSDKSelectedCheckout(t *testing.T) {
 			t.Fatalf("%s: %v", name, e)
 		}
 		return result
+	}
+	localBuilt := call(cl, local, "build_index", `{}`)
+	if localBuilt.IsError || !strings.Contains(codeSymbolText(t, localBuilt), "local checkout") {
+		t.Fatalf("local build=%q err=%v", codeSymbolText(t, localBuilt), localBuilt.IsError)
 	}
 	built := call(ca, a, "build_index", `{"path":null,"rebuild":true}`)
 	if built.IsError || !strings.Contains(codeSymbolText(t, built), "files and") {

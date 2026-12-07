@@ -150,14 +150,9 @@ func TestNativeCodeSearchUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	}
 	local, cl := connectCodeSymbolMCP(t, home, bundles, main, false)
 	defer local.Close()
-	localList, err := local.ListTools(cl, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range localList.Tools {
-		if tool.Name == "code_search" {
-			t.Fatal("local MCP exposed search without helper")
-		}
+	result := call(cl, local, map[string]string{"query": "MainOnly"})
+	if result.IsError || !strings.Contains(codeSymbolText(t, result), "MainOnly") {
+		t.Fatalf("local search=%q err=%v", codeSymbolText(t, result), result.IsError)
 	}
 }
 
