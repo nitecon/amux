@@ -168,3 +168,16 @@ func TestFormatRecallPreservesOrderAndBoundsUTF8(t *testing.T) {
 		t.Fatalf("invalid UTF-8 was not repaired: %q", invalid)
 	}
 }
+
+func TestFormatRecallIncludesNativeGraphDistance(t *testing.T) {
+	relation := "supports"
+	distance := 2
+	got := FormatRecall("demo", []RetrievalResult{{
+		Memory:        storage.GatewayMemory{ProjectIdent: "demo", Content: "related current record"},
+		GraphRelation: &relation,
+		GraphDistance: &distance,
+	}})
+	if got != "[bound project: demo] [neighbor=supports@2] related current record\n" {
+		t.Fatalf("graph recall=%q", got)
+	}
+}

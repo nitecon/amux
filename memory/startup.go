@@ -57,7 +57,15 @@ func FormatRecall(project string, results []RetrievalResult) string {
 		} else if item.ProjectIdent == project {
 			label = "bound project"
 		}
-		fmt.Fprintf(&out, "[%s: %s] %s\n", label, item.ProjectIdent, item.Content)
+		graph := ""
+		if result.GraphRelation != nil {
+			distance := 1
+			if result.GraphDistance != nil {
+				distance = *result.GraphDistance
+			}
+			graph = fmt.Sprintf(" [neighbor=%s@%d]", *result.GraphRelation, distance)
+		}
+		fmt.Fprintf(&out, "[%s: %s]%s %s\n", label, item.ProjectIdent, graph, item.Content)
 	}
 	return boundedRecallText(out.String(), 10000)
 }

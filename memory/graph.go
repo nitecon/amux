@@ -12,6 +12,7 @@ type GraphEdge struct {
 	ID, SourceID, Reference, Relation, Producer string
 	TargetID                                    *string
 	Ordinal                                     *int64
+	order                                       int
 }
 
 // GraphOptions bounds search-neighbor expansion. Filter applies to neighbors;

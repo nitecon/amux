@@ -38,6 +38,14 @@ using those installed models and the request deadline, then reads a fresh
 consistent snapshot. Concurrent writes that prevent readiness return an
 explicit retry error. Search never drops projects or becomes keyword-only.
 
+Search and context accept `--only` to narrow the authorized corpus and
+`--no-project-boost` for flat scope scoring. `--graph-depth` defaults to one,
+accepts zero to disable expansion, and caps traversal at two edges. Related
+results come from verified current relationships in the same authorized
+snapshot; opaque references stay unresolved. Graph expansion is advisory, as
+in the pinned application: invalid or ambiguous graph data leaves text-ranked
+results available. Results identify the relation and distance of added neighbors.
+
 Managed task dispatch recalls against the original accepted prompt and stable
 gateway project binding, with five results, a five-second deadline and a
 10,000-byte UTF-8 output limit. It leaves the durable user message unchanged.

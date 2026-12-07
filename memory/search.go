@@ -31,18 +31,23 @@ var (
 // other authorized gateway projects as prior art. An explicit global scope
 // searches only global guidance.
 type RetrievalRequest struct {
-	Query       string `json:"query"`
-	Limit       int    `json:"limit"`
-	Rerank      *bool  `json:"rerank,omitempty"`
-	ConceptType string `json:"concept_type,omitempty"`
-	Tag         string `json:"tag,omitempty"`
+	Query          string `json:"query"`
+	Limit          int    `json:"limit"`
+	Rerank         *bool  `json:"rerank,omitempty"`
+	ConceptType    string `json:"concept_type,omitempty"`
+	Tag            string `json:"tag,omitempty"`
+	OnlyProject    string `json:"only_project,omitempty"`
+	NoProjectBoost bool   `json:"no_project_boost,omitempty"`
+	GraphDepth     *int   `json:"graph_depth,omitempty"`
 }
 
 type RetrievalResult struct {
-	Memory     storage.GatewayMemory `json:"memory"`
-	Score      float32               `json:"score"`
-	BM25Rank   *int                  `json:"bm25_rank,omitempty"`
-	VectorRank *int                  `json:"vector_rank,omitempty"`
+	Memory        storage.GatewayMemory `json:"memory"`
+	Score         float32               `json:"score"`
+	BM25Rank      *int                  `json:"bm25_rank,omitempty"`
+	VectorRank    *int                  `json:"vector_rank,omitempty"`
+	GraphRelation *string               `json:"graph_relation,omitempty"`
+	GraphDistance *int                  `json:"graph_distance,omitempty"`
 }
 
 type RetrievalResponse struct {
@@ -61,6 +66,9 @@ type RebuildResult struct {
 func ValidateRetrievalRequest(request RetrievalRequest) error {
 	if request.Limit < 0 || request.Limit > 100 || len(request.Query) > searchMaxQueryBytes || !utf8.ValidString(request.Query) {
 		return fmt.Errorf("%w: limit must be 0–100 and query valid UTF-8 of at most 64 KiB", ErrSearchRequest)
+	}
+	if request.GraphDepth != nil && *request.GraphDepth < 0 {
+		return fmt.Errorf("%w: graph depth must be nonnegative", ErrSearchRequest)
 	}
 	return nil
 }
@@ -330,6 +338,14 @@ func hybridSearchWithModel(ctx context.Context, store *storage.Store, project st
 		documents[row.Record.ID] = document
 	}
 	fused := ReciprocalRankFusion(collapseLexicalHits(hits, candidateLimit), VectorSearch(queryVector, embeddings, candidateLimit), candidateLimit)
+	filter := SearchFilter{OnlyProject: request.OnlyProject, ConceptType: request.ConceptType, Tag: request.Tag}
+	filtered := fused[:0]
+	for _, match := range fused {
+		if visibleSearchResult(metadata[match.ID], filter) {
+			filtered = append(filtered, match)
+		}
+	}
+	fused = filtered
 	if searchRerankEnabled(request) && len(fused) > 0 {
 		texts := make([]string, len(fused))
 		for i, match := range fused {
@@ -353,17 +369,41 @@ func hybridSearchWithModel(ctx context.Context, store *storage.Store, project st
 		state.RankedResult = match
 		scoped = append(scoped, state)
 	}
+	graphDepth := 1
+	if request.GraphDepth != nil {
+		graphDepth = min(*request.GraphDepth, 2)
+	}
+	if graphDepth > 0 && len(scoped) > 0 {
+		currentRecords := make([]storage.GatewayMemory, 0, len(records))
+		for _, record := range records {
+			currentRecords = append(currentRecords, record)
+		}
+		if edges, graphErr := projectCurrentGraphEdges(ctx, currentRecords); graphErr == nil {
+			if expanded, expandErr := ExpandGraphNeighbors(ctx, scoped, metadata, edges, GraphOptions{Depth: graphDepth, Limit: limit, Filter: filter}); expandErr == nil {
+				scoped = expanded
+			}
+		}
+	}
 	boostProject := project
 	if boostProject == GlobalScopeIdent {
 		boostProject = ""
 	}
-	scoped = ApplyVisibilityAndBoosts(scoped, SearchFilter{ConceptType: request.ConceptType, Tag: request.Tag}, DefaultScopeBoosts(boostProject))
+	boosts := DefaultScopeBoosts(boostProject)
+	if request.NoProjectBoost {
+		boosts = ScopeBoosts{ProjectFactor: 1, GlobalFactor: 1}
+	}
+	scoped = ApplyVisibilityAndBoosts(scoped, filter, boosts)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	response := &RetrievalResponse{ProjectIdent: project, ModelIdentity: identity, Results: []RetrievalResult{}}
 	for _, match := range scoped[:min(limit, len(scoped))] {
-		response.Results = append(response.Results, RetrievalResult{Memory: records[match.ID], Score: match.Score, BM25Rank: match.BM25Rank, VectorRank: match.VectorRank})
+		result := RetrievalResult{Memory: records[match.ID], Score: match.Score, BM25Rank: match.BM25Rank, VectorRank: match.VectorRank}
+		if match.GraphRelation != "" {
+			relation, distance := match.GraphRelation, match.GraphDistance
+			result.GraphRelation, result.GraphDistance = &relation, &distance
+		}
+		response.Results = append(response.Results, result)
 	}
 	return response, nil
 }

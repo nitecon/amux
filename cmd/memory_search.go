@@ -25,6 +25,9 @@ func memorySearchCommand() *cli.Command {
 func memoryRetrievalFlags() []cli.Flag {
 	return append(memoryScopeFlags(),
 		&cli.IntFlag{Name: "limit", Value: 10, Usage: "Maximum results (0 uses the default; maximum 100)"},
+		&cli.StringFlag{Name: "only", Usage: "Hard-filter results to one project already in the selected gateway corpus"},
+		&cli.BoolFlag{Name: "no-project-boost", Usage: "Disable both current-project and global score boosts"},
+		&cli.IntFlag{Name: "graph-depth", Usage: "Graph neighbor depth (default 1; 0 disables; maximum effective depth 2)"},
 		&cli.StringFlag{Name: "concept-type", Usage: "Filter by concept type"},
 		&cli.StringFlag{Name: "tag", Usage: "Filter by tag"},
 		&cli.BoolFlag{Name: "rerank", Value: true, Usage: "Rerank results"},
@@ -35,7 +38,14 @@ func memoryRetrieve(ctx context.Context, cmd *cli.Command) (*memory.RetrievalRes
 	if err := exactArguments(cmd, 1); err != nil {
 		return nil, "", err
 	}
-	request := memory.RetrievalRequest{Query: cmd.Args().First(), Limit: cmd.Int("limit"), ConceptType: cmd.String("concept-type"), Tag: cmd.String("tag")}
+	request := memory.RetrievalRequest{
+		Query: cmd.Args().First(), Limit: cmd.Int("limit"), ConceptType: cmd.String("concept-type"), Tag: cmd.String("tag"),
+		OnlyProject: cmd.String("only"), NoProjectBoost: cmd.Bool("no-project-boost"),
+	}
+	if cmd.IsSet("graph-depth") {
+		depth := cmd.Int("graph-depth")
+		request.GraphDepth = &depth
+	}
 	if cmd.IsSet("rerank") {
 		value := cmd.Bool("rerank")
 		request.Rerank = &value

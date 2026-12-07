@@ -3,8 +3,6 @@ package memory
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -47,82 +45,21 @@ func (b *OKFCurrentBundle) Graph(ctx context.Context, target string, options OKF
 	if options.Limit > 1000 {
 		options.Limit = 1000
 	}
-	type source struct {
-		id       string
-		raw      json.RawMessage
-		verified bool
+	projected, err := projectCurrentGraphEdges(ctx, b.records)
+	if err != nil {
+		return "", err
 	}
-	sources := make([]source, 0, len(b.records))
-	mapped := map[string]string{}
-	for _, r := range b.records {
-		mapped[r.ID] = r.ID
-	}
-	for _, r := range b.records {
-		if err := ctx.Err(); err != nil {
-			return "", err
+	edges := make([]okfGraphEdge, 0, len(projected))
+	for _, edge := range projected {
+		ordinal := int64(-1)
+		if edge.Ordinal != nil {
+			ordinal = *edge.Ordinal
 		}
-		var provenance map[string]json.RawMessage
-		_ = json.Unmarshal(gatewayMemoryProvenance(r.Provenance), &provenance)
-		state, snapshot, handled, err := currentSnapshotFromProvenance(r, b.project, provenance)
-		if err != nil {
-			return "", err
+		destination := ""
+		if edge.TargetID != nil {
+			destination = *edge.TargetID
 		}
-		if handled {
-			if previous, exists := mapped[state.SourceID]; exists && previous != r.ID {
-				return "", fmt.Errorf("duplicate current source memory identity %q", state.SourceID)
-			}
-			mapped[state.SourceID] = r.ID
-			sources = append(sources, source{r.ID, snapshot.Fields["relationships"], true})
-			continue
-		}
-		doc, err := currentRecordOKFDocument(r)
-		if errors.Is(err, ErrRecordNoOKF) {
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		concept, err := semanticParseConcept(doc)
-		if err != nil {
-			return "", err
-		}
-		ext, _ := concept.fields["x-agent-memory"].(map[string]any)
-		raw, err := json.Marshal(ext["edges"])
-		if err != nil {
-			return "", err
-		}
-		sources = append(sources, source{r.ID, raw, false})
-	}
-	var edges []okfGraphEdge
-	for _, source := range sources {
-		var items []struct {
-			Destination    *string `json:"dst_memory_id"`
-			Ref            string  `json:"dst_ref"`
-			Target         string  `json:"target"`
-			Relation       string  `json:"relation"`
-			Producer       string  `json:"producer"`
-			SourceProducer string  `json:"x-agent-memory-producer"`
-			Ordinal        *int64  `json:"ordinal"`
-		}
-		if err := json.Unmarshal(source.raw, &items); err != nil {
-			return "", fmt.Errorf("invalid current relationships: %w", err)
-		}
-		for i, item := range items {
-			if item.Producer == "" {
-				item.Producer = item.SourceProducer
-			}
-			e := okfGraphEdge{src: source.id, ref: item.Ref, relation: item.Relation, producer: item.Producer, ordinal: -1, order: i}
-			if e.ref == "" {
-				e.ref = item.Target
-			}
-			if item.Ordinal != nil {
-				e.ordinal = *item.Ordinal
-			}
-			if source.verified && item.Destination != nil {
-				e.dst = mapped[*item.Destination]
-			}
-			edges = append(edges, e)
-		}
+		edges = append(edges, okfGraphEdge{src: edge.SourceID, dst: destination, ref: edge.Reference, relation: edge.Relation, producer: edge.Producer, ordinal: ordinal, order: edge.order})
 	}
 	type path struct{ nodes []string }
 	queue := []path{{[]string{root.ID}}}
