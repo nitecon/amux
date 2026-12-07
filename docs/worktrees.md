@@ -143,8 +143,9 @@ delete or reset the partial checkout to recover it.
 
 Only pushed commits reach another machine. Handoff therefore means pushed:
 
-- `amux submit-work` in a task worktree commits the listed paths and pushes to
-  the task branch.
+- The native MCP `submit_work` tool in a bound task conversation commits the
+  listed paths and publishes them to the task branch. There is no public
+  standalone submit-work CLI.
 - A reviewer reviews the recorded submitted commit in the review's own
   worktree. Uncommitted changes in the author's worktree are never part of the
   review.
