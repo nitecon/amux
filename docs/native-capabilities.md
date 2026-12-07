@@ -70,6 +70,21 @@ the gateway target records. Expired and unenrolled targets are excluded.
 The existing bound MCP `task_agents` tool provides the native target directory;
 CMUX workspace and surface identifiers are not reproduced.
 
+`amux memory copy --source-project SOURCE --target-project TARGET
+--base-revision REV [MEMORY_ID]` creates fresh IDs and leaves the sources
+unchanged. Without an ID it copies the visible source scope atomically; the
+base revision then fences the source scope clock. With an ID it checks that
+record's revision. Same-scope copies are supported. `--dry-run` validates the
+selection and reports source IDs without saving copies or changing clocks.
+Use `__global__` for the global scope. Inspect an uncertain result before
+retrying; a fresh explicit copy creates new IDs again.
+
+Copies start with zero accesses and newly derived current OKF descriptors,
+without old verification or supersession state. Verified current source
+metadata is retained. For plain imports edited since import, current content,
+type and tags are authoritative; unverified old agent, source-file and condenser
+metadata is left unset. Copy creates no history tables or deletion markers.
+
 ## Pinned references
 
 | Reference | Pinned release and artifact evidence | Source and license evidence |
