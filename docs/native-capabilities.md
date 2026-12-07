@@ -106,8 +106,12 @@ the write also checks the fetched gateway revision. `--dry-run` validates the
 same projection and size limits without writing. Sources and verifications
 follow the supplied document; relationships from other producers survive.
 New references resolve only against the selected scope, with unknown targets
-left unresolved. Plain-record bootstrap, new-record put and physical bundle
-import/export remain incomplete.
+left unresolved. A plain current record receives its first structured snapshot
+atomically, preserving its gateway ID and access count. Use `new` as the operand
+to create a document with a gateway-assigned ID; a supplied document ID is
+rejected on this path. Preview assigns no new ID or scope clock. New and plain
+records have no prior semantic revision, so `--expect-revision` is rejected.
+Physical bundle import/export remain incomplete.
 
 ## Pinned references
 

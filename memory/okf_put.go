@@ -13,7 +13,9 @@ import (
 // OKFPutResult identifies the gateway record and its semantic revision. A
 // preview validates the same source revision and projection without writing.
 type OKFPutResult struct {
-	GatewayMemoryID  string      `json:"gateway_memory_id"`
+	GatewayMemoryID  string      `json:"gateway_memory_id,omitempty"`
+	ServerRevision   int64       `json:"server_revision,omitempty"`
+	Created          bool        `json:"created,omitempty"`
 	SemanticRevision int64       `json:"semantic_revision"`
 	Changed          bool        `json:"changed"`
 	DryRun           bool        `json:"dry_run"`

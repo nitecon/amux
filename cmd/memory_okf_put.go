@@ -11,7 +11,7 @@ import (
 
 func memoryOKFPutCommand() *cli.Command {
 	flags := append(memoryScopeFlags(), &cli.StringFlag{Name: "file", Value: "-", Usage: "OKF Markdown file or - for stdin"}, &cli.Int64Flag{Name: "expect-revision", Usage: "Expected semantic revision"}, &cli.BoolFlag{Name: "dry-run", Usage: "Validate and preview without writing"})
-	return &cli.Command{Name: "put", Usage: "Replace a current structured memory document", ArgsUsage: "MEMORY_ID", Flags: flags, Description: "Requires a complete verified current snapshot and an explicit gateway scope. Relationship targets resolve only in that scope; unknown targets remain unresolved.", Action: func(ctx context.Context, cmd *cli.Command) error {
+	return &cli.Command{Name: "put", Usage: "Create or replace a current memory document", ArgsUsage: "MEMORY_ID_OR_new", Flags: flags, Description: "Uses an explicit gateway scope; new IDs are assigned by the gateway. Relationship targets resolve only in that scope; unknown targets remain unresolved.", Action: func(ctx context.Context, cmd *cli.Command) error {
 		if err := requiredOperand(cmd, "MEMORY_ID"); err != nil {
 			return err
 		}
@@ -37,7 +37,7 @@ func memoryOKFPutCommand() *cli.Command {
 			v := cmd.Int64("expect-revision")
 			revision = &v
 		}
-		result, err := memory.PutCurrentOKF(ctx, gateway, project, cmd.Args().First(), revision, reader, cmd.Bool("dry-run"))
+		result, err := memory.PutOKF(ctx, gateway, project, cmd.Args().First(), revision, reader, cmd.Bool("dry-run"))
 		if err != nil {
 			return err
 		}
