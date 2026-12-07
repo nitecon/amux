@@ -133,6 +133,14 @@ writes are not retried automatically. A partial failure returns receipts for
 completed items and identifies the failed or uncertain item. Import reads
 captured source bytes and never modifies or deletes the source bundle.
 
+`amux memory prune --project ID` previews physical deletion of memories last
+updated on the gateway more than 90 days ago, with a known aggregate access
+count of zero. `--days` and `--access-count` change those thresholds; `--apply`
+deletes. Unknown baselines and superseded records are excluded. Importing or
+updating a memory starts a fresh age window. Eligibility and access counts are
+checked in the same transaction as deletion; a prior preview does not freeze
+access counts. No deleted bodies, IDs or per-memory markers are retained.
+
 ## Pinned references
 
 | Reference | Pinned release and artifact evidence | Source and license evidence |

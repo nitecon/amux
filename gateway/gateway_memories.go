@@ -25,6 +25,7 @@ func (a *Gateway) registerGatewayMemoryReadRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/projects/{ident}/memories/pull", a.pullGatewayMemories)
 	mux.HandleFunc("POST /v1/projects/{ident}/memories/search", a.retrieveGatewayMemories)
 	mux.HandleFunc("POST /v1/projects/{ident}/memories/rebuild", a.rebuildGatewayMemorySearch)
+	mux.HandleFunc("POST /v1/projects/{ident}/memories/prune", a.pruneGatewayMemories)
 	mux.HandleFunc("POST /v1/projects/{ident}/memories/import", a.importCurrentMemories)
 	mux.HandleFunc("POST /v1/projects/{ident}/memories", a.pushGatewayMemories)
 	mux.HandleFunc("POST /v1/projects/{ident}/memories/push", a.pushGatewayMemories)
