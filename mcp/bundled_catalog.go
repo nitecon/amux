@@ -34,7 +34,7 @@ type bundledToolSpec struct {
 var bundledToolCatalog = []bundledToolSpec{
 	{
 		Name: "memory_search", Description: "Search stored memories (project and global) by meaning and keywords.", Binary: "memory", Command: []string{"search"},
-		Args: []bundledArg{{Name: "query", Description: "Search query", Required: true}, {Name: "limit", Description: "Number of results (default 10)", Flag: "--limit", Kind: bundledOption}, {Name: "scope", Description: "project (default) or global", Flag: "--scope", Kind: bundledOption}},
+		Args: append(memoryRetrievalArgs("query", "Search query", 10), bundledArg{Name: "scope", Description: "project (default) or global", Flag: "--scope", Kind: bundledOption}),
 	},
 	{
 		Name: "memory_store", Description: "Store a fresh durable memory for this project, or globally with scope global. The complete structured document is limited to 1 MiB.", Binary: "memory", Command: []string{"store"},

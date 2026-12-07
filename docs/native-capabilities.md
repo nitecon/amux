@@ -46,6 +46,10 @@ snapshot; opaque references stay unresolved. Graph expansion is advisory, as
 in the pinned application: invalid or ambiguous graph data leaves text-ranked
 results available. Results identify the relation and distance of added neighbors.
 
+Native MCP `memory_search` and `memory_context` accept the same scope, type,
+tag, graph-depth and scoring controls. Context keeps its five-result default;
+search keeps ten. Both use the same request validation and retrieval path.
+
 Managed task dispatch recalls against the original accepted prompt and stable
 gateway project binding, with five results, a five-second deadline and a
 10,000-byte UTF-8 output limit. It leaves the durable user message unchanged.

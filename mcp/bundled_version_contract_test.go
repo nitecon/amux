@@ -63,6 +63,50 @@ func TestPinnedBundledToolCommandsAndOptionsExist(t *testing.T) {
 	}
 }
 
+func TestPinnedMemoryContextOptionsExist(t *testing.T) {
+	directory := pinnedBundleContractDirectory(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	home := t.TempDir()
+	var spec bundledToolSpec
+	for _, candidate := range memoryExtraSpecs {
+		if candidate.Name == "memory_context" {
+			spec = candidate
+			break
+		}
+	}
+	if spec.Binary == "" || len(spec.Command) == 0 {
+		t.Fatal("memory_context has no pinned command contract")
+	}
+	command := exec.CommandContext(ctx, filepath.Join(directory, bundledtools.FileName(spec.Binary)), append(append([]string(nil), spec.Command...), "--help")...)
+	command.Dir = home
+	command.Env = pinnedBundleContractEnvironment(home)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("pinned memory context help: %v: %s", err, output)
+	}
+	words := strings.FieldsFunc(string(output), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t' })
+	for _, name := range []string{"limit", "only", "no_project_boost"} {
+		var flag string
+		for _, arg := range spec.Args {
+			if arg.Name == name {
+				flag = arg.Flag
+				break
+			}
+		}
+		if flag == "" {
+			t.Fatalf("memory_context missing source option mapping for %s", name)
+		}
+		found := false
+		for _, word := range words {
+			found = found || word == flag
+		}
+		if !found {
+			t.Errorf("pinned memory context help omits %s", flag)
+		}
+	}
+}
+
 func pinnedBundleContractDirectory(t *testing.T) string {
 	t.Helper()
 	directory := os.Getenv("AMUX_BUNDLED_CONTRACT_DIR")

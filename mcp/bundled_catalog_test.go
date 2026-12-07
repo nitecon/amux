@@ -39,6 +39,16 @@ func TestBundledCatalogHasExactUniqueSourceTools(t *testing.T) {
 		}
 		for _, arg := range spec.Args {
 			wantType := `"string"`
+			if spec.Name == "memory_search" {
+				switch arg.Name {
+				case "limit", "graph_depth":
+					wantType = `["string","integer","null"]`
+				case "only", "concept_type", "tag":
+					wantType = `["string","null"]`
+				case "no_project_boost":
+					wantType = `["string","boolean","null"]`
+				}
+			}
 			if spec.Name == "memory_store" && (arg.Name == "agent" || arg.Name == "source_file") {
 				wantType = `["string","null"]`
 			}
@@ -64,6 +74,56 @@ func TestBundledCatalogHasExactUniqueSourceTools(t *testing.T) {
 	}
 	if len(wantMemory) != 0 || len(wantAgentTools) != 0 {
 		t.Fatalf("catalog omissions: memory=%v agent-tools=%v", wantMemory, wantAgentTools)
+	}
+}
+
+func TestMemoryRetrievalToolsShareOptionsAndUseDifferentQueries(t *testing.T) {
+	for _, test := range []struct {
+		name, query string
+		args        []bundledArg
+	}{
+		{name: "memory_search", query: "query", args: bundledToolCatalog[0].Args},
+		{name: "memory_context", query: "description", args: memoryExtraSpecs[0].Args},
+	} {
+		seen := map[string]bool{}
+		for _, arg := range test.args {
+			seen[arg.Name] = true
+		}
+		for _, name := range []string{test.query, "limit", "scope", "only", "no_project_boost", "graph_depth", "concept_type", "tag"} {
+			if name == "scope" && test.name == "memory_context" {
+				if !seen[name] {
+					t.Fatalf("%s does not expose scope", test.name)
+				}
+				continue
+			}
+			if !seen[name] {
+				t.Errorf("%s missing %s", test.name, name)
+			}
+		}
+		if seen["query"] != (test.query == "query") || seen["description"] != (test.query == "description") {
+			t.Errorf("%s query field mismatch: %#v", test.name, seen)
+		}
+		definition := bundledToolDefinition(bundledToolSpec{Name: test.name, Args: test.args})
+		var schema struct {
+			Properties map[string]struct {
+				Type json.RawMessage `json:"type"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(definition.InputSchema, &schema); err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range map[string]string{
+			"limit":            `["string","integer","null"]`,
+			"only":             `["string","null"]`,
+			"no_project_boost": `["string","boolean","null"]`,
+			"graph_depth":      `["string","integer","null"]`,
+			"concept_type":     `["string","null"]`,
+			"tag":              `["string","null"]`,
+		} {
+			if got := string(schema.Properties[name].Type); got != want {
+				t.Errorf("%s.%s type=%s want=%s", test.name, name, got, want)
+			}
+		}
 	}
 }
 

@@ -14,7 +14,7 @@ import (
 )
 
 var memoryExtraSpecs = []bundledToolSpec{
-	{Name: "memory_context", Description: "Render bounded relevant gateway memory for a task description.", Args: []bundledArg{{Name: "description", Required: true}, {Name: "limit", JSONTypes: []string{"string", "integer", "null"}}, {Name: "scope"}}},
+	{Name: "memory_context", Description: "Render bounded relevant gateway memory for a task description.", Binary: "memory", Command: []string{"context"}, Args: append(memoryRetrievalArgs("description", "Task description", 5), bundledArg{Name: "scope"})},
 	{Name: "memory_recall", Description: "List current memories in the selected project or global scope without incrementing access counts.", Args: []bundledArg{{Name: "scope"}, {Name: "agent"}, {Name: "memory_type"}, {Name: "tags"}, {Name: "limit", JSONTypes: []string{"string", "integer", "null"}}}},
 	{Name: "memory_forget", Description: "Permanently delete one selected-scope memory by ID or prefix, guarded by its current revision.", Args: []bundledArg{{Name: "id", Required: true}, {Name: "scope"}}},
 	{Name: "memory_copy", Description: "Copy one ID or the selected scope to the bound project or global scope. A base revision is required; dry_run defaults to true. Repeating a copy creates new IDs.", Args: []bundledArg{{Name: "id"}, {Name: "scope"}, {Name: "to", Required: true}, {Name: "base_revision", Required: true, JSONTypes: []string{"string", "integer"}}, {Name: "dry_run", JSONTypes: []string{"string", "boolean", "null"}}}},
@@ -143,11 +143,11 @@ func callMemoryExtra(ctx context.Context, c *gatewayclient.Client, bound, name s
 	}
 	switch name {
 	case "memory_context":
-		limit, err := extraInt(args, "limit", 5)
+		request, err := memoryRetrievalRequest(args, "description", 5)
 		if err != nil {
 			return bundledToolError(err.Error())
 		}
-		result, err := c.RetrieveMemories(ctx, project, memory.RetrievalRequest{Query: args["description"], Limit: limit})
+		result, err := c.RetrieveMemories(ctx, project, request)
 		if err != nil {
 			return bundledToolError(err.Error())
 		}

@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -18,6 +19,47 @@ func isNativeMemoryTool(name string) bool {
 	default:
 		return false
 	}
+}
+
+func memoryRetrievalArgs(queryName, queryDescription string, defaultLimit int) []bundledArg {
+	return []bundledArg{
+		{Name: queryName, Description: queryDescription, Required: true},
+		{Name: "limit", Description: fmt.Sprintf("Maximum results (default %d)", defaultLimit), Flag: "--limit", Kind: bundledOption, JSONTypes: []string{"string", "integer", "null"}},
+		{Name: "only", Description: "Hard-filter results to this project within the selected gateway corpus", Flag: "--only", Kind: bundledOption, JSONTypes: []string{"string", "null"}},
+		{Name: "no_project_boost", Description: "Disable current-project and global score boosts", Flag: "--no-project-boost", Kind: bundledOption, JSONTypes: []string{"string", "boolean", "null"}},
+		{Name: "graph_depth", Description: "Graph neighbor depth (default 1; 0 disables; effective maximum 2)", Flag: "--graph-depth", Kind: bundledOption, JSONTypes: []string{"string", "integer", "null"}},
+		{Name: "concept_type", Description: "Filter by concept type", Flag: "--concept-type", Kind: bundledOption, JSONTypes: []string{"string", "null"}},
+		{Name: "tag", Description: "Filter by tag", Flag: "--tag", Kind: bundledOption, JSONTypes: []string{"string", "null"}},
+	}
+}
+
+func memoryRetrievalRequest(args map[string]string, queryName string, defaultLimit int) (memory.RetrievalRequest, error) {
+	request := memory.RetrievalRequest{Query: args[queryName], Limit: defaultLimit, OnlyProject: args["only"], ConceptType: args["concept_type"], Tag: args["tag"]}
+	if raw := args["limit"]; raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil {
+			return memory.RetrievalRequest{}, fmt.Errorf("limit must be an integer between 0 and 100")
+		}
+		request.Limit = limit
+	}
+	if raw := args["no_project_boost"]; raw != "" {
+		value, err := strconv.ParseBool(raw)
+		if err != nil {
+			return memory.RetrievalRequest{}, fmt.Errorf("no_project_boost must be boolean")
+		}
+		request.NoProjectBoost = value
+	}
+	if raw := args["graph_depth"]; raw != "" {
+		depth, err := strconv.Atoi(raw)
+		if err != nil {
+			return memory.RetrievalRequest{}, fmt.Errorf("graph_depth must be an integer")
+		}
+		request.GraphDepth = &depth
+	}
+	if err := memory.ValidateRetrievalRequest(request); err != nil {
+		return memory.RetrievalRequest{}, err
+	}
+	return request, nil
 }
 
 func callNativeMemory(ctx context.Context, client *gatewayclient.Client, project, name string, raw json.RawMessage) storage.ToolResult {
@@ -42,12 +84,9 @@ func callNativeMemory(ctx context.Context, client *gatewayclient.Client, project
 	var partial bool
 	switch name {
 	case "memory_search":
-		request := memory.RetrievalRequest{Query: args["query"]}
-		if limit := args["limit"]; limit != "" {
-			request.Limit, err = strconv.Atoi(limit)
-			if err != nil {
-				return bundledToolError("limit must be an integer between 0 and 100")
-			}
+		request, requestErr := memoryRetrievalRequest(args, "query", 10)
+		if requestErr != nil {
+			return bundledToolError(requestErr.Error())
 		}
 		response, searchErr := client.RetrieveMemories(ctx, project, request)
 		err = searchErr
