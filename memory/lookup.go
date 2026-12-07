@@ -2,19 +2,25 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 )
 
-// LookupTransport resolves current records without recording reads, then performs
-// counted reads only for the records the caller actually requests.
-type LookupTransport interface {
+// ScopedLookupTransport reads current records and performs counted reads.
+type ScopedLookupTransport interface {
 	RecordTransport
-	MemoryProjects(context.Context) (*ProjectsResponse, error)
 	GetMemory(context.Context, string, string) (storage.GatewayMemory, error)
+}
+
+// LookupTransport also discovers authorized scopes for cross-project lookup.
+type LookupTransport interface {
+	ScopedLookupTransport
+	MemoryProjects(context.Context) (*ProjectsResponse, error)
 }
 
 type LookupResult struct {
@@ -57,6 +63,10 @@ func ResolveCurrentIDs(ctx context.Context, gateway LookupTransport, ids []strin
 		}
 		all = append(all, records...)
 	}
+	return matchCurrentIDs(all, ids), nil
+}
+
+func matchCurrentIDs(all []storage.GatewayMemory, ids []string) []LookupResult {
 	results := make([]LookupResult, len(ids))
 	for i, input := range ids {
 		results[i].Input = input
@@ -88,7 +98,7 @@ func ResolveCurrentIDs(ctx context.Context, gateway LookupTransport, ids []strin
 			results[i].Error = "memory ID prefix is ambiguous"
 		}
 	}
-	return results, nil
+	return results
 }
 
 func sortedMemoryScopes(scopes map[string]bool) []string {
@@ -106,11 +116,54 @@ func GetCurrentIDs(ctx context.Context, gateway LookupTransport, ids []string) (
 	if err != nil {
 		return nil, err
 	}
+	results, _, err = fetchCurrentIDs(ctx, gateway, results)
+	return results, err
+}
+
+// GetScopedCurrentIDs resolves 1–100 IDs only inside the explicit project or
+// global scope. Duplicate aliases share a counted read; per-item lookup misses
+// remain in order. Read transport failures accompany the partial results.
+func GetScopedCurrentIDs(ctx context.Context, gateway ScopedLookupTransport, project string, ids []string) ([]LookupResult, error) {
+	if err := ValidateScopedLookupIDs(ids); err != nil {
+		return nil, err
+	}
+	project = projectid.NormalizeIdent(project)
+	records, err := CurrentRecords(ctx, gateway, project)
+	if err != nil {
+		return nil, err
+	}
+	for _, record := range records {
+		if record.ProjectIdent != project {
+			return nil, fmt.Errorf("gateway returned a memory for a different project")
+		}
+	}
+	results, readErr, err := fetchCurrentIDs(ctx, gateway, matchCurrentIDs(records, ids))
+	if err != nil {
+		return nil, err
+	}
+	return results, readErr
+}
+
+// ValidateScopedLookupIDs checks a batch before any gateway request.
+func ValidateScopedLookupIDs(ids []string) error {
+	if len(ids) == 0 || len(ids) > 100 {
+		return fmt.Errorf("provide between 1 and 100 memory IDs")
+	}
+	for _, id := range ids {
+		if len(strings.TrimSpace(id)) < 4 {
+			return fmt.Errorf("memory ID prefix must contain at least 4 characters")
+		}
+	}
+	return nil
+}
+
+func fetchCurrentIDs(ctx context.Context, gateway ScopedLookupTransport, results []LookupResult) ([]LookupResult, error, error) {
 	type fetched struct {
 		record storage.GatewayMemory
 		err    error
 	}
 	cache := make(map[string]fetched)
+	var readErr error
 	for i := range results {
 		item := &results[i]
 		if item.Memory == nil {
@@ -126,9 +179,12 @@ func GetCurrentIDs(ctx context.Context, gateway LookupTransport, ids []string) (
 			cache[key] = value
 		}
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if value.err != nil {
+			if !ok {
+				readErr = errors.Join(readErr, value.err)
+			}
 			item.Memory = nil
 			item.Error = value.err.Error()
 			continue
@@ -136,5 +192,5 @@ func GetCurrentIDs(ctx context.Context, gateway LookupTransport, ids []string) (
 		copy := value.record
 		item.Memory = &copy
 	}
-	return results, nil
+	return results, readErr, nil
 }

@@ -31,10 +31,14 @@ reused state-transition key can still apply a new state.
 
 For current gateway memories, use `amux memory projects` to inspect available
 project IDs, then select `--project ID` or `--scope global` explicitly with
-`amux memory list`, `get`, `store`, `update`, `forget`, or `search`. Current
-record IDs are exact gateway IDs. `amux memory okf get` returns the stored OKF
+`amux memory list`, `recall`, `get`, `store`, `update`, `forget`, or `search`.
+CLI `get` accepts batches and unique ID prefixes of at least four characters
+inside the selected scope. List and recall support type, all-tags and limit
+filters without recording accesses. `amux memory okf get` returns the stored OKF
 document snapshot. In an Amux-bound session, memory store/get/update/search and
 startup recall use the native gateway path and share gateway record IDs.
+Structured edits require complete current metadata; conflicts preserve the
+newer record and need reconciliation before retrying.
 
 Store durable explanations, decisions, gotchas and reusable procedures in
 memory so another agent can understand why and how with less context. Keep

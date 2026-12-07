@@ -43,14 +43,25 @@ func callNativeMemory(ctx context.Context, client *gatewayclient.Client, project
 				return bundledToolError("limit must be an integer between 0 and 100")
 			}
 		}
-		output, err = client.RetrieveMemories(ctx, project, request)
+		response, searchErr := client.RetrieveMemories(ctx, project, request)
+		err = searchErr
+		if response != nil {
+			for i := range response.Results {
+				response.Results[i].Memory = memory.RecallRecord(response.Results[i].Memory)
+			}
+		}
+		output = response
 	case "memory_get":
 		items, err := memory.GetCurrentIDs(ctx, client, strings.Fields(args["ids"]))
 		if err != nil {
 			return bundledToolError(err.Error())
 		}
-		for _, item := range items {
-			partial = partial || item.Error != ""
+		for i := range items {
+			partial = partial || items[i].Error != ""
+			if items[i].Memory != nil {
+				record := memory.RecallRecord(*items[i].Memory)
+				items[i].Memory = &record
+			}
 		}
 		output = items
 	case "memory_store":

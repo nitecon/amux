@@ -32,6 +32,40 @@ described below; legacy import and Git-backed knowledge remain incomplete.
   verification succeeds; delegate any external-project mutation or cleanup to
   that project's owner.
 
+## Current record operations
+
+`amux memory get` accepts one to 100 IDs or prefixes of at least four
+characters within the explicitly selected project or global scope. A single
+canonical ID keeps the direct counted GET and existing JSON record shape.
+A unique single prefix also emits a record; batches emit ordered per-input
+results with explicit misses and ambiguities. Repeated aliases count one read.
+Valid-length lookup misses do not fail the batch; invalid short inputs and
+transport failures return errors. Bound MCP lookup continues to resolve IDs
+across the caller's authorized scopes.
+
+`amux memory recall` and `list` support `--memory-type`, all requested
+comma-separated `--tags`, and `--limit`. Recall defaults to ten records; list
+remains unbounded by default, and zero means all. Both order by canonical update
+time with an ID tie breaker, and neither increments access counts. They read
+one explicit scope. The legacy `--agent` filter remains unavailable until its
+descriptive source field is mapped separately from gateway source attribution.
+
+Imported structured memories can be edited when their complete current
+snapshot matches the canonical record and OKF envelope. The write carries the
+updated content, tags, type, OKF and current metadata under one revision check.
+The existing snapshot hash protocol is retained, including exact serialization;
+unknown unsupported typed fields are rejected instead of dropped. No-op edits
+preserve verification. Semantic changes clear verification and supersession,
+while source metadata, citations and relationships remain intact. A stale write
+returns a conflict without a blind retry. A structured record lacking the full
+current snapshot still requires a coordinated OKF update.
+
+This keeps a single current semantic state, with original import receipts for
+reconciliation; there is no memory history API or Git storage. Agent-facing
+MCP get/search omit recognized internal receipts while retaining current
+content, OKF and user provenance. Raw authenticated gateway and CLI record
+reads retain that bookkeeping for import verification and guarded writes.
+
 ## Current-record import
 
 `amux --migrate memory` reads a standalone agent-memory v13 SQLite export.

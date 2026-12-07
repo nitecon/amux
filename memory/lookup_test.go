@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/nitecon/amux/storage"
@@ -11,6 +12,8 @@ type lookupFixture struct {
 	records     map[string][]storage.GatewayMemory
 	reads       map[string]int
 	inventories int
+	pulls       []string
+	readErrors  map[string]error
 }
 
 func (f *lookupFixture) MemoryProjects(context.Context) (*ProjectsResponse, error) {
@@ -34,19 +37,52 @@ func TestLookupRejectsInvalidBatchBeforeGatewayAccess(t *testing.T) {
 	}
 }
 func (f *lookupFixture) PullMemories(_ context.Context, project string, _ PullRequest) (*PullResponse, error) {
+	f.pulls = append(f.pulls, project)
 	return &PullResponse{ProjectIdent: project, Memories: f.records[project]}, nil
+}
+
+func TestScopedCurrentIDsUseOnlySelectedProject(t *testing.T) {
+	first := storage.GatewayMemory{ID: "abcd1111-0000-4000-8000-000000000001", ProjectIdent: "one", ServerRevision: 1}
+	other := storage.GatewayMemory{ID: "abcd2222-0000-4000-8000-000000000002", ProjectIdent: "two", ServerRevision: 1}
+	fixture := &lookupFixture{records: map[string][]storage.GatewayMemory{"one": {first}, "two": {other}}, reads: make(map[string]int)}
+	for _, ids := range [][]string{nil, make([]string, 101), {"abc", "abcd"}} {
+		if _, err := GetScopedCurrentIDs(t.Context(), fixture, "one", ids); err == nil {
+			t.Fatalf("accepted invalid batch %v", ids)
+		}
+	}
+	if len(fixture.pulls) != 0 || fixture.inventories != 0 {
+		t.Fatal("invalid batch contacted gateway")
+	}
+	got, err := GetScopedCurrentIDs(t.Context(), fixture, "one", []string{"abcd", first.ID, "ffff"})
+	if err != nil || len(got) != 3 || got[0].Memory == nil || got[0].Memory.ID != first.ID || got[1].Memory == nil || got[2].Error == "" || fixture.reads["one"+first.ID] != 1 || len(fixture.reads) != 1 || len(fixture.pulls) != 1 || fixture.pulls[0] != "one" || fixture.inventories != 0 {
+		t.Fatalf("got=%+v reads=%v pulls=%v inventories=%d err=%v", got, fixture.reads, fixture.pulls, fixture.inventories, err)
+	}
 }
 func (f *lookupFixture) PushMemoriesWithSource(context.Context, string, PushSource, []PushItem) (*PushResponse, error) {
 	panic("unexpected write")
 }
 func (f *lookupFixture) GetMemory(_ context.Context, project, id string) (storage.GatewayMemory, error) {
 	f.reads[project+id]++
+	if err := f.readErrors[project+id]; err != nil {
+		return storage.GatewayMemory{}, err
+	}
 	for _, record := range f.records[project] {
 		if record.ID == id {
 			return record, nil
 		}
 	}
 	return storage.GatewayMemory{}, ErrRecordNotFound
+}
+
+func TestScopedCurrentIDsReturnsPartialResultsOnReadFailure(t *testing.T) {
+	first := storage.GatewayMemory{ID: "abcd1111-0000-4000-8000-000000000001", ProjectIdent: "one", ServerRevision: 1}
+	second := storage.GatewayMemory{ID: "beef1111-0000-4000-8000-000000000002", ProjectIdent: "one", ServerRevision: 2}
+	failed := errors.New("read failed")
+	fixture := &lookupFixture{records: map[string][]storage.GatewayMemory{"one": {first, second}}, reads: map[string]int{}, readErrors: map[string]error{"one" + first.ID: failed}}
+	got, err := GetScopedCurrentIDs(t.Context(), fixture, "one", []string{first.ID, "abcd", "beef"})
+	if !errors.Is(err, failed) || len(got) != 3 || got[0].Error == "" || got[1].Error == "" || got[2].Memory == nil || got[2].Memory.ID != second.ID || fixture.reads["one"+first.ID] != 1 {
+		t.Fatalf("partial=%+v reads=%v err=%v", got, fixture.reads, err)
+	}
 }
 
 func TestLookupCurrentIDsAmbiguousExactOrderAndUniqueAccess(t *testing.T) {

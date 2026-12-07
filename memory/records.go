@@ -230,6 +230,12 @@ func UpdateCurrent(ctx context.Context, gateway RecordTransport, project, id str
 	if content != nil && strings.TrimSpace(updatedContent) == "" {
 		return PushResult{}, errors.New("memory content cannot be empty")
 	}
+	if len(current.OKF) != 0 || current.ConceptHash != nil {
+		result, handled, err := updateStructuredCurrent(ctx, gateway, project, current, content, memoryType, tags)
+		if handled || err != nil {
+			return result, err
+		}
+	}
 	contentChanged := updatedContent != current.Content
 	if !contentChanged {
 		content = nil

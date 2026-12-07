@@ -12,6 +12,7 @@ import (
 
 func memoryRecordCommands() []*cli.Command {
 	return []*cli.Command{
+		memoryRecallCommand(),
 		{
 			Name: "projects", Usage: "List gateway memory projects as JSON",
 			Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -31,31 +32,14 @@ func memoryRecordCommands() []*cli.Command {
 		},
 		{
 			Name: "list", Usage: "List current gateway memories as JSON",
-			Flags: memoryScopeFlags(),
-			Action: func(ctx context.Context, cmd *cli.Command) error {
-				if err := noArguments(cmd); err != nil {
-					return err
-				}
-				project, err := commandMemoryProject(cmd)
-				if err != nil {
-					return err
-				}
-				gateway, err := configuredGateway()
-				if err != nil {
-					return err
-				}
-				records, err := memory.CurrentRecords(ctx, gateway, project)
-				if err != nil {
-					return err
-				}
-				return writeMemoryJSON(cmd, records)
-			},
+			Flags: memoryFilterFlags(0), Action: memoryFilteredRecords,
 		},
 		{
-			Name: "get", Usage: "Fetch one current gateway memory by exact ID", ArgsUsage: "MEMORY_ID",
-			Flags: memoryScopeFlags(),
+			Name: "get", Usage: "Fetch current gateway memories by ID or prefix", ArgsUsage: "MEMORY_ID [MEMORY_ID...]",
+			Description: "Resolve 1–100 IDs or prefixes within the explicitly selected project or global scope. One successful ID emits a record; batches emit ordered results with per-item errors.",
+			Flags:       memoryScopeFlags(),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
-				if err := exactArguments(cmd, 1); err != nil {
+				if err := memory.ValidateScopedLookupIDs(cmd.Args().Slice()); err != nil {
 					return err
 				}
 				project, err := commandMemoryProject(cmd)
@@ -66,11 +50,25 @@ func memoryRecordCommands() []*cli.Command {
 				if err != nil {
 					return err
 				}
-				record, err := gateway.GetMemory(ctx, project, cmd.Args().First())
-				if err != nil {
+				if cmd.Args().Len() == 1 && memory.ValidateRecordID(cmd.Args().First()) == nil {
+					record, err := gateway.GetMemory(ctx, project, cmd.Args().First())
+					if err != nil {
+						return err
+					}
+					return writeMemoryJSON(cmd, record)
+				}
+				results, err := memory.GetScopedCurrentIDs(ctx, gateway, project, cmd.Args().Slice())
+				if results == nil {
 					return err
 				}
-				return writeMemoryJSON(cmd, record)
+				var output any = results
+				if len(results) == 1 && results[0].Memory != nil {
+					output = results[0].Memory
+				}
+				if writeErr := writeMemoryJSON(cmd, output); writeErr != nil {
+					return writeErr
+				}
+				return err
 			},
 		},
 		{
