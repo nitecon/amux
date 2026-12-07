@@ -23,7 +23,7 @@ func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	main, task := symbolMCPWorktrees(t)
 	write := func(dir, target string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package demo\nfunc Foo() { "+target+"() }\nfunc "+target+"() {}\nfunc Incoming() { Foo() }\n"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package demo\nfunc Foo() { "+target+"() }\nfunc "+target+"() {}\nfunc Incoming() { Foo() }\nfunc MissingOnly() { MissingCall() }\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -69,6 +69,26 @@ func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	if !found {
 		t.Fatal("missing native graph")
 	}
+	refsFound := false
+	for _, tool := range list.Tools {
+		if tool.Name == "knowledge_refs" {
+			refsFound = true
+			raw, err := json.Marshal(tool.InputSchema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var schema struct {
+				Properties map[string]any `json:"properties"`
+				Required   []string       `json:"required"`
+			}
+			if err = json.Unmarshal(raw, &schema); err != nil || len(schema.Properties) != 1 || schema.Properties["resource"] == nil || !reflect.DeepEqual(schema.Required, []string{"resource"}) {
+				t.Fatalf("refs schema %s: %v", raw, err)
+			}
+		}
+	}
+	if !refsFound {
+		t.Fatal("missing native refs")
+	}
 	call := func(ctx context.Context, s *sdk.ClientSession, args map[string]string) *sdk.CallToolResult {
 		t.Helper()
 		raw, err := json.Marshal(args)
@@ -82,6 +102,18 @@ func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 		return r
 	}
 	uri := "symbol://github.com/example/demo/main.go#Foo:fn"
+	callRefs := func(ctx context.Context, session *sdk.ClientSession, resource string) *sdk.CallToolResult {
+		t.Helper()
+		raw, err := json.Marshal(map[string]string{"resource": resource})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := session.CallTool(ctx, &sdk.CallToolParams{Name: "knowledge_refs", Arguments: json.RawMessage(raw)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
 	for _, tc := range []struct {
 		ctx          context.Context
 		s            *sdk.ClientSession
@@ -92,6 +124,20 @@ func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 		if r.IsError || !strings.Contains(text, tc.want) || strings.Contains(text, tc.absent) {
 			t.Fatalf("graph error=%v text=%q", r.IsError, text)
 		}
+		refs := callRefs(tc.ctx, tc.s, uri)
+		refsText := codeSymbolText(t, refs)
+		if refs.IsError || !strings.Contains(refsText, tc.want) || strings.Contains(refsText, tc.absent) || !strings.Contains(refsText, "Incoming") {
+			t.Fatalf("refs error=%v text=%q", refs.IsError, refsText)
+		}
+	}
+	unresolved := callRefs(ca, a, "symbol://github.com/example/demo/main.go#MissingOnly:fn")
+	if text := codeSymbolText(t, unresolved); unresolved.IsError || !strings.Contains(text, "?MissingCall") {
+		t.Fatalf("unresolved refs: error=%v text=%q", unresolved.IsError, text)
+	}
+	refsDefault := callRefs(ca, a, uri)
+	graphCalls := call(ca, a, map[string]string{"resource": uri, "relation": "calls", "direction": "both", "depth": "1", "limit": "100"})
+	if refsDefault.IsError || graphCalls.IsError || codeSymbolText(t, refsDefault) != codeSymbolText(t, graphCalls) {
+		t.Fatalf("refs options differ from calls graph: refs=%q graph=%q", codeSymbolText(t, refsDefault), codeSymbolText(t, graphCalls))
 	}
 	for _, tc := range []struct{ direction, want, absent string }{{"out", "MainOnly", "Incoming"}, {"in", "Incoming", "MainOnly"}} {
 		result := call(ca, a, map[string]string{"resource": uri, "relation": "calls", "direction": tc.direction})
@@ -138,6 +184,10 @@ func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 		}
 	}
 	write(task, "EditedOnly")
+	refsEdited := callRefs(cb, b, uri)
+	if text := codeSymbolText(t, refsEdited); refsEdited.IsError || !strings.Contains(text, "EditedOnly") || strings.Contains(text, "TaskOnly") {
+		t.Fatalf("edited refs error=%v text=%q", refsEdited.IsError, text)
+	}
 	r := call(cb, b, map[string]string{"resource": uri, "relation": "calls", "depth": "1"})
 	if r.IsError || !strings.Contains(codeSymbolText(t, r), "EditedOnly") || strings.Contains(codeSymbolText(t, r), "TaskOnly") {
 		t.Fatalf("edited graph: %v %q", r.IsError, codeSymbolText(t, r))
@@ -150,10 +200,20 @@ func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	if text := codeSymbolText(t, foreign); !foreign.IsError || !strings.Contains(text, "not found in the selected checkout") || strings.Contains(text, "agent-tools index") {
 		t.Fatalf("foreign resource: error=%v text=%q", foreign.IsError, text)
 	}
+	if r := callRefs(ca, a, "symbol://github.com/foreign/repo/main.go#Foo:fn"); !r.IsError {
+		t.Fatalf("foreign refs accepted: %q", codeSymbolText(t, r))
+	}
+	missing, missingErr := a.CallTool(ca, &sdk.CallToolParams{Name: "knowledge_refs", Arguments: json.RawMessage(`{}`)})
+	if missingErr == nil && !missing.IsError {
+		t.Fatal("refs accepted missing resource")
+	}
 	for _, args := range []map[string]string{{"resource": uri, "depth": "-1"}, {"resource": uri, "limit": "-1"}, {"resource": uri, "limit": "bad"}, {"resource": uri, "direction": "invalid"}, {"resource": uri, "extra": "x"}, {"resource": "Some authored title"}} {
 		if r := call(ca, a, args); !r.IsError {
 			t.Fatalf("accepted %v: %q", args, codeSymbolText(t, r))
 		}
+	}
+	if r := callRefs(ca, a, "Some authored title"); !r.IsError || !strings.Contains(codeSymbolText(t, r), "require the agent-tools helper") {
+		t.Fatalf("authored refs=%+v", r)
 	}
 	local, localCtx := connectCodeSymbolMCP(t, home, bundles, main, false)
 	defer local.Close()
@@ -162,7 +222,7 @@ func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range localList.Tools {
-		if tool.Name == "knowledge_graph" {
+		if tool.Name == "knowledge_graph" || tool.Name == "knowledge_refs" {
 			t.Fatal("unbound MCP exposed graph without helper")
 		}
 	}

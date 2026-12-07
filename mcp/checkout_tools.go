@@ -16,6 +16,29 @@ func isCheckoutTool(name string) bool {
 	return name == "code_read" || name == "code_symbols" || name == "code_symbol" || name == "doc_outline" || name == "doc_section"
 }
 
+var knowledgeRefsTool = storage.TaskTool{
+	Name: "knowledge_refs", Description: "Return callers and callees for an indexed symbol.",
+	InputSchema: json.RawMessage(`{"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"resource":{"description":"Canonical URI, exact title, or external identifier","type":"string"}},"required":["resource"],"title":"KnowledgeResourceParams","type":"object"}`),
+}
+
+func callCodeRefs(ctx context.Context, client *gatewayclient.Client, project, directory string, raw json.RawMessage) storage.ToolResult {
+	var args struct {
+		Resource *string `json:"resource"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil || args.Resource == nil {
+		return bundledToolError("resource is required")
+	}
+	resource := *args.Resource
+	if !strings.HasPrefix(resource, "repo://") && !strings.HasPrefix(resource, "symbol://") {
+		return bundledToolError("authored knowledge and name lookup require the agent-tools helper")
+	}
+	output, err := tools.Graph(ctx, client, project, directory, resource, tools.GraphOptions{Relation: "calls", Direction: "both", Depth: 1, Limit: 100})
+	if err != nil {
+		return bundledToolError(err.Error())
+	}
+	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}
+}
+
 func callCodeGraph(ctx context.Context, client *gatewayclient.Client, project string, runner bundledToolRunner, spec bundledToolSpec, raw json.RawMessage) (storage.ToolResult, error) {
 	var supplied map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &supplied); err != nil || supplied == nil {

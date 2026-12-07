@@ -240,6 +240,11 @@ The Amux alias accepts string or integer `depth` and `limit`, optional string
 standalone reference MCP uses numeric depth and limit and renders knowledge
 results as JSON. These are distinct protocol envelopes.
 
+Gateway-bound MCP `knowledge_refs` accepts a code URI and traverses incoming
+and outgoing calls to depth one, including unresolved references, with a limit
+of 100. It returns native graph text; the standalone reference returns a JSON
+relationship array. Authored resources and name lookup require the helper.
+
 Public code URIs follow the pinned tool's origin spelling, including case and
 the `.git` suffix, using Git's resolved origin URL (including `insteadOf`).
 Credentials, query strings, and fragments are removed before rendering a URI.
