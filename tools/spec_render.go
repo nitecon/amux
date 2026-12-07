@@ -94,21 +94,8 @@ func RenderSpecRead(label string, raw json.RawMessage) (string, error) {
 	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "%s:\n", label)
-	if len(envelope.Chunk) > 0 && !bytes.Equal(envelope.Chunk, []byte("null")) {
-		var chunk struct {
-			Status     string   `json:"status"`
-			Current    int      `json:"current_chunk_count"`
-			Stale      int      `json:"stale_chunk_count"`
-			Superseded int      `json:"superseded_chunk_count"`
-			Failed     []string `json:"failed_addresses"`
-		}
-		if err := json.Unmarshal(envelope.Chunk, &chunk); err != nil {
-			return "", err
-		}
-		fmt.Fprintf(&out, "chunking_status: status=%s current=%d stale=%d superseded=%d failed=%d\n", chunk.Status, chunk.Current, chunk.Stale, chunk.Superseded, len(chunk.Failed))
-		if len(chunk.Failed) > 0 {
-			fmt.Fprintf(&out, "failed_addresses: %s\n", strings.Join(chunk.Failed, ", "))
-		}
+	if err := artifactChunkText(&out, envelope.Chunk); err != nil {
+		return "", err
 	}
 	data, err := specJSON(envelope.Data, true)
 	if err != nil {
@@ -116,4 +103,24 @@ func RenderSpecRead(label string, raw json.RawMessage) (string, error) {
 	}
 	out.WriteString(specIndent(data))
 	return out.String(), nil
+}
+
+func artifactChunkText(out *strings.Builder, raw json.RawMessage) error {
+	if len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		var chunk struct {
+			Status     string   `json:"status"`
+			Current    int      `json:"current_chunk_count"`
+			Stale      int      `json:"stale_chunk_count"`
+			Superseded int      `json:"superseded_chunk_count"`
+			Failed     []string `json:"failed_addresses"`
+		}
+		if err := json.Unmarshal(raw, &chunk); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "chunking_status: status=%s current=%d stale=%d superseded=%d failed=%d\n", chunk.Status, chunk.Current, chunk.Stale, chunk.Superseded, len(chunk.Failed))
+		if len(chunk.Failed) > 0 {
+			fmt.Fprintf(out, "failed_addresses: %s\n", strings.Join(chunk.Failed, ", "))
+		}
+	}
+	return nil
 }

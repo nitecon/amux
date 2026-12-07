@@ -640,3 +640,16 @@ provenance, chunking status, and data, preserving large integer values and
 fields actually returned by the gateway. The existing gateway currently returns
 HTTP 500 when an acceptance idempotency key conflicts with another version;
 the CLI reports that response without retrying the mutation.
+
+## Native design reviews CLI
+
+`amux tools reviews` exposes `create`, `start-round`, `contribute`,
+`synthesize`, `state`, and `contributions` through the existing gateway review
+APIs. Commands use the bound native project and session, and support the
+source body's file and read-set inputs, actor display name, and mutation
+options. The human-readable output retains validated gateway fields and
+numeric values. Read-set inputs accept any valid JSON; the gateway separately
+requires a contribution dependency for pass 2 and synthesis, and treats a
+null pass 1 read set as a request for its default. As with the existing gateway behavior, create is not
+deduplicated and reusing a state mutation key can still apply a different
+state. Inspect an uncertain outcome before retrying a write.

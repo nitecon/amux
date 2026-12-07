@@ -14,6 +14,7 @@ import (
 )
 
 type ReviewCreateInput struct {
+	ActorDisplayName        *string  `json:"actor_display_name,omitempty"`
 	Title                   string   `json:"title"`
 	Labels                  []string `json:"labels,omitempty"`
 	Body                    *string  `json:"body,omitempty"`
@@ -22,12 +23,14 @@ type ReviewCreateInput struct {
 	SourceArtifactVersionID *string  `json:"source_artifact_version_id,omitempty"`
 }
 type ReviewRoundInput struct {
+	ActorDisplayName        *string         `json:"actor_display_name,omitempty"`
 	SourceArtifactVersionID string          `json:"source_artifact_version_id"`
 	RoundID                 *string         `json:"round_id,omitempty"`
 	ParticipantActorIDs     []string        `json:"participant_actor_ids,omitempty"`
 	ReadSet                 json.RawMessage `json:"read_set,omitempty"`
 }
 type ReviewContributionInput struct {
+	ActorDisplayName  *string         `json:"actor_display_name,omitempty"`
 	Phase             string          `json:"phase"`
 	Role              *string         `json:"role,omitempty"`
 	ReviewedVersionID *string         `json:"reviewed_version_id,omitempty"`
@@ -36,6 +39,7 @@ type ReviewContributionInput struct {
 	Body              string          `json:"body"`
 }
 type ReviewSynthesisInput struct {
+	ActorDisplayName  *string         `json:"actor_display_name,omitempty"`
 	ReviewedVersionID *string         `json:"reviewed_version_id,omitempty"`
 	ReadSet           json.RawMessage `json:"read_set"`
 	BodyFormat        *string         `json:"body_format,omitempty"`
@@ -44,9 +48,10 @@ type ReviewSynthesisInput struct {
 	VersionLabel      *string         `json:"version_label,omitempty"`
 }
 type ReviewStateInput struct {
-	LifecycleState *string `json:"lifecycle_state,omitempty"`
-	ReviewState    *string `json:"review_state,omitempty"`
-	Note           *string `json:"note,omitempty"`
+	ActorDisplayName *string `json:"actor_display_name,omitempty"`
+	LifecycleState   *string `json:"lifecycle_state,omitempty"`
+	ReviewState      *string `json:"review_state,omitempty"`
+	Note             *string `json:"note,omitempty"`
 }
 type ReviewCreated struct {
 	Artifact storage.Artifact         `json:"artifact"`

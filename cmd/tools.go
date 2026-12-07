@@ -20,6 +20,7 @@ func toolsCommand() *cli.Command {
 		},
 		Commands: append(append(codeGraphCommands(), textToolCommands()...), []*cli.Command{
 			toolsSpecsCommand(),
+			toolsReviewsCommand(),
 			toolsCommsCommand(),
 			toolsFindFilesCommand(),
 			toolsOKFCommand(),
