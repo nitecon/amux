@@ -586,3 +586,13 @@ Confirmed results are emitted before an error if a later catalog write fails.
 Standalone requests do not assert an agent session: the gateway uses `user`
 as the default author unless the source supplies an author. They use the normal
 client gateway configuration and the selected `--directory` checkout.
+
+## Gateway memory project inventory over MCP
+
+Gateway-bound MCP `memory_projects` lists the gateway's current memory scopes
+and live record counts, marking the bound project with `*`. It omits scopes
+with only tombstones and sorts by count. This is the current gateway inventory:
+legacy local records that have not been imported are absent, and it does not
+infer legacy supersession history. Project labels are XML-escaped, so special
+characters differ from the pinned helper's unescaped rendering. Other memory
+MCP tools and startup recall are unchanged.

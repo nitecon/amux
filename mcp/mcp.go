@@ -157,6 +157,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		tools = append(tools, remotePatternTools...)
 		tools = append(tools, indexedQueryTools...)
 		tools = append(tools, knowledgeRefsTool)
+		tools = append(tools, memoryProjectsTool)
 		tools = append(tools, skillSyncTools...)
 		if !standalone {
 			tools = append(tools, submitWorkMCPTool())
@@ -190,6 +191,9 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	tools = append(tools, memoryOKFValidateTool)
 	instructions := mcpStartupInstructionsFor(ctx, origin.Provider, os.Getenv("AMUX_AGENT_PROVIDER"), runner, standalone, tools)
 	return toolCatalog{tools: tools, instructions: instructions, call: func(callCtx context.Context, name string, args json.RawMessage) (storage.ToolResult, error) {
+		if nativeRequested && name == "memory_projects" {
+			return callMemoryProjects(callCtx, client, project), nil
+		}
 		if nativeRequested && name == "knowledge_refs" {
 			return callCodeRefs(callCtx, client, project, runner.workingDirectory(), args), nil
 		}
