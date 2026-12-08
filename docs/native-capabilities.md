@@ -99,8 +99,10 @@ Migration 54 adds aggregate access counters. Accepted gateway search results
 and successful CLI/MCP gateway get responses count unique surfaced records after
 serialization and wire-size checks. Listing, synchronization and mutation
 preflight reads do not count. Counters do not change content revisions or
-timestamps. Historical baselines remain unknown until reconciled; destructive
-pruning is not enabled. Legacy import and cleanup remain incomplete.
+timestamps. Historical baselines remain unknown until reconciled. Pruning is
+available for records with known aggregate baselines; preview is the default,
+and physical deletion requires an explicit CLI `--apply` or MCP
+`dry_run=false`. Legacy import and cleanup remain incomplete.
 
 `amux tools session --peers` lists currently advertised enrolled worker sessions
 for the bound or explicitly selected project across machines. `--json` returns

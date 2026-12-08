@@ -65,6 +65,10 @@ func TestEnrolledMemoryRecordsAcrossTwoProfiles(t *testing.T) {
 	}
 	id := *created.Results[0].GatewayMemoryID
 	oldRevision := *created.Results[0].ServerRevision
+	createdRecord, err := memory.CurrentRecord(ctx, a, "memory-proof", id)
+	if err != nil {
+		t.Fatal(err)
+	}
 	docText := "---\ntitle: Route\n---\nOriginal document.\n"
 	hash := strings.Repeat("a", 64)
 	docContent, docType := "document record", "reference"
@@ -83,9 +87,34 @@ func TestEnrolledMemoryRecordsAcrossTwoProfiles(t *testing.T) {
 	if fixture.lastFingerprint() != secondFingerprint {
 		t.Fatal("second request did not use second enrolled certificate")
 	}
-	before, err := memory.CurrentRecord(ctx, b, "memory-proof", id)
-	if err != nil || before.Content != content || before.ServerRevision != oldRevision {
-		t.Fatalf("second profile read: %+v %v", before, err)
+	firstRead, err := a.GetMemory(ctx, "memory-proof", id)
+	if err != nil || firstRead.Content != content || firstRead.ServerRevision != oldRevision {
+		t.Fatalf("first enrolled profile get: %+v %v", firstRead, err)
+	}
+	if fixture.lastFingerprint() != firstFingerprint {
+		t.Fatal("counted get did not use first enrolled certificate")
+	}
+	secondRead, err := b.GetMemory(ctx, "memory-proof", id)
+	if err != nil || secondRead.Content != content || secondRead.ServerRevision != oldRevision {
+		t.Fatalf("second enrolled profile get: %+v %v", secondRead, err)
+	}
+	if fixture.lastFingerprint() != secondFingerprint {
+		t.Fatal("counted get did not use second enrolled certificate")
+	}
+	if firstRead.CreatedAt != createdRecord.CreatedAt || firstRead.UpdatedAt != createdRecord.UpdatedAt || secondRead.CreatedAt != createdRecord.CreatedAt || secondRead.UpdatedAt != createdRecord.UpdatedAt {
+		t.Fatalf("counted gets changed record timestamps: first=%+v second=%+v original=%+v", firstRead, secondRead, createdRecord)
+	}
+	if err := fixture.store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+		access, found, err := tx.MemoryAccess(ctx, "memory-proof", id)
+		if err != nil {
+			return err
+		}
+		if !found || access.Count != 2 || access.BaselineKnown {
+			t.Errorf("two enrolled profile gets produced access=%+v found=%v", access, found)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	replacement := "updated by second profile"
 	updated, err := memory.UpdateCurrent(ctx, b, "memory-proof", id, &replacement, nil, nil)
