@@ -120,18 +120,30 @@ func putCurrentOKF(ctx context.Context, gateway RecordTransport, project, id str
 	if err != nil {
 		return nil, err
 	}
-	result := &OKFPutResult{GatewayMemoryID: id, SemanticRevision: state.SemanticRevision, Changed: oldHash != newHash, DryRun: dryRun}
+	result := &OKFPutResult{GatewayMemoryID: id, SemanticRevision: state.SemanticRevision, Changed: oldHash != newHash || !legacyJSONNull(snapshot.Fields["content_raw"]), DryRun: dryRun}
 	if !result.Changed {
 		return result, nil
 	}
 	if state.SemanticRevision == math.MaxInt64 {
 		return nil, fmt.Errorf("semantic revision overflow")
 	}
-	records, err := CurrentRecords(ctx, gateway, project)
-	if err != nil {
-		return nil, err
+	var updated *LegacySnapshot
+	if oldHash == newHash {
+		fields := make(map[string]json.RawMessage, len(snapshot.Fields))
+		for key, value := range snapshot.Fields {
+			fields[key] = value
+		}
+		fields["content_raw"] = json.RawMessage("null")
+		raw := appendEnrichObject(fields, legacySnapshotFieldOrder)
+		sum := sha256.Sum256(raw)
+		updated, err = ParseLegacySnapshot(raw, fmt.Sprintf("%x", sum))
+	} else {
+		records, loadErr := CurrentRecords(ctx, gateway, project)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		updated, err = projectOKFPut(snapshot, next, records, project)
 	}
-	updated, err := projectOKFPut(snapshot, next, records, project)
 	if err != nil {
 		return nil, err
 	}
@@ -170,6 +182,9 @@ func putCurrentOKF(ctx context.Context, gateway RecordTransport, project, id str
 	tags := make([]string, 0, len(tagsAny))
 	for _, tag := range tagsAny {
 		tags = append(tags, tag.(string))
+	}
+	if oldHash == newHash {
+		body, typ, tags = record.Content, record.MemoryType, record.Tags
 	}
 	base := record.ServerRevision
 	item := PushItem{GatewayMemoryID: &record.ID, BaseRevision: &base, ProjectIdent: &project, Content: &body, MemoryType: &typ, Tags: &tags, ConceptHash: &state.SemanticHash, OKF: envelope, Provenance: provenance, ClientCreatedAt: record.ClientCreatedAt, ClientUpdatedAt: record.ClientUpdatedAt}

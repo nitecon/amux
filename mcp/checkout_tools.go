@@ -82,5 +82,8 @@ func callCheckoutTool(ctx context.Context, client tools.IndexGateway, project, d
 	if err != nil {
 		return bundledToolError(err.Error())
 	}
+	if spec.Name == "code_read" || spec.Name == "code_symbols" || (spec.Name == "code_symbol" && args["file"] != "") {
+		tools.ObserveKnowledgePaths(ctx, client, project, directory, []string{args["file"]})
+	}
 	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}
 }

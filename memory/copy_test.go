@@ -355,6 +355,15 @@ func TestCopyPlainImportAfterNativeUpdate(t *testing.T) {
 		t.Fatalf("import %+v %v", response, err)
 	}
 	id := *response.Results[0].GatewayID
+	original, _ := moveTestMemory(t, store, "alpha", id)
+	firstCopy, err := Copy(ctx, store, "alpha", CopyRequest{GatewayMemoryID: id, TargetProject: "beta", BaseRevision: original.ServerRevision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstRecord, found := moveTestMemory(t, store, "beta", firstCopy.Items[0].GatewayMemoryID)
+	if !found || strings.Contains(string(gatewayMemoryProvenance(firstRecord.Provenance)), "old raw") {
+		t.Fatalf("copied prior raw body in provenance: %+v", firstRecord)
+	}
 	transport := &structuredFixtureTransport{store: store}
 	newBody := "current updated body"
 	result, err := UpdateCurrent(ctx, transport, "alpha", id, &newBody, nil, nil)
@@ -382,5 +391,35 @@ func TestCopyPlainImportAfterNativeUpdate(t *testing.T) {
 		if string(snapshot.Fields[field]) != "null" {
 			t.Fatalf("stale %s copied: %s", field, snapshot.Fields[field])
 		}
+	}
+}
+
+func TestCopySnapshotDropsRetainedRawBody(t *testing.T) {
+	raw := strings.Replace(pinnedLegacySnapshot, `"content_raw":null`, `"content_raw":"old raw body"`, 1)
+	source := storage.GatewayMemory{ID: "a36b4afa-be55-4436-8449-a9bb94df2372", Content: "Fixture beta", MemoryType: "user"}
+	snapshot := legacySnapshotFixture(t, raw)
+	copied, err := copySnapshot(source, snapshot, "0fc2c464-28f8-45e2-bb0c-1384a2b9fd5b", "beta", time.Now())
+	if err != nil || string(copied.Fields["content_raw"]) != "null" || strings.Contains(string(copied.Raw), "old raw body") {
+		t.Fatalf("copy retained prior body: %+v err=%v", copied, err)
+	}
+}
+
+func TestCopyAndBootstrapIgnoreRawOnlySourceDifferences(t *testing.T) {
+	stamps := importProvenance{Kind: "agent-memory-import-v1", Sources: map[string]importStamp{
+		"one": {Revision: 1, Metadata: json.RawMessage(`{"agent":"same","content_raw":"old one"}`)},
+		"two": {Revision: 1, Metadata: json.RawMessage(`{"agent":"same","content_raw":"old two"}`)},
+	}}
+	raw, err := json.Marshal(map[string]any{importProvenanceKey: stamps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := storage.GatewayMemory{ID: "a36b4afa-be55-4436-8449-a9bb94df2372", ProjectIdent: "alpha", ServerRevision: 1, Content: "current", MemoryType: "user", Provenance: json.RawMessage(raw)}
+	copied, err := copySnapshot(source, nil, "0fc2c464-28f8-45e2-bb0c-1384a2b9fd5b", "beta", time.Now())
+	if err != nil || string(copied.Fields["content_raw"]) != "null" || string(copied.Fields["agent"]) != `"same"` {
+		t.Fatalf("copy=%+v err=%v", copied, err)
+	}
+	boot, err := initialOKFSnapshot(source, "alpha", nil, false)
+	if err != nil || string(boot.Fields["content_raw"]) != "null" || string(boot.Fields["agent"]) != `"same"` {
+		t.Fatalf("bootstrap=%+v err=%v", boot, err)
 	}
 }

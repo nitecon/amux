@@ -46,7 +46,7 @@ type textArgs struct {
 	Skip              int      `json:"skip"`
 }
 
-func callTextTool(ctx context.Context, directory, name string, raw json.RawMessage) storage.ToolResult {
+func callTextTool(ctx context.Context, gateway tools.IndexGateway, project, directory, name string, raw json.RawMessage) storage.ToolResult {
 	var a textArgs
 	if err := filesystemArguments(raw, &a); err != nil {
 		return bundledToolError(err.Error())
@@ -123,6 +123,9 @@ func callTextTool(ctx context.Context, directory, name string, raw json.RawMessa
 	}
 	if err != nil {
 		return bundledToolError(err.Error())
+	}
+	if name == "grep" {
+		tools.ObserveKnowledgePaths(ctx, gateway, project, directory, result.AccessPaths)
 	}
 	// Exit 1 is the ordinary no-match outcome. Partial operations retain their
 	// output while reporting an MCP error.

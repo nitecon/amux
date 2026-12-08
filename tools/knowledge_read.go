@@ -17,7 +17,16 @@ func (snapshot *KnowledgeSnapshot) Card(ctx context.Context, query string) (stri
 	if item == nil {
 		return "", fmt.Errorf("knowledge resource %q was not found", query)
 	}
-	return snapshot.renderCard(ctx, item)
+	card, err := snapshot.renderCard(ctx, item, nil)
+	if err != nil {
+		return "", err
+	}
+	values := snapshot.recordKnowledgeAccess(ctx, []string{item.URI})
+	value, available := values[item.URI]
+	if !available {
+		return card, nil
+	}
+	return snapshot.renderCard(ctx, item, &value)
 }
 
 func knowledgeResourceData(raw json.RawMessage) (knowledgeGitResource, error) {
@@ -31,6 +40,14 @@ func knowledgeResourceData(raw json.RawMessage) (knowledgeGitResource, error) {
 // Document resolves a resource as the pinned virtual-document reader does.
 // Exact canonical URIs take precedence over other matching names.
 func (snapshot *KnowledgeSnapshot) Document(query string) (string, error) {
+	item, err := snapshot.documentResource(query)
+	if err != nil {
+		return "", err
+	}
+	return snapshot.renderDocument(item)
+}
+
+func (snapshot *KnowledgeSnapshot) documentResource(query string) (*KnowledgeResource, error) {
 	matches := snapshot.knowledgeMatches(query)
 	var item *KnowledgeResource
 	for _, match := range matches {
@@ -43,14 +60,18 @@ func (snapshot *KnowledgeSnapshot) Document(query string) (string, error) {
 		item = matches[0]
 	}
 	if item == nil && len(matches) > 1 {
-		return "", fmt.Errorf("knowledge resource %q is ambiguous", query)
+		return nil, fmt.Errorf("knowledge resource %q is ambiguous", query)
 	}
 	if item == nil {
-		return "", fmt.Errorf("knowledge resource %q was not found", query)
+		return nil, fmt.Errorf("knowledge resource %q was not found", query)
 	}
 	if !item.HasDocument {
-		return "", fmt.Errorf("knowledge resource %q has no stored document", item.URI)
+		return nil, fmt.Errorf("knowledge resource %q has no stored document", item.URI)
 	}
+	return item, nil
+}
+
+func (snapshot *KnowledgeSnapshot) renderDocument(item *KnowledgeResource) (string, error) {
 	if item.Document != nil {
 		return RenderKnowledgeDocument(*item.Document), nil
 	}
@@ -63,7 +84,7 @@ func (snapshot *KnowledgeSnapshot) Document(query string) (string, error) {
 	}
 	table := data.Tables["resource_versions"]
 	if len(table.Rows) != 1 {
-		return "", fmt.Errorf("knowledge resource %q has no stored document", query)
+		return "", fmt.Errorf("knowledge resource %q has no stored document", item.URI)
 	}
 	row, err := importedCells(table, table.Rows[0])
 	if err != nil {
@@ -84,28 +105,52 @@ func (snapshot *KnowledgeSnapshot) Document(query string) (string, error) {
 }
 
 // ReadDocument returns a virtual resource or a line range from it.
-func (snapshot *KnowledgeSnapshot) ReadDocument(query, lines string) (string, error) {
-	text, err := snapshot.Document(query)
+func (snapshot *KnowledgeSnapshot) ReadDocument(ctx context.Context, query, lines string) (string, error) {
+	item, err := snapshot.documentResource(query)
 	if err != nil {
 		return "", err
 	}
-	return readTextRange(text, lines)
+	text, err := snapshot.renderDocument(item)
+	if err != nil {
+		return "", err
+	}
+	text, err = readTextRange(text, lines)
+	if err != nil {
+		return "", err
+	}
+	snapshot.recordKnowledgeAccess(ctx, []string{item.URI})
+	return text, nil
 }
 
 // OutlineDocument returns the heading outline of a virtual resource.
-func (snapshot *KnowledgeSnapshot) OutlineDocument(query string) (string, error) {
-	text, err := snapshot.Document(query)
+func (snapshot *KnowledgeSnapshot) OutlineDocument(ctx context.Context, query string) (string, error) {
+	item, err := snapshot.documentResource(query)
 	if err != nil {
 		return "", err
 	}
-	return outlineText(text), nil
+	text, err := snapshot.renderDocument(item)
+	if err != nil {
+		return "", err
+	}
+	output := outlineText(text)
+	snapshot.recordKnowledgeAccess(ctx, []string{item.URI})
+	return output, nil
 }
 
 // SectionDocument returns a section of a virtual resource.
-func (snapshot *KnowledgeSnapshot) SectionDocument(query, section string) (string, error) {
-	text, err := snapshot.Document(query)
+func (snapshot *KnowledgeSnapshot) SectionDocument(ctx context.Context, query, section string) (string, error) {
+	item, err := snapshot.documentResource(query)
 	if err != nil {
 		return "", err
 	}
-	return sectionText(text, query, section)
+	text, err := snapshot.renderDocument(item)
+	if err != nil {
+		return "", err
+	}
+	output, err := sectionText(text, query, section)
+	if err != nil {
+		return "", err
+	}
+	snapshot.recordKnowledgeAccess(ctx, []string{item.URI})
+	return output, nil
 }

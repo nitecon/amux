@@ -251,7 +251,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 			return callIndexQuery(callCtx, indexGateway, project, runner.workingDirectory(), name, args), nil
 		}
 		if name == "grep" || name == "sed" {
-			return callTextTool(callCtx, runner.workingDirectory(), name, args), nil
+			return callTextTool(callCtx, indexGateway, project, runner.workingDirectory(), name, args), nil
 		}
 		if isFilesystemTool(name) {
 			return callFilesystemTool(callCtx, runner.workingDirectory(), name, args), nil

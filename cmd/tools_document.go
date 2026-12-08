@@ -19,7 +19,8 @@ func toolsDocument(ctx context.Context, cmd *cli.Command, operation, target, opt
 	}
 	var output string
 	var err error
-	if tools.CheckoutTargetExists(directory, target) {
+	physical := tools.CheckoutTargetExists(directory, target)
+	if physical {
 		switch operation {
 		case "read":
 			output, err = tools.Read(ctx, directory, target, option)
@@ -40,15 +41,20 @@ func toolsDocument(ctx context.Context, cmd *cli.Command, operation, target, opt
 		}
 		switch operation {
 		case "read":
-			output, err = snapshot.ReadDocument(target, option)
+			output, err = snapshot.ReadDocument(ctx, target, option)
 		case "outline":
-			output, err = snapshot.OutlineDocument(target)
+			output, err = snapshot.OutlineDocument(ctx, target)
 		case "section":
-			output, err = snapshot.SectionDocument(target, option)
+			output, err = snapshot.SectionDocument(ctx, target, option)
 		}
 	}
 	if err != nil {
 		return err
+	}
+	if operation == "read" && physical {
+		if gateway, e := optionalToolsGateway(cmd); e == nil {
+			tools.ObserveKnowledgePaths(ctx, gateway, project, directory, []string{target})
+		}
 	}
 	_, err = io.WriteString(cmd.Writer, output)
 	return err

@@ -38,6 +38,7 @@ type KnowledgeSnapshot struct {
 	Resources []KnowledgeResource
 	graph     *codeGraph
 	index     *storage.CodeIndex
+	access    KnowledgeAccessGateway
 }
 
 // LoadKnowledgeSnapshot composes the current selected checkout. A nil roots
@@ -66,6 +67,9 @@ func LoadKnowledgeSnapshot(ctx context.Context, gateway IndexGateway, project, d
 		}
 	}
 	snapshot := &KnowledgeSnapshot{index: index, graph: &codeGraph{resources: map[string]struct{}{}, outgoing: map[string][]int{}, incoming: map[string][]int{}}}
+	if access, ok := gateway.(KnowledgeAccessGateway); ok {
+		snapshot.access = access
+	}
 	positions := map[string]int{}
 	add := func(resource KnowledgeResource) error {
 		if _, exists := positions[resource.URI]; resource.URI == "" || exists {
@@ -628,6 +632,7 @@ func (snapshot *KnowledgeSnapshot) Graph(ctx context.Context, query string, opti
 	if err != nil {
 		return "", err
 	}
+	snapshot.recordKnowledgeAccess(ctx, []string{item.URI})
 	if len(edges) == 0 {
 		return fmt.Sprintf("No matching relationships from %s\n", item.URI), nil
 	}

@@ -49,16 +49,15 @@ func UpdateLegacySnapshot(snapshot *LegacySnapshot, content *string, memoryType 
 	if err != nil {
 		return nil, false, err
 	}
-	changed := false
+	rawChanged := !legacyJSONNull(fields["content_raw"])
+	semanticChanged := false
+	fields["content_raw"] = json.RawMessage("null")
 	if content != nil {
 		if !utf8.ValidString(*content) {
 			return nil, false, fmt.Errorf("updated content must be valid UTF-8")
 		}
 		if *content != body {
-			changed = true
-			if legacyJSONNull(fields["content_raw"]) {
-				fields["content_raw"] = appendLegacyJSONString(nil, body)
-			}
+			semanticChanged = true
 			fields["body"] = appendLegacyJSONString(nil, *content)
 		}
 	}
@@ -73,7 +72,7 @@ func UpdateLegacySnapshot(snapshot *LegacySnapshot, content *string, memoryType 
 		sort.Strings(nextTags)
 		nextTags = compactStrings(nextTags)
 		if oldNull || !sameStrings(oldTags, nextTags) {
-			changed = true
+			semanticChanged = true
 			fields["tags"] = appendLegacyStringArray(nil, nextTags)
 		}
 	}
@@ -108,7 +107,7 @@ func UpdateLegacySnapshot(snapshot *LegacySnapshot, content *string, memoryType 
 		}
 		nextOKFType := "Agent Memory/" + nextType
 		if oldType != nextType || oldOKFType != nextOKFType || oldMetadataType != nextType {
-			changed = true
+			semanticChanged = true
 			fields["memory_type"] = appendLegacyJSONString(nil, nextType)
 			okf["type"] = appendLegacyJSONString(nil, nextOKFType)
 			metadata["memory_type"] = appendLegacyJSONString(nil, nextType)
@@ -116,15 +115,17 @@ func UpdateLegacySnapshot(snapshot *LegacySnapshot, content *string, memoryType 
 	}
 
 	if !legacyJSONNull(fields["superseded_by"]) {
-		changed = true
+		semanticChanged = true
 		fields["superseded_by"] = json.RawMessage("null")
 	}
-	if !changed {
+	if !rawChanged && !semanticChanged {
 		return verified, false, nil
 	}
-	fields["verifications"] = json.RawMessage("[]")
-	okf["x-agent-memory"] = appendLegacyOrderedObject(nil, metadata, legacyAgentMemoryFieldOrder)
-	fields["okf"] = appendLegacyOrderedObject(nil, okf, legacyOKFFieldOrder)
+	if semanticChanged {
+		fields["verifications"] = json.RawMessage("[]")
+		okf["x-agent-memory"] = appendLegacyOrderedObject(nil, metadata, legacyAgentMemoryFieldOrder)
+		fields["okf"] = appendLegacyOrderedObject(nil, okf, legacyOKFFieldOrder)
+	}
 	raw := appendLegacyOrderedObject(nil, fields, legacySnapshotFieldOrder)
 	newHash := sha256.Sum256(raw)
 	updated, err := ParseLegacySnapshot(raw, hex.EncodeToString(newHash[:]))

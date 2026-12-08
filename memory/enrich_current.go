@@ -248,8 +248,16 @@ func enrichSnapshot(snapshot *LegacySnapshot, body string) (*LegacySnapshot, []s
 	if added {
 		filled = append(filled, "sources")
 	}
+	rawPresent := !legacyJSONNull(fields["content_raw"])
 	if len(filled) == 0 {
-		return snapshot, nil, nil
+		if !rawPresent {
+			return snapshot, nil, nil
+		}
+		fields["content_raw"] = json.RawMessage("null")
+		raw := appendEnrichObject(fields, legacySnapshotFieldOrder)
+		sum := sha256.Sum256(raw)
+		updated, err := ParseLegacySnapshot(raw, fmt.Sprintf("%x", sum))
+		return updated, []string{"content_raw"}, err
 	}
 	extensions, err := legacyJSONObject(okf["extensions"], "okf.extensions")
 	if err != nil {
@@ -289,6 +297,10 @@ func enrichSnapshot(snapshot *LegacySnapshot, body string) (*LegacySnapshot, []s
 	fields["sources"], err = json.Marshal(sources)
 	if err != nil {
 		return nil, nil, err
+	}
+	if rawPresent {
+		fields["content_raw"] = json.RawMessage("null")
+		filled = append(filled, "content_raw")
 	}
 	raw := appendEnrichObject(fields, legacySnapshotFieldOrder)
 	sum := sha256.Sum256(raw)

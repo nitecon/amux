@@ -73,20 +73,24 @@ func Search(ctx context.Context, gateway IndexGateway, project, directory, query
 	}
 	var index *storage.CodeIndex
 	var out strings.Builder
+	var knowledgeSnapshot *KnowledgeSnapshot
+	var knowledgeMatches []KnowledgeSearchResult
 	if kind == "knowledge" || kind == "all" {
 		snapshot, err := LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
 		if err != nil {
 			return "", err
 		}
 		index = snapshot.index
-		matches, err := snapshot.Search(ctx, query, KnowledgeSearchOptions{Namespace: options.Namespace, Kind: options.Kind, Status: options.Status, Origin: options.Origin, Path: options.File, Language: options.Language, Relation: options.Relation, Limit: options.Limit})
+		knowledgeSnapshot = snapshot
+		knowledgeMatches, err = snapshot.Search(ctx, query, KnowledgeSearchOptions{Namespace: options.Namespace, Kind: options.Kind, Status: options.Status, Origin: options.Origin, Path: options.File, Language: options.Language, Relation: options.Relation, Limit: options.Limit})
 		if err != nil {
 			return "", err
 		}
-		for _, item := range matches {
+		for _, item := range knowledgeMatches {
 			fmt.Fprintf(&out, "%-10s %-18s %s [%s:%s] %s\n", item.Resource.Namespace, item.Resource.Kind, item.Resource.URI, item.Resource.Status, item.Resource.Authority, item.Heading)
 		}
 		if kind == "knowledge" || options.Namespace != nil {
+			recordKnowledgeSearchAccess(ctx, knowledgeSnapshot, knowledgeMatches)
 			return out.String(), nil
 		}
 	} else {
@@ -130,7 +134,21 @@ func Search(ctx context.Context, gateway IndexGateway, project, directory, query
 			fmt.Fprintln(&out, name)
 		}
 	}
+	if knowledgeSnapshot != nil {
+		recordKnowledgeSearchAccess(ctx, knowledgeSnapshot, knowledgeMatches)
+	}
 	return out.String(), nil
+}
+
+func recordKnowledgeSearchAccess(ctx context.Context, snapshot *KnowledgeSnapshot, matches []KnowledgeSearchResult) {
+	if snapshot == nil || len(matches) == 0 {
+		return
+	}
+	uris := make([]string, 0, len(matches))
+	for _, match := range matches {
+		uris = append(uris, match.Resource.URI)
+	}
+	snapshot.recordKnowledgeAccess(ctx, uris)
 }
 
 func findIndexedFiles(ctx context.Context, index *storage.CodeIndex, query string, limit int) ([]string, error) {
@@ -241,6 +259,7 @@ func SymbolLookup(ctx context.Context, gateway IndexGateway, project, directory,
 		}
 		for _, symbol := range symbols {
 			if symbol.Name == name {
+				ObserveKnowledgePaths(ctx, gateway, project, directory, []string{file.Path})
 				return renderSymbol(source, symbol), nil
 			}
 		}

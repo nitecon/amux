@@ -18,6 +18,9 @@ func TestPutCurrentOKFStructuredCASAndProjection(t *testing.T) {
 	ctx := t.Context()
 	store := searchFixtureStore(t)
 	item := importFixture("a36b4afa-be55-4436-8449-a9bb94df2372")
+	item.SnapshotJSON = strings.Replace(item.SnapshotJSON, `"content_raw":null`, `"content_raw":"prior raw body"`, 1)
+	sum := sha256.Sum256([]byte(item.SnapshotJSON))
+	item.SemanticHash = fmt.Sprintf("%x", sum)
 	response, err := ImportCurrent(ctx, store, "alpha", ImportCurrentRequest{SourceNamespace: "fixture", SourceSHA256: strings.Repeat("a", 64), Memories: []ImportCurrentItem{item}})
 	if err != nil || response.Results[0].GatewayID == nil {
 		t.Fatalf("import %+v %v", response, err)
@@ -62,6 +65,9 @@ func TestPutCurrentOKFStructuredCASAndProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if string(snapshot.Fields["content_raw"]) != "null" || strings.Contains(string(gatewayMemoryProvenance(current.Provenance)), "prior raw body") {
+		t.Fatal("OKF put retained prior raw body")
+	}
 	for _, part := range []string{`"producer":"okf-sources"`, `"producer":"okf-markdown"`, `"actor":"reviewer"`, `9007199254740993`} {
 		if !strings.Contains(string(snapshot.Raw), part) {
 			t.Errorf("snapshot missing %s: %s", part, snapshot.Raw)
@@ -74,6 +80,57 @@ func TestPutCurrentOKFStructuredCASAndProjection(t *testing.T) {
 	again, err := PutCurrentOKF(ctx, transport, "alpha", id, nil, strings.NewReader(rendered), false)
 	if err != nil || again.Changed {
 		t.Fatalf("no-op %+v %v", again, err)
+	}
+}
+
+func TestPutCurrentOKFUnchangedDocumentClearsPriorRaw(t *testing.T) {
+	ctx := t.Context()
+	store := searchFixtureStore(t)
+	item := importFixture("a36b4afa-be55-4436-8449-a9bb94df2372")
+	item.SnapshotJSON = strings.Replace(item.SnapshotJSON, `"content_raw":null`, `"content_raw":"private prior raw"`, 1)
+	item.SnapshotJSON = strings.Replace(item.SnapshotJSON, `"verifications":[]`, `"verifications":[{"actor":"reviewer","verified_at":"2026-01-01","verification_kind":"manual","metadata":{"n":9007199254740993}}]`, 1)
+	item.SnapshotJSON = strings.Replace(item.SnapshotJSON, `"sources":[]`, `"sources":[{"source_key":"one","ordinal":0,"resource":"https://example.invalid/ref","title":"Source","author":null,"usage_count":3,"usage_window_from":null,"usage_window_to":null,"last_modified":null,"metadata":{"n":9007199254740993}}]`, 1)
+	item.SnapshotJSON = strings.Replace(item.SnapshotJSON, `"relationships":[]`, `"relationships":[{"dst_memory_id":null,"dst_ref":"opaque:ref","relation":"links_to","confidence":"asserted","producer":"curated","ordinal":0,"metadata":{"n":9007199254740993}}]`, 1)
+	before := legacySnapshotFixture(t, item.SnapshotJSON)
+	sum := sha256.Sum256([]byte(item.SnapshotJSON))
+	item.SemanticHash = fmt.Sprintf("%x", sum)
+	_, err := ImportCurrent(ctx, store, "alpha", ImportCurrentRequest{SourceNamespace: "fixture", SourceSHA256: strings.Repeat("a", 64), Memories: []ImportCurrentItem{item}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &structuredFixtureTransport{store: store}
+	document, err := CurrentOKFDocument(ctx, transport, "alpha", item.LegacyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := PutCurrentOKF(ctx, transport, "alpha", item.LegacyID, nil, strings.NewReader(document), false)
+	if err != nil || !result.Changed {
+		t.Fatalf("put %+v err=%v", result, err)
+	}
+	record, err := CurrentRecord(ctx, transport, "alpha", item.LegacyID)
+	if err != nil || strings.Contains(string(gatewayMemoryProvenance(record.Provenance)), "private prior raw") {
+		t.Fatalf("prior raw retained, err=%v", err)
+	}
+	var root map[string]json.RawMessage
+	var state currentSnapshot
+	if json.Unmarshal(gatewayMemoryProvenance(record.Provenance), &root) != nil || json.Unmarshal(root[currentSnapshotKey], &state) != nil {
+		t.Fatal("missing current state")
+	}
+	after, err := ParseLegacySnapshot([]byte(state.SnapshotJSON), state.SemanticHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range before.Fields {
+		if key != "content_raw" && !bytes.Equal(after.Fields[key], value) {
+			t.Errorf("field %s changed", key)
+		}
+	}
+	if string(after.Fields["content_raw"]) != "null" || state.SemanticRevision != item.SourceRevision+1 || record.ServerRevision <= 1 {
+		t.Fatalf("incorrect cleanup state: %+v", state)
+	}
+	result, err = PutCurrentOKF(ctx, transport, "alpha", item.LegacyID, nil, strings.NewReader(document), false)
+	if err != nil || result.Changed {
+		t.Fatalf("second put %+v err=%v", result, err)
 	}
 }
 
@@ -108,6 +165,12 @@ func TestPutSnapshotPinnedFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := bytes.TrimSpace(read("after.json"))
+	var expected map[string]json.RawMessage
+	if err := json.Unmarshal(want, &expected); err != nil {
+		t.Fatal(err)
+	}
+	expected["content_raw"] = json.RawMessage("null")
+	want = appendLegacyOrderedObject(nil, expected, legacySnapshotFieldOrder)
 	if !bytes.Equal(got.Raw, want) {
 		t.Fatalf("pinned snapshot mismatch\ngot:  %s\nwant: %s", got.Raw, want)
 	}

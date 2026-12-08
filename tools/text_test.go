@@ -59,12 +59,33 @@ func TestTextOperationsPreviewWriteAndDrift(t *testing.T) {
 
 func TestGrepStdin(t *testing.T) {
 	got, err := Grep(context.Background(), t.TempDir(), "λ", GrepOptions{TextTargets: TextTargets{Paths: []string{"-"}, Limit: 1000}, Input: strings.NewReader("aλ\n")})
-	if err != nil || got.Output != "match: <stdin>:1:2: aλ\n" || got.ExitCode != 0 {
+	if err != nil || got.Output != "match: <stdin>:1:2: aλ\n" || got.ExitCode != 0 || len(got.AccessPaths) != 0 {
 		t.Fatalf("stdin: %+v %v", got, err)
 	}
 	_, err = Grep(context.Background(), t.TempDir(), "x", GrepOptions{TextTargets: TextTargets{Paths: []string{"-"}, Limit: 1000}, Input: bytes.NewReader([]byte{0xff})})
 	if err == nil || !strings.Contains(err.Error(), "stdin is not valid UTF-8") {
 		t.Fatalf("invalid stdin: %v", err)
+	}
+}
+
+func TestGrepAccessPathsIncludeAllUniqueMatchesBeforePagination(t *testing.T) {
+	directory := t.TempDir()
+	for name, body := range map[string]string{"a.txt": "needle\n", "b.txt": "needle\n"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := Grep(context.Background(), directory, "needle", GrepOptions{TextTargets: TextTargets{Paths: []string{"a.txt", "a.txt", "b.txt"}, Limit: 1}, Fixed: true})
+	if err != nil || result.ExitCode != 0 || len(result.AccessPaths) != 2 {
+		t.Fatalf("grep=%+v err=%v", result, err)
+	}
+	if strings.Count(result.Output, "match:") != 1 {
+		t.Fatalf("pagination changed: %q", result.Output)
+	}
+	for _, path := range result.AccessPaths {
+		if !filepath.IsAbs(path) {
+			t.Fatalf("access path is not resolved absolute path: %q", path)
+		}
 	}
 }
 
@@ -153,7 +174,7 @@ func TestTextReferenceParity(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		return TextResult{string(out), code}
+		return TextResult{Output: string(out), ExitCode: code}
 	}
 	targets := TextTargets{Paths: []string{"a.txt"}, Limit: 1000}
 	for _, tt := range []struct {
@@ -180,7 +201,7 @@ func TestTextReferenceParity(t *testing.T) {
 			}
 			got, err := Grep(context.Background(), native, pattern, tt.options)
 			want := run(tt.args...)
-			if err != nil || got != want {
+			if err != nil || got.Output != want.Output || got.ExitCode != want.ExitCode {
 				t.Fatalf("native %+v (%v), reference %+v", got, err, want)
 			}
 		})
@@ -192,7 +213,7 @@ func TestTextReferenceParity(t *testing.T) {
 		}
 		want := run("sed", "--fixed", "Alpha", "Z", "a.txt", mode, "--global")
 		got, err := Sed(context.Background(), native, "Alpha", "Z", SedOptions{TextTargets: targets, Fixed: true, Global: true, Write: write})
-		if err != nil || got != want {
+		if err != nil || got.Output != want.Output || got.ExitCode != want.ExitCode {
 			t.Fatalf("sed %s: native %+v (%v), reference %+v", mode, got, err, want)
 		}
 		if write {
@@ -454,19 +475,19 @@ func TestTextReadReference(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		return TextResult{string(out), code}
+		return TextResult{Output: string(out), ExitCode: code}
 	}
 	for _, lines := range []string{"1:2", "2:", ":2", "2:2"} {
 		want := run("sed", "--line", lines, "unicode.txt", "other.txt")
 		got, err := SedRead(context.Background(), native, []string{"unicode.txt", "other.txt"}, lines)
-		if err != nil || got != want {
+		if err != nil || got.Output != want.Output || got.ExitCode != want.ExitCode {
 			t.Errorf("sed --line %q: native %+v (%v), reference %+v", lines, got, err, want)
 		}
 	}
 	for _, script := range []string{"2p", "1,2p", "2,$p"} {
 		want := run("sed", "-n", script, "other.txt")
 		got, err := SedPrint(context.Background(), native, []string{"other.txt"}, script)
-		if err != nil || got != want {
+		if err != nil || got.Output != want.Output || got.ExitCode != want.ExitCode {
 			t.Errorf("sed -n %q: native %+v (%v), reference %+v", script, got, err, want)
 		}
 	}

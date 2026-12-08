@@ -171,8 +171,9 @@ func validSedDelimiter(delim rune) bool {
 
 // TextResult retains the reference command's output and exit classification.
 type TextResult struct {
-	Output   string
-	ExitCode int
+	Output      string   `json:"output"`
+	ExitCode    int      `json:"exit_code"`
+	AccessPaths []string `json:"-"`
 }
 
 type textFile struct {
@@ -246,6 +247,8 @@ func Grep(ctx context.Context, directory, pattern string, options GrepOptions) (
 	stats := textSummary{}
 	success := false
 	partial := false
+	accessPaths := make([]string, 0, len(files))
+	seenAccessPaths := make(map[string]struct{}, len(files))
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
 			return TextResult{}, err
@@ -271,6 +274,12 @@ func Grep(ctx context.Context, directory, pattern string, options GrepOptions) (
 		matched := len(hits) > 0
 		if matched {
 			stats.matched++
+			if !file.stdin && file.resolved != "" {
+				if _, seen := seenAccessPaths[file.resolved]; !seen {
+					seenAccessPaths[file.resolved] = struct{}{}
+					accessPaths = append(accessPaths, file.resolved)
+				}
+			}
 		}
 		success = success || matched
 		switch {
@@ -325,7 +334,7 @@ func Grep(ctx context.Context, directory, pattern string, options GrepOptions) (
 		if partial {
 			code = 3
 		}
-		return TextResult{output.String(), code}, nil
+		return TextResult{Output: output.String(), ExitCode: code, AccessPaths: accessPaths}, nil
 	}
 	if stats.warnings > 0 {
 		statsMatched := stats
@@ -342,7 +351,7 @@ func Grep(ctx context.Context, directory, pattern string, options GrepOptions) (
 	if partial {
 		code = 3
 	}
-	return TextResult{output, code}, nil
+	return TextResult{Output: output, ExitCode: code, AccessPaths: accessPaths}, nil
 }
 
 // Sed performs a line-oriented substitution. It previews by default; Write
@@ -488,7 +497,7 @@ func Sed(ctx context.Context, directory, pattern, replacement string, options Se
 	if partial {
 		code = 3
 	}
-	return TextResult{output, code}, nil
+	return TextResult{Output: output, ExitCode: code}, nil
 }
 
 func textMatcher(pattern string, fixed, ignoreCase bool) (*regexp.Regexp, error) {

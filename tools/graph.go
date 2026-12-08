@@ -60,6 +60,9 @@ func Graph(ctx context.Context, gateway IndexGateway, project, directory, query 
 	if err != nil {
 		return "", err
 	}
+	if access, ok := gateway.(KnowledgeAccessGateway); ok {
+		recordKnowledgeAccess(ctx, access, project, []string{query})
+	}
 	if len(edges) == 0 {
 		return fmt.Sprintf("No matching relationships from %s\n", query), nil
 	}
@@ -86,6 +89,9 @@ func Refs(ctx context.Context, gateway IndexGateway, project, directory, query s
 	edges, err := g.traverse(ctx, query, "calls", "both", 1, fetch)
 	if err != nil {
 		return "", err
+	}
+	if access, ok := gateway.(KnowledgeAccessGateway); ok {
+		recordKnowledgeAccess(ctx, access, project, []string{query})
 	}
 	hidden := 0
 	if !all {

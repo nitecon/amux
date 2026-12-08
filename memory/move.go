@@ -266,6 +266,14 @@ func movePlainImportProvenance(value any, targetRevision int64) (json.RawMessage
 		if json.Unmarshal(raw, &stamp) != nil || stamp == nil {
 			return nil, fmt.Errorf("invalid imported memory source")
 		}
+		var metadata map[string]json.RawMessage
+		if json.Unmarshal(stamp["metadata"], &metadata) != nil || metadata == nil {
+			return nil, fmt.Errorf("invalid imported memory source metadata")
+		}
+		if _, present := metadata["content_raw"]; present {
+			delete(metadata, "content_raw")
+			stamp["metadata"], _ = json.Marshal(metadata)
+		}
 		stamp["gateway_revision"], _ = json.Marshal(targetRevision)
 		encoded, err := json.Marshal(stamp)
 		if err != nil {
@@ -343,6 +351,7 @@ func moveLegacySnapshot(snapshot *LegacySnapshot, id, sourceProject, targetProje
 		destinationScope = "global"
 	}
 	fields["project"] = mustJSONRaw(targetProject)
+	fields["content_raw"] = json.RawMessage("null")
 	metadata["project"] = mustJSONRaw(targetProject)
 	metadata["scope"] = mustJSONRaw(destinationScope)
 

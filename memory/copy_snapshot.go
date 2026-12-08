@@ -15,11 +15,11 @@ func copySnapshot(source storage.GatewayMemory, snapshot *LegacySnapshot, id, ta
 	stringValue := func(v string) json.RawMessage { return appendLegacyJSONString(nil, v) }
 	fields := map[string]json.RawMessage{"body": stringValue(source.Content), "content_raw": n, "tags": mustJSONRaw(source.Tags), "project": stringValue(target), "agent": n, "source_file": n, "memory_type": stringValue(source.MemoryType), "superseded_by": n, "condenser_version": n}
 	if snapshot != nil {
-		for _, name := range []string{"content_raw", "tags", "agent", "source_file", "condenser_version"} {
+		for _, name := range []string{"tags", "agent", "source_file", "condenser_version"} {
 			fields[name] = snapshot.Fields[name]
 		}
 	} else {
-		descriptionFields := []string{"agent", "source_file", "content_raw", "condenser_version"}
+		descriptionFields := []string{"agent", "source_file", "condenser_version"}
 		selected, err := currentPlainImportDescription(source)
 		if err != nil {
 			return nil, err
@@ -108,7 +108,7 @@ func currentPlainImportDescription(record storage.GatewayMemory) (map[string]jso
 	if json.Unmarshal(root[importProvenanceKey], &imported) != nil || imported.Sources == nil {
 		return nil, fmt.Errorf("invalid source import metadata")
 	}
-	names := []string{"agent", "source_file", "content_raw", "condenser_version"}
+	names := []string{"agent", "source_file", "condenser_version"}
 	var selected map[string]json.RawMessage
 	for _, stamp := range imported.Sources {
 		if stamp.Revision != record.ServerRevision || stamp.SnapshotJSON != "" {

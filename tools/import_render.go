@@ -43,7 +43,7 @@ func (catalog *ImportedKnowledge) Card(ctx context.Context, query string) (strin
 	if err != nil {
 		return "", err
 	}
-	return snapshot.renderCard(ctx, &resource)
+	return snapshot.renderCard(ctx, &resource, nil)
 }
 
 func renderKnowledgeCard(uri, title, kind, status, authority, origin, originID string, description *string, body string) string {

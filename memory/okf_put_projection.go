@@ -57,15 +57,10 @@ func projectOKFPut(snapshot *LegacySnapshot, concept *semanticConcept, records [
 	for k, v := range snapshot.Fields {
 		fields[k] = bytes.Clone(v)
 	}
-	oldBody, err := legacyString(fields["body"], "body")
-	if err != nil {
-		return nil, err
-	}
 	body := concept.fields["body"].(string)
-	if body != oldBody && legacyJSONNull(fields["content_raw"]) {
-		fields["content_raw"] = appendLegacyJSONString(nil, oldBody)
-	}
+	fields["content_raw"] = json.RawMessage("null")
 	fields["body"] = appendLegacyJSONString(nil, body)
+	var err error
 	tags := concept.fields["tags"].([]any)
 	if len(tags) == 0 {
 		fields["tags"] = json.RawMessage("null")

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -17,11 +18,11 @@ func TestKnowledgeDocumentImportedFrontmatterAndRange(t *testing.T) {
 	if err != nil || got != want {
 		t.Fatalf("document %q: %v", got, err)
 	}
-	got, err = snapshot.ReadDocument("Service", "2:3")
+	got, err = snapshot.ReadDocument(context.Background(), "Service", "2:3")
 	if err != nil || got != "type: Service\nx-count: 9007199254740993\n" {
 		t.Fatalf("range %q: %v", got, err)
 	}
-	got, err = snapshot.SectionDocument("Service", "Details")
+	got, err = snapshot.SectionDocument(context.Background(), "Service", "Details")
 	if err != nil || got != "## Details\nStored body.\n" {
 		t.Fatalf("section %q: %v", got, err)
 	}
@@ -76,10 +77,10 @@ func TestKnowledgeDocumentPinnedAuthoredRead(t *testing.T) {
 		got  func() (string, error)
 		args []string
 	}{
-		{"read", func() (string, error) { return snapshot.ReadDocument(item.URI, "") }, []string{"read", item.URI}},
-		{"range", func() (string, error) { return snapshot.ReadDocument(item.URI, "2:5") }, []string{"read", "--lines=2:5", item.URI}},
-		{"outline", func() (string, error) { return snapshot.OutlineDocument(item.URI) }, []string{"doc", "outline", item.URI}},
-		{"section", func() (string, error) { return snapshot.SectionDocument(item.URI, "Details") }, []string{"doc", "section", item.URI, "Details"}},
+		{"read", func() (string, error) { return snapshot.ReadDocument(t.Context(), item.URI, "") }, []string{"read", item.URI}},
+		{"range", func() (string, error) { return snapshot.ReadDocument(t.Context(), item.URI, "2:5") }, []string{"read", "--lines=2:5", item.URI}},
+		{"outline", func() (string, error) { return snapshot.OutlineDocument(t.Context(), item.URI) }, []string{"doc", "outline", item.URI}},
+		{"section", func() (string, error) { return snapshot.SectionDocument(t.Context(), item.URI, "Details") }, []string{"doc", "section", item.URI, "Details"}},
 	} {
 		got, err := tc.got()
 		want := run(tc.args...)

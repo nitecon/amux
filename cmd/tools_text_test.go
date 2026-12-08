@@ -82,6 +82,19 @@ func TestToolsGrepReadsStdinAndContextFlags(t *testing.T) {
 	}
 }
 
+func TestToolsGrepProjectCountingFailureDoesNotLoseResult(t *testing.T) {
+	directory, home := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.WriteFile(filepath.Join(directory, "match.txt"), []byte("needle\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, err := runTextCommand(t, []string{"tools", "--directory", directory, "grep", "--project", "local", "needle", "match.txt"}, "")
+	if err != nil || stderr != "" || stdout != "match: match.txt:1:1: needle\n" {
+		t.Fatalf("grep output=%q stderr=%q err=%v", stdout, stderr, err)
+	}
+}
+
 func TestToolsSedPreviewWriteAndReadonlyLineForms(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(directory, "edit.txt")

@@ -17,7 +17,7 @@ func TestStructuredMemoryUpdateThroughGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := "a36b4afa-be55-4436-8449-a9bb94df2372"
-	snapshot := `{"body":"original body","content_raw":null,"tags":null,"project":"__global__","agent":null,"source_file":null,"memory_type":"user","superseded_by":null,"condenser_version":null,"okf":{"type":"Agent Memory/user","title":"Original","description":null,"resource":null,"status":"stable","stale_after":null,"generated_by":null,"generated_at":null,"extensions":{},"x-agent-memory":{"id":"` + id + `","memory_type":"user","project":"__global__","scope":"global"}},"sources":[],"verifications":[],"relationships":[]}`
+	snapshot := `{"body":"original body","content_raw":"preexisting older body","tags":null,"project":"__global__","agent":null,"source_file":null,"memory_type":"user","superseded_by":null,"condenser_version":null,"okf":{"type":"Agent Memory/user","title":"Original","description":null,"resource":null,"status":"stable","stale_after":null,"generated_by":null,"generated_at":null,"extensions":{},"x-agent-memory":{"id":"` + id + `","memory_type":"user","project":"__global__","scope":"global"}},"sources":[],"verifications":[],"relationships":[]}`
 	sum := sha256.Sum256([]byte(snapshot))
 	count := int64(7)
 	req := memory.ImportCurrentRequest{SourceNamespace: "fixture", SourceSHA256: strings.Repeat("a", 64), Memories: []memory.ImportCurrentItem{{LegacyID: id, Content: "original body", MemoryType: "user", Tags: []string{}, SourceMetadata: json.RawMessage(`{"content":"original body","content_raw":"older raw","other":9007199254740993,"access_count":7}`), SnapshotJSON: snapshot, SemanticHash: fmt.Sprintf("%x", sum), SourceRevision: 1, AccessCount: &count}}}
@@ -52,7 +52,7 @@ func TestStructuredMemoryUpdateThroughGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := receipt.Import.Sources["fixture:"+id]
-	if source.Snapshot != "" || source.Metadata["content"] != nil || source.Metadata["content_raw"] != nil || string(source.Metadata["other"]) != "9007199254740993" || source.Hash != req.Memories[0].SemanticHash || source.Access == nil || *source.Access != 7 || !strings.Contains(receipt.Current.Snapshot, body) {
+	if source.Snapshot != "" || source.Metadata["content"] != nil || source.Metadata["content_raw"] != nil || string(source.Metadata["other"]) != "9007199254740993" || source.Hash != req.Memories[0].SemanticHash || source.Access == nil || *source.Access != 7 || !strings.Contains(receipt.Current.Snapshot, body) || strings.Contains(string(raw), "original body") || strings.Contains(string(raw), "preexisting older body") || strings.Contains(string(raw), "older raw") {
 		t.Fatalf("receipt cleanup failed: %s", raw)
 	}
 	document, err := memory.CurrentOKFDocument(t.Context(), client, "structured", id)

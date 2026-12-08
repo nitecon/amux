@@ -209,7 +209,7 @@ func cardStripFrontmatter(document string) string {
 	return document
 }
 
-func (snapshot *KnowledgeSnapshot) renderCard(ctx context.Context, item *KnowledgeResource) (string, error) {
+func (snapshot *KnowledgeSnapshot) renderCard(ctx context.Context, item *KnowledgeResource, access *KnowledgeAccessValue) (string, error) {
 	details, err := cardMetadata(item)
 	if err != nil {
 		return "", err
@@ -222,8 +222,15 @@ func (snapshot *KnowledgeSnapshot) renderCard(ctx context.Context, item *Knowled
 	if details.verificationCount > 0 {
 		trust = fmt.Sprintf("verified (%d)", details.verificationCount)
 	}
+	accessLabel := "unavailable"
+	if access != nil {
+		accessLabel = fmt.Sprintf("%d", access.AccessCount)
+		if !access.BaselineKnown {
+			accessLabel += " (baseline unknown)"
+		}
+	}
 	var out strings.Builder
-	fmt.Fprintf(&out, "# %s\nuri: %s\nkind: %s · authority: %s · lifecycle: %s · trust: %s · accesses: unavailable", item.Title, item.URI, item.Kind, item.Authority, lifecycle, trust)
+	fmt.Fprintf(&out, "# %s\nuri: %s\nkind: %s · authority: %s · lifecycle: %s · trust: %s · accesses: %s", item.Title, item.URI, item.Kind, item.Authority, lifecycle, trust, accessLabel)
 	if details.historicalAccess != nil {
 		fmt.Fprintf(&out, " · imported accesses: %d", *details.historicalAccess)
 	}

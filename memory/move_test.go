@@ -116,6 +116,7 @@ func TestMoveImportedSnapshotPreservesLifecycleAndAliasesMappedSource(t *testing
 	item.GatewayID = &gatewayID
 	item.SnapshotJSON = strings.ReplaceAll(item.SnapshotJSON, `"__global__"`, `"legacy-project"`)
 	item.SnapshotJSON = strings.ReplaceAll(item.SnapshotJSON, `"scope":"global"`, `"scope":"project"`)
+	item.SnapshotJSON = strings.Replace(item.SnapshotJSON, `"content_raw":null`, `"content_raw":"previous private body"`, 1)
 	item.SnapshotJSON = strings.Replace(item.SnapshotJSON, `"superseded_by":null`, `"superseded_by":"replacement"`, 1)
 	item.SnapshotJSON = strings.Replace(item.SnapshotJSON, `"verifications":[]`, `"verifications":[{"actor":"reviewer","verified_at":"2026-12-01T00:00:00Z","verification_kind":"manual","metadata":{"score":9007199254740993}}]`, 1)
 	sum := sha256.Sum256([]byte(item.SnapshotJSON))
@@ -175,7 +176,7 @@ func TestMoveImportedSnapshotPreservesLifecycleAndAliasesMappedSource(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(snapshot.Fields["project"]) != `"beta"` || !strings.Contains(string(snapshot.Fields["superseded_by"]), "replacement") || string(snapshot.Fields["verifications"]) != "[]" {
+	if string(snapshot.Fields["project"]) != `"beta"` || !strings.Contains(string(snapshot.Fields["superseded_by"]), "replacement") || string(snapshot.Fields["verifications"]) != "[]" || string(snapshot.Fields["content_raw"]) != "null" || strings.Contains(string(gatewayMemoryProvenance(current.Provenance)), "previous private body") {
 		t.Fatalf("moved snapshot fields: project=%s superseded=%s verifications=%s", snapshot.Fields["project"], snapshot.Fields["superseded_by"], snapshot.Fields["verifications"])
 	}
 	var relations []map[string]json.RawMessage
@@ -313,7 +314,7 @@ func TestMovePlainImportedSupersessionStaysCurrent(t *testing.T) {
 	}
 	item := importFixture("a36b4afa-be55-4436-8449-a9bb94df2372")
 	item.SnapshotJSON, item.SemanticHash, item.SourceRevision = "", "", 0
-	item.SourceMetadata = json.RawMessage(`{"superseded_by":"replacement","large":9007199254740993}`)
+	item.SourceMetadata = json.RawMessage(`{"superseded_by":"replacement","content_raw":"previous private body","large":9007199254740993}`)
 	created, err := ImportCurrent(t.Context(), store, "alpha", ImportCurrentRequest{SourceNamespace: "plain", SourceSHA256: strings.Repeat("b", 64), Memories: []ImportCurrentItem{item}})
 	if err != nil || created.Results[0].Action != "created" {
 		t.Fatalf("plain import: %+v %v", created, err)
@@ -336,7 +337,7 @@ func TestMovePlainImportedSupersessionStaysCurrent(t *testing.T) {
 		t.Fatal("plain import provenance is missing")
 	}
 	stamp := imported.Sources["plain:"+item.LegacyID]
-	if stamp.Revision != moved.ServerRevision || string(stamp.Metadata) != string(item.SourceMetadata) || stamp.SnapshotJSON != "" || stamp.SemanticHash != "" {
+	if stamp.Revision != moved.ServerRevision || string(stamp.Metadata) != `{"large":9007199254740993,"superseded_by":"replacement"}` || stamp.SnapshotJSON != "" || stamp.SemanticHash != "" {
 		t.Fatalf("plain source audit changed: %+v", stamp)
 	}
 }

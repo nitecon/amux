@@ -66,11 +66,11 @@ func callNativeKnowledgeDocument(ctx context.Context, client tools.IndexGateway,
 	var output string
 	switch spec.Name {
 	case "code_read":
-		output, err = snapshot.ReadDocument(args["file"], args["lines"])
+		output, err = snapshot.ReadDocument(ctx, args["file"], args["lines"])
 	case "doc_outline":
-		output, err = snapshot.OutlineDocument(args["file"])
+		output, err = snapshot.OutlineDocument(ctx, args["file"])
 	case "doc_section":
-		output, err = snapshot.SectionDocument(args["file"], args["section"])
+		output, err = snapshot.SectionDocument(ctx, args["file"], args["section"])
 	}
 	if err != nil {
 		return bundledToolError(err.Error())

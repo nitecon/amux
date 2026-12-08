@@ -19,6 +19,7 @@ func enrichFixture(t *testing.T) (*structuredFixtureTransport, storage.GatewayMe
 	body, _ := json.Marshal(item.Content)
 	raw := strings.Replace(item.SnapshotJSON, "\"body\":\"<>&\u2028\"", "\"body\":"+string(body), 1)
 	raw = strings.Replace(raw, `"title":"Fixture beta"`, `"title":"Authored title"`, 1)
+	raw = strings.Replace(raw, `"content_raw":null`, `"content_raw":"previous private body"`, 1)
 	raw = strings.Replace(raw, `"extensions":{`, `"extensions":{"custom":{"n":9007199254740993},`, 1)
 	raw = strings.Replace(raw, `"verifications":[]`, `"verifications":[{"actor":"reviewer","verified_at":"2026-01-01T00:00:00Z","verification_kind":null,"metadata":{"n":9007199254740993}}]`, 1)
 	item.SnapshotJSON = raw
@@ -63,6 +64,9 @@ func TestEnrichCurrentPreviewApplyAndPreserve(t *testing.T) {
 	if err != nil || !handled {
 		t.Fatalf("snapshot %+v %v", state, err)
 	}
+	if string(snapshot.Fields["content_raw"]) != "null" || strings.Contains(string(gatewayMemoryProvenance(current.Provenance)), "previous private body") {
+		t.Fatal("enrichment retained previous body")
+	}
 	var okf map[string]json.RawMessage
 	json.Unmarshal(snapshot.Fields["okf"], &okf)
 	if string(okf["title"]) != `"Authored title"` || !strings.Contains(string(okf["description"]), "useful statement") || !strings.Contains(string(okf["extensions"]), "9007199254740993") || !strings.Contains(string(snapshot.Fields["sources"]), "https://example.test/docs") || !strings.Contains(string(snapshot.Fields["verifications"]), "reviewer") || !strings.Contains(string(snapshot.Fields["verifications"]), "9007199254740993") {
@@ -71,6 +75,19 @@ func TestEnrichCurrentPreviewApplyAndPreserve(t *testing.T) {
 	again, err := EnrichCurrent(ctx, gateway, "alpha", []string{before.ID}, true)
 	if err != nil || again.Items[0].Action != "unchanged" || gateway.writes != 1 {
 		t.Fatalf("idempotence %+v %v", again, err)
+	}
+}
+
+func TestEnrichSnapshotClearsRawWithoutDerivedChanges(t *testing.T) {
+	raw := strings.Replace(pinnedLegacySnapshot, `"content_raw":null`, `"content_raw":"old body"`, 1)
+	snapshot := legacySnapshotFixture(t, raw)
+	updated, fields, err := enrichSnapshot(snapshot, "Fixture beta")
+	if err != nil || len(fields) != 1 || fields[0] != "content_raw" || string(updated.Fields["content_raw"]) != "null" {
+		t.Fatalf("updated=%+v fields=%v err=%v", updated, fields, err)
+	}
+	again, fields, err := enrichSnapshot(updated, "Fixture beta")
+	if err != nil || len(fields) != 0 || string(again.Raw) != string(updated.Raw) {
+		t.Fatalf("repeat fields=%v err=%v", fields, err)
 	}
 }
 

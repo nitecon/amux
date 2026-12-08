@@ -59,7 +59,7 @@ func TestCreateOrBootstrapOKFAtomic(t *testing.T) {
 		t.Fatal("missing current snapshot")
 	}
 	snapshot, err := ParseLegacySnapshot([]byte(state.SnapshotJSON), state.SemanticHash)
-	if err != nil || string(snapshot.Fields["content_raw"]) != `"old plain body"` {
+	if err != nil || string(snapshot.Fields["content_raw"]) != `null` {
 		t.Fatalf("bootstrap snapshot %+v %v", snapshot, err)
 	}
 }

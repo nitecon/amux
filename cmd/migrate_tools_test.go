@@ -1,15 +1,21 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nitecon/amux/config"
+	"github.com/nitecon/amux/gateway"
+	"github.com/nitecon/amux/storage"
 )
 
 func TestToolsMigrationCLIReviewApplyRetryAndDirtyRefusal(t *testing.T) {
@@ -79,6 +85,31 @@ func TestToolsMigrationCLIReviewApplyRetryAndDirtyRefusal(t *testing.T) {
 	if output, err := runMemoryCLI(t.Context(), append(args, "--apply")...); err == nil || !strings.Contains(err.Error(), "--backup") {
 		t.Fatalf("apply without backup: output=%q err=%v", output, err)
 	}
+	store, err := storage.Open(t.Context(), filepath.Join(root, "gateway.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.InsertProject(t.Context(), storage.Project{Ident: "stable-project", ChannelName: "fixture", RoomID: "fixture", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := gateway.NewHandler(store, "fixture-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	})
+	host := httptest.NewServer(handler)
+	t.Cleanup(host.Close)
+	t.Setenv("AMUX_TOOLS_MIGRATE_TEST_KEY", "fixture-key")
+	configPath, err := config.DefaultClientPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := config.SaveClient(configPath, config.Client{GatewayEndpoint: host.URL, APIKeyEnv: "AMUX_TOOLS_MIGRATE_TEST_KEY"}); err != nil {
+		t.Fatal(err)
+	}
 	applyArgs := append(append([]string{}, args...), "--backup", backup, "--apply")
 	output, err := runMemoryCLI(t.Context(), applyArgs...)
 	if err != nil {
@@ -89,13 +120,14 @@ func TestToolsMigrationCLIReviewApplyRetryAndDirtyRefusal(t *testing.T) {
 		Backup             string `json:"backup"`
 		DestinationProject string `json:"destination_project"`
 		Directory          string `json:"directory"`
-		Imported           bool   `json:"imported"`
+		FilesImported      bool   `json:"files_imported"`
+		CountsImported     bool   `json:"counts_imported"`
 		CleanupReady       bool   `json:"cleanup_ready"`
 	}
 	if err := json.Unmarshal([]byte(output), &result); err != nil {
 		t.Fatalf("apply JSON=%q: %v", output, err)
 	}
-	if result.SourceSHA256 != digest || result.Backup != backup || result.DestinationProject != "stable-project" || result.Directory != "knowledge/imported" || !result.Imported || result.CleanupReady {
+	if result.SourceSHA256 != digest || result.Backup != backup || result.DestinationProject != "stable-project" || result.Directory != "knowledge/imported" || !result.FilesImported || !result.CountsImported || result.CleanupReady {
 		t.Fatalf("apply result=%+v output=%s", result, output)
 	}
 	backupBytes, err := os.ReadFile(backup)
@@ -177,6 +209,7 @@ PRAGMA user_version=2;
 INSERT INTO resources(id,project_id,namespace,canonical_uri,origin_kind,authority,status,current_version_id) VALUES
  (1,'source-project','okf','okf://source-project/guide','repository','repository','stable',102),
  (2,'source-project','symbol','symbol://source-project/Guide','local-derived','derived','stable',NULL);
+UPDATE resources SET external_id='fixture',kind='document',title='Fixture',origin_id='fixture';
 INSERT INTO resource_versions(id,resource_id,revision,source_format,body,content_hash,indexed_at) VALUES
  (101,1,'1','markdown','historical private body','source-hash-1',1),
  (102,1,'2','markdown','current private body','source-hash-2',2);

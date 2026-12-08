@@ -104,6 +104,22 @@ available for records with known aggregate baselines; preview is the default,
 and physical deletion requires an explicit CLI `--apply` or MCP
 `dry_run=false`. Legacy import and cleanup remain incomplete.
 
+Native knowledge access uses shared gateway counters, separately from memory
+records. Successful resource reads and graph lookups, indexed path/symbol reads,
+grep matches, and returned knowledge search results contribute unique resource
+accesses. Bookkeeping is best-effort and `AGENT_TOOLS_OBSERVE=off` disables it;
+offline tools keep working. Cards show the aggregate or explicitly report it
+unavailable, with unknown historical baselines identified rather than assumed
+complete. The count-only storage keeps no source bodies or access-event history.
+
+`amux migrate tools --apply` requires an authenticated destination project.
+After its verified Git import, it imports access contributions under the
+explicit source namespace, source project and source resource identity.
+Repeated imports apply only increases over that source's previous contribution.
+The receipt distinguishes completed Git files from acknowledged count batches;
+an uncertain count response requires an explicit retry, not an automatic POST
+retry. Source cleanup remains a separate verified step.
+
 `amux tools session --peers` lists currently advertised enrolled worker sessions
 for the bound or explicitly selected project across machines. `--json` returns
 the gateway target records. Expired and unenrolled targets are excluded.
@@ -205,8 +221,11 @@ Writes remove obsolete body copies and stale descriptive/lifecycle claims from
 recognized import receipts, retaining import identity, hashes, revisions, access
 contributions and unknown fields. Current receipts remain intact. This cleanup
 also prevents a later scope move from reviving stale annotations. It runs on
-affected writes; it does not scan untouched records or alter the current
-snapshot's legacy `content_raw` behavior.
+affected writes; it does not scan untouched records. Explicit edits, OKF puts,
+scope moves and enrichment clear retained `content_raw`; copies and bootstrap
+do not carry previous raw bodies forward. Unedited imports retain their exact
+source representation for hash and retry verification until an edit invalidates
+that receipt. No new memory body history is created.
 
 `amux memory context --project ID QUERY` uses the same ranked retrieval and
 filters as `memory search`, rendering scope-labeled text bounded to 10,000 UTF-8

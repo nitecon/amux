@@ -22,6 +22,7 @@ func textToolCommands() []*cli.Command {
 			DisableSliceFlagSeparator: true,
 			ArgsUsage:                 "PATTERN [PATH...]",
 			Flags: []cli.Flag{
+				&cli.StringFlag{Name: "project", Usage: "Gateway project for best-effort knowledge access counts"},
 				&cli.BoolFlag{Name: "fixed", Usage: "Treat PATTERN as literal text"},
 				&cli.BoolFlag{Name: "regex", Usage: "Use regular-expression matching (the default)"},
 				&cli.StringFlag{Name: "pattern-file", Usage: "Read the pattern from a UTF-8 file"},
@@ -121,6 +122,11 @@ func runToolsGrep(ctx context.Context, cmd *cli.Command) error {
 	})
 	if err != nil {
 		return writeTextOperationError(cmd, err)
+	}
+	if len(result.AccessPaths) > 0 && cmd.IsSet("project") && strings.TrimSpace(cmd.String("project")) != "" {
+		if gateway, gatewayErr := optionalToolsGateway(cmd); gatewayErr == nil && gateway != nil {
+			tools.ObserveKnowledgePaths(ctx, gateway, cmd.String("project"), cmd.String("directory"), result.AccessPaths)
+		}
 	}
 	return writeTextResult(cmd, result)
 }

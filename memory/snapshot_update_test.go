@@ -38,7 +38,7 @@ func TestUpdateLegacySnapshotPreservesFieldsAndUsesPinnedSerialization(t *testin
 	if err != nil || !changed {
 		t.Fatalf("update changed=%v err=%v", changed, err)
 	}
-	expectedBody := "\"body\":\"<new>\u2028\\nbody\",\"content_raw\":\"Fixture beta\",\"tags\":[\"<tag>\",\"a\",\"z\"]"
+	expectedBody := "\"body\":\"<new>\u2028\\nbody\",\"content_raw\":null,\"tags\":[\"<tag>\",\"a\",\"z\"]"
 	expected := strings.Replace(base, `"body":"Fixture beta","content_raw":null,"tags":null`, expectedBody, 1)
 	expected = strings.ReplaceAll(expected, `"memory_type":"user"`, `"memory_type":"reference"`)
 	expected = strings.Replace(expected, `"type":"Agent Memory/user"`, `"type":"Agent Memory/reference"`, 1)
@@ -63,7 +63,7 @@ func TestUpdateLegacySnapshotPreservesFieldsAndUsesPinnedSerialization(t *testin
 
 	secondBody := "second edit"
 	repeated, changed, err := UpdateLegacySnapshot(updated, &secondBody, nil, nil)
-	if err != nil || !changed || !bytes.Contains(repeated.Fields["content_raw"], []byte(`"Fixture beta"`)) {
+	if err != nil || !changed || string(repeated.Fields["content_raw"]) != "null" {
 		t.Fatalf("repeated edit content_raw=%s changed=%v err=%v", repeated.Fields["content_raw"], changed, err)
 	}
 }
@@ -97,6 +97,39 @@ func TestUpdateLegacySnapshotPreservesNullAndEmptyTagsAndClearsSupersession(t *t
 	}
 }
 
+func TestUpdateLegacySnapshotClearsRawOnMetadataEditAndNoop(t *testing.T) {
+	raw := strings.Replace(pinnedLegacySnapshot, `"content_raw":null`, `"content_raw":"old private body"`, 1)
+	tagsValue := []string{"new-tag"}
+	for _, tags := range []*[]string{nil, &tagsValue} {
+		updated, changed, err := UpdateLegacySnapshot(legacySnapshotFixture(t, raw), nil, nil, tags)
+		if err != nil || !changed || string(updated.Fields["content_raw"]) != "null" || bytes.Contains(updated.Raw, []byte("old private body")) {
+			t.Fatalf("raw retained on edit: changed=%v err=%v", changed, err)
+		}
+	}
+}
+
+func TestUpdateLegacySnapshotRawOnlyPreservesVerifications(t *testing.T) {
+	raw := strings.Replace(pinnedLegacySnapshot, `"content_raw":null`, `"content_raw":"old private body"`, 1)
+	raw = strings.Replace(raw, `"verifications":[]`, `"verifications":[{"actor":"reviewer","verified_at":"2026-01-01","verification_kind":"manual","metadata":{"n":9007199254740993}}]`, 1)
+	before := legacySnapshotFixture(t, raw)
+	updated, changed, err := UpdateLegacySnapshot(before, nil, nil, nil)
+	if err != nil || !changed {
+		t.Fatalf("cleanup changed=%v err=%v", changed, err)
+	}
+	for key, value := range before.Fields {
+		if key != "content_raw" && !bytes.Equal(updated.Fields[key], value) {
+			t.Errorf("field %s changed", key)
+		}
+	}
+	if string(updated.Fields["content_raw"]) != "null" {
+		t.Fatal("prior raw remains")
+	}
+	_, changed, err = UpdateLegacySnapshot(updated, nil, nil, nil)
+	if err != nil || changed {
+		t.Fatalf("repeat changed=%v err=%v", changed, err)
+	}
+}
+
 func TestUpdateLegacySnapshotRejectsUnknownTypedFields(t *testing.T) {
 	raw := strings.TrimSuffix(pinnedLegacySnapshot, "}") + `,"future_field":true}`
 	snapshot := legacySnapshotFixture(t, raw)
@@ -119,7 +152,7 @@ func TestAppendLegacyJSONStringMatchesSerdeJSONEscapes(t *testing.T) {
 	}
 }
 
-func TestUpdateLegacySnapshotMatchesPinnedReferenceHash(t *testing.T) {
+func TestUpdateLegacySnapshotPreservesPinnedFieldsWithoutPriorBody(t *testing.T) {
 	const id = "a36b4afa-be55-4436-8449-a9bb94df2372"
 	raw := `{"body":"Fixture beta","content_raw":null,"tags":["a","z"],"project":"fixture-project","agent":"agent:fixture","source_file":"fixture.md","memory_type":"user","superseded_by":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","condenser_version":null,"okf":{"type":"Agent Memory/user","title":"Fixture beta","description":null,"resource":null,"status":"stable","stale_after":null,"generated_by":"agent:fixture","generated_at":"2026-12-01T00:00:00Z","extensions":{"x-big":{"n":9007199254740993},"x-html":"<keep>"},"x-agent-memory":{"id":"` + id + `","memory_type":"user","project":"fixture-project","scope":"project"}},"sources":[{"source_key":"fixture","ordinal":0,"resource":"source:fixture","title":"Fixture source","author":"agent:fixture","usage_count":5,"usage_window_from":"2026-11-01","usage_window_to":"2026-12-01","last_modified":"2026-12-01","metadata":{"x-big":9007199254740993}}],"verifications":[{"actor":"human:reviewer","verified_at":"2026-12-01T00:00:00Z","verification_kind":"review","metadata":{"x-proof":{"n":9007199254740993}}}],"relationships":[{"dst_memory_id":null,"dst_ref":"memory://fixture/other","relation":"derived_from","confidence":"asserted","producer":"curated","ordinal":0,"metadata":{"x-edge":"<keep>"}}]}`
 	snapshot := legacySnapshotFixture(t, raw)
@@ -130,14 +163,11 @@ func TestUpdateLegacySnapshotMatchesPinnedReferenceHash(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("update changed=%v err=%v", changed, err)
 	}
-	sum := sha256.Sum256(updated.Raw)
-	const pinnedHash = "17d9b8ec6e22fb96bf044d405364314b8a25d38a91c636c97cc0a72d2b80ab87"
-	if got := hex.EncodeToString(sum[:]); got != pinnedHash {
-		t.Fatalf("updated snapshot hash=%s, pinned memory v1.13.11 hash=%s\n%s", got, pinnedHash, updated.Raw)
-	}
 	const pinnedSnapshot = `{"body":"<new> \nbody","content_raw":"Fixture beta","tags":["<tag>","a","z"],"project":"fixture-project","agent":"agent:fixture","source_file":"fixture.md","memory_type":"reference","superseded_by":null,"condenser_version":null,"okf":{"type":"Agent Memory/reference","title":"Fixture beta","description":null,"resource":null,"status":"stable","stale_after":null,"generated_by":"agent:fixture","generated_at":"2026-12-01T00:00:00Z","extensions":{"x-big":{"n":9007199254740993},"x-html":"<keep>"},"x-agent-memory":{"id":"a36b4afa-be55-4436-8449-a9bb94df2372","memory_type":"reference","project":"fixture-project","scope":"project"}},"sources":[{"source_key":"fixture","ordinal":0,"resource":"source:fixture","title":"Fixture source","author":"agent:fixture","usage_count":5,"usage_window_from":"2026-11-01","usage_window_to":"2026-12-01","last_modified":"2026-12-01","metadata":{"x-big":9007199254740993}}],"verifications":[],"relationships":[{"dst_memory_id":null,"dst_ref":"memory://fixture/other","relation":"derived_from","confidence":"asserted","producer":"curated","ordinal":0,"metadata":{"x-edge":"<keep>"}}]}`
-	if !bytes.Equal(updated.Raw, []byte(pinnedSnapshot)) {
-		t.Fatalf("serialized update differs from pinned reference\n got: %s\nwant: %s", updated.Raw, pinnedSnapshot)
+	// Preserve the pinned fixture as evidence, excluding its prior-body copy.
+	expected := strings.Replace(pinnedSnapshot, `"content_raw":"Fixture beta"`, `"content_raw":null`, 1)
+	if !bytes.Equal(updated.Raw, []byte(expected)) {
+		t.Fatalf("serialized update differs from expected fields\n got: %s\nwant: %s", updated.Raw, expected)
 	}
 }
 

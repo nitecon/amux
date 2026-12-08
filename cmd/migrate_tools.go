@@ -35,7 +35,11 @@ func migrateKnowledge(ctx context.Context, cmd *cli.Command) error {
 	if err := storage.SaveSQLiteExport(ctx, cmd.String("source"), cmd.String("backup"), source.SHA256); err != nil {
 		return err
 	}
-	applyErr := tools.ImportKnowledgeGit(ctx, source, options)
+	gateway, err := configuredGateway()
+	if err != nil {
+		return err
+	}
+	receipt, applyErr := tools.ImportKnowledgeWithAccess(ctx, gateway, source, options)
 	if err := json.NewEncoder(cmd.Writer).Encode(struct {
 		SourceSHA256       string `json:"source_sha256"`
 		Backup             string `json:"backup"`
@@ -43,8 +47,11 @@ func migrateKnowledge(ctx context.Context, cmd *cli.Command) error {
 		Checkout           string `json:"checkout"`
 		Directory          string `json:"directory"`
 		Imported           bool   `json:"imported"`
+		FilesImported      bool   `json:"files_imported"`
+		CountsImported     bool   `json:"counts_imported"`
+		CountContributions int    `json:"count_contributions"`
 		CleanupReady       bool   `json:"cleanup_ready"`
-	}{source.SHA256, cmd.String("backup"), options.DestinationProject, options.Checkout, options.Directory, applyErr == nil, false}); err != nil {
+	}{source.SHA256, cmd.String("backup"), options.DestinationProject, options.Checkout, options.Directory, applyErr == nil, receipt.FilesImported, receipt.CountsImported, receipt.CountContributions, false}); err != nil {
 		return err
 	}
 	return applyErr

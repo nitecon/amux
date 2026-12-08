@@ -179,6 +179,11 @@ func toolsCommand() *cli.Command {
 					if err != nil {
 						return err
 					}
+					if cmd.String("file") != "" {
+						if gateway, e := optionalToolsGateway(cmd); e == nil {
+							tools.ObserveKnowledgePaths(ctx, gateway, cmd.String("project"), cmd.String("directory"), []string{cmd.String("file")})
+						}
+					}
 					_, err = io.WriteString(cmd.Writer, output)
 					return err
 				},
@@ -212,13 +217,20 @@ func toolsCommand() *cli.Command {
 			},
 			{
 				Name: "symbols", Usage: "List symbols in a source file", ArgsUsage: "FILE",
+				Flags: []cli.Flag{&cli.StringFlag{Name: "project"}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := exactArguments(cmd, 1); err != nil {
+						return err
+					}
+					if err := validateOptionalToolsProject(cmd); err != nil {
 						return err
 					}
 					output, err := tools.Symbols(ctx, cmd.String("directory"), cmd.Args().First())
 					if err != nil {
 						return err
+					}
+					if gateway, e := optionalToolsGateway(cmd); e == nil {
+						tools.ObserveKnowledgePaths(ctx, gateway, cmd.String("project"), cmd.String("directory"), []string{cmd.Args().First()})
 					}
 					_, err = io.WriteString(cmd.Writer, output)
 					return err
