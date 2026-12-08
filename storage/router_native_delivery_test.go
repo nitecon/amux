@@ -266,6 +266,7 @@ func TestNativeDeliveryStartupContinuityTargetsCurrentExplicitReceiver(t *testin
 		t.Fatal(err)
 	}
 	notice["target"] = current.SessionID
+	notice["event"].(map[string]any)["kind"] = "task_created"
 	notice["receiver"] = map[string]any{"session_id": current.SessionID, "instance_id": current.InstanceID, "provider": current.Provider, "os": current.OS, "project": "tasks"}
 	notice["instructions"] = "Informational continuity only; inspect prior progress."
 	r := nativeDeliveryRegistry(t)
@@ -280,6 +281,47 @@ func TestNativeDeliveryStartupContinuityTargetsCurrentExplicitReceiver(t *testin
 	if err != nil || len(commands) != 1 {
 		t.Fatalf("continuity prompt=%+v err=%v", commands, err)
 	}
+}
+
+func TestNativeDeliverySkipsStartupReminderParkedBeforeDispatch(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	actor := taskActor()
+	task := ownedInProgressTask(t, s, actor)
+	conversation, err := s.CreateConversation(ctx, "tasks", task.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportNativeDeliveryAgent(t, s, actor, 1, true)
+	var notice map[string]any
+	if err := json.Unmarshal(nativeNoticePayload(t, task, "recipient", false, false), &notice); err != nil {
+		t.Fatal(err)
+	}
+	notice["receiver"] = map[string]any{"session_id": actor.SessionID, "instance_id": actor.InstanceID, "provider": actor.Provider, "os": actor.OS, "project": "tasks"}
+	notice["event"].(map[string]any)["kind"] = "task_created"
+	r := nativeDeliveryRegistry(t)
+	emitted, err := s.EmitRouterEvent(ctx, r, fism.EmitRequest{ID: controllers.NotifyEventID, Version: 1, Source: "plugin:reminder", Payload: mustJSONBytes(t, notice)})
+	if err != nil || !emitted.Stored {
+		t.Fatalf("emit %+v err=%v", emitted, err)
+	}
+	pending, err := s.ReconcileNativeDelivery(ctx, r, emitted.Event)
+	if err != nil || !pending {
+		t.Fatalf("draft pending=%v err=%v", pending, err)
+	}
+	action := "await human decision"
+	if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{Status: "user_review", ReviewAction: &action, Policy: TaskTransitionPolicy{HumanRequest: true}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	reportNativeDeliveryAgent(t, s, actor, 2, false)
+	pending, err = s.ReconcileNativeDelivery(ctx, r, emitted.Event)
+	if err != nil || pending {
+		t.Fatalf("settle pending=%v err=%v", pending, err)
+	}
+	commands, err := s.ConversationCommands(ctx, "tasks", conversation.ID, 0, 10)
+	if err != nil || len(commands) != 0 {
+		t.Fatalf("stale reminder queued commands=%+v err=%v", commands, err)
+	}
+	assertEqual(t, s.db, "SELECT status FROM amux_native_delivery_receipts WHERE notify_uid='"+emitted.Event.UID+"'", "skipped")
 }
 
 func TestNativeDeliveryAdoptionReceiptSurvivesOfferInvalidationAndExpiry(t *testing.T) {
