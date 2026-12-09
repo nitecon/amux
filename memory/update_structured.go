@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -134,9 +135,22 @@ func verifiedCurrentSnapshot(record storage.GatewayMemory, project string, state
 	if err != nil {
 		return nil, err
 	}
-	envelope, err = ProjectLegacyOKFEnvelope(envelope, project)
-	if err != nil {
-		return nil, err
+	// The envelope is already validated and normalized. Projecting an unchanged
+	// scope would render and validate the same document a second time.
+	var scope struct {
+		AgentMemory struct {
+			Scope   string `json:"scope"`
+			Project string `json:"project"`
+		} `json:"x-agent-memory"`
+	}
+	matchingScope := json.Unmarshal(snapshot.Fields["okf"], &scope) == nil && scope.AgentMemory.Project == project &&
+		((project == GlobalScopeIdent && scope.AgentMemory.Scope == "global") ||
+			(project != "" && project != GlobalScopeIdent && projectid.NormalizeIdent(project) == project && scope.AgentMemory.Scope == "project"))
+	if !matchingScope {
+		envelope, err = ProjectLegacyOKFEnvelope(envelope, project)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if !memoryOKFMatches(PushItem{OKF: envelope}, record) {
 		return nil, fmt.Errorf("stored OKF and snapshot differ")
