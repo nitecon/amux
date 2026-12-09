@@ -180,7 +180,7 @@ func (s *Store) QueueWorkerEvent(ctx context.Context, id string, event conversat
 		if err := checkWorkerHandoffFence(ctx, tx, id, true); err != nil {
 			return err
 		}
-		if r.PendingInstanceID != "" {
+		if r.PendingInstanceID != "" && !conversation.IsWorkerLifecycle(event) {
 			return ErrConversationConflict
 		}
 		if event.Kind == "session_ready" && r.NativeSessionID == "" {
@@ -196,7 +196,7 @@ func (s *Store) QueueWorkerEvent(ctx context.Context, id string, event conversat
 			}
 			r.NativeSessionID = event.SessionID
 		}
-		if r.NativeSessionID == "" || r.NativeSessionID != event.SessionID {
+		if r.NativeSessionID != event.SessionID || (r.NativeSessionID == "" && !conversation.IsWorkerLifecycle(event)) {
 			return ErrConversationConflict
 		}
 		_, err := tx.ExecContext(ctx, "INSERT INTO amux_thread_worker_outbox(run_id,kind,id,payload) VALUES(?,'event',?,?)", id, eventID, string(raw))

@@ -22,6 +22,10 @@ func TestMain(m *testing.M) {
 }
 
 func runFixture() int {
+	if os.Getenv("AMUX_CLAUDE_FAIL_START") == "1" {
+		fmt.Fprintln(os.Stderr, "claude fixture startup diagnostic")
+		return 7
+	}
 	sessionID := "native-new-session"
 	args := strings.Join(os.Args, " ")
 	if strings.Contains(args, "--resume saved-session") {
@@ -111,6 +115,10 @@ func runFixture() int {
 				continue
 			}
 		case "user":
+			if os.Getenv("AMUX_CLAUDE_FAIL_TURN") == "1" {
+				fmt.Fprintln(os.Stderr, "claude fixture runtime diagnostic")
+				return 7
+			}
 			if !send(map[string]any{"type": "system", "subtype": "init", "session_id": sessionID}) {
 				return 27
 			}
@@ -180,6 +188,26 @@ func runFixture() int {
 		}
 	}
 	return 0
+}
+
+func TestClaudeStartupFailureIncludesProcessStderr(t *testing.T) {
+	_, err := Start(t.Context(), Config{Directory: t.TempDir(), Command: []string{os.Args[0], "--"}, Env: append(os.Environ(), "AMUX_CLAUDE_FIXTURE=1", "AMUX_CLAUDE_FAIL_START=1", "GORACE=atexit_sleep_ms=0")}, func(context.Context, conversation.Event) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "claude fixture startup diagnostic") {
+		t.Fatalf("startup error: %v", err)
+	}
+}
+
+func TestClaudeSessionErrorIncludesProcessStderr(t *testing.T) {
+	s, err := Start(t.Context(), Config{Directory: t.TempDir(), Command: []string{os.Args[0], "--"}, Env: append(os.Environ(), "AMUX_CLAUDE_FIXTURE=1", "AMUX_CLAUDE_FAIL_TURN=1", "GORACE=atexit_sleep_ms=0")}, func(context.Context, conversation.Event) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_, _ = s.Prompt(t.Context(), "trigger failure")
+	<-s.Done()
+	if err := s.Err(); err == nil || !strings.Contains(err.Error(), "claude fixture runtime diagnostic") {
+		t.Fatalf("session error: %v", err)
+	}
 }
 
 func startFixture(t *testing.T, resume string, fixtureEnv ...string) (*Session, <-chan conversation.Event) {

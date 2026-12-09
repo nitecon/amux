@@ -88,8 +88,9 @@ func TestSuccessfulIdleFollowUpBacksOffAndReleasesCapacity(t *testing.T) {
 	}
 	poolCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
+	retryTime := time.Now()
 	go func() {
-		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+		done <- runPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond}, func() time.Time { return retryTime })
 	}()
 	defer func() {
 		stop()
@@ -168,8 +169,9 @@ func TestSuccessfulIdleFollowUpBacksOffAndReleasesCapacity(t *testing.T) {
 	if err := client.Enqueue(ctx, pool.Project, initial.ConversationID, followID, conversation.Command{Kind: "prompt", Text: "pending follow up"}); err != nil {
 		t.Fatal(err)
 	}
+	var resumed storage.WorkerRun
 	select {
-	case <-followUpRun:
+	case resumed = <-followUpRun:
 	case <-ctx.Done():
 		t.Fatal("successful follow-up provider did not open")
 	}
@@ -179,7 +181,7 @@ func TestSuccessfulIdleFollowUpBacksOffAndReleasesCapacity(t *testing.T) {
 			return false, err
 		}
 		for _, agent := range presence {
-			if agent.Origin.SessionID == initial.Owner.SessionID && !agent.Busy && agent.AutoAssign {
+			if agent.Origin == resumed.Owner && agent.State == "idle" && !agent.Busy && agent.AutoAssign {
 				return true, nil
 			}
 		}
@@ -220,7 +222,7 @@ func TestSuccessfulIdleFollowUpBacksOffAndReleasesCapacity(t *testing.T) {
 		}
 		idle := false
 		for _, agent := range presence {
-			if agent.Origin.SessionID == initial.Owner.SessionID && !agent.Busy && agent.AutoAssign {
+			if agent.Origin == resumed.Owner && agent.State == "idle" && !agent.Busy && agent.AutoAssign {
 				idle = true
 			}
 		}
@@ -318,13 +320,15 @@ func testFailedFollowUpDoesNotStarveAssignments(t *testing.T, streamed bool) {
 	poolCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	var watchDone chan struct{}
+	var retryNanos atomic.Int64
+	retryNanos.Store(time.Now().UnixNano())
 	if streamed {
 		watchDone = make(chan struct{})
 		go func() { defer close(watchDone); WatchAssignments(poolCtx, local, client) }()
 	}
 	go func() {
 		defer close(done)
-		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, StreamAssignments: streamed, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+		done <- runPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, StreamAssignments: streamed, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond}, func() time.Time { return time.Unix(0, retryNanos.Load()) })
 	}()
 	defer func() {
 		stop()
@@ -395,6 +399,19 @@ func testFailedFollowUpDoesNotStarveAssignments(t *testing.T, streamed bool) {
 	if got := followUpAttempts.Load(); got != 1 {
 		t.Fatalf("follow-up retried %d times during backoff", got)
 	}
+	wait("failed follow-up releases capacity", func() bool {
+		p, e := remote.Presence(ctx, pool.Project)
+		if e != nil {
+			return false
+		}
+		for _, agent := range p {
+			if agent.Origin.SessionID == firstRun.Owner.SessionID && agent.State == "idle" && agent.AutoAssign && !agent.Busy {
+				return true
+			}
+		}
+		return false
+	})
+	retryNanos.Add(int64(2 * time.Second))
 	wait("follow-up retry after backoff", func() bool { return followUpAttempts.Load() >= 2 })
 	second, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "second", Reporter: "test"}, nil)
 	if err != nil {

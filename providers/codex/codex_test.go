@@ -20,6 +20,10 @@ func TestNativeCodexFixture(t *testing.T) {
 	if os.Getenv("AMUX_CODEX_FIXTURE") != "1" {
 		return
 	}
+	if os.Getenv("AMUX_CODEX_FAIL_START") == "1" {
+		fmt.Fprintln(os.Stderr, "codex fixture startup diagnostic")
+		os.Exit(7)
+	}
 	info, _ := os.Stdin.Stat()
 	if info.Mode()&os.ModeCharDevice != 0 {
 		os.Exit(10)
@@ -83,6 +87,10 @@ func TestNativeCodexFixture(t *testing.T) {
 			send(map[string]any{"method": "thread/started", "params": map[string]any{"thread": map[string]any{"id": thread}}})
 			respond(map[string]any{"thread": map[string]any{"id": thread, "status": map[string]any{"type": "idle"}, "turns": []any{}}})
 		case "turn/start":
+			if os.Getenv("AMUX_CODEX_FAIL_TURN") == "1" {
+				fmt.Fprintln(os.Stderr, "codex fixture runtime diagnostic")
+				os.Exit(7)
+			}
 			var params struct {
 				ID    string                        `json:"threadId"`
 				Input []struct{ Type, Text string } `json:"input"`
@@ -181,6 +189,26 @@ func TestNativeCodexFixture(t *testing.T) {
 		}
 	}
 	os.Exit(0)
+}
+
+func TestCodexStartupFailureIncludesProcessStderr(t *testing.T) {
+	_, err := Start(t.Context(), Config{Directory: t.TempDir(), Command: []string{os.Args[0], "-test.run=^TestNativeCodexFixture$"}, Env: append(os.Environ(), "AMUX_CODEX_FIXTURE=1", "AMUX_CODEX_FAIL_START=1", "GORACE=atexit_sleep_ms=0")}, func(context.Context, conversation.Event) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "codex fixture startup diagnostic") {
+		t.Fatalf("startup error: %v", err)
+	}
+}
+
+func TestCodexSessionErrorIncludesProcessStderr(t *testing.T) {
+	s, err := Start(t.Context(), Config{Directory: t.TempDir(), Command: []string{os.Args[0], "-test.run=^TestNativeCodexFixture$"}, Env: append(os.Environ(), "AMUX_CODEX_FIXTURE=1", "AMUX_CODEX_FAIL_TURN=1", "GORACE=atexit_sleep_ms=0")}, func(context.Context, conversation.Event) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_, _ = s.Prompt(t.Context(), "trigger failure")
+	<-s.Done()
+	if err := s.Err(); err == nil || !strings.Contains(err.Error(), "codex fixture runtime diagnostic") {
+		t.Fatalf("session error: %v", err)
+	}
 }
 
 func TestCodexErrorNotificationRequiresEssentialFields(t *testing.T) {

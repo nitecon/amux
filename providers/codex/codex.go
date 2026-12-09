@@ -42,6 +42,7 @@ type permission struct {
 type Session struct {
 	ctx            context.Context
 	peer           *rpc.Peer
+	process        *process.Process
 	sink           conversation.Sink
 	mu             sync.Mutex
 	id             string
@@ -79,9 +80,9 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	s := &Session{ctx: ctx, sink: sink, id: config.ResumeID, pending: map[string]permission{}, cancelTimeout: timeout}
+	s := &Session{ctx: ctx, sink: sink, id: config.ResumeID, pending: map[string]permission{}, cancelTimeout: timeout, process: child}
 	s.peer = rpc.New(ctx, child, rpc.Options{OmitVersion: true}, s.handle)
-	fail := func(err error) (*Session, error) { s.Close(); return nil, err }
+	fail := func(err error) (*Session, error) { s.Close(); return nil, child.Diagnostics(err) }
 	timeout = config.OpenTimeout
 	if timeout <= 0 {
 		timeout = 15 * time.Second
@@ -211,8 +212,14 @@ func tomlString(value string) string {
 }
 func (s *Session) ID() string            { s.mu.Lock(); defer s.mu.Unlock(); return s.id }
 func (s *Session) Done() <-chan struct{} { return s.peer.Done() }
-func (s *Session) Err() error            { return s.peer.Err() }
-func (s *Session) Close() error          { s.mu.Lock(); s.closed = true; s.mu.Unlock(); return s.peer.Close() }
+func (s *Session) Err() error {
+	err := s.peer.Err()
+	if err != nil {
+		_ = s.process.Close()
+	}
+	return s.process.Diagnostics(err)
+}
+func (s *Session) Close() error { s.mu.Lock(); s.closed = true; s.mu.Unlock(); return s.peer.Close() }
 func (s *Session) emit(ctx context.Context, event conversation.Event) error {
 	s.eventMu.Lock()
 	defer s.eventMu.Unlock()

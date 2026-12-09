@@ -117,6 +117,35 @@ func TestWorkerInstanceRecoveryRequiresDrainedOutbox(t *testing.T) {
 	}
 }
 
+func TestWorkerLifecycleQueuesBeforeBindingAndDuringPendingInstance(t *testing.T) {
+	ctx := context.Background()
+	s, run := workerRunFixture(t)
+	if _, err := s.PrepareWorkerInstance(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []conversation.Event{
+		{Kind: "state", Status: "worker_starting"},
+		{Kind: "local_error", Status: "worker_failed", Text: "startup failed"},
+	} {
+		if _, err := s.QueueWorkerEvent(ctx, run.ID, event); err != nil {
+			t.Fatalf("queue %+v: %v", event, err)
+		}
+	}
+	for _, event := range []conversation.Event{
+		{Kind: "local_error", Text: "not lifecycle"},
+		{Kind: "state", Status: "worker_starting", SessionID: "other"},
+		{Kind: "session_ready", SessionID: "native"},
+	} {
+		if _, err := s.QueueWorkerEvent(ctx, run.ID, event); !errors.Is(err, ErrConversationConflict) {
+			t.Fatalf("queue %+v: got %v", event, err)
+		}
+	}
+	entries, err := s.WorkerOutbox(ctx, run.ID, 100)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("outbox = %+v, %v", entries, err)
+	}
+}
+
 func TestWorkerRunLeaseRejectsDuplicateAndReleasesOnce(t *testing.T) {
 	s := testStore(t)
 	release, err := s.AcquireWorkerRun("run")

@@ -1,9 +1,13 @@
 package process
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -23,8 +27,41 @@ func TestProcessFixture(t *testing.T) {
 	case "hang":
 		io.Copy(io.Discard, os.Stdin)
 		time.Sleep(time.Hour)
+	case "stderr":
+		io.WriteString(os.Stderr, strings.Repeat("x", 2*stderrTailLimit)+" final diagnostic")
+		os.Exit(7)
 	}
 	os.Exit(1)
+}
+
+func TestProcessCapturesBoundedStderrAndPreservesProvidedWriter(t *testing.T) {
+	var output bytes.Buffer
+	p, err := Start(t.Context(), Options{Command: []string{os.Args[0], "-test.run=^TestProcessFixture$"}, Directory: t.TempDir(), Env: append(os.Environ(), "AMUX_PROCESS_FIXTURE=1", "AMUX_PROCESS_MODE=stderr"), Stderr: &output})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Close(); err == nil {
+		t.Fatal("expected failed child")
+	}
+	if output.Len() != 2*stderrTailLimit+len(" final diagnostic") {
+		t.Fatalf("stderr writer got %d bytes", output.Len())
+	}
+	cause := errors.New("protocol failed")
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := p.Diagnostics(cause)
+			if !errors.Is(err, cause) || !strings.HasSuffix(err.Error(), " final diagnostic") || len(err.Error()) > stderrTailLimit+100 {
+				t.Errorf("diagnostic length=%d err=%v", len(err.Error()), err)
+			}
+		}()
+	}
+	wg.Wait()
+	if p.Diagnostics(nil) != nil {
+		t.Fatal("diagnostics added to success")
+	}
 }
 func processFixture(t *testing.T, mode string, ctx context.Context) *Process {
 	t.Helper()

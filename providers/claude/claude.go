@@ -117,7 +117,7 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 		s.cancelTimeout = 5 * time.Second
 	}
 	go s.readLoop()
-	fail := func(err error) (*Session, error) { s.Close(); return nil, err }
+	fail := func(err error) (*Session, error) { s.Close(); return nil, child.Diagnostics(err) }
 	openCtx, cancel := context.WithTimeout(sessionCtx, s.openTimeout)
 	defer cancel()
 	if _, err = s.requestControl(openCtx, map[string]any{"subtype": "initialize"}); err != nil {
@@ -399,6 +399,7 @@ func (s *Session) readLoop() {
 	if processErr := s.process.Close(); readErr == nil && processErr != nil {
 		readErr = processErr
 	}
+	readErr = s.process.Diagnostics(readErr)
 	s.mu.Lock()
 	s.readerErr = readErr
 	for id, request := range s.pending {

@@ -19,6 +19,20 @@ type Event struct {
 	Data       json.RawMessage    `json:"data,omitempty"`
 	Options    []PermissionOption `json:"options,omitempty"`
 }
+
+// IsWorkerLifecycle identifies host lifecycle events, which may precede a
+// provider session and do not imply task progress.
+func IsWorkerLifecycle(event Event) bool {
+	switch event.Kind {
+	case "state":
+		return event.Status == "worker_starting" || event.Status == "worker_connected" || event.Status == "worker_disconnected" || event.Status == "worker_stopped"
+	case "local_error":
+		return event.Status == "worker_failed"
+	default:
+		return false
+	}
+}
+
 type PermissionOption struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 )
@@ -22,7 +23,7 @@ func preloadConversation(ctx context.Context, client *gatewayclient.Client, run 
 	encode := json.NewEncoder(&history)
 	fresh := run.NativeSessionID == ""
 	err = client.ReplayConversation(ctx, *thread, 0, func(entry storage.ConversationEvent) error {
-		if fresh {
+		if fresh && !conversation.IsWorkerLifecycle(entry.Event) {
 			return encode.Encode(entry)
 		}
 		return nil

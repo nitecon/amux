@@ -39,6 +39,10 @@ var poolGuards sync.Map
 // Run. Slot state is the recovery record: active runs resume in place, while
 // idle slots may adopt one server assignment at a time.
 func RunPool(parent context.Context, config PoolConfig) error {
+	return runPool(parent, config, time.Now)
+}
+
+func runPool(parent context.Context, config PoolConfig, retryNow func() time.Time) error {
 	if config.Store == nil || config.Client == nil || config.PoolID == "" {
 		return fmt.Errorf("worker pool requires local journal, gateway and pool ID")
 	}
@@ -81,7 +85,7 @@ func RunPool(parent context.Context, config PoolConfig) error {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			if err := runPoolSlot(ctx, config, *pool, slot); err != nil && (ctx.Err() == nil || !errors.Is(err, ctx.Err())) {
+			if err := runPoolSlot(ctx, config, *pool, slot, retryNow); err != nil && (ctx.Err() == nil || !errors.Is(err, ctx.Err())) {
 				result := fmt.Errorf("worker pool slot %s: %w", slot.ID, err)
 				log.Error().Err(result).Msg("worker pool slot stopped")
 				results <- result
@@ -134,7 +138,7 @@ func poolMachineMetadata() (string, *string) {
 	return agent.MachineMetadata()
 }
 
-func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool, initial storage.WorkerPoolSlot) error {
+func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool, initial storage.WorkerPoolSlot, retryNow func() time.Time) error {
 	var presenceMu sync.Mutex
 	report := func(ctx context.Context, slot storage.WorkerPoolSlot, busy bool) error {
 		presenceMu.Lock()
@@ -238,7 +242,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		changes = config.Store.WorkerTaskChanges()
 	}
 	startFollowUp := func(polled bool) error {
-		if !polled || time.Now().Before(followUpRetryAt) {
+		if !polled || retryNow().Before(followUpRetryAt) {
 			return nil
 		}
 		id, err := pendingPoolFollowUp(ctx, config, pool, slot)
@@ -301,7 +305,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				} else {
 					followUpDelay = min(2*followUpDelay, 30*time.Second)
 				}
-				followUpRetryAt = time.Now().Add(followUpDelay)
+				followUpRetryAt = retryNow().Add(followUpDelay)
 			} else {
 				followUpDelay = 0
 				followUpRetryAt = time.Time{}

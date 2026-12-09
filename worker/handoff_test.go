@@ -357,11 +357,40 @@ func TestRunFinalizesStagedHandoffBeforeOpeningProvider(t *testing.T) {
 	}
 }
 
+type competingHandoffTransport struct {
+	mu             sync.Mutex
+	beforeReassign func(context.Context) error
+}
+
+func (t *competingHandoffTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/reassign") {
+		t.mu.Lock()
+		fn := t.beforeReassign
+		t.beforeReassign = nil
+		t.mu.Unlock()
+		if fn != nil {
+			if err := fn(request.Context()); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return http.DefaultTransport.RoundTrip(request)
+}
+
 func TestRunObservesIdleHandoffStagedThroughSecondJournalHandle(t *testing.T) {
+	testRunIdleHandoff(t, false)
+}
+
+func TestRunCompetingHandoffDoesNotPublishAfterOwnershipLost(t *testing.T) {
+	testRunIdleHandoff(t, true)
+}
+
+func testRunIdleHandoff(t *testing.T, competing bool) {
 	setupCtx := t.Context()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, setupCtx, "github.com/example/native-pool", true, http.DefaultTransport)
+	transport := &competingHandoffTransport{}
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, setupCtx, "github.com/example/native-pool", true, transport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
@@ -431,6 +460,20 @@ func TestRunObservesIdleHandoffStagedThroughSecondJournalHandle(t *testing.T) {
 		t.Fatal(err)
 	}
 	request.Proof.Confirmed = true
+	if competing {
+		transport.mu.Lock()
+		transport.beforeReassign = func(ctx context.Context) error {
+			if _, err := remote.TransitionTask(ctx, pool.Project, task.ID, "todo", &current.Owner); err != nil {
+				return err
+			}
+			if _, err := remote.TransitionTask(ctx, pool.Project, task.ID, "in_progress", &target); err != nil {
+				return err
+			}
+			_, err := remote.CreateConversation(ctx, pool.Project, task.ID, &target)
+			return err
+		}
+		transport.mu.Unlock()
+	}
 	acceptance, err := StageTaskHandoff(runCtx, client, HandoffBinding{JournalPath: current.JournalPath, RunID: current.ID,
 		Project: current.Project, ConversationID: current.ConversationID, Directory: current.Directory, Owner: current.Owner}, task.ID, *request)
 	if err != nil || acceptance == nil || acceptance.Status != "accepted_pending" {
@@ -443,6 +486,17 @@ func TestRunObservesIdleHandoffStagedThroughSecondJournalHandle(t *testing.T) {
 		}
 	case <-runCtx.Done():
 		t.Fatal("idle worker did not observe externally staged handoff")
+	}
+	if competing {
+		outbox, err := local.WorkerOutbox(runCtx, current.ID, 100)
+		if err != nil || len(outbox) != 0 {
+			t.Fatalf("fenced outbox: %+v %v", outbox, err)
+		}
+		final, err := client.Task(runCtx, pool.Project, task.ID)
+		if err != nil || final.OwnerOrigin == nil || *final.OwnerOrigin != target {
+			t.Fatalf("competing owner: %+v %v", final, err)
+		}
+		return
 	}
 	saved, err := local.WorkerHandoff(runCtx, current.ID)
 	if err != nil || saved == nil || saved.State != storage.WorkerHandoffCompleted {
