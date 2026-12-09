@@ -22,9 +22,12 @@ revisions or duplicate original snapshot bodies are added to live memories.
 A private destination simulation accepted 2,969 records: 611 new records and
 2,358 explicit mappings. A repeated pass returned all 2,969 unchanged. The
 authenticated live import then returned the same creation/mapping counts and
-verified all 36 batches through non-counting reads. Live retry, cross-device
-verification and source cleanup are separate gates. Source stores have not
-been removed.
+verified all 36 batches through non-counting reads. Live retry returned all
+2,969 unchanged and verified all 36 batches. Independent reconciliation matched
+current scopes, bodies, types, tags, timestamps, IDs, client links, and source
+access contributions. A rebuild projected all 4,539 active native memories
+without conflicts. Live cross-device acceptance and source cleanup remain
+separate gates. Source stores have not been removed.
 
 ## Knowledge owner dependencies
 
@@ -51,8 +54,16 @@ Do not modify another checkout from the Amux migration.
 
 This is a local inventory, not proof of every device's source state. Source
 stores remain read-only until their owners verify the corresponding imports.
-The user requested a direct temporary SRE agent, rather than a persistent SRE
-delegation, for operational investigation.
+The user approved a direct temporary SRE agent, rather than a persistent SRE
+delegation. SRE's 177 observations and 178 Git versions were imported and pushed
+to its main branch at `c64cd8e9fa9c716c026d37d9d624f94150d03450`. Independent
+current-data and Git-history checks passed, and an identical retry changed
+nothing. SRE has no configured CI workflows or checks.
+
+The other 162 observations have accepted owning-project delegations constrained
+to Linux, where their source stores reside. The latest native session inventory
+found no enrolled Linux sessions for these ten projects. Queued delegation is
+not evidence of execution or completed import.
 
 ## Installed guidance and release transition
 
@@ -62,9 +73,11 @@ those generated entries without deleting unrelated hooks or preferences.
 `memory setup hooks --remove` is the supported memory hook removal operation;
 the installed agent-tools version has no skill removal command. The shipped
 Amux skill and enrolled-session MCP instructions describe the native tools.
+Two active dream-related cron entries also depend on the old applications;
+their owners must retire or replace those jobs before deleting the binaries.
 The installed guidance audit does not cover other fleet machines.
 
-The v0.13.1 updater requires the old helper payload. Use the official installer
+Helper-retaining updaters require the old helper payload. Use the official installer
 for the first helper-free release, as described in [updates](updates.md).
 The user performs fleet installs and restarts. Publication, installed revisions,
 and both providers' actual task/review/handoff/later-work execution require

@@ -16,9 +16,9 @@ In the desktop app, save any work in running sessions, open **Settings → Updat
 and choose **Update now**. Amux downloads and verifies the package for your
 platform, installs it, and restarts automatically.
 
-To upgrade from v0.13.1 to the first release without the legacy helper
+To upgrade from a helper-retaining release to the first release without the legacy helper
 executables, stop Amux and use the [official installer](../README.md#get-started)
-for your platform. The v0.13.1 updater requires those executables in the new
+for your platform. The helper-retaining updater requires those executables in the new
 package and cannot install the helper-free release. Subsequent helper-free
 releases support the normal updater. Linux and Windows installers remove only
 unchanged helper files verified against the previous bundle's checksums;

@@ -81,7 +81,11 @@ func flush(ctx context.Context, store *storage.Store, client *gatewayclient.Clie
 			return nil
 		}
 		for _, entry := range entries {
-			sequence, err := client.Publish(ctx, *r, entry)
+			publication, err := lifecyclePublisher(ctx, client, *r, entry)
+			if err != nil {
+				return err
+			}
+			sequence, err := client.Publish(ctx, publication, entry)
 			if err != nil {
 				return err
 			}
@@ -91,7 +95,7 @@ func flush(ctx context.Context, store *storage.Store, client *gatewayclient.Clie
 			if observe != nil && entry.Kind == "event" {
 				var event conversation.Event
 				if err := json.Unmarshal(entry.Payload, &event); err == nil {
-					observe(*r, entry.ID, event)
+					observe(publication, entry.ID, event)
 				}
 			}
 		}
@@ -158,9 +162,42 @@ func Run(parent context.Context, config Config) (runErr error) {
 			return nil
 		}
 	}
-	if err := retry(parent, func() error { return Flush(parent, config.Store, config.Client, config.RunID) }); err != nil {
+	phase := "connect"
+	backgroundFailure := false
+	handedOff := false
+	defer func() {
+		if handedOff {
+			return
+		}
+		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
+		defer cancel()
+		// Handoff owns its own final publication barrier. Do not append behind
+		// it or report a successfully transferred task as a worker failure.
+		handoff, err := config.Store.WorkerHandoff(finishCtx, config.RunID)
+		if err != nil {
+			runErr = errors.Join(runErr, err)
+			return
+		}
+		if handoff != nil {
+			return
+		}
+		status := "worker_stopped"
+		if runErr != nil && (parent.Err() == nil || backgroundFailure || (!errors.Is(runErr, context.Canceled) && !errors.Is(runErr, context.DeadlineExceeded))) {
+			status = "worker_failed"
+		}
+		if err := recordLifecycle(finishCtx, config, phase, status, runErr); err != nil {
+			runErr = errors.Join(runErr, err)
+			return
+		}
+		runErr = errors.Join(runErr, flushWithLifecycle(finishCtx, config))
+	}()
+	if err := recordLifecycle(parent, config, phase, "worker_starting", nil); err != nil {
 		return err
 	}
+	if err := flushWithLifecycle(parent, config); err != nil {
+		return err
+	}
+	phase = "prepare"
 	planned, err := config.Store.PrepareWorkerInstance(parent, config.RunID)
 	if err != nil {
 		return err
@@ -176,6 +213,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 			return resumeWorker(ctx, config, planned, owner)
 		}
 	}
+	phase = "claim"
 	r, err := takeover(parent, planned, owner)
 	if err != nil {
 		return err
@@ -203,6 +241,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 		// Foreground I/O may report cancellation after a background failure
 		// cancels the run, before the main loop can consume that failure.
 		cause := context.Cause(ctx)
+		backgroundFailure = cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) && !errors.Is(cause, errPoolTaskFinished)
 		if parent.Err() == nil && errors.Is(runErr, context.Canceled) && cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, errPoolTaskFinished) {
 			runErr = errors.Join(runErr, cause)
 		}
@@ -221,17 +260,12 @@ func Run(parent context.Context, config Config) (runErr error) {
 			_ = config.Maintenance(maintenanceCtx, *r)
 			cancel()
 		}
-		if config.followUp && parent.Err() == nil {
-			// Publish the final result while this engine still owns the journal.
-			if err := retry(parent, func() error { return flush(parent, config.Store, config.Client, r.ID, config.Observe) }); err != nil {
-				runErr = errors.Join(runErr, err)
-			}
-		}
 		if config.AdvertisePresence {
 			omitRunPresence(config.Client, config.Store, r.ID, clientRun)
 		}
 	}()
 	if config.AdvertisePresence {
+		phase = "presence"
 		current, report, hostname, reportErr := nextRunPresence(parent, config.Store, r.ID, clientRun, false)
 		if reportErr != nil {
 			return reportErr
@@ -240,7 +274,38 @@ func Run(parent context.Context, config Config) (runErr error) {
 			return reportErr
 		}
 	}
-	checkoutLease, err = taskCheckout(parent, config.Client, r, config.checkoutReserved, config.followUp)
+	failures := make(chan error, 3)
+	launch := func(fn func() error) {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			if err := fn(); err != nil && ctx.Err() == nil {
+				select {
+				case failures <- err:
+				case <-ctx.Done():
+				}
+				cancelRun(err)
+			}
+		}()
+	}
+	launch(func() error {
+		for {
+			changed := config.Store.ConversationChanges()
+			if err := flushWithLifecycle(ctx, config); err != nil {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-changed:
+			}
+		}
+	})
+	phase = "checkout"
+	if err := recordLifecycle(ctx, config, phase, "worker_starting", nil); err != nil {
+		return err
+	}
+	checkoutLease, err = taskCheckout(ctx, config.Client, r, config.checkoutReserved, config.followUp)
 	if err != nil {
 		if parent.Err() != nil {
 			return nil
@@ -251,23 +316,16 @@ func Run(parent context.Context, config Config) (runErr error) {
 		instructions string
 		watermark    int64
 	}
-	history, err := retryValue(parent, func() (preload, error) {
-		instructions, watermark, err := preloadConversation(parent, config.Client, r)
+	phase = "preload"
+	if err := recordLifecycle(ctx, config, phase, "worker_starting", nil); err != nil {
+		return err
+	}
+	history, err := retryValue(ctx, func() (preload, error) {
+		instructions, watermark, err := preloadConversation(ctx, config.Client, r)
 		return preload{instructions, watermark}, err
 	})
 	if err != nil {
 		return err
-	}
-	failures := make(chan error, 3)
-	launch := func(fn func() error) {
-		group.Add(1)
-		go func() {
-			defer group.Done()
-			if err := fn(); err != nil && ctx.Err() == nil {
-				failures <- err
-				cancelRun(err)
-			}
-		}()
 	}
 	if config.AdvertisePresence && !config.followUp {
 		launch(func() error {
@@ -331,32 +389,40 @@ func Run(parent context.Context, config Config) (runErr error) {
 		}
 		return nil
 	}
+	phase = "provider_start"
+	if err := recordLifecycle(ctx, config, phase, "worker_starting", nil); err != nil {
+		return err
+	}
 	opened, err := config.Open(ctx, *r, sink)
 	if err != nil {
 		return err
 	}
 	session = opened
+	if err := recordLifecycle(ctx, config, phase, "worker_connected", nil); err != nil {
+		return err
+	}
+	phase = "running"
 	launch(func() error {
-		for {
-			changed := config.Store.ConversationChanges()
-			if err := retry(ctx, func() error { return flush(ctx, config.Store, config.Client, r.ID, config.Observe) }); err != nil {
-				return err
-			}
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-changed:
-			}
-		}
-	})
-	launch(func() error {
+		disconnected := false
 		return retry(ctx, func() error {
 			current, err := config.Store.WorkerRun(ctx, r.ID)
 			if err != nil {
 				return err
 			}
 			current.EventCursor = max(current.EventCursor, history.watermark)
-			return config.Client.Watch(ctx, *current, func(c storage.ConversationCommand) error { return config.Store.ObserveWorkerCommand(ctx, r.ID, c) })
+			err = config.Client.WatchWithReady(ctx, *current, func(c storage.ConversationCommand) error {
+				return config.Store.ObserveWorkerCommand(ctx, r.ID, c)
+			}, func() error {
+				disconnected = false
+				return recordLifecycle(ctx, config, "gateway_stream", "worker_connected", nil)
+			})
+			if err != nil && ctx.Err() == nil && gatewayclient.Retryable(err) && !disconnected {
+				disconnected = true
+				if saveErr := recordLifecycle(ctx, config, "gateway_stream", "worker_disconnected", err); saveErr != nil {
+					return saveErr
+				}
+			}
+			return err
 		})
 	})
 	if config.AdvertisePresence {
@@ -614,6 +680,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 					return finishErr
 				}
 				if done {
+					handedOff = true
 					return nil
 				}
 			}
@@ -637,6 +704,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 					return finishErr
 				}
 				if done {
+					handedOff = true
 					return nil
 				}
 			}

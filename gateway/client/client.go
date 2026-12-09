@@ -421,6 +421,12 @@ func (c *Client) Stream(ctx context.Context, project, id string, cursor Cursor, 
 // Watch binds the shared stream to one exact worker origin. Transcript output
 // is already journaled locally; only command snapshots need a callback here.
 func (c *Client) Watch(ctx context.Context, r storage.WorkerRun, observe func(storage.ConversationCommand) error) error {
+	return c.WatchWithReady(ctx, r, observe, nil)
+}
+
+// WatchWithReady reports a connection only after the gateway confirms the
+// expected conversation generation and execution owner.
+func (c *Client) WatchWithReady(ctx context.Context, r storage.WorkerRun, observe func(storage.ConversationCommand) error, ready func() error) error {
 	if observe == nil {
 		return fmt.Errorf("worker command observer is required")
 	}
@@ -429,6 +435,9 @@ func (c *Client) Watch(ctx context.Context, r storage.WorkerRun, observe func(st
 		case "ready", "owner":
 			if frame.Owner == nil || *frame.Owner != r.Owner {
 				return &HTTPError{Status: 409}
+			}
+			if frame.Type == "ready" && ready != nil {
+				return ready()
 			}
 		case "reset":
 			return &HTTPError{Status: 409}

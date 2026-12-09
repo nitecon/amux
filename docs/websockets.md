@@ -72,6 +72,30 @@ Redis remains a stub.
 
 ## Client delivery
 
+Worker lifecycle diagnostics use the conversation's existing ordered local
+SQLite outbox and WebSocket append protocol, alongside provider output. They
+carry the conversation's execution owner and generation; its task binding also
+applies to these diagnostics. An acknowledgment removes the local outbox entry.
+Replaying an entry after a lost acknowledgment preserves its event ID and does
+not create a second gateway event.
+
+The worker records startup phases (connect, checkout, preload, provider start),
+provider connection, termination, and gateway append/subscription outages and
+recovery. A startup failure can precede the provider's native session ID. Only
+these worker diagnostics may be appended without that ID; ordinary provider
+output still requires the exact native session binding. Codex and Claude failures
+include a bounded stderr tail, and each diagnostic is limited to 64 KiB.
+Offline diagnostics remain in the local outbox until the gateway is reachable;
+the final shutdown flush has a five-second budget. Unsaved diagnostics from older
+workers cannot be reconstructed by the gateway.
+
+Connection diagnostics do not count as task progress, resume stalled tasks, or
+report task completion. A disconnected stream also leaves pending approval
+requests intact; a stopped or failed worker clears them in the UI. Handoff retains
+its existing publication barrier and never appends diagnostics from a fenced
+former execution. Upgrade both gateway and viewing clients to display startup
+events that precede the native session binding.
+
 The desktop keeps a notification consumer ID in navigation preferences, scoped
 to its gateway and enrolled node when available. It shows each global notice as
 a desktop notification and acknowledges it after handing it to the UI.

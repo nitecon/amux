@@ -478,7 +478,7 @@ func (s *Store) AppendThreadEvent(ctx context.Context, project, id string, gener
 		if c.Owner != actor {
 			return ErrTaskOwnership
 		}
-		if c.Generation != generation || c.NativeSessionID == "" || c.NativeSessionID != event.SessionID {
+		if c.Generation != generation {
 			return ErrConversationConflict
 		}
 		var stored string
@@ -503,6 +503,9 @@ func (s *Store) AppendThreadEvent(ctx context.Context, project, id string, gener
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if c.NativeSessionID != event.SessionID || (c.NativeSessionID == "" && !conversation.IsWorkerLifecycle(event)) {
+			return ErrConversationConflict
+		}
 		e.Author, err = readAgentAttribution(ctx, tx, project, actor)
 		if err != nil {
 			return err
@@ -517,7 +520,7 @@ func (s *Store) AppendThreadEvent(ctx context.Context, project, id string, gener
 		e.Sequence = c.Watermark + 1
 		e.CreatedAt = time.Now().UnixMilli()
 		_, err = tx.ExecContext(ctx, "INSERT INTO amux_thread_events(conversation_id,sequence,event_id,event_json,created_at,instance_id,author_json) VALUES(?,?,?,?,?,?,?)", id, e.Sequence, eventID, string(raw), e.CreatedAt, actor.InstanceID, string(author))
-		if err == nil && event.Kind != "user_message" && event.Kind != "session_ready" && event.Kind != "closed" {
+		if err == nil && !conversation.IsWorkerLifecycle(event) && event.Kind != "user_message" && event.Kind != "session_ready" && event.Kind != "closed" {
 			resumed, err = resumeStalledTask(ctx, tx, c.TaskID, &actor)
 		}
 		result = &e
