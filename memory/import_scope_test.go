@@ -1,12 +1,101 @@
 package memory
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/nitecon/amux/storage"
 )
+
+func TestVerifiedCurrentSnapshotScopeProjectionParity(t *testing.T) {
+	projectSource := strings.ReplaceAll(pinnedLegacySnapshot, `"__global__"`, `"alpha"`)
+	projectSource = strings.Replace(projectSource, `"scope":"global"`, `"scope":"project"`, 1)
+	unscopedSource := strings.ReplaceAll(pinnedLegacySnapshot, `"project":"__global__"`, `"project":null`)
+	unscopedSource = strings.Replace(unscopedSource, `"scope":"global"`, `"scope":"unscoped"`, 1)
+	for _, tc := range []struct {
+		name, raw, destination string
+		same                   bool
+	}{
+		{"project", projectSource, "alpha", true},
+		{"global", pinnedLegacySnapshot, GlobalScopeIdent, true},
+		{"renamed", projectSource, "beta", false},
+		{"unscoped", unscopedSource, "alpha", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot, err := parseLegacySnapshotFixture(t, tc.raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source, err := LegacySnapshotEnvelope(snapshot, 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			projected, err := ProjectLegacyOKFEnvelope(source, tc.destination)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.same && !bytes.Equal(source, projected) {
+				t.Fatal("unchanged scope is not byte-identical")
+			}
+			if !tc.same && bytes.Equal(source, projected) {
+				t.Fatal("changed scope did not project")
+			}
+			sum := sha256.Sum256([]byte(tc.raw))
+			state := currentSnapshot{SourceID: "a36b4afa-be55-4436-8449-a9bb94df2372", SnapshotJSON: tc.raw, SemanticHash: hex.EncodeToString(sum[:]), SemanticRevision: 3}
+			record := storage.GatewayMemory{ID: state.SourceID, ProjectIdent: tc.destination, ServerRevision: 1, Content: "Fixture beta", MemoryType: "user", ContentHash: memoryHash("Fixture beta"), ConceptHash: &state.SemanticHash, OKF: projected}
+			if _, err := verifiedCurrentSnapshot(record, tc.destination, state); err != nil {
+				t.Fatal(err)
+			}
+			bad := state
+			bad.SnapshotJSON = strings.Replace(tc.raw, "Fixture beta", "corrupt body", 1)
+			if _, err := verifiedCurrentSnapshot(record, tc.destination, bad); err == nil {
+				t.Fatal("corrupt source accepted")
+			}
+			bad = state
+			bad.SourceID = "not-an-id"
+			if _, err := verifiedCurrentSnapshot(record, tc.destination, bad); err == nil {
+				t.Fatal("corrupt identity accepted")
+			}
+			badRecord := record
+			badRecord.OKF = []byte(`{"corrupt":true}`)
+			if _, err := verifiedCurrentSnapshot(badRecord, tc.destination, state); err == nil {
+				t.Fatal("corrupt current OKF accepted")
+			}
+			badRecord = record
+			badRecord.Tags = []string{"changed"}
+			if _, err := verifiedCurrentSnapshot(badRecord, tc.destination, state); err == nil {
+				t.Fatal("mismatched current tags accepted")
+			}
+			badRecord = record
+			badRecord.Content = "changed"
+			badRecord.ContentHash = memoryHash(badRecord.Content)
+			if _, err := verifiedCurrentSnapshot(badRecord, tc.destination, state); err == nil {
+				t.Fatal("mismatched current body accepted")
+			}
+		})
+	}
+	for _, project := range []string{"", "New Project"} {
+		snapshot, err := parseLegacySnapshotFixture(t, pinnedLegacySnapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(pinnedLegacySnapshot))
+		hash := hex.EncodeToString(sum[:])
+		state := currentSnapshot{SourceID: "a36b4afa-be55-4436-8449-a9bb94df2372", SnapshotJSON: string(snapshot.Raw), SemanticHash: hash, SemanticRevision: 3}
+		source, err := LegacySnapshotEnvelope(snapshot, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record := storage.GatewayMemory{ID: state.SourceID, ProjectIdent: project, ServerRevision: 1, Content: "Fixture beta", MemoryType: "user", ContentHash: memoryHash("Fixture beta"), ConceptHash: &hash, OKF: source}
+		if _, err := verifiedCurrentSnapshot(record, project, state); err == nil {
+			t.Fatalf("accepted invalid destination %q", project)
+		}
+	}
+}
 
 func TestProjectLegacyOKFEnvelopePreservesSourceHashAndUnknownFields(t *testing.T) {
 	snapshot, err := ParseLegacySnapshot([]byte(pinnedLegacySnapshot), pinnedLegacyHash)
