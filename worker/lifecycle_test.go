@@ -95,6 +95,58 @@ func countLifecycle(events []storage.ConversationEvent, phase, status string) in
 	return count
 }
 
+func TestWorkerLifecycleKeepsBackgroundFailureWhenParentStops(t *testing.T) {
+	var reject atomic.Bool
+	allowFailure := make(chan struct{})
+	_, local, client, run, thread := lifecycleGatewayFixture(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/append") && reject.CompareAndSwap(true, false) {
+				select {
+				case <-allowFailure:
+				case <-r.Context().Done():
+					return
+				}
+				http.Error(w, "denied", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	parent, stop := context.WithCancel(ctx)
+	defer stop()
+	config := Config{Store: local, Client: client, RunID: run.ID}
+	config.Open = func(openCtx context.Context, _ storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
+		reject.Store(true)
+		err := recordLifecycle(openCtx, config, "provider_start", "worker_starting", nil)
+		close(allowFailure)
+		if err != nil {
+			return nil, err
+		}
+		<-openCtx.Done()
+		// The background failure has already canceled the child. A later user
+		// stop must not replace that original cause with generic cancellation.
+		stop()
+		return nil, openCtx.Err()
+	}
+	err := Run(parent, config)
+	var response *gatewayclient.HTTPError
+	if !errors.As(err, &response) || response.Status != http.StatusForbidden {
+		t.Fatalf("background failure lost after parent stop: %v", err)
+	}
+	events, err := client.ConversationEvents(ctx, run.Project, thread.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if event.Event.Status == "worker_failed" && strings.Contains(event.Event.Text, "HTTP 403") {
+			return
+		}
+	}
+	t.Fatalf("gateway did not retain the original failure: %+v", events)
+}
+
 func TestWorkerLifecycleAppendOutageAndRecovery(t *testing.T) {
 	var online atomic.Bool
 	remote, local, client, run, thread := lifecycleGatewayFixture(t, func(next http.Handler) http.Handler {

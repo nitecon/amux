@@ -67,10 +67,14 @@ not evidence of execution or completed import.
 
 ## Installed guidance and release transition
 
-The inspected Linux host still has legacy memory prompt hooks in Claude and
-Codex settings and legacy agent-tools skill files. Their owners must remove
-those generated entries without deleting unrelated hooks or preferences.
-`memory setup hooks --remove` is the supported memory hook removal operation;
+The inspected Linux host's legacy memory prompt hooks were removed from Claude
+and Codex using `memory setup hooks --remove` after the native memory import
+and retry verification. Independent semantic comparison confirmed only the two
+generated hook groups and empty containers were removed; unrelated settings
+and original file permissions were preserved. Protected backups remain private.
+This is a local configuration cleanup, not fleet deployment.
+
+Legacy agent-tools skill files and hooks still require their owning cleanup;
 the installed agent-tools version has no skill removal command. The shipped
 Amux skill and enrolled-session MCP instructions describe the native tools.
 Two active dream-related cron entries also depend on the old applications;

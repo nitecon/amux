@@ -165,6 +165,9 @@ func (s *Store) mutateWorkerRun(ctx context.Context, id string, change func(*sql
 		return err
 	}
 	if err = tx.Commit(); err != nil {
+		if errors.Is(err, sql.ErrTxDone) && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return err
 	}
 	s.wakeConversations()

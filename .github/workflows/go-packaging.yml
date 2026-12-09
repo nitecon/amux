@@ -76,7 +76,7 @@ jobs:
       - name: Test Go packages
         # Windows Git subprocess fixtures can exceed the default package timeout.
         # Process tests build the CLI from other packages; cached results do not track those subprocess inputs.
-        run: go test -count=1 -timeout 20m ./...
+        run: go test ${{ runner.os == 'Windows' && '-p=1' || '' }} -count=1 -timeout 20m ./...
       - name: Check concurrent checkout and workflow operations
         if: runner.os == 'Linux'
         # The serial SQLite storage suite can exceed 30 minutes under race instrumentation.
