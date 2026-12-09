@@ -77,9 +77,9 @@ func (s *waitingPresenceSession) Close() error {
 }
 
 func TestStandaloneWorkerStopsWhenTaskIsReassigned(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	remote, local, _, host, pool, slot := poolRegistrationFixture(t, t.Context(), "", false, http.DefaultTransport)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	remote, local, _, host, pool, slot := poolRegistrationFixture(t, ctx, "", false, http.DefaultTransport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
@@ -135,11 +135,11 @@ func TestStandaloneWorkerStopsWhenTaskIsReassigned(t *testing.T) {
 }
 
 func TestRunPresenceRetriesLostAckAndOmitsAfterProviderStops(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
 	transport := &loseRunPresenceAck{base: http.DefaultTransport}
 	transport.lose.Store(true)
-	remote, local, _, host, pool, slot := poolRegistrationFixture(t, ctx, "", false, transport)
+	remote, local, _, host, pool, slot := poolRegistrationFixture(t, t.Context(), "", false, transport)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
@@ -229,9 +229,9 @@ func TestRunPresenceRetriesLostAckAndOmitsAfterProviderStops(t *testing.T) {
 }
 
 func TestRunPresenceRejectsWrongCheckoutBeforeProviderOpen(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", true, http.DefaultTransport)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", true, http.DefaultTransport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()

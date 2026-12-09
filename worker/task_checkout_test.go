@@ -233,9 +233,9 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 }
 
 func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", false, http.DefaultTransport)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", false, http.DefaultTransport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
@@ -290,9 +290,9 @@ func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {
 func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	// This fixture starts many Git processes; Windows CI can spend most of a
 	// short deadline creating the two repositories under package-level load.
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", true, http.DefaultTransport)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", true, http.DefaultTransport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
