@@ -37,6 +37,9 @@ func TestFreshWorkerPreloadsEveryEntryAndAttributedTaskComment(t *testing.T) {
 				if seq == 1 {
 					event = conversation.Event{Kind: "tool_output_delta", SessionID: "previous", ToolCallID: "first-tool", Text: longToolResult}
 				}
+				if seq == 2 {
+					event = conversation.Event{Kind: "user_message", SessionID: "previous", Text: "original user input", Data: json.RawMessage(`{"amux_prompt_context":{"knowledge":["internal-receipt"]},"keep":"metadata"}`)}
+				}
 				if seq > watermark {
 					event.Text = "after captured watermark"
 				}
@@ -61,7 +64,7 @@ func TestFreshWorkerPreloadsEveryEntryAndAttributedTaskComment(t *testing.T) {
 	}
 	text, at, err := preloadConversation(t.Context(), client, &storage.WorkerRun{
 		Project: "tasks", ConversationID: id, Owner: owner, ThreadGeneration: 1,
-	})
+	}, nil)
 	if err != nil || at != watermark {
 		t.Fatalf("transcript watermark %d %v", at, err)
 	}
@@ -71,5 +74,8 @@ func TestFreshWorkerPreloadsEveryEntryAndAttributedTaskComment(t *testing.T) {
 	if strings.Count(text, `"sequence":`) != watermark || !strings.Contains(text, longToolResult) || !strings.Contains(text, author.DisplayName) ||
 		!strings.Contains(text, author.AgentID) || !strings.Contains(text, "Handoff: use the first tool result") || strings.Contains(text, "after captured watermark") {
 		t.Fatal("preload dropped or included entries outside the captured server history")
+	}
+	if strings.Contains(text, "amux_prompt_context") || strings.Contains(text, "internal-receipt") || !strings.Contains(text, `"keep":"metadata"`) || !strings.Contains(text, "original user input") {
+		t.Fatal("fresh provider history leaked internal receipts or lost original data")
 	}
 }

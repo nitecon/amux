@@ -940,10 +940,35 @@ The legacy `session --peers` capability reads validated session, surface, and
 workspace data from the local CMUX gateway, rather than the gateway's
 task-agent directory. The user resolved the target behavior as project-wide
 peer discovery across enrolled machines; the native command is documented
-above. The active `session-start` and
-`prompt-submit` hooks also add deduplicated knowledge and pattern guidance to
-their envelopes. Existing startup guidance alone does not establish parity
-with those hook behaviors.
+above. In the pinned helper, `session-start` injects actor identity only;
+`user-prompt-submit` adds actor identity, matching local knowledge, and gateway
+pattern guidance. Those are distinct hook behaviors.
+
+## Native automatic prompt context (candidate)
+
+The current native worker candidate adds relevant active/latest gateway pattern
+guidance and selected checkout knowledge to automatic bound prompts. Pattern
+selection works independently; knowledge is read only from an authenticated
+cached Git checkout index whose repository, checkout, parser, content, and HEAD
+still match. Prompt handling never builds or publishes an index, so missing or
+stale cache means no knowledge; `amux tools index` or explicit search makes the
+index current. Retrieval shares a two-second best-effort budget and selects up
+to five items per source. Knowledge rendering is capped at 2,000 bytes, with
+320-character authored and 220-character derived excerpts and authority,
+lifecycle, and trust labels. Pattern titles and slugs are capped at 160
+characters and summaries at 320.
+
+Prepared opaque knowledge URIs and pattern IDs are deduplicated using receipts
+on original `user_message` events in the existing task conversation journal.
+Like the pinned hook, this is at-most-once preparation, not proof that the
+provider consumed the context: cancellation after journaling can omit that
+context from later prompts. Receipts restore only for the same conversation, provider, stable worker, and
+native session; the worker instance may rotate. They store no memory body or
+version history and require no new storage tables. Fresh-provider history
+strips the internal receipt, and the original user text is preserved. The
+first provider prompt receives current execution and host identity; use
+`agent_identity` for registered persona details. This candidate context is
+separate from `memory.TurnRecall` and is not a release claim for v0.13.2.
 # Native memory store source metadata
 
 `amux memory store` accepts `--agent` (`-a`) and `--source-file` as descriptive

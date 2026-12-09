@@ -229,7 +229,7 @@ func codeIndexFingerprint(files []storage.CodeIndexFile) string {
 }
 
 func hashIndexFile(ctx context.Context, path string) (string, error) {
-	file, err := os.Open(path)
+	file, err := openRegularKnowledgeFile(path)
 	if err != nil {
 		return "", err
 	}

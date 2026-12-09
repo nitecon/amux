@@ -48,6 +48,14 @@ func LoadKnowledgeSnapshot(ctx context.Context, gateway IndexGateway, project, d
 	if err != nil {
 		return nil, err
 	}
+	var access KnowledgeAccessGateway
+	if candidate, ok := gateway.(KnowledgeAccessGateway); ok {
+		access = candidate
+	}
+	return snapshotFromIndex(ctx, index, project, directory, roots, access, gateway == nil)
+}
+
+func snapshotFromIndex(ctx context.Context, index *storage.CodeIndex, project, directory string, roots []string, access KnowledgeAccessGateway, local bool) (*KnowledgeSnapshot, error) {
 	checkout, err := indexedCheckout(ctx, index, directory)
 	if err != nil {
 		return nil, err
@@ -67,9 +75,7 @@ func LoadKnowledgeSnapshot(ctx context.Context, gateway IndexGateway, project, d
 		}
 	}
 	snapshot := &KnowledgeSnapshot{index: index, graph: &codeGraph{resources: map[string]struct{}{}, outgoing: map[string][]int{}, incoming: map[string][]int{}}}
-	if access, ok := gateway.(KnowledgeAccessGateway); ok {
-		snapshot.access = access
-	}
+	snapshot.access = access
 	positions := map[string]int{}
 	add := func(resource KnowledgeResource) error {
 		if _, exists := positions[resource.URI]; resource.URI == "" || exists {
@@ -123,11 +129,11 @@ func LoadKnowledgeSnapshot(ctx context.Context, gateway IndexGateway, project, d
 			return nil, fmt.Errorf("duplicate knowledge import root %q", root)
 		}
 		rootsSeen[root] = true
-		imported, err := loadImportedKnowledge(ctx, checkout.Directory, root, project, gateway == nil)
+		imported, err := loadImportedKnowledge(ctx, checkout.Directory, root, project, local)
 		if err != nil {
 			return nil, fmt.Errorf("knowledge import %q: %w", root, err)
 		}
-		if gateway == nil {
+		if local {
 			if localScope != "" && localScope != imported.DestinationProject {
 				return nil, fmt.Errorf("checkout knowledge imports have inconsistent destination projects")
 			}
@@ -183,7 +189,7 @@ func LoadKnowledgeSnapshot(ctx context.Context, gateway IndexGateway, project, d
 		if !knowledgeContained(checkout.Directory, resolved) {
 			return nil, fmt.Errorf("knowledge source escapes checkout: %s", file.Path)
 		}
-		data, err := os.ReadFile(resolved)
+		data, err := readKnowledgeSource(resolved)
 		if err != nil {
 			return nil, err
 		}

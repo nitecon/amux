@@ -9,9 +9,14 @@ import (
 	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/tools"
 )
 
-func preloadConversation(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun) (string, int64, error) {
+func promptBinding(run *storage.WorkerRun) tools.PromptBinding {
+	return tools.PromptBinding{Project: run.Project, Directory: run.Directory, ConversationID: run.ConversationID, NativeSessionID: run.NativeSessionID, Origin: run.Owner}
+}
+
+func preloadConversation(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, seen *tools.PromptState) (string, int64, error) {
 	thread, err := client.Conversation(ctx, run.Project, run.ConversationID)
 	if err != nil {
 		return "", 0, err
@@ -23,7 +28,13 @@ func preloadConversation(ctx context.Context, client *gatewayclient.Client, run 
 	encode := json.NewEncoder(&history)
 	fresh := run.NativeSessionID == ""
 	err = client.ReplayConversation(ctx, *thread, 0, func(entry storage.ConversationEvent) error {
+		if seen != nil {
+			seen.Restore(promptBinding(run), entry)
+		}
 		if fresh && !conversation.IsWorkerLifecycle(entry.Event) {
+			if entry.Event.Kind == "user_message" {
+				entry.Event.Data = tools.StripPromptReceipt(entry.Event.Data)
+			}
 			return encode.Encode(entry)
 		}
 		return nil
