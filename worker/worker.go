@@ -242,7 +242,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 		// cancels the run, before the main loop can consume that failure.
 		cause := context.Cause(ctx)
 		backgroundFailure = cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) && !errors.Is(cause, errPoolTaskFinished)
-		if parent.Err() == nil && errors.Is(runErr, context.Canceled) && cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, errPoolTaskFinished) {
+		if errors.Is(runErr, context.Canceled) && cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, errPoolTaskFinished) {
 			runErr = errors.Join(runErr, cause)
 		}
 	}()
