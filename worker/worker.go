@@ -560,7 +560,9 @@ func Run(parent context.Context, config Config) (runErr error) {
 					current, err := config.Store.WorkerRun(turnCtx, r.ID)
 					var promptContext tools.PromptContext
 					if err == nil {
-						promptContext = tools.BuildPromptContext(turnCtx, config.Client, promptBinding(current), text, promptState)
+						binding := promptBinding(current)
+						binding.Directory = r.Directory
+						promptContext = tools.BuildPromptContext(turnCtx, config.Client, binding, text, promptState)
 						err = sink(turnCtx, conversation.Event{Kind: "user_message", SessionID: current.NativeSessionID, MessageID: id, Text: text, Data: promptContext.Receipt})
 						if err == nil {
 							promptState.Accept(promptContext.Receipt)

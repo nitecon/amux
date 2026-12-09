@@ -2,9 +2,12 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +17,8 @@ import (
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/tools"
+	"github.com/nitecon/amux/worktrees"
 )
 
 type contextPromptSession struct {
@@ -30,6 +35,135 @@ func (s *contextPromptSession) Prompt(ctx context.Context, text string) (string,
 	}
 	err := s.sink(ctx, conversation.Event{Kind: "turn_completed", SessionID: "context-native", Status: "end_turn"})
 	return "end_turn", err
+}
+
+func TestWorkerPromptContextUsesTaskWorktree(t *testing.T) {
+	setup := t.Context()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, setup, "github.com/example/native-pool", true, http.DefaultTransport)
+	defer remote.Close()
+	defer local.Close()
+	defer host.Close()
+	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	origin := t.TempDir()
+	runGit(t, origin, "init", "--bare", "--initial-branch=main")
+	runGit(t, pool.Directory, "symbolic-ref", "HEAD", "refs/heads/main")
+	ssh := filepath.Join(home, "fixture-ssh")
+	quote := func(path string) string {
+		return "'" + strings.ReplaceAll(filepath.ToSlash(path), "'", "'\"'\"'") + "'"
+	}
+	script := fmt.Sprintf("#!/bin/sh\nfor arg do command=$arg; done\ncase \"$command\" in\n  git-upload-pack*) exec git-upload-pack %s ;;\n  git-receive-pack*) exec git-receive-pack %s ;;\n  *) exit 1 ;;\nesac\n", quote(origin), quote(origin))
+	if err := os.WriteFile(ssh, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, pool.Directory, "config", "core.sshCommand", quote(ssh))
+	if err := os.WriteFile(filepath.Join(pool.Directory, "fixture.txt"), []byte("fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, pool.Directory, "add", "fixture.txt")
+	runGit(t, pool.Directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "initial commit")
+	runGit(t, pool.Directory, "push", "origin", "main")
+	task, err := remote.InsertTask(setup, storage.TaskInsert{Project: pool.Project, Title: "task context", Reporter: "test"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = remote.TransitionTask(setup, pool.Project, task.ID, "in_progress", &slot.Owner); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := remote.CreateConversation(setup, pool.Project, task.ID, &slot.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := storage.WorkerRun{ID: uuid.NewString(), Server: host.URL, Project: pool.Project, ConversationID: thread.ID, Directory: pool.Directory, Owner: slot.Owner}
+	if err := local.SaveWorkerRun(setup, run); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(setup, 30*time.Second)
+	defer cancel()
+	workerCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	prompts := make(chan string, 1)
+	done := make(chan error, 1)
+	const marker = "TASK_WORKTREE_CONTEXT_MARKER"
+	go func() {
+		done <- Run(workerCtx, Config{Store: local, Client: client, RunID: run.ID, Open: func(openCtx context.Context, actual storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
+			if actual.Directory == pool.Directory || !worktrees.New(actual.Directory).IsManagedWorktree(openCtx) {
+				return nil, fmt.Errorf("provider did not open task worktree: %s", actual.Directory)
+			}
+			dir := filepath.Join(actual.Directory, ".agents", "knowledge")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				return nil, err
+			}
+			doc := "---\nokf_version: \"0.2\"\ntype: Guide\ntitle: Checkout integrity\nstatus: stable\n---\n# Checkout integrity\n\nCheckout integrity token: " + marker + "\n"
+			if err := os.WriteFile(filepath.Join(dir, "guide.md"), []byte(doc), 0600); err != nil {
+				return nil, err
+			}
+			if _, err := tools.Index(openCtx, client, pool.Project, actual.Directory); err != nil {
+				return nil, err
+			}
+			if err := sink(openCtx, conversation.Event{Kind: "session_ready", SessionID: "context-native"}); err != nil {
+				return nil, err
+			}
+			return &contextPromptSession{waitingPresenceSession: waitingPresenceSession{done: make(chan struct{})}, prompts: prompts, sink: sink}, nil
+		}})
+	}()
+	command := uuid.NewString()
+	if err := client.Enqueue(ctx, pool.Project, thread.ID, command, conversation.Command{Kind: "prompt", Text: "checkout integrity"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case text := <-prompts:
+		if !strings.Contains(text, marker) {
+			t.Fatalf("task worktree context missing from prompt: %q", text)
+		}
+	case err := <-done:
+		t.Fatalf("worker stopped before prompt: %v", err)
+	case <-ctx.Done():
+		t.Fatal("provider did not receive prompt")
+	}
+	saved, err := local.WorkerRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved == nil || saved.Directory != pool.Directory {
+		t.Fatalf("saved recovery run = %+v, want directory %q", saved, pool.Directory)
+	}
+	waitLifecycle(t, ctx, func() bool {
+		events, err := client.ConversationEvents(ctx, pool.Project, thread.ID, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range events {
+			if e.Event.Kind != "user_message" || e.Event.MessageID != command {
+				continue
+			}
+			var data struct {
+				Receipt struct {
+					Knowledge []string `json:"knowledge"`
+				} `json:"amux_prompt_context"`
+			}
+			if err := json.Unmarshal(e.Event.Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			want := "okf://github.com/example/native-pool.git/.agents/knowledge/guide.md"
+			if len(data.Receipt.Knowledge) != 1 || data.Receipt.Knowledge[0] != want {
+				t.Fatalf("knowledge receipt = %v, want %s once", data.Receipt.Knowledge, want)
+			}
+			return true
+		}
+		return false
+	})
+	stop()
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("worker did not stop")
+	}
 }
 
 func TestWorkerPromptContinuesWhenPatternLookupTimesOut(t *testing.T) {
