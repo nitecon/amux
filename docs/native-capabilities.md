@@ -94,6 +94,8 @@ source snapshot needed to recompute its semantic hash. Import must restore
 that metadata before complete structured-edit parity; neither a stale hash nor
 the different OKF-codec hash may be written in its place. Other helper paths,
 data migration and packaging retirement remain incomplete.
+Legacy import validates each concept's selected current snapshot and its exact
+source hash; it does not validate or retain noncurrent memory revisions.
 
 Migration 54 adds aggregate access counters. Accepted gateway search results
 and successful CLI/MCP gateway get responses count unique surfaced records after

@@ -11,23 +11,15 @@ import (
 // LegacyMemorySource is a verified export, not permission to write a destination
 // or remove a source. Working context and derived search data are excluded.
 type LegacyMemorySource struct {
-	SHA256    string
-	Memories  map[string]LegacyMemory
-	Revisions []LegacyMemoryRevision
-	Metadata  map[string]storage.SQLiteTable
+	SHA256   string
+	Memories map[string]LegacyMemory
+	Metadata map[string]storage.SQLiteTable
 }
 
 type LegacyMemory struct {
 	Fields          map[string]any
 	CurrentRevision int64
 	Snapshot        *LegacySnapshot
-}
-
-type LegacyMemoryRevision struct {
-	MemoryID string
-	Revision int64
-	Fields   map[string]any
-	Snapshot *LegacySnapshot
 }
 
 var legacyMemoryTables = []string{
@@ -37,8 +29,8 @@ var legacyMemoryTables = []string{
 	"project_gateway_sync_state", "memory_gateway_delete_queue", "gateway_sync_identity",
 }
 
-// ReadLegacyMemory verifies the supported v13 export and every retained revision
-// hash before a destination plan is constructed. It does not reinterpret legacy
+// ReadLegacyMemory verifies the supported v13 export and each selected current
+// snapshot hash before a destination plan is constructed. It does not reinterpret legacy
 // scope, identity, nullable values or sync endpoints as destination authority.
 func ReadLegacyMemory(ctx context.Context, path string) (*LegacyMemorySource, error) {
 	snapshot, err := storage.ReadSQLiteTables(ctx, path, legacyMemoryTables)
@@ -79,21 +71,41 @@ func ReadLegacyMemory(ctx context.Context, path string) (*LegacyMemorySource, er
 		result.Memories[id] = LegacyMemory{Fields: row}
 	}
 	delete(result.Metadata, "memories")
+	rows, err = legacyRows(snapshot.Tables["memory_concepts"])
+	if err != nil {
+		return nil, err
+	}
+	current := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		id, idOK := row["memory_id"].(string)
+		number, numberOK := row["current_revision"].(int64)
+		_, found := result.Memories[id]
+		if !idOK || !numberOK || !found || number <= 0 {
+			return nil, fmt.Errorf("legacy concept has invalid current revision")
+		}
+		if _, duplicate := current[id]; duplicate {
+			return nil, fmt.Errorf("duplicate legacy concept for %s", id)
+		}
+		current[id] = number
+	}
 	rows, err = legacyRows(snapshot.Tables["memory_revisions"])
 	if err != nil {
 		return nil, err
 	}
-	revisions := make(map[string]map[int64]*LegacySnapshot)
+	selected := make(map[string]*LegacySnapshot, len(current))
 	for _, row := range rows {
 		id, idOK := row["memory_id"].(string)
 		number, numberOK := row["revision"].(int64)
+		if !idOK || !numberOK || current[id] != number || number <= 0 {
+			continue
+		}
 		raw, rawOK := row["snapshot_json"].(string)
 		hash, hashOK := row["content_hash"].(string)
-		if !idOK || !numberOK || number <= 0 || !rawOK || !hashOK {
+		if !rawOK || !hashOK {
 			return nil, fmt.Errorf("invalid legacy revision identity or snapshot fields")
 		}
-		if _, found := result.Memories[id]; !found {
-			return nil, fmt.Errorf("legacy revision references missing memory %s", id)
+		if selected[id] != nil {
+			return nil, fmt.Errorf("duplicate legacy revision %s/%d", id, number)
 		}
 		parsed, err := ParseLegacySnapshot([]byte(raw), hash)
 		if err != nil {
@@ -107,28 +119,15 @@ func ReadLegacyMemory(ctx context.Context, path string) (*LegacyMemorySource, er
 		if err := json.Unmarshal(parsed.Fields["okf"], &identity); err != nil || identity.AgentMemory.ID != id {
 			return nil, fmt.Errorf("legacy revision snapshot identity does not match %s", id)
 		}
-		if revisions[id] == nil {
-			revisions[id] = make(map[int64]*LegacySnapshot)
-		}
-		if revisions[id][number] != nil {
-			return nil, fmt.Errorf("duplicate legacy revision %s/%d", id, number)
-		}
-		revisions[id][number] = parsed
-		result.Revisions = append(result.Revisions, LegacyMemoryRevision{MemoryID: id, Revision: number, Fields: row, Snapshot: parsed})
+		selected[id] = parsed
 	}
 	delete(result.Metadata, "memory_revisions")
-	rows, err = legacyRows(snapshot.Tables["memory_concepts"])
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
-		id, idOK := row["memory_id"].(string)
-		number, numberOK := row["current_revision"].(int64)
-		memory, found := result.Memories[id]
-		if !idOK || !numberOK || !found || number <= 0 || revisions[id][number] == nil {
+	for id, number := range current {
+		memory := result.Memories[id]
+		if selected[id] == nil {
 			return nil, fmt.Errorf("legacy concept has no matching current revision for %s", id)
 		}
-		memory.CurrentRevision, memory.Snapshot = number, revisions[id][number]
+		memory.CurrentRevision, memory.Snapshot = number, selected[id]
 		result.Memories[id] = memory
 	}
 	return result, nil
