@@ -15,6 +15,13 @@ import (
 type LegacySnapshot struct {
 	Raw    json.RawMessage
 	Fields map[string]json.RawMessage
+
+	// OriginalRaw and OriginalHash are set only when a narrowly supported
+	// current-snapshot compatibility conversion was needed. Raw is the complete
+	// effective snapshot used by import; these fields retain its source identity
+	// without copying ordinary snapshots or treating the conversion as history.
+	OriginalRaw  json.RawMessage
+	OriginalHash string
 }
 
 // ParseLegacySnapshot validates a complete agent-memory revision snapshot

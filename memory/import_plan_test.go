@@ -17,6 +17,39 @@ func planFixture(id string, project any) LegacyMemory {
 	}}
 }
 
+func TestPlanLegacyMemoryRecordsCurrentSnapshotConversionHashes(t *testing.T) {
+	path, id, _ := sparseCurrentSourceFixture(t)
+	source, err := ReadLegacyMemory(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	converted := source.Memories[id]
+	row := planFixture(id, GlobalScopeIdent)
+	row.Fields["tags"] = nil
+	row.Snapshot, row.CurrentRevision = converted.Snapshot, converted.CurrentRevision
+	source.Memories[id] = row
+	global := GlobalScopeIdent
+	options := LegacyImportOptions{SourceNamespace: "fixture", Projects: []LegacyProjectMapping{{Source: &global, Destination: global}}}
+	plan, err := PlanLegacyMemory(source, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := plan[0].Request.Memories[0]
+	var metadata struct {
+		Conversion map[string]string `json:"_amux_snapshot_conversion"`
+	}
+	if err := json.Unmarshal(item.SourceMetadata, &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if metadata.Conversion["source_sha256"] != row.Snapshot.OriginalHash || metadata.Conversion["effective_sha256"] != item.SemanticHash || item.SemanticHash == row.Snapshot.OriginalHash || item.SnapshotJSON != string(row.Snapshot.Raw) {
+		t.Fatal("conversion did not distinguish source evidence from effective snapshot")
+	}
+	row.Snapshot.OriginalHash = strings.Repeat("f", 64)
+	if _, err := PlanLegacyMemory(source, options); err == nil {
+		t.Fatal("accepted altered original conversion hash")
+	}
+}
+
 func TestPlanLegacyMemoryPreservesSourceTagOrderAgainstSortedSnapshot(t *testing.T) {
 	id := "a36b4afa-be55-4436-8449-a9bb94df2372"
 	global := GlobalScopeIdent

@@ -154,9 +154,16 @@ amux --migrate memory --source /path/to/export.sqlite --mapping /path/to/map.jso
 
 Preview verifies the source and prints scope counts and planned identity
 mappings without gateway access or memory content.
+For approved removals, add `excluded_ids` to the mapping as an array of exact
+source UUIDs and remove those UUIDs from `records`. Preview lists the excluded
+identities separately. Unknown, duplicate, or simultaneously mapped exclusions
+are rejected. Exclusions do not delete destination records: perform reviewed,
+revision-checked deletions separately. Keep the same exclusions on every retry
+so discarded source memories cannot be recreated.
 Planning stops if a retained current row has a deleted sync identity, a pending
 deletion, or a concept tombstone. Reconcile that source identity first; an audit
-copy must not become a new live memory during migration.
+copy must not become a new live memory during migration. An explicitly excluded
+source row is omitted without editing the frozen source or its deletion state.
 Apply first preserves an independent, hash-verified rollback copy, then uses
 the configured authenticated gateway. Each batch is submitted once and checked
 through non-counting pull. Conflicts, changed destinations and uncertain

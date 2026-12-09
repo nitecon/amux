@@ -6,6 +6,7 @@ import "sort"
 type LegacyImportPreview struct {
 	SourceSHA256 string                     `json:"source_sha256"`
 	Count        int                        `json:"count"`
+	ExcludedIDs  []string                   `json:"excluded_ids,omitempty"`
 	Scopes       []LegacyImportScopePreview `json:"scopes"`
 }
 
@@ -29,8 +30,10 @@ func PreviewLegacyMemory(source *LegacyMemorySource, plan []LegacyImportBatch) L
 		preview.SourceSHA256 = source.SHA256
 	}
 	byScope := map[string][]LegacyImportRecordPreview{}
+	planned := map[string]bool{}
 	for _, batch := range plan {
 		for _, item := range batch.Request.Memories {
+			planned[item.LegacyID] = true
 			record := LegacyImportRecordPreview{LegacyID: item.LegacyID, Mode: "preserve_id"}
 			if item.GatewayID != nil {
 				record.Mode, record.GatewayID, record.BaseRevision = "explicit_mapping", item.GatewayID, item.BaseRevision
@@ -38,6 +41,14 @@ func PreviewLegacyMemory(source *LegacyMemorySource, plan []LegacyImportBatch) L
 			byScope[batch.ProjectIdent] = append(byScope[batch.ProjectIdent], record)
 			preview.Count++
 		}
+	}
+	if source != nil {
+		for id := range source.Memories {
+			if !planned[id] {
+				preview.ExcludedIDs = append(preview.ExcludedIDs, id)
+			}
+		}
+		sort.Strings(preview.ExcludedIDs)
 	}
 	keys := make([]string, 0, len(byScope))
 	for key := range byScope {

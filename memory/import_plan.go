@@ -30,6 +30,7 @@ type LegacyImportOptions struct {
 	SourceNamespace string                          `json:"source_namespace"`
 	Projects        []LegacyProjectMapping          `json:"projects"`
 	Records         map[string]LegacyGatewayMapping `json:"records,omitempty"`
+	ExcludedIDs     []string                        `json:"excluded_ids,omitempty"`
 }
 
 type LegacyImportBatch struct {
@@ -43,6 +44,23 @@ func PlanLegacyMemory(source *LegacyMemorySource, options LegacyImportOptions) (
 	if source == nil || !validMemoryHash(source.SHA256) || options.SourceNamespace == "" || options.SourceNamespace != strings.TrimSpace(options.SourceNamespace) || len(options.SourceNamespace) > 256 {
 		return nil, fmt.Errorf("invalid legacy source or namespace")
 	}
+	// Explicit exclusions account for approved deletions without editing the
+	// frozen source or accidentally resurrecting a record on a later retry.
+	selected := *source
+	selected.Memories = make(map[string]LegacyMemory, len(source.Memories))
+	for id, row := range source.Memories {
+		selected.Memories[id] = row
+	}
+	for _, id := range options.ExcludedIDs {
+		if _, found := selected.Memories[id]; !found || ValidateRecordID(id) != nil {
+			return nil, fmt.Errorf("invalid or duplicate excluded source memory")
+		}
+		if _, mapped := options.Records[id]; mapped {
+			return nil, fmt.Errorf("excluded source memory also has a gateway mapping")
+		}
+		delete(selected.Memories, id)
+	}
+	source = &selected
 	if err := rejectLegacyDeletionAmbiguity(source); err != nil {
 		return nil, err
 	}
@@ -231,6 +249,20 @@ func planLegacyItem(id string, row LegacyMemory, target string) (ImportCurrentIt
 			metadata[key] = map[string]string{"sqlite_blob_base64": base64.StdEncoding.EncodeToString(v)}
 		default:
 			return ImportCurrentItem{}, fmt.Errorf("unsupported source value for %s", key)
+		}
+	}
+	if row.Snapshot != nil && row.Snapshot.OriginalHash != "" {
+		if _, exists := metadata["_amux_snapshot_conversion"]; exists {
+			return ImportCurrentItem{}, fmt.Errorf("source metadata conflicts with snapshot conversion receipt")
+		}
+		originalSum := sha256.Sum256(row.Snapshot.OriginalRaw)
+		if row.Snapshot.OriginalHash != fmt.Sprintf("%x", originalSum) {
+			return ImportCurrentItem{}, fmt.Errorf("converted snapshot source hash mismatch")
+		}
+		effectiveSum := sha256.Sum256(row.Snapshot.Raw)
+		metadata["_amux_snapshot_conversion"] = map[string]string{
+			"kind": "current-relational-fields", "source_sha256": row.Snapshot.OriginalHash,
+			"effective_sha256": fmt.Sprintf("%x", effectiveSum),
 		}
 	}
 	rawMetadata, err := json.Marshal(metadata)

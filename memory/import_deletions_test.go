@@ -68,3 +68,42 @@ func TestLegacyImportBlocksMatchingNullableScope(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyImportExplicitExclusionsPreserveSourceAndDeletionGuards(t *testing.T) {
+	live, deleted := "a36b4afa-be55-4436-8449-a9bb94df2372", "b36b4afa-be55-4436-8449-a9bb94df2372"
+	project := "source-project"
+	source := &LegacyMemorySource{SHA256: strings.Repeat("a", 64), Memories: map[string]LegacyMemory{
+		live: planFixture(live, project), deleted: planFixture(deleted, project),
+	}, Metadata: map[string]storage.SQLiteTable{
+		"memory_gateway_delete_queue": {Columns: []string{"local_memory_id", "project"}, Rows: [][]any{{deleted, project}}},
+	}}
+	options := LegacyImportOptions{SourceNamespace: "fixture", Projects: []LegacyProjectMapping{{Source: &project, Destination: "alpha"}}, ExcludedIDs: []string{deleted}}
+	for range 2 {
+		plan, err := PlanLegacyMemory(source, options)
+		if err != nil || len(plan) != 1 || len(plan[0].Request.Memories) != 1 || plan[0].Request.Memories[0].LegacyID != live {
+			t.Fatalf("plan=%+v err=%v", plan, err)
+		}
+		preview := PreviewLegacyMemory(source, plan)
+		if preview.Count != 1 || len(preview.ExcludedIDs) != 1 || preview.ExcludedIDs[0] != deleted {
+			t.Fatalf("preview=%+v", preview)
+		}
+	}
+	if len(source.Memories) != 2 || len(source.Metadata["memory_gateway_delete_queue"].Rows) != 1 {
+		t.Fatal("planning mutated the frozen source")
+	}
+	options.ExcludedIDs = []string{live}
+	if _, err := PlanLegacyMemory(source, options); err == nil {
+		t.Fatal("excluding another record bypassed the deletion guard")
+	}
+	for _, excluded := range [][]string{{deleted, deleted}, {"not-an-id"}, {"c36b4afa-be55-4436-8449-a9bb94df2372"}} {
+		options.ExcludedIDs = excluded
+		if _, err := PlanLegacyMemory(source, options); err == nil {
+			t.Fatal("accepted invalid exclusion")
+		}
+	}
+	options.ExcludedIDs = []string{deleted}
+	options.Records = map[string]LegacyGatewayMapping{deleted: {GatewayID: deleted, BaseRevision: 1}}
+	if _, err := PlanLegacyMemory(source, options); err == nil {
+		t.Fatal("accepted both exclusion and destination mapping")
+	}
+}
