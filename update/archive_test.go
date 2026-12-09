@@ -45,14 +45,12 @@ func TestVerifyWindowsReleaseWithShippedMetadata(t *testing.T) {
 	}
 	files := map[string][]byte{
 		"amux.exe": []byte("CLI"), "amux-desktop.exe": []byte("desktop"),
-		"agent-tools.exe": []byte("agent tools"), "memory.exe": []byte("memory"),
 		"models.json": []byte("catalog"), "LICENSE": []byte("license"), "REVIEW.md": []byte("review"),
 	}
 	build := Build{
 		Revision: strings.Repeat("a", 40), Version: "0.0.83", Target: "x86_64-pc-windows-msvc",
 		GUIBinary: "amux-desktop.exe", BinarySHA256: hashBytes(files["amux.exe"]),
 		GUIBinarySHA256: hashBytes(files["amux-desktop.exe"]), ModelCatalogSHA256: hashBytes(files["models.json"]),
-		BundledSHA256: map[string]string{"agent-tools.exe": hashBytes(files["agent-tools.exe"]), "memory.exe": hashBytes(files["memory.exe"])},
 	}
 	metadata, err := json.Marshal(build)
 	if err != nil {
@@ -61,7 +59,7 @@ func TestVerifyWindowsReleaseWithShippedMetadata(t *testing.T) {
 	files["BUILD.json"] = append([]byte("\xef\xbb\xbf"), metadata...)
 	var sums strings.Builder
 	sums.WriteString("\ufeff")
-	for _, name := range []string{"amux.exe", "amux-desktop.exe", "agent-tools.exe", "memory.exe"} {
+	for _, name := range []string{"amux.exe", "amux-desktop.exe"} {
 		fmt.Fprintf(&sums, "%s  %s\r\n", hashBytes(files[name]), name)
 	}
 	files["SHA256SUMS"] = []byte(sums.String())

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/storage"
@@ -59,7 +60,7 @@ func TestUnboundNativeCheckoutWithoutConfigurationOrHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"agent-tools", "memory"} {
-		testfixture.CopyExecutable(t, exe, filepath.Join(helpers, bundledToolFileName(name)))
+		testfixture.CopyExecutable(t, exe, filepath.Join(helpers, testfixture.ExecutableName(name)))
 	}
 	main, other := symbolMCPWorktrees(t)
 	for _, fixture := range []struct{ root, title string }{{main, "Primary guide"}, {other, "Other guide"}} {

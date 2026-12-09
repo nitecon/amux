@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/bundledtools"
 	"github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/testfixture"
@@ -29,8 +28,8 @@ func TestStandaloneMCPUsesNativeToolsDespiteAvailableHelpers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testfixture.CopyExecutable(t, executable, filepath.Join(binDirectory, bundledtools.FileName("memory")))
-	testfixture.CopyExecutable(t, executable, filepath.Join(binDirectory, bundledtools.FileName("agent-tools")))
+	testfixture.CopyExecutable(t, executable, filepath.Join(binDirectory, testfixture.ExecutableName("memory")))
+	testfixture.CopyExecutable(t, executable, filepath.Join(binDirectory, testfixture.ExecutableName("agent-tools")))
 	workDirectory := t.TempDir()
 	marker := filepath.Join(t.TempDir(), "child.json")
 	t.Setenv("AMUX_BUNDLED_DIR", binDirectory)
@@ -76,7 +75,7 @@ func TestStandaloneMCPUsesNativeToolsDespiteAvailableHelpers(t *testing.T) {
 		"memory_search": true, "memory_store": true, "memory_update": true, "memory_okf_validate": true, "okf_validate": true,
 		"memory_context": true, "memory_recall": true, "memory_forget": true, "memory_move": true, "memory_copy": true,
 		"memory_forget_query": true,
-		"memory_prune": true, "memory_okf_get": true, "memory_okf_list": true, "memory_okf_graph": true, "memory_okf_put": true,
+		"memory_prune":        true, "memory_okf_get": true, "memory_okf_list": true, "memory_okf_graph": true, "memory_okf_put": true,
 		"project_summary": true, "sed": true, "tree": true,
 	}
 	for _, tool := range listed.Result.Tools {
@@ -113,7 +112,7 @@ func TestNativeMCPUsesGatewaySearchWithoutLaunchingAvailableHelper(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	testfixture.CopyExecutable(t, executable, filepath.Join(binDirectory, bundledtools.FileName("agent-tools")))
+	testfixture.CopyExecutable(t, executable, filepath.Join(binDirectory, testfixture.ExecutableName("agent-tools")))
 	workDirectory := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workDirectory, "selected.go"), []byte("package fixture\nfunc NativeFixture() {}\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -256,7 +255,7 @@ func TestManagedMCPInitializeSkipsRecallAndKeepsCapabilityHints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testfixture.CopyExecutable(t, executable, filepath.Join(binDirectory, bundledtools.FileName("memory")))
+	testfixture.CopyExecutable(t, executable, filepath.Join(binDirectory, testfixture.ExecutableName("memory")))
 	workDirectory := t.TempDir()
 	if err := os.Mkdir(filepath.Join(workDirectory, ".claude"), 0700); err != nil {
 		t.Fatal(err)

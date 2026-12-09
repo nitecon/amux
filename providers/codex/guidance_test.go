@@ -111,7 +111,16 @@ func TestCodexDeveloperInstructionsPreserveUserAndAncestorConfiguration(t *testi
 func TestDeveloperInstructionsAdvertiseAvailableNativeTools(t *testing.T) {
 	project := t.TempDir()
 	t.Setenv("CODEX_HOME", filepath.Join(project, "codex"))
-	t.Setenv("AMUX_BUNDLED_DIR", filepath.Join(project, "no-helpers"))
+	bundle := filepath.Join(project, "old-helpers")
+	if err := os.Mkdir(bundle, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"memory", "memory.exe"} {
+		if err := os.WriteFile(filepath.Join(bundle, name), []byte("legacy"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("AMUX_BUNDLED_DIR", bundle)
 	t.Setenv("AMUX_DESKTOP_GUIDANCE", "")
 	if err := os.Unsetenv("AMUX_DESKTOP_GUIDANCE"); err != nil {
 		t.Fatal(err)
@@ -121,6 +130,6 @@ func TestDeveloperInstructionsAdvertiseAvailableNativeTools(t *testing.T) {
 		t.Fatalf("missing native checkout guidance: %q", got)
 	}
 	if strings.Contains(got, "memory_search") {
-		t.Fatalf("advertised missing memory helper: %q", got)
+		t.Fatalf("advertised native memory without a gateway: %q", got)
 	}
 }

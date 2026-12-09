@@ -31,7 +31,7 @@ func TestMCPStartupUsesBoundProjectForNativeRecall(t *testing.T) {
 		}
 		return &memory.RetrievalResponse{Results: []memory.RetrievalResult{{Memory: storage.GatewayMemory{ProjectIdent: scope, Content: "gateway recall"}}}}, nil
 	})
-	runner := bundledToolRunner{Directory: t.TempDir()}
+	runner := checkoutContext{Directory: t.TempDir()}
 	got := nativeMCPStartupInstructions(t.Context(), runner, false, nil, recall, project)
 	if !called || !strings.Contains(got, "[bound project: gateway-project] gateway recall") {
 		t.Fatalf("startup instructions: %q", got)
@@ -49,7 +49,7 @@ func TestManagedMCPGuidanceSkipsStartupRecall(t *testing.T) {
 		called = true
 		return nil, nil
 	})
-	got := mcpStartupInstructionsFor(t.Context(), "claude", "", bundledToolRunner{Directory: t.TempDir()}, false, []storage.TaskTool{{Name: "memory_get"}, {Name: "memory_store"}, {Name: "memory_update"}, {Name: "memory_search"}}, recall, "project")
+	got := mcpStartupInstructionsFor(t.Context(), "claude", "", checkoutContext{Directory: t.TempDir()}, false, []storage.TaskTool{{Name: "memory_get"}, {Name: "memory_store"}, {Name: "memory_update"}, {Name: "memory_search"}}, recall, "project")
 	if called || !strings.Contains(got, "memory_get") {
 		t.Fatalf("managed startup: called=%v guidance=%q", called, got)
 	}
@@ -65,7 +65,7 @@ func TestMCPStartupInstructionsRespectCodexAndDesktopPrecedence(t *testing.T) {
 			_ = os.Unsetenv(key)
 		}
 	}()
-	runner := bundledToolRunner{Executable: filepath.Join(t.TempDir(), "amux")}
+	runner := checkoutContext{Directory: t.TempDir()}
 
 	_ = os.Unsetenv(key)
 	if got := mcpStartupInstructionsFor(context.Background(), "", "codex", runner, false, nil, nil, ""); got != "" {
@@ -134,7 +134,7 @@ func TestMCPStartupGuidanceIsNotSuppressedByMemoryHookConfiguration(t *testing.T
 	if err := os.Unsetenv("AMUX_DESKTOP_GUIDANCE"); err != nil {
 		t.Fatal(err)
 	}
-	got := nativeMCPStartupInstructions(context.Background(), bundledToolRunner{Directory: project, Executable: filepath.Join(project, "amux")}, false, nil, nil, "")
+	got := nativeMCPStartupInstructions(context.Background(), checkoutContext{Directory: project}, false, nil, nil, "")
 	if !strings.Contains(got, "[Amux session guidance]") {
 		t.Fatalf("hook config suppressed Amux startup guidance: %q", got)
 	}

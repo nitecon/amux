@@ -11,6 +11,14 @@ import (
 	"testing"
 )
 
+// ExecutableName adds the platform suffix to a fixture executable name.
+func ExecutableName(name string) string {
+	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(name), ".exe") {
+		return name + ".exe"
+	}
+	return name
+}
+
 // SameDirectory compares paths by filesystem identity, including Windows short names.
 func SameDirectory(a, b string) bool {
 	left, err := os.Stat(a)

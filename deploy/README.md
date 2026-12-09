@@ -386,18 +386,11 @@ Keep one client per service account and machine for checkout reporting.
 
 Both entry points give Codex, Claude, and Antigravity the same project-scoped
 stdio MCP server registered by the local Amux client. Task operations and `submit_work` use the Go gateway.
-The current code navigation and knowledge-graph tools are exposed when
-`agent-tools` is installed, and the memory tools when the `memory` executable
-is installed. Put those executables beside `amux` or set `AMUX_BUNDLED_DIR`.
-Install them on the machine running the agent so reads and searches see that
-machine's checkout.
-
-Keep MCP as the provider-facing interface. The gateway already has tables and
-sync APIs for shared project memory, which makes it the natural home for native
-memory search and writes. Keep transient checkout indexes and the worker
-recovery journal on the execution host. Before replacing the bundled memory
-commands, account for local-only memories, updates, tombstones, and the search
-behavior agents rely on.
+Code navigation, knowledge and memory tools use native Amux implementations.
+Checkout operations read the agent host's selected checkout; shared memory
+uses the authenticated gateway. The legacy helper executables are not needed.
+Legacy source data and provider hook configurations must be reconciled separately
+before retiring them on an existing host.
 
 ## YAML-configured headless client
 

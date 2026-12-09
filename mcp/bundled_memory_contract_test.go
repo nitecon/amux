@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/bundledtools"
+	"github.com/nitecon/amux/testfixture"
 	_ "modernc.org/sqlite"
 )
 
@@ -23,7 +23,7 @@ func TestPinnedBundledMemoryUpdateRetainsTombstone(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, filepath.Join(directory, bundledtools.FileName("memory")), "update", "--content=replacement lesson", "--tags=transactions", "--", id)
+	command := exec.CommandContext(ctx, filepath.Join(directory, testfixture.ExecutableName("memory")), "update", "--content=replacement lesson", "--tags=transactions", "--", id)
 	command.Dir = root
 	command.Env = append(pinnedBundleContractEnvironment(t.TempDir()), "AGENT_MEMORY_DIR="+memoryDirectory, "AGENT_MEMORY_GATEWAY_AUTO_SYNC=false")
 	output, err := command.CombinedOutput()
@@ -46,7 +46,7 @@ func TestPinnedBundledMemoryPushAllContinuesPastTombstones(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, filepath.Join(directory, bundledtools.FileName("memory")), "push", "--all")
+	command := exec.CommandContext(ctx, filepath.Join(directory, testfixture.ExecutableName("memory")), "push", "--all")
 	command.Dir = root
 	command.Env = append(pinnedBundleContractEnvironment(t.TempDir()),
 		"AGENT_MEMORY_DIR="+memoryDirectory,
@@ -87,7 +87,7 @@ func isolatedPinnedMemoryContract(t *testing.T, directory string) (string, *sql.
 	memoryDirectory := filepath.Join(root, "memory")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, filepath.Join(directory, bundledtools.FileName("memory")), "list", "--limit", "1")
+	command := exec.CommandContext(ctx, filepath.Join(directory, testfixture.ExecutableName("memory")), "list", "--limit", "1")
 	command.Dir = root
 	command.Env = append(pinnedBundleContractEnvironment(home),
 		"AGENT_MEMORY_DIR="+memoryDirectory,

@@ -137,11 +137,6 @@ func verifyArchiveAt(data []byte, root, expectedTag, expectedTarget string) (Bui
 	if checksums[cli] != build.BinarySHA256 || checksums[gui] != build.GUIBinarySHA256 {
 		return build, errors.New("executable hashes in SHA256SUMS differ from BUILD.json")
 	}
-	for _, name := range bundledToolNames(triple) {
-		if checksums[name] != build.BundledSHA256[name] {
-			return build, fmt.Errorf("%s hash in SHA256SUMS differs from BUILD.json", name)
-		}
-	}
 	return build, nil
 }
 
@@ -164,8 +159,8 @@ func readChecksums(file string) (map[string]string, error) {
 		}
 		checksums[parts[1]] = strings.ToLower(parts[0])
 	}
-	if len(checksums) != 4 {
-		return nil, errors.New("SHA256SUMS must cover CLI, desktop and bundled tools")
+	if len(checksums) != 2 {
+		return nil, errors.New("SHA256SUMS must cover CLI and desktop")
 	}
 	return checksums, nil
 }

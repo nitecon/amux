@@ -23,8 +23,8 @@ func verifyBundle(files map[string][]byte, target string, p platform) (update.Bu
 		return b, fmt.Errorf("invalid bundle metadata")
 	}
 	names := p.binaries()
-	expected := []string{b.BinarySHA256, b.GUIBinarySHA256, b.BundledSHA256[names[2]], b.BundledSHA256[names[3]]}
-	if b.GUIBinary != names[1] || len(b.BundledSHA256) != 2 {
+	expected := []string{b.BinarySHA256, b.GUIBinarySHA256}
+	if b.GUIBinary != names[1] {
 		return b, fmt.Errorf("invalid bundle executable metadata")
 	}
 	for i, name := range names {

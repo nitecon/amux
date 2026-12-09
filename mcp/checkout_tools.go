@@ -34,7 +34,7 @@ func callCodeRefs(ctx context.Context, client tools.IndexGateway, project, direc
 	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}
 }
 
-func callCodeSearch(ctx context.Context, client tools.IndexGateway, project string, runner bundledToolRunner, spec bundledToolSpec, raw json.RawMessage) (storage.ToolResult, error) {
+func callCodeSearch(ctx context.Context, client tools.IndexGateway, project string, runner checkoutContext, spec bundledToolSpec, raw json.RawMessage) (storage.ToolResult, error) {
 	args, err := toolArguments(spec, raw)
 	if err != nil {
 		return bundledToolError(err.Error()), nil

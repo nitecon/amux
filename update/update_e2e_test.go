@@ -45,32 +45,25 @@ func TestStagedFlatUpdateRunsHelperAndRestartsDesktop(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldGUI := writeExecutable(t, installDir, guiName, "#!/bin/sh\necho old > \"$AMUX_RESTART_MARKER\"\n")
-	oldTools := writeExecutable(t, installDir, toolName("agent-tools"), "#!/bin/sh\nexit 0\n")
-	oldMemory := writeExecutable(t, installDir, toolName("memory"), "#!/bin/sh\nexit 0\n")
 	models := []byte("{\"version\":1,\"models\":[]}\n")
 	license := []byte("license\n")
 	writeFile(t, filepath.Join(installDir, "models.json"), models, 0o600)
 	writeFile(t, filepath.Join(installDir, "LICENSE"), license, 0o600)
 	oldCLIHash := mustHash(t, cli)
 	oldGUIHash := mustHash(t, oldGUI)
-	oldToolsHash := mustHash(t, oldTools)
-	oldMemoryHash := mustHash(t, oldMemory)
 	oldBuild := map[string]any{
 		"revision": strings.Repeat("a", 40), "version": "1.0.0", "target": targetTriple(),
 		"gui_binary": guiName, "binary_sha256": oldCLIHash, "gui_binary_sha256": oldGUIHash,
-		"bundled_sha256":       map[string]string{toolName("agent-tools"): oldToolsHash, toolName("memory"): oldMemoryHash},
 		"model_catalog_sha256": hashBytes(models), "candidate_only": false,
 	}
 	writeJSON(t, filepath.Join(installDir, "BUILD.json"), oldBuild)
-	writeFile(t, filepath.Join(installDir, "SHA256SUMS"), []byte(fmt.Sprintf("%s  %s\n%s  %s\n%s  %s\n%s  %s\n", oldCLIHash, cliName, oldGUIHash, guiName, oldToolsHash, toolName("agent-tools"), oldMemoryHash, toolName("memory"))), 0o600)
+	writeFile(t, filepath.Join(installDir, "SHA256SUMS"), []byte(fmt.Sprintf("%s  %s\n%s  %s\n", oldCLIHash, cliName, oldGUIHash, guiName)), 0o600)
 
 	marker := filepath.Join(root, "restarted")
 	newGUI := []byte("#!/bin/sh\nprintf '%s' \"$*\" > \"$AMUX_RESTART_MARKER\"\n")
 	newFiles := map[string][]byte{
 		cliName: []byte("#!/bin/sh\nexit 0\n"), guiName: newGUI,
-		toolName("agent-tools"): []byte("#!/bin/sh\nexit 0\n"),
-		toolName("memory"):      []byte("#!/bin/sh\nexit 0\n"),
-		"models.json":           models, "LICENSE": license,
+		"models.json": models, "LICENSE": license,
 	}
 	build := Build{
 		Revision: strings.Repeat("b", 40), Version: "1.0.1", Tag: "v1.0.1", Target: targetTriple(),
@@ -79,15 +72,11 @@ func TestStagedFlatUpdateRunsHelperAndRestartsDesktop(t *testing.T) {
 	}
 	build.BinarySHA256 = hashBytes(newFiles[cliName])
 	build.GUIBinarySHA256 = hashBytes(newGUI)
-	build.BundledSHA256 = map[string]string{
-		toolName("agent-tools"): hashBytes(newFiles[toolName("agent-tools")]),
-		toolName("memory"):      hashBytes(newFiles[toolName("memory")]),
-	}
 	build.ModelCatalogSHA256 = hashBytes(models)
 	buildData, _ := json.Marshal(build)
 	newFiles["BUILD.json"] = append(buildData, '\n')
 	var sums strings.Builder
-	for _, name := range []string{cliName, guiName, toolName("agent-tools"), toolName("memory")} {
+	for _, name := range []string{cliName, guiName} {
 		sums.WriteString(hashBytes(newFiles[name]) + "  " + name + "\n")
 	}
 	newFiles["SHA256SUMS"] = []byte(sums.String())

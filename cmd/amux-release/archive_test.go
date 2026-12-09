@@ -40,6 +40,21 @@ func TestCandidateBundleRoundTripAndTamper(t *testing.T) {
 	if err != nil || !build.CandidateOnly || build.Revision != revision {
 		t.Fatalf("candidate metadata %+v, error %v", build, err)
 	}
+	if _, exists := staged["agent-tools.exe"]; exists {
+		t.Fatal("release contains legacy agent-tools")
+	}
+	if _, exists := staged["memory.exe"]; exists {
+		t.Fatal("release contains legacy memory")
+	}
+	if bytes.Contains(staged["BUILD.json"], []byte("bundled_sha256")) {
+		t.Fatal("release advertises legacy helpers")
+	}
+	if err := os.WriteFile(filepath.Join(input, "memory.exe"), []byte("legacy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := seal(input, target, p, "v1.2.3", revision, true, output); err == nil {
+		t.Fatal("release accepted unexpected helper")
+	}
 	staged["amux.exe"] = []byte("replaced")
 	if _, err := verifyBundle(staged, target, p); err == nil {
 		t.Fatal("bundle with a replaced binary passed verification")

@@ -104,34 +104,7 @@ func bundledToolDefinition(spec bundledToolSpec) storage.TaskTool {
 	return storage.TaskTool{Name: spec.Name, Description: spec.Description, InputSchema: encoded}
 }
 
-func bundledToolArgv(spec bundledToolSpec, raw json.RawMessage) ([]string, error) {
-	args, err := toolArguments(spec, raw)
-	if err != nil {
-		return nil, err
-	}
-	var options, positionals []string
-	for _, arg := range spec.Args {
-		text, ok := args[arg.Name]
-		if !ok {
-			continue
-		}
-		switch arg.Kind {
-		case bundledPositional:
-			positionals = append(positionals, text)
-		case bundledWords:
-			positionals = append(positionals, strings.Fields(text)...)
-		case bundledOption:
-			options = append(options, arg.Flag+"="+text)
-		}
-	}
-	argv := append([]string(nil), spec.Command...)
-	argv = append(argv, options...)
-	argv = append(argv, "--")
-	return append(argv, positionals...), nil
-}
-
-// toolArguments keeps argument validation identical as tools move from bundled
-// commands into their native owning packages.
+// toolArguments validates and normalizes native tool arguments.
 func toolArguments(spec bundledToolSpec, raw json.RawMessage) (map[string]string, error) {
 	var args map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &args); err != nil || args == nil {

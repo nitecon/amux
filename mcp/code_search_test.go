@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/nitecon/amux/bundledtools"
+
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
@@ -158,7 +158,7 @@ func TestNativeCodeSearchUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 
 func TestAdhocCodeSearchMatchesPinnedWithoutHelperOrGit(t *testing.T) {
 	binaryDir := pinnedBundleContractDirectory(t)
-	binary := filepath.Join(binaryDir, bundledtools.FileName("agent-tools"))
+	binary := filepath.Join(binaryDir, testfixture.ExecutableName("agent-tools"))
 	root, home := t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "adhoc.go"), []byte("package fixture\nfunc AdhocNeedle() {}\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -245,12 +245,12 @@ func TestCodeSearchDoesNotFallbackOnAuthorizationOrRepositoryErrors(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	testfixture.CopyExecutable(t, executable, filepath.Join(bundle, bundledtools.FileName("agent-tools")))
+	testfixture.CopyExecutable(t, executable, filepath.Join(bundle, testfixture.ExecutableName("agent-tools")))
 	marker := filepath.Join(t.TempDir(), "helper-marker.json")
 	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE", "1")
 	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE_MARKER", marker)
 	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE_STDOUT", "unexpected helper output")
-	runner := bundledToolRunner{OverrideDirectory: bundle, Directory: checkout}
+	runner := checkoutContext{Directory: checkout}
 	var spec bundledToolSpec
 	for _, candidate := range bundledToolCatalog {
 		if candidate.Name == "code_search" {

@@ -24,7 +24,7 @@ var platforms = map[string]platform{
 }
 
 func (p platform) binaries() []string {
-	return []string{"amux" + p.suffix, "amux-desktop" + p.suffix, "agent-tools" + p.suffix, "memory" + p.suffix}
+	return []string{"amux" + p.suffix, "amux-desktop" + p.suffix}
 }
 
 func (p platform) archiveExtension() string {
@@ -55,7 +55,7 @@ func run(args []string) error {
 			return cli.ShowRootCommandHelp(cmd)
 		},
 		Commands: []*cli.Command{
-			releaseCommand("tools", "Fetch bundled tools", nil, func(cmd *cli.Command, p platform) error {
+			releaseCommand("tools", "Fetch pinned reference tools for tests", nil, func(cmd *cli.Command, p platform) error {
 				return fetchTools(cmd.String("target"), p, cmd.String("output"))
 			}),
 			releaseCommand("package", "Package a release", []cli.Flag{

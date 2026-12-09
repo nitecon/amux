@@ -16,9 +16,17 @@ In the desktop app, save any work in running sessions, open **Settings → Updat
 and choose **Update now**. Amux downloads and verifies the package for your
 platform, installs it, and restarts automatically.
 
+To upgrade from v0.13.1 to the first release without the legacy helper
+executables, stop Amux and use the [official installer](../README.md#get-started)
+for your platform. The v0.13.1 updater requires those executables in the new
+package and cannot install the helper-free release. Subsequent helper-free
+releases support the normal updater. Linux and Windows installers remove only
+unchanged helper files verified against the previous bundle's checksums;
+modified files and unrelated files remain in place.
+
 The installation directory must be writable by your user and hold the bundle's
 own files. If it is not, for example a root-owned copy in `/usr/local/bin` or
-bundled tools replaced by links, amux reports the reason and keeps running
+installation files replaced by links, amux reports the reason and keeps running
 without changing anything. If your user cannot write to the directory, give your
 user write access on Windows or make your user its owner with `chown` on Linux
 and macOS. You can also move amux to a directory you own, then update again.
@@ -82,7 +90,7 @@ each platform. The assets are `amux-migrate-v0.12.0-linux-x86_64`,
 `amux-migrate-v0.12.0-macos-aarch64`. Use the binary for the host holding
 the gateway database. See the [cutover procedure](../deploy/README.md#release-b-transcript-cutover).
 
-Linux and Windows bundles contain the CLI, desktop, bundled tools, model
+Linux and Windows bundles contain the CLI, desktop, model
 catalog and build metadata at the archive root. On macOS they are inside
 `amux.app`, which is sealed with an ad-hoc code signature. The updater verifies
 the download and package integrity before replacing the installation.

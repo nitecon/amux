@@ -12,14 +12,14 @@ import (
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/nitecon/amux/bundledtools"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 )
 
 func TestPinnedVirtualDocumentMCPFallback(t *testing.T) {
 	binaryDir := pinnedBundleContractDirectory(t)
-	binary := filepath.Join(binaryDir, bundledtools.FileName("agent-tools"))
+	binary := filepath.Join(binaryDir, testfixture.ExecutableName("agent-tools"))
 	root, home := t.TempDir(), t.TempDir()
 	if err := config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: "https://gateway.example", APIKeyEnv: "GATEWAY_API_KEY"}); err != nil {
 		t.Fatal(err)

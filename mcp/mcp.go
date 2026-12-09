@@ -143,11 +143,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	if client != nil {
 		indexGateway = client
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		executable = ""
-	}
-	runner := bundledToolRunner{Executable: executable, OverrideDirectory: os.Getenv("AMUX_BUNDLED_DIR"), Directory: binding.Directory}
+	runner := checkoutContext{Directory: binding.Directory}
 	configuredWorkPreferences := os.Getenv("AMUX_WORK_SUBMISSION_PREFERENCES")
 	taskTools := gateway.AgentTaskTools()
 	if standalone {
@@ -341,7 +337,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	}}
 }
 
-func mcpStartupInstructionsFor(ctx context.Context, explicitProvider, environmentProvider string, runner bundledToolRunner, localConversation bool, tools []storage.TaskTool, recall memory.RetrievalTransport, project string) string {
+func mcpStartupInstructionsFor(ctx context.Context, explicitProvider, environmentProvider string, runner checkoutContext, localConversation bool, tools []storage.TaskTool, recall memory.RetrievalTransport, project string) string {
 	provider := explicitProvider
 	if provider == "" {
 		provider = environmentProvider
@@ -358,7 +354,7 @@ func mcpStartupInstructionsFor(ctx context.Context, explicitProvider, environmen
 	return nativeMCPStartupInstructions(ctx, runner, localConversation, tools, recall, project)
 }
 
-func nativeMCPStartupInstructions(ctx context.Context, runner bundledToolRunner, localConversation bool, tools []storage.TaskTool, recall memory.RetrievalTransport, project string) string {
+func nativeMCPStartupInstructions(ctx context.Context, runner checkoutContext, localConversation bool, tools []storage.TaskTool, recall memory.RetrievalTransport, project string) string {
 	memories := memory.StartupRecall(ctx, recall, project)
 	capabilities := mcpStartupCapabilities(tools)
 	if localConversation {
