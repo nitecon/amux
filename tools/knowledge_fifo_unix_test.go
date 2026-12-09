@@ -53,3 +53,36 @@ func TestLoadKnowledgeBundleRejectsFIFO(t *testing.T) {
 		t.Fatal("descriptor open blocked on replacement FIFO")
 	}
 }
+
+func TestIndexedKnowledgeRejectsReplacementFIFO(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "source.md")
+	if err := os.WriteFile(path, []byte("indexed source"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hashIndexFile(context.Background(), path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for name, read := range map[string]func() error{
+		"hash":     func() error { _, err := hashIndexFile(context.Background(), path); return err },
+		"snapshot": func() error { _, err := readKnowledgeSource(path); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			done := make(chan error, 1)
+			go func() { done <- read() }()
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+					t.Fatalf("FIFO: %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("indexed source read blocked on FIFO")
+			}
+		})
+	}
+}

@@ -28,6 +28,13 @@ standalone pattern catalog operations, `amux tools patterns publish`, `check`,
 and `use` use the configured gateway and selected checkout without claiming
 the bound MCP session identity.
 
+Use `amux tools index` to refresh checkout knowledge before relying on it;
+`amux tools search` can make the selected index current and find relevant
+knowledge. Bound native prompts may also receive relevant checkout knowledge
+and active/latest gateway pattern guidance automatically. This prompt context
+is separate from memory recall. Use `agent_identity` for registered persona
+details; the first provider prompt carries current execution and host identity.
+
 Use `project_message_*` and `project_messages_*` for authorized project
 communication. Use the `artifact_*`, `design_review_*`, `spec_*`, and
 `pattern_*` tools for their respective gateway workflows. A design review is

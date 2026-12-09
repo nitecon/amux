@@ -35,7 +35,7 @@ and `memory/src/setup/{skill,rules,hooks,menu,hook_command}.rs` in the tags.
 ## Runtime contracts
 
 - `agent-tools hook session-start` uses the payload's native `session_id` to
-  render actor identity; environment session IDs are not actor selection.
+  render actor identity only; environment session IDs are not actor selection.
   `user-prompt-submit` extracts the first nonblank prompt among `prompt`,
   `user_prompt`, `userPrompt`, `message`, `input`, `text`, suppresses harness
   notifications, and adds actor identity, gateway patterns, and matching local
@@ -83,9 +83,16 @@ Startup guidance now derives checkout and search hints from the assembled MCP
 catalog. Managed Codex sessions receive native checkout/search hints only when
 their Amux MCP binding is configured; unrelated MCP configurations do not gain
 Amux guidance. Memory hints remain conditional on helper availability.
-A full replacement still needs one native retrieval path for explicit and
-automatic recall, authorized project/global data and WorkingContext, and
-native knowledge provenance, session deduplication, pattern selection and
-provider event integration. Existing personal skills, hooks, settings and
-legacy data are separate migration concerns; do not remove or rewrite them as
-an incidental consequence of startup.
+
+The native worker candidate now adds selected checkout knowledge and active,
+latest gateway patterns to automatic bound prompts, using only a current
+authenticated cached checkout index for knowledge. This prompt context is
+separate from native memory recall in `memory.TurnRecall`. That recall ranks
+the bound project, global memory, and authorized prior art. The current task
+holds working context; no separate WorkingContext store is needed. It is a candidate, not a
+v0.13.2 release claim; see [native capabilities](native-capabilities.md).
+A full helper replacement still needs acceptance of the native prompt context
+behavior across providers and completion of the remaining source imports.
+Existing personal skills,
+hooks, settings and legacy data are separate migration concerns; do not remove
+or rewrite them as an incidental consequence of startup.

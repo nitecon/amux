@@ -33,6 +33,28 @@ type knowledgeSegment struct {
 	title, heading, text string
 }
 
+func knowledgeAuthorityRank(authority string) int {
+	switch authority {
+	case "repository":
+		return 0
+	case "gateway":
+		return 1
+	default:
+		return 2
+	}
+}
+
+func knowledgeStatusRank(status string) int {
+	switch status {
+	case "stable":
+		return 0
+	case "draft":
+		return 1
+	default:
+		return 2
+	}
+}
+
 // Search uses a short-lived FTS index of all current snapshot segments. Filters
 // apply after matching so they never change SQLite's corpus-wide BM25 scores.
 // Git history and obsolete source versions do not contribute to current scores.
@@ -110,30 +132,12 @@ func (snapshot *KnowledgeSnapshot) Search(ctx context.Context, query string, opt
 	for i, hit := range best {
 		selected = append(selected, ranked{KnowledgeSearchResult{Resource: snapshot.Resources[i], Heading: hit.segment.heading, Text: hit.segment.text, RankMicros: int64(hit.rank * 1_000_000)}, hit.rank})
 	}
-	authorityRank := func(s string) int {
-		if s == "repository" {
-			return 0
-		}
-		if s == "gateway" {
-			return 1
-		}
-		return 2
-	}
-	statusRank := func(s string) int {
-		if s == "stable" {
-			return 0
-		}
-		if s == "draft" {
-			return 1
-		}
-		return 2
-	}
 	sort.Slice(selected, func(i, j int) bool {
 		a, b := selected[i], selected[j]
-		if ar, br := authorityRank(a.result.Resource.Authority), authorityRank(b.result.Resource.Authority); ar != br {
+		if ar, br := knowledgeAuthorityRank(a.result.Resource.Authority), knowledgeAuthorityRank(b.result.Resource.Authority); ar != br {
 			return ar < br
 		}
-		if ar, br := statusRank(a.result.Resource.Status), statusRank(b.result.Resource.Status); ar != br {
+		if ar, br := knowledgeStatusRank(a.result.Resource.Status), knowledgeStatusRank(b.result.Resource.Status); ar != br {
 			return ar < br
 		}
 		if a.rank != b.rank {

@@ -18,6 +18,7 @@ import (
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/tools"
 )
 
 // Open transfers ownership only on success. On error it must clean up any
@@ -316,12 +317,13 @@ func Run(parent context.Context, config Config) (runErr error) {
 		instructions string
 		watermark    int64
 	}
+	promptState := &tools.PromptState{}
 	phase = "preload"
 	if err := recordLifecycle(ctx, config, phase, "worker_starting", nil); err != nil {
 		return err
 	}
 	history, err := retryValue(ctx, func() (preload, error) {
-		instructions, watermark, err := preloadConversation(ctx, config.Client, r)
+		instructions, watermark, err := preloadConversation(ctx, config.Client, r, promptState)
 		return preload{instructions, watermark}, err
 	})
 	if err != nil {
@@ -556,14 +558,22 @@ func Run(parent context.Context, config Config) (runErr error) {
 					// Record input before invoking the provider; do not rely on a provider
 					// echoing user text in its update stream.
 					current, err := config.Store.WorkerRun(turnCtx, r.ID)
+					var promptContext tools.PromptContext
 					if err == nil {
-						err = sink(turnCtx, conversation.Event{Kind: "user_message", SessionID: current.NativeSessionID, MessageID: id, Text: text})
+						promptContext = tools.BuildPromptContext(turnCtx, config.Client, promptBinding(current), text, promptState)
+						err = sink(turnCtx, conversation.Event{Kind: "user_message", SessionID: current.NativeSessionID, MessageID: id, Text: text, Data: promptContext.Receipt})
+						if err == nil {
+							promptState.Accept(promptContext.Receipt)
+						}
 					}
 					if err == nil {
 						mu.Lock()
 						replayingPrompt = prior != ""
 						mu.Unlock()
 						prompt := prior + text
+						if promptContext.Text != "" {
+							prompt += "\n\n" + promptContext.Text
+						}
 						if recall := memory.TurnRecall(turnCtx, config.Client, r.Project, text); recall != "" {
 							prompt += "\n\n[Relevant memory]\n" + recall
 						}
