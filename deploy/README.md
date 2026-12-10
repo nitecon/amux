@@ -382,6 +382,25 @@ Install [amux-client.service](amux-client.service) under
 The project’s Alerts tab shows which hosts last reported an unavailable checkout.
 Keep one client per service account and machine for checkout reporting.
 
+### Recurring work on headless hosts
+
+To run recurring agent work, such as an hourly loop, save it as a
+[scheduled task](../docs/Operations.md#scheduled-tasks) instead of starting
+agents from the host's crontab. The server starts a new task at each cron
+occurrence and the headless client's worker pool for that project picks it up
+like any queued task. The pool must stay running under the service, and the
+project must be listed in `device.yaml`.
+
+```sh
+amux schedule add --project example --name hourly-loop --cron "0 * * * *" \
+  --timezone UTC --title "Hourly loop" --specification-file /srv/repos/example/loop.md
+amux schedule runs --project example --name hourly-loop
+```
+
+Run these as the enrolled service account so the command reads that account's
+`~/.amux/config.yaml`. Outcomes appear in `schedule runs` and in the server
+log; each run's work is in its task and conversation transcript.
+
 ### Agent tools on desktop and headless hosts
 
 Both entry points give Codex, Claude, and Antigravity the same project-scoped

@@ -1,0 +1,124 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/nitecon/amux/storage"
+	"github.com/rs/zerolog/log"
+)
+
+func (a *Gateway) registerTaskScheduleRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/projects/{ident}/schedules", a.listTaskSchedules)
+	mux.HandleFunc("POST /v1/projects/{ident}/schedules", a.createTaskSchedule)
+	mux.HandleFunc("PATCH /v1/projects/{ident}/schedules/{name}", a.setTaskScheduleEnabled)
+	mux.HandleFunc("DELETE /v1/projects/{ident}/schedules/{name}", a.deleteTaskSchedule)
+	mux.HandleFunc("GET /v1/projects/{ident}/schedules/{name}/runs", a.listTaskScheduleRuns)
+}
+
+func taskScheduleError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, storage.ErrTaskScheduleInput):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, storage.ErrTaskScheduleNotFound):
+		writeError(w, http.StatusNotFound, "project or task schedule not found")
+	case errors.Is(err, storage.ErrTaskScheduleExists):
+		writeError(w, http.StatusConflict, err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "task schedule operation failed")
+	}
+}
+
+func (a *Gateway) listTaskSchedules(w http.ResponseWriter, r *http.Request) {
+	schedules, err := a.store.TaskSchedules(r.Context(), r.PathValue("ident"))
+	if err != nil {
+		taskScheduleError(w, err)
+		return
+	}
+	writeJSON(w, schedules)
+}
+
+func (a *Gateway) createTaskSchedule(w http.ResponseWriter, r *http.Request) {
+	var input storage.TaskScheduleInput
+	if !readTaskRequest(w, r, &input) {
+		return
+	}
+	schedule, err := a.store.CreateTaskSchedule(r.Context(), r.PathValue("ident"), input, time.Now().UnixMilli())
+	if err != nil {
+		taskScheduleError(w, err)
+		return
+	}
+	writeJSON(w, schedule)
+}
+
+func (a *Gateway) setTaskScheduleEnabled(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !readTaskRequest(w, r, &request) {
+		return
+	}
+	if request.Enabled == nil {
+		writeError(w, http.StatusBadRequest, "enabled is required")
+		return
+	}
+	schedule, err := a.store.SetTaskScheduleEnabled(r.Context(), r.PathValue("ident"), r.PathValue("name"), *request.Enabled, time.Now().UnixMilli())
+	if err != nil {
+		taskScheduleError(w, err)
+		return
+	}
+	writeJSON(w, schedule)
+}
+
+func (a *Gateway) deleteTaskSchedule(w http.ResponseWriter, r *http.Request) {
+	if err := a.store.DeleteTaskSchedule(r.Context(), r.PathValue("ident"), r.PathValue("name")); err != nil {
+		taskScheduleError(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"deleted": true})
+}
+
+func (a *Gateway) listTaskScheduleRuns(w http.ResponseWriter, r *http.Request) {
+	limit := 20
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "limit must be a number")
+			return
+		}
+		limit = parsed
+	}
+	runs, err := a.store.TaskScheduleRuns(r.Context(), r.PathValue("ident"), r.PathValue("name"), limit)
+	if err != nil {
+		taskScheduleError(w, err)
+		return
+	}
+	writeJSON(w, runs)
+}
+
+// reconcileTaskSchedules settles due schedules and logs each occurrence so the
+// server log shows every start, skip, miss, and failure.
+func reconcileTaskSchedules(store *storage.Store) func(context.Context, int64) error {
+	return func(ctx context.Context, nowMS int64) error {
+		runs, err := store.ReconcileTaskSchedules(ctx, nowMS)
+		for _, run := range runs {
+			entry := log.Info()
+			if run.Outcome != storage.TaskScheduleStarted {
+				entry = log.Warn()
+			}
+			entry = entry.Ctx(ctx).Str("project", run.ProjectIdent).Str("schedule", run.Name).
+				Time("scheduled_for", time.UnixMilli(run.ScheduledFor).UTC()).Str("outcome", run.Outcome)
+			if run.TaskID != nil {
+				entry = entry.Str("task_id", *run.TaskID)
+			}
+			if run.Detail != nil {
+				entry = entry.Str("detail", *run.Detail)
+			}
+			entry.Msg("task schedule occurrence settled")
+		}
+		return err
+	}
+}

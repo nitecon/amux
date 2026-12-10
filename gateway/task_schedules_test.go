@@ -1,0 +1,114 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/nitecon/amux/storage"
+)
+
+func TestTaskScheduleHTTPLifecycle(t *testing.T) {
+	_, handler := taskAPI(t)
+	base := "/v1/projects/tasks/schedules"
+	decode := func(t *testing.T, body []byte, value any) {
+		t.Helper()
+		if err := json.Unmarshal(body, value); err != nil {
+			t.Fatalf("decode %s: %v", body, err)
+		}
+	}
+	if res := taskRequest(handler, http.MethodGet, base, "", nil); res.Code != http.StatusOK || res.Body.String() != "[]\n" {
+		t.Fatalf("empty list: %d %s", res.Code, res.Body)
+	}
+	definition := `{"name":"hourly-loop","cron":"0 * * * *","timezone":"America/New_York","title":"SRE hourly loop","specification":"Run one cycle.","labels":["os:linux"]}`
+	res := taskRequest(handler, http.MethodPost, base, definition, nil)
+	var created storage.TaskSchedule
+	if res.Code != http.StatusOK {
+		t.Fatalf("create: %d %s", res.Code, res.Body)
+	}
+	decode(t, res.Body.Bytes(), &created)
+	if !created.Enabled || created.NextRunAt == nil || *created.NextRunAt <= time.Now().UnixMilli() || created.Timezone != "America/New_York" {
+		t.Fatalf("created schedule: %+v", created)
+	}
+	if res := taskRequest(handler, http.MethodPost, base, definition, nil); res.Code != http.StatusConflict {
+		t.Fatalf("duplicate: %d %s", res.Code, res.Body)
+	}
+	if res := taskRequest(handler, http.MethodPost, base, `{"name":"bad","cron":"every hour","title":"t","specification":"s"}`, nil); res.Code != http.StatusBadRequest {
+		t.Fatalf("invalid cron: %d %s", res.Code, res.Body)
+	}
+	if res := taskRequest(handler, http.MethodPost, "/v1/projects/absent/schedules", definition, nil); res.Code != http.StatusNotFound {
+		t.Fatalf("unknown project: %d %s", res.Code, res.Body)
+	}
+
+	res = taskRequest(handler, http.MethodPatch, base+"/hourly-loop", `{"enabled":false}`, nil)
+	var paused storage.TaskSchedule
+	if res.Code != http.StatusOK {
+		t.Fatalf("pause: %d %s", res.Code, res.Body)
+	}
+	decode(t, res.Body.Bytes(), &paused)
+	if paused.Enabled || paused.NextRunAt != nil {
+		t.Fatalf("paused schedule: %+v", paused)
+	}
+	if res := taskRequest(handler, http.MethodPatch, base+"/hourly-loop", `{}`, nil); res.Code != http.StatusBadRequest {
+		t.Fatalf("pause without enabled: %d %s", res.Code, res.Body)
+	}
+	if res := taskRequest(handler, http.MethodPatch, base+"/absent", `{"enabled":true}`, nil); res.Code != http.StatusNotFound {
+		t.Fatalf("resume unknown: %d %s", res.Code, res.Body)
+	}
+	if res := taskRequest(handler, http.MethodGet, base+"/hourly-loop/runs?limit=5", "", nil); res.Code != http.StatusOK || res.Body.String() != "[]\n" {
+		t.Fatalf("runs: %d %s", res.Code, res.Body)
+	}
+	if res := taskRequest(handler, http.MethodGet, base+"/hourly-loop/runs?limit=0", "", nil); res.Code != http.StatusBadRequest {
+		t.Fatalf("runs with invalid limit: %d %s", res.Code, res.Body)
+	}
+	if res := taskRequest(handler, http.MethodDelete, base+"/hourly-loop", "", nil); res.Code != http.StatusOK {
+		t.Fatalf("delete: %d %s", res.Code, res.Body)
+	}
+	if res := taskRequest(handler, http.MethodDelete, base+"/hourly-loop", "", nil); res.Code != http.StatusNotFound {
+		t.Fatalf("second delete: %d %s", res.Code, res.Body)
+	}
+}
+
+// A server clock tick at the occurrence starts the saved task as ordinary
+// queued work and publishes it to the task source that drives assignment.
+func TestGatewayClockTickStartsDueTaskSchedule(t *testing.T) {
+	ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	store, _ := taskAPI(t)
+	created := time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC)
+	if _, err := store.CreateTaskSchedule(ctx, "tasks", storage.TaskScheduleInput{
+		Name: "hourly-loop", Cron: "0 * * * *", Timezone: "UTC", Title: "SRE hourly loop", Specification: "Run one cycle.",
+	}, created.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	router, err := NewGatewayFISM(store, 7, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !router.Registry().Subscribes("schedule", "clock.tick", 1) {
+		t.Fatal("schedule controller is not subscribed to clock.tick")
+	}
+	if err := router.reconcileClock(ctx, created.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if runs, err := store.TaskScheduleRuns(ctx, "tasks", "hourly-loop", 10); err != nil || len(runs) != 0 {
+		t.Fatalf("tick before the occurrence: %+v %v", runs, err)
+	}
+	if err := router.reconcileClock(ctx, created.Add(30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := store.TaskScheduleRuns(ctx, "tasks", "hourly-loop", 10)
+	if err != nil || len(runs) != 1 || runs[0].Outcome != storage.TaskScheduleStarted || runs[0].TaskID == nil {
+		t.Fatalf("runs after the occurrence: %+v %v", runs, err)
+	}
+	task, err := store.Task(ctx, "tasks", *runs[0].TaskID)
+	if err != nil || task.Task.Status != "todo" || task.Task.OwnerOrigin != nil {
+		t.Fatalf("queued task: %+v %v", task, err)
+	}
+	changes, err := store.PendingTaskChanges(ctx, 10)
+	if err != nil || len(changes) != 1 {
+		t.Fatalf("task changes awaiting the task source: %+v %v", changes, err)
+	}
+}
