@@ -36,16 +36,35 @@ type EventObserver func(storage.WorkerRun, string, conversation.Event)
 type Maintenance func(context.Context, storage.WorkerRun) error
 
 type Config struct {
-	Observe           EventObserver
-	Maintenance       Maintenance
-	Store             *storage.Store
-	Client            *gatewayclient.Client
-	RunID             string
-	Open              Open
-	followUp          bool
-	takeover          func(context.Context, *storage.WorkerRun, agent.Origin) (*storage.WorkerRun, error)
-	checkoutReserved  *os.File
-	AdvertisePresence bool
+	Observe              EventObserver
+	Maintenance          Maintenance
+	Store                *storage.Store
+	Client               *gatewayclient.Client
+	RunID                string
+	Open                 Open
+	followUp             bool
+	poolStartup          bool
+	previousStartFailure *providerStartFailure
+	takeover             func(context.Context, *storage.WorkerRun, agent.Origin) (*storage.WorkerRun, error)
+	checkoutReserved     *os.File
+	AdvertisePresence    bool
+}
+
+type providerStartFailure struct {
+	cause    error
+	count    int
+	attempts int
+}
+
+func (e *providerStartFailure) Error() string { return e.cause.Error() }
+func (e *providerStartFailure) Unwrap() error { return e.cause }
+
+const providerStartLimit = 3
+
+// A changing diagnostic may reset the streak, but cannot keep a slot in a
+// startup loop indefinitely.
+func (e *providerStartFailure) exhausted() bool {
+	return e.count >= providerStartLimit || e.attempts >= 2*providerStartLimit
 }
 
 // OpenNative selects the provider persisted with the worker run. Keeping this
@@ -203,6 +222,10 @@ func Run(parent context.Context, config Config) (runErr error) {
 		status := "worker_stopped"
 		if runErr != nil && (parent.Err() == nil || backgroundFailure || (!errors.Is(runErr, context.Canceled) && !errors.Is(runErr, context.DeadlineExceeded))) {
 			status = "worker_failed"
+		}
+		var startup *providerStartFailure
+		if config.followUp && errors.As(runErr, &startup) && !startup.exhausted() {
+			return
 		}
 		if err := recordLifecycle(finishCtx, config, phase, status, runErr); err != nil {
 			runErr = errors.Join(runErr, err)
@@ -436,7 +459,8 @@ func Run(parent context.Context, config Config) (runErr error) {
 		return err
 	}
 	opened, err := config.Open(ctx, *r, sink)
-	if err != nil && errors.Is(err, codex.ErrMissingThread) && r.Owner.Provider == "codex" && r.NativeSessionID != "" && !r.Standalone {
+	restartMissingThread := err != nil && errors.Is(err, codex.ErrMissingThread) && r.Owner.Provider == "codex" && r.NativeSessionID != "" && !r.Standalone
+	if restartMissingThread {
 		stopFlusher()
 		<-flusherDone
 		// Publish the failure and every earlier event before rotating the binding.
@@ -469,14 +493,48 @@ func Run(parent context.Context, config Config) (runErr error) {
 			return err
 		}
 		opened, err = config.Open(ctx, *r, sink)
-		if err == nil {
-			startFlusher()
-		}
 	}
 	if err != nil {
-		return err
+		if config.poolStartup && ctx.Err() == nil && !errors.Is(err, codex.ErrMissingThread) {
+			failure := &providerStartFailure{cause: err, count: 1, attempts: 1}
+			if previous := config.previousStartFailure; previous != nil {
+				failure.attempts += previous.attempts
+				if previous.Error() == err.Error() {
+					failure.count += previous.count
+				}
+			}
+			if !config.followUp {
+				for !failure.exhausted() {
+					if waitErr := pause(ctx, time.Duration(failure.attempts)*time.Second); waitErr != nil {
+						return waitErr
+					}
+					var openErr error
+					opened, openErr = config.Open(ctx, *r, sink)
+					if openErr == nil {
+						err = nil
+						break
+					}
+					if openErr.Error() == err.Error() {
+						failure.count++
+					} else {
+						failure.count = 1
+					}
+					err = openErr
+					failure.cause = openErr
+					failure.attempts++
+				}
+			}
+			if err != nil {
+				return failure
+			}
+		} else {
+			return err
+		}
 	}
 	session = opened
+	if restartMissingThread {
+		startFlusher()
+	}
 	if err := recordLifecycle(ctx, config, phase, "worker_connected", nil); err != nil {
 		return err
 	}

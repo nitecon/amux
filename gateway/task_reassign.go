@@ -9,6 +9,28 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
+func (a *Gateway) taskProviderStartFailed(w http.ResponseWriter, r *http.Request) {
+	actor, ok := requestActor(w, r)
+	if !ok {
+		return
+	}
+	if actor == nil {
+		writeError(w, http.StatusBadRequest, "exact calling agent origin required")
+		return
+	}
+	var request struct {
+		Reason string `json:"reason"`
+	}
+	if !readTaskRequest(w, r, &request) {
+		return
+	}
+	if err := a.store.FailTaskProviderStart(r.Context(), r.PathValue("ident"), r.PathValue("id"), *actor, request.Reason, time.Now().UTC()); err != nil {
+		taskError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (a *Gateway) taskCheckoutBlock(w http.ResponseWriter, r *http.Request) {
 	actor, ok := requestActor(w, r)
 	if !ok {

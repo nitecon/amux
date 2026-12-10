@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"os/exec"
 	"time"
 
 	"github.com/nitecon/amux/conversation"
@@ -13,8 +12,7 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
-// ProviderExecutable checks the user-local binary directory used by desktop
-// launches that do not inherit an interactive shell's PATH.
+// ProviderExecutable resolves provider commands for desktop and headless clients.
 func ProviderExecutable(name string) string {
 	return process.Executable(name)
 }
@@ -24,7 +22,7 @@ func ProviderAvailable(parent context.Context, provider, directory string) bool 
 	defer cancel()
 	switch provider {
 	case "claude":
-		command := exec.CommandContext(ctx, ProviderExecutable("claude"), "auth", "status", "--json")
+		command := process.CommandContext(ctx, "claude", "auth", "status", "--json")
 		hidewindow.Apply(command)
 		data, err := command.Output()
 		var status struct {
@@ -32,7 +30,7 @@ func ProviderAvailable(parent context.Context, provider, directory string) bool 
 		}
 		return err == nil && json.Unmarshal(data, &status) == nil && status.LoggedIn
 	case "codex":
-		command := exec.CommandContext(ctx, ProviderExecutable("codex"), "login", "status")
+		command := process.CommandContext(ctx, "codex", "login", "status")
 		hidewindow.Apply(command)
 		return command.Run() == nil
 	case "antigravity":

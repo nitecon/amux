@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -15,14 +16,23 @@ import (
 // recordLifecycle uses the same ordered journal as provider output. A native
 // session may not exist yet; the conversation and execution already do.
 func recordLifecycle(ctx context.Context, config Config, phase, status string, cause error) error {
+	if config.followUp && config.poolStartup && status == "worker_starting" {
+		return nil
+	}
 	run, err := config.Store.WorkerRun(ctx, config.RunID)
 	if err != nil {
 		return err
 	}
+	var count int
+	var startup *providerStartFailure
+	if errors.As(cause, &startup) {
+		count = startup.count
+	}
 	data, err := json.Marshal(struct {
 		Phase string `json:"phase"`
 		RunID string `json:"run_id"`
-	}{phase, run.ID})
+		Count int    `json:"count,omitempty"`
+	}{phase, run.ID, count})
 	if err != nil {
 		return err
 	}

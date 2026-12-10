@@ -8,9 +8,15 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
+// PresenceVersion is set by the client binary at startup.
+var PresenceVersion string
+
 // ReportPresence sends one complete source snapshot. Keep the sequence stable
 // across a lost-ack retry; later snapshots must use a greater sequence.
 func (c *Client) ReportPresence(ctx context.Context, report storage.PresenceReport) (bool, error) {
+	if report.ClientVersion == "" {
+		report.ClientVersion = PresenceVersion
+	}
 	var result struct {
 		Accepted bool `json:"accepted"`
 	}

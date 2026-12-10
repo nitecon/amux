@@ -238,7 +238,7 @@ func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent
 		}
 		result, err = readTask(ctx, tx, task.ProjectIdent, id)
 		if err == nil && proof != nil {
-			err = recordTaskHandoff(ctx, tx, result, proof.OperationID, *currentActor, &target, proof, now.UnixMilli())
+			err = recordTaskHandoff(ctx, tx, result, proof.OperationID, *currentActor, &target, proof, "", now.UnixMilli())
 		}
 		return err
 	})

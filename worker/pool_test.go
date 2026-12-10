@@ -33,6 +33,90 @@ type poolFixtureSession struct {
 	promptCount atomic.Int32
 }
 
+func TestPoolProviderStartupFailureIsBounded(t *testing.T) {
+	remote, local, client, host, pool, _ := poolRegistrationFixture(t, t.Context(), "", false, http.DefaultTransport)
+	defer remote.Close()
+	defer local.Close()
+	defer host.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	task, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "Cannot start provider", Reporter: "test"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempts atomic.Int32
+	done := make(chan error, 1)
+	go func() {
+		done <- RunPool(ctx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, PollInterval: 10 * time.Millisecond,
+			Open: func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
+				if attempts.Add(1) == 1 {
+					return nil, errors.New("fixture startup temporarily unavailable")
+				}
+				return nil, errors.New("fixture executable not found")
+			}})
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	for {
+		agents, err := remote.Presence(ctx, pool.Project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(agents) == 1 && agents[0].AutoAssign {
+			break
+		}
+		if err := pause(ctx, 10*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := remote.ReconcileAssignments(ctx, time.Now().Add(31*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		detail, err := remote.Task(ctx, pool.Project, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if detail.Task.Handoff != nil && detail.Task.OwnerOrigin == nil {
+			break
+		}
+		if err := pause(ctx, 10*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, err := remote.ConversationEvents(ctx, pool.Project, task.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failures := 0
+	for _, event := range events {
+		if event.Event.Status == "worker_failed" {
+			failures++
+			var data struct {
+				Count int `json:"count"`
+			}
+			if json.Unmarshal(event.Event.Data, &data) != nil || data.Count != 3 {
+				t.Fatalf("failure data = %s", event.Event.Data)
+			}
+		}
+	}
+	agents, err := remote.Presence(ctx, pool.Project)
+	blocked := false
+	for _, agent := range agents {
+		if agent.State != "gone" {
+			if agent.AutoAssign {
+				t.Fatalf("failed slot advertised assignment capacity: %+v", agent)
+			}
+			blocked = true
+		}
+	}
+	if err != nil || !blocked || attempts.Load() != 4 || failures != 1 {
+		t.Fatalf("presence = %+v, %v; start attempts = %d; failure events = %d", agents, err, attempts.Load(), failures)
+	}
+}
+
 func (s *poolFixtureSession) Prompt(ctx context.Context, text string) (string, error) {
 	s.promptCount.Add(1)
 	select {

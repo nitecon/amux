@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/eventbus"
@@ -194,12 +196,69 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 }
 
 func requeueStalledTask(ctx context.Context, tx *sql.Tx, task *Task, owner agent.Origin, target *RegisteredTargetIdentity, now int64) error {
-	if err := commitTaskOwnerTransfer(ctx, tx, task, target, now); err != nil {
-		return err
-	}
 	reason := "No agent action followed two recovery nudges. The previous execution is fenced. This task is waiting for another eligible worker."
 	if target != nil {
 		reason = fmt.Sprintf("No agent action followed two recovery nudges. The task was reassigned to session %s. Continue from published work.", target.Origin.SessionID)
+	}
+	return requeueTask(ctx, tx, task, owner, target, now, reason, "")
+}
+
+const providerStartFailurePrefix = "Provider startup failed. "
+
+func previousProviderStartFailure(ctx context.Context, q queryer, taskID, sessionID string) (bool, error) {
+	var failed bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_handoffs WHERE task_id=? AND forced=1
+	 AND json_extract(previous_json,'$.session_id')=? AND instr(instructions,?)=1)`, taskID, sessionID, providerStartFailurePrefix).Scan(&failed)
+	return failed, err
+}
+
+// FailTaskProviderStart fences the exact worker and applies normal task recovery.
+func (s *Store) FailTaskProviderStart(ctx context.Context, project, id string, owner agent.Origin, reason string, at time.Time) error {
+	if strings.TrimSpace(reason) == "" || len(reason) > 4096 {
+		return fmt.Errorf("%w: invalid provider startup failure reason", ErrTaskMetadataInput)
+	}
+	err := s.taskMutation(ctx, &owner, func(tx *sql.Tx, actor *agent.Origin) error {
+		task, err := readTask(ctx, tx, project, id)
+		if err != nil {
+			return err
+		}
+		if err := requireEnrolledTaskExecution(ctx, tx, task.ProjectIdent, actor); err != nil {
+			return err
+		}
+		if task.OwnerOrigin == nil || *task.OwnerOrigin != *actor || !IsActiveTaskStatus(task.Status) {
+			if task.Handoff != nil && task.Handoff.Previous == *actor && task.Handoff.Forced && strings.HasPrefix(task.Handoff.Instructions, providerStartFailurePrefix) {
+				return nil
+			}
+			return ErrTaskOwnership
+		}
+		if err := ensureTaskNotManagedDispatch(ctx, tx, id); err != nil {
+			return err
+		}
+		agents, now, err := livePresenceSnapshot(ctx, tx, at.UnixMilli())
+		if err != nil {
+			return err
+		}
+		target, err := recoveryTarget(ctx, tx, task, *actor, agents, now)
+		if err != nil {
+			return err
+		}
+		suffix := " Waiting for another eligible worker."
+		if target != nil {
+			suffix = fmt.Sprintf(" Reassigned to session %s.", target.Origin.SessionID)
+		}
+		failure := providerStartFailurePrefix + reason
+		return requeueTask(ctx, tx, task, *actor, target, now, failure+suffix, failure)
+	})
+	if err == nil {
+		s.wakeConversations()
+		_ = s.bus.Publish(eventbus.Event{Topic: eventbus.RouterChanged})
+	}
+	return err
+}
+
+func requeueTask(ctx context.Context, tx *sql.Tx, task *Task, owner agent.Origin, target *RegisteredTargetIdentity, now int64, reason, instructions string) error {
+	if err := commitTaskOwnerTransfer(ctx, tx, task, target, now); err != nil {
+		return err
 	}
 	if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", reason, nil, nil); err != nil {
 		return err
@@ -224,7 +283,7 @@ func requeueStalledTask(ctx context.Context, tx *sql.Tx, task *Task, owner agent
 		return err
 	}
 	operation := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("reclaim:%s:%s:%d", task.ID, owner.InstanceID, task.UpdatedAt))).String()
-	return recordTaskHandoff(ctx, tx, current, operation, owner, target, nil, now)
+	return recordTaskHandoff(ctx, tx, current, operation, owner, target, nil, instructions, now)
 }
 
 func conversationRevoked(ctx context.Context, q queryer, id string) (bool, error) {

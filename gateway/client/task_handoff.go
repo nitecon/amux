@@ -16,6 +16,11 @@ import (
 	"github.com/nitecon/amux/worktrees"
 )
 
+func (c *Client) FailTaskProviderStart(ctx context.Context, project, id string, actor agent.Origin, reason string) error {
+	path := taskPath(project) + "/" + url.PathEscape(id) + "/provider-start-failed"
+	return c.do(ctx, http.MethodPost, path, map[string]string{"reason": reason}, &actor, nil)
+}
+
 type TaskHandoffRequest struct {
 	Target storage.RegisteredTargetIdentity `json:"target"`
 	Proof  storage.TaskHandoffProof         `json:"proof"`

@@ -37,13 +37,14 @@ func TestPresenceRoundTripAndReplayFence(t *testing.T) {
 	activity := time.Now().Add(-time.Minute).UnixMilli()
 	hostname := "WorkerMachine"
 	goal, generation, alias := "selected-goal", uuid.NewString(), "named-agent"
-	report := storage.PresenceReport{Source: "native-host", Sequence: 1, Agents: []storage.PresenceAgent{{
+	report := storage.PresenceReport{Source: "native-host", Sequence: 1, ClientVersion: "0.13.5", Agents: []storage.PresenceAgent{{
 		ProjectIdent: "demo", Origin: agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}, LastActivityAt: &activity, Hostname: &hostname, Goal: &goal, Generation: &generation, AgentID: &alias,
 	}}}
 	if accepted, err := c.ReportPresence(ctx, report); err != nil || !accepted {
 		t.Fatalf("report accepted=%v err=%v", accepted, err)
 	}
 	replayed := report
+	replayed.ClientVersion = "0.13.6"
 	replayed.Agents = append([]storage.PresenceAgent(nil), report.Agents...)
 	replacementHost := "ReplayMustNotReplaceHost"
 	replayed.Agents[0].Hostname = &replacementHost
@@ -58,6 +59,9 @@ func TestPresenceRoundTripAndReplayFence(t *testing.T) {
 	agents, err := c.Presence(ctx, "demo")
 	if err != nil || len(agents) != 1 || agents[0].State != "idle" {
 		t.Fatalf("presence=%+v err=%v", agents, err)
+	}
+	if agents[0].ClientVersion != report.ClientVersion {
+		t.Fatalf("client version round trip/replay fence: %+v", agents[0])
 	}
 	if agents[0].Hostname == nil || *agents[0].Hostname != hostname {
 		t.Fatalf("hostname round trip/replay fence: %+v", agents[0])

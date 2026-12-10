@@ -27,15 +27,17 @@ var (
 )
 
 type PresenceReport struct {
-	Source    string          `json:"source"`
-	Sequence  int64           `json:"sequence"`
-	ClientRun *string         `json:"client_run,omitempty"`
-	OS        string          `json:"os,omitempty"`
-	Hostname  *string         `json:"hostname,omitempty"`
-	Agents    []PresenceAgent `json:"agents"`
+	Source        string          `json:"source"`
+	Sequence      int64           `json:"sequence"`
+	ClientVersion string          `json:"client_version,omitempty"`
+	ClientRun     *string         `json:"client_run,omitempty"`
+	OS            string          `json:"os,omitempty"`
+	Hostname      *string         `json:"hostname,omitempty"`
+	Agents        []PresenceAgent `json:"agents"`
 }
 
 type PresenceAgent struct {
+	ClientVersion      string       `json:"client_version,omitempty"`
 	ProjectIdent       string       `json:"project_ident"`
 	Origin             agent.Origin `json:"origin"`
 	Hostname           *string      `json:"hostname,omitempty"`
@@ -105,6 +107,9 @@ func validatePresenceReport(report PresenceReport, now time.Time) (PresenceRepor
 	}
 	if report.Sequence < 0 {
 		return invalid("sequence must be non-negative")
+	}
+	if len(report.ClientVersion) > 128 || strings.ContainsFunc(report.ClientVersion, unicode.IsControl) {
+		return invalid("client_version must be at most 128 bytes without control characters")
 	}
 	if report.ClientRun != nil && !canonicalUUID(*report.ClientRun) {
 		return invalid("client_run must be a canonical UUID")
@@ -339,10 +344,10 @@ func (s *Store) reportPresence(ctx context.Context, report PresenceReport, now t
 			state = "gone"
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO amux_presence_agents(project_ident,instance_id,session_id,provider,os,source,sequence,seen_at,last_activity_at,busy,draft,auto_assign,review_context_clear,state,hostname,goal,generation,agent_id,execution_idle,report_kind,event_agent_json,identity_seq,activity_seq,binding_required,binding_remote)
-	 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'native',NULL,0,0,0,NULL) ON CONFLICT(project_ident,instance_id,session_id) DO UPDATE SET provider=excluded.provider,os=excluded.os,source=excluded.source,
+	 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'native',CASE WHEN ?='' THEN NULL ELSE json_object('client_version',?) END,0,0,0,NULL) ON CONFLICT(project_ident,instance_id,session_id) DO UPDATE SET provider=excluded.provider,os=excluded.os,source=excluded.source,
  sequence=excluded.sequence,seen_at=MAX(amux_presence_agents.seen_at,excluded.seen_at),last_activity_at=excluded.last_activity_at,
 	 busy=excluded.busy,draft=excluded.draft,auto_assign=excluded.auto_assign,review_context_clear=excluded.review_context_clear,state=excluded.state,hostname=excluded.hostname,
-	 goal=excluded.goal,generation=excluded.generation,agent_id=excluded.agent_id,execution_idle=excluded.execution_idle,report_kind='native',event_agent_json=NULL,identity_seq=0,activity_seq=0,binding_required=0,binding_remote=NULL`, agent.ProjectIdent, agent.Origin.InstanceID, agent.Origin.SessionID, agent.Origin.Provider, agent.Origin.OS, report.Source, report.Sequence, seenAt, nullInt64(activity), agent.Busy, agent.Draft, agent.AutoAssign, agent.ReviewContextClear, state, nullableString(agent.Hostname), nullableString(agent.Goal), nullableString(agent.Generation), nullableString(agent.AgentID), agent.ExecutionIdle); err != nil {
+	 goal=excluded.goal,generation=excluded.generation,agent_id=excluded.agent_id,execution_idle=excluded.execution_idle,report_kind='native',event_agent_json=excluded.event_agent_json,identity_seq=0,activity_seq=0,binding_required=0,binding_remote=NULL`, agent.ProjectIdent, agent.Origin.InstanceID, agent.Origin.SessionID, agent.Origin.Provider, agent.Origin.OS, report.Source, report.Sequence, seenAt, nullInt64(activity), agent.Busy, agent.Draft, agent.AutoAssign, agent.ReviewContextClear, state, nullableString(agent.Hostname), nullableString(agent.Goal), nullableString(agent.Generation), nullableString(agent.AgentID), agent.ExecutionIdle, report.ClientVersion, report.ClientVersion); err != nil {
 			return false, err
 		}
 		wasLive := before.exists && before.state != "gone" && effectiveNow-before.seenAt < presenceGoneAfter
@@ -411,7 +416,8 @@ func nullInt64(value *int64) any {
 }
 
 func readPresence(ctx context.Context, q queryer, project string) ([]AgentPresence, error) {
-	rows, err := q.QueryContext(ctx, `SELECT project_ident,instance_id,session_id,provider,os,source,seen_at,last_activity_at,busy,draft,auto_assign,review_context_clear,state,hostname,goal,generation,agent_id
+	rows, err := q.QueryContext(ctx, `SELECT project_ident,instance_id,session_id,provider,os,source,seen_at,last_activity_at,busy,draft,auto_assign,review_context_clear,state,hostname,goal,generation,agent_id,
+ COALESCE(CASE WHEN json_valid(event_agent_json) THEN json_extract(event_agent_json,'$.client_version') END,'')
  FROM amux_presence_agents WHERE project_ident=? ORDER BY COALESCE(last_activity_at,seen_at),session_id,instance_id`, projectid.NormalizeIdent(project))
 	if err != nil {
 		return nil, err
@@ -422,7 +428,7 @@ func readPresence(ctx context.Context, q queryer, project string) ([]AgentPresen
 		var item AgentPresence
 		var activity sql.NullInt64
 		var hostname, goal, generation, agentID sql.NullString
-		if err := rows.Scan(&item.ProjectIdent, &item.Origin.InstanceID, &item.Origin.SessionID, &item.Origin.Provider, &item.Origin.OS, &item.Source, &item.SeenAt, &activity, &item.Busy, &item.Draft, &item.AutoAssign, &item.ReviewContextClear, &item.State, &hostname, &goal, &generation, &agentID); err != nil {
+		if err := rows.Scan(&item.ProjectIdent, &item.Origin.InstanceID, &item.Origin.SessionID, &item.Origin.Provider, &item.Origin.OS, &item.Source, &item.SeenAt, &activity, &item.Busy, &item.Draft, &item.AutoAssign, &item.ReviewContextClear, &item.State, &hostname, &goal, &generation, &agentID, &item.ClientVersion); err != nil {
 			return nil, err
 		}
 		if activity.Valid {

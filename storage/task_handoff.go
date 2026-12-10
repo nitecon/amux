@@ -227,6 +227,13 @@ func recoveryTarget(ctx context.Context, tx *sql.Tx, task *Task, owner agent.Ori
 		if origin.SessionID == owner.SessionID || (prior != nil && (entry.Agent == nil || entry.Agent.ID == prior.ID)) || !taskplatform.Matches(task.Labels, origin.OS) {
 			continue
 		}
+		failed, err := previousProviderStartFailure(ctx, tx, task.ID, origin.SessionID)
+		if err != nil {
+			return nil, err
+		}
+		if failed {
+			continue
+		}
 		for _, candidate := range live {
 			if !candidate.AvailableForHandoff(task, origin) {
 				continue
@@ -264,7 +271,7 @@ func (candidate AgentPresence) AvailableForHandoff(task *Task, origin agent.Orig
 		!candidate.Busy && !candidate.Draft && candidate.AutoAssign && (task.Goal == nil || sameOptionalString(candidate.Goal, task.Goal))
 }
 
-func recordTaskHandoff(ctx context.Context, tx *sql.Tx, result *Task, operation string, previous agent.Origin, target *RegisteredTargetIdentity, proof *TaskHandoffProof, now int64) error {
+func recordTaskHandoff(ctx context.Context, tx *sql.Tx, result *Task, operation string, previous agent.Origin, target *RegisteredTargetIdentity, proof *TaskHandoffProof, instructions string, now int64) error {
 	old, err := json.Marshal(previous)
 	if err != nil {
 		return err
@@ -273,7 +280,7 @@ func recordTaskHandoff(ctx context.Context, tx *sql.Tx, result *Task, operation 
 	if err != nil {
 		return err
 	}
-	receipt := &TaskHandoffReceipt{OperationID: operation, Previous: previous, Forced: proof == nil}
+	receipt := &TaskHandoffReceipt{OperationID: operation, Previous: previous, Forced: proof == nil, Instructions: instructions}
 	var proofJSON string
 	if proof != nil {
 		receipt.PublishedCommit, receipt.Instructions = proof.Commit, proof.Instructions

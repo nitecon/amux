@@ -47,6 +47,25 @@ type WorkerPoolSlot struct {
 	LastActivityAt int64        `json:"last_activity_at"`
 }
 
+func (s *Store) WorkerSlotStartFailure(ctx context.Context, slotID string) (string, error) {
+	var failure string
+	err := s.db.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", "worker.start_failure."+slotID).Scan(&failure)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return failure, err
+}
+
+func (s *Store) SetWorkerSlotStartFailure(ctx context.Context, slotID, failure string) error {
+	key := "worker.start_failure." + slotID
+	if failure == "" {
+		_, err := s.db.ExecContext(ctx, "DELETE FROM settings WHERE key=?", key)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, failure)
+	return err
+}
+
 func migrateWorkerPool(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS amux_worker_pools(
  id TEXT PRIMARY KEY,server TEXT NOT NULL,project TEXT NOT NULL,directory TEXT NOT NULL,

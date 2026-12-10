@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/version"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,24 +39,112 @@ type Process struct {
 
 const stderrTailLimit = 64 << 10
 
-// Executable resolves the user-local binary directory for desktop launches.
+// Executable resolves provider commands for clients launched with a minimal PATH.
 func Executable(name string) string {
+	return executable(name, executableDirectories())
+}
+
+func executable(name string, directories []string) string {
 	if name == "" || filepath.Base(name) != name {
 		return name
 	}
 	if _, err := exec.LookPath(name); err == nil {
 		return name
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		file := name
-		if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(file), ".exe") {
-			file += ".exe"
-		}
-		if path, err := exec.LookPath(filepath.Join(home, ".local", "bin", file)); err == nil {
+	for _, directory := range directories {
+		if path, err := exec.LookPath(filepath.Join(directory, name)); err == nil {
 			return path
 		}
 	}
 	return name
+}
+
+func executableDirectories() []string {
+	var directories []string
+	add := func(root string, parts ...string) {
+		if filepath.IsAbs(root) {
+			directory := filepath.Join(append([]string{root}, parts...)...)
+			if !slices.Contains(directories, directory) {
+				directories = append(directories, directory)
+			}
+		}
+	}
+	home, _ := os.UserHomeDir()
+	add(home, ".local", "bin")
+	prefix := os.Getenv("NPM_CONFIG_PREFIX")
+	if prefix == "" {
+		prefix = os.Getenv("npm_config_prefix")
+	}
+	if runtime.GOOS == "windows" {
+		add(prefix)
+		add(os.Getenv("APPDATA"), "npm")
+		add(os.Getenv("NVM_SYMLINK"))
+		add(os.Getenv("ProgramFiles"), "nodejs")
+		add(visualStudioClangDirectory())
+		return directories
+	}
+	add(prefix, "bin")
+	add(home, ".npm-global", "bin")
+	if runtime.GOOS == "darwin" {
+		add(os.Getenv("HOMEBREW_PREFIX"), "bin")
+		add("/opt/homebrew/bin")
+	}
+	add("/usr/local/bin")
+	nvm := os.Getenv("NVM_DIR")
+	if nvm == "" && home != "" {
+		nvm = filepath.Join(home, ".nvm")
+	}
+	if filepath.IsAbs(nvm) {
+		root := filepath.Join(nvm, "versions", "node")
+		entries, _ := os.ReadDir(root)
+		nodeVersion := func(name string) string { return "go" + strings.TrimPrefix(name, "v") }
+		slices.SortFunc(entries, func(a, b os.DirEntry) int {
+			return version.Compare(nodeVersion(b.Name()), nodeVersion(a.Name()))
+		})
+		for _, entry := range entries {
+			if entry.IsDir() && strings.HasPrefix(entry.Name(), "v") && version.IsValid(nodeVersion(entry.Name())) {
+				add(root, entry.Name(), "bin")
+			}
+		}
+	}
+	return directories
+}
+
+// CommandContext resolves the same provider launchers and PATH as Start.
+func CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
+	directories := executableDirectories()
+	name, args = providerCommand(name, args, directories)
+	command := exec.CommandContext(ctx, name, args...)
+	command.Env = environment(nil, directories)
+	return command
+}
+
+func providerCommand(name string, args, directories []string) (string, []string) {
+	path := executable(name, directories)
+	if runtime.GOOS == "windows" {
+		return npmCommand(path, args, directories)
+	}
+	return path, args
+}
+
+func environment(env, directories []string) []string {
+	if env == nil {
+		env = os.Environ()
+	}
+	var path string
+	for _, value := range env {
+		key, current, ok := strings.Cut(value, "=")
+		if ok && (key == "PATH" || runtime.GOOS == "windows" && strings.EqualFold(key, "PATH")) {
+			path = current
+		}
+	}
+	parts := filepath.SplitList(path)
+	for _, directory := range directories {
+		if !slices.Contains(parts, directory) {
+			parts = append(parts, directory)
+		}
+	}
+	return append(slices.Clone(env), "PATH="+strings.Join(parts, string(os.PathListSeparator)))
 }
 
 type stderrTail struct {
@@ -126,9 +216,11 @@ func Start(ctx context.Context, options Options) (*Process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	command := exec.Command(Executable(options.Command[0]), options.Command[1:]...)
+	directories := executableDirectories()
+	name, args := providerCommand(options.Command[0], options.Command[1:], directories)
+	command := exec.Command(name, args...)
 	command.Dir = options.Directory
-	command.Env = options.Env
+	command.Env = environment(options.Env, directories)
 	tail := &stderrTail{}
 	command.Stderr = tail
 	if options.Stderr != nil {

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -55,11 +57,118 @@ func TestStartFindsUserLocalExecutableWithMinimalPath(t *testing.T) {
 	}
 }
 
+func TestStartFindsPackageManagerExecutablesWithMinimalPath(t *testing.T) {
+	t.Run("package-manager", func(t *testing.T) {
+		home := t.TempDir()
+		bin := filepath.Join(home, ".nvm", "versions", "node", "v22.10.0", "bin")
+		if runtime.GOOS == "windows" {
+			bin = filepath.Join(home, "npm")
+		}
+		testStartWithMinimalPath(t, home, bin)
+	})
+	if runtime.GOOS == "darwin" {
+		t.Run("homebrew", func(t *testing.T) {
+			home := t.TempDir()
+			prefix := filepath.Join(home, "homebrew")
+			t.Setenv("HOMEBREW_PREFIX", prefix)
+			testStartWithMinimalPath(t, home, filepath.Join(prefix, "bin"))
+		})
+	}
+	if runtime.GOOS == "windows" {
+		t.Run("visual-studio-clang", func(t *testing.T) {
+			home := t.TempDir()
+			vc := filepath.Join(home, "VC")
+			arch := "x64"
+			if runtime.GOARCH == "arm64" {
+				arch = "ARM64"
+			}
+			bin := filepath.Join(vc, "Tools", "Llvm", arch, "bin")
+			t.Setenv("VCINSTALLDIR", vc)
+			if err := os.MkdirAll(bin, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(bin, "clang.exe"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			testStartWithMinimalPath(t, home, bin)
+		})
+	}
+}
+
+func testStartWithMinimalPath(t *testing.T, home, bin string) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", home)
+	t.Setenv("NVM_DIR", filepath.Join(home, ".nvm"))
+	t.Setenv("NVM_SYMLINK", "")
+	t.Setenv("NPM_CONFIG_PREFIX", "")
+	t.Setenv("npm_config_prefix", "")
+	t.Setenv("PATH", t.TempDir())
+	name := "amux-provider-fixture"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(bin, name)
+	testfixture.CopyExecutable(t, executable, path)
+	p, err := Start(t.Context(), Options{
+		Command: []string{name, "-test.run=^TestProcessFixture$"},
+		Env:     append(os.Environ(), "AMUX_PROCESS_FIXTURE=1", "AMUX_PROCESS_MODE=lookup", "AMUX_PROCESS_LOOKUP="+name),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	data, err := io.ReadAll(p)
+	if err != nil || strings.TrimSpace(string(data)) != path {
+		t.Fatalf("child executable lookup = %q, %v; want %s", data, err, path)
+	}
+}
+
+func TestWindowsNPMProviderUsesNodeEntryPoint(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("npm batch launchers are Windows-specific")
+	}
+	root := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("PATHEXT", ".EXE;.CMD")
+	shim := filepath.Join(root, "codex.cmd")
+	node := filepath.Join(root, "node.exe")
+	pkg := filepath.Join(root, "node_modules", "@openai", "codex")
+	if err := os.MkdirAll(pkg, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for path, data := range map[string]string{shim: "", node: "", filepath.Join(pkg, "package.json"): `{"bin":{"codex":"bin/codex.js"}}`} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command, args := providerCommand("codex", []string{"app-server"}, []string{root})
+	if command != node || len(args) != 2 || args[0] != filepath.Join(pkg, "bin", "codex.js") || args[1] != "app-server" {
+		t.Fatalf("provider command = %q %q", command, args)
+	}
+}
+
 func TestProcessFixture(t *testing.T) {
 	if os.Getenv("AMUX_PROCESS_FIXTURE") != "1" {
 		return
 	}
 	switch os.Getenv("AMUX_PROCESS_MODE") {
+	case "lookup":
+		path, err := exec.LookPath(os.Getenv("AMUX_PROCESS_LOOKUP"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Fprintln(os.Stdout, path)
+		os.Exit(0)
 	case "final":
 		io.WriteString(os.Stdout, "final response\n")
 		os.Exit(0)

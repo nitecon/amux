@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
@@ -30,7 +31,8 @@ type PoolConfig struct {
 	// PresenceChanged wakes local fleet chat allocation after a slot report is accepted.
 	PresenceChanged func()
 	// ClientRun identifies this worker engine lifetime across transport retries.
-	ClientRun string
+	ClientRun      string
+	startupBlocked bool
 }
 
 var poolGuards sync.Map
@@ -120,7 +122,7 @@ func poolPresence(ctx context.Context, config PoolConfig, pool storage.WorkerPoo
 	// Every adopted task has a new conversation/run and starts a fresh native
 	// session, including fallback reviews by a prior contributor/provider.
 	machineOS, hostname := poolMachineMetadata()
-	entry := storage.PresenceAgent{ProjectIdent: pool.Project, Origin: current.Owner, Generation: &current.Owner.InstanceID, Hostname: hostname, Goal: pool.Goal, Busy: busy, AutoAssign: !busy, ExecutionIdle: !busy, LastActivityAt: last, ReviewContextClear: true}
+	entry := storage.PresenceAgent{ProjectIdent: pool.Project, Origin: current.Owner, Generation: &current.Owner.InstanceID, Hostname: hostname, Goal: pool.Goal, Busy: busy, AutoAssign: !busy && !config.startupBlocked, ExecutionIdle: !busy, LastActivityAt: last, ReviewContextClear: true}
 	report := storage.PresenceReport{Source: pool.ID + "/" + slot.ID, Sequence: current.ReportSequence, OS: machineOS, Hostname: hostname, Agents: []storage.PresenceAgent{entry}}
 	if config.ClientRun != "" {
 		report.ClientRun = &config.ClientRun
@@ -200,6 +202,27 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 	var followUpCancel context.CancelFunc
 	var followUpRetryAt time.Time
 	var followUpDelay time.Duration
+	var nextProbe time.Time
+	var followUpRun string
+	var followUpFailure *providerStartFailure
+	failedFollowUps := map[string]bool{}
+	startupFailure, err := config.Store.WorkerSlotStartFailure(ctx, slot.ID)
+	if err != nil {
+		return err
+	}
+	config.startupBlocked = startupFailure != ""
+	blockStartup := func(failure *providerStartFailure) error {
+		presenceMu.Lock()
+		defer presenceMu.Unlock()
+		reason := fmt.Sprintf("%d attempts. Last error: %.900s", failure.attempts, failure.Error())
+		if err := config.Store.SetWorkerSlotStartFailure(ctx, slot.ID, reason); err != nil {
+			return err
+		}
+		startupFailure = reason
+		config.startupBlocked = true
+		nextProbe = retryNow().Add(time.Minute)
+		return poolPresence(ctx, config, pool, slot, false)
+	}
 	defer func() {
 		if activeCancel != nil {
 			activeCancel()
@@ -211,7 +234,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		}
 		omitPoolSlot(config, pool, slot)
 	}()
-	if err := report(ctx, slot, slot.RunID != ""); err != nil && ctx.Err() == nil {
+	if err := report(ctx, slot, slot.RunID != "" && !config.startupBlocked); err != nil && ctx.Err() == nil {
 		if slot.RunID != "" && gatewayErrorCode(err, "agent_instance_retired") {
 			// Resume the prepared instance before refreshing its presence.
 		} else if slot.RunID != "" || !gatewayErrorCode(err, "agent_session_retired") {
@@ -230,6 +253,11 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			}
 		}
 	}
+	if config.startupBlocked && slot.RunID != "" {
+		if err := failPoolTaskStart(ctx, config, slot.RunID, "", startupFailure); err != nil {
+			return err
+		}
+	}
 	poll := time.NewTicker(config.PollInterval)
 	defer poll.Stop()
 	heartbeat := time.NewTicker(config.HeartbeatInterval)
@@ -245,7 +273,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		if !polled || retryNow().Before(followUpRetryAt) {
 			return nil
 		}
-		id, err := pendingPoolFollowUp(ctx, config, pool, slot)
+		id, err := pendingPoolFollowUp(ctx, config, pool, slot, failedFollowUps)
 		if err != nil {
 			log.Warn().Str("project", pool.Project).Err(err).Msg("could not check task conversation follow-ups")
 			return nil
@@ -260,8 +288,13 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		followUpCancel = stop
 		followUpDone = make(chan error, 1)
 		done := followUpDone
+		previousFailure := followUpFailure
+		if followUpRun != id {
+			previousFailure = nil
+		}
+		followUpRun = id
 		go func() {
-			done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true, takeover: takeover(true)})
+			done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true, poolStartup: true, previousStartFailure: previousFailure, takeover: takeover(true)})
 		}()
 		return nil
 	}
@@ -286,6 +319,17 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			if ctx.Err() != nil {
 				return nil
 			}
+			var startup *providerStartFailure
+			if errors.As(err, &startup) {
+				if err := blockStartup(startup); err != nil {
+					return err
+				}
+				if err := failPoolTaskStart(ctx, config, slot.RunID, activeTask, startupFailure); err != nil {
+					return err
+				}
+				scan = ready
+				continue
+			}
 			if taskErr := checkPoolTask(ctx, config, &slot, activeTask); !errors.Is(taskErr, errPoolTaskFinished) {
 				if err != nil || taskErr != nil {
 					return errors.Join(err, taskErr)
@@ -297,6 +341,16 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			followUpDone = nil
 			if ctx.Err() != nil {
 				return nil
+			}
+			followUpFailure = nil
+			if errors.As(err, &followUpFailure) && followUpFailure.exhausted() {
+				failedFollowUps[followUpRun] = true
+				if err := blockStartup(followUpFailure); err != nil {
+					return err
+				}
+				if err := failPoolTaskStart(ctx, config, followUpRun, "", startupFailure); err != nil {
+					return err
+				}
 			}
 			if err != nil {
 				log.Warn().Str("project", pool.Project).Str("session", slot.Owner.SessionID).Err(err).Msg("task conversation follow-up stopped")
@@ -326,7 +380,20 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				return err
 			}
 			slot = fresh
-			if err = report(ctx, slot, slot.RunID != "" || followUpDone != nil); err != nil {
+			if config.startupBlocked && !retryNow().Before(nextProbe) {
+				nextProbe = retryNow().Add(time.Minute)
+				probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				probe, err := config.Open(probeCtx, storage.WorkerRun{Directory: pool.Directory, Owner: slot.Owner, Command: pool.Command}, func(context.Context, conversation.Event) error { return nil })
+				cancel()
+				if err == nil {
+					_ = probe.Close()
+					if err := config.Store.SetWorkerSlotStartFailure(ctx, slot.ID, ""); err != nil {
+						return err
+					}
+					config.startupBlocked = false
+				}
+			}
+			if err = report(ctx, slot, !config.startupBlocked && (slot.RunID != "" || followUpDone != nil)); err != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
@@ -420,7 +487,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				activeDone = make(chan error, 1)
 				done := activeDone
 				go func() {
-					done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, takeover: takeover(false)})
+					done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, poolStartup: true, takeover: takeover(false)})
 				}()
 				continue
 			}
@@ -428,6 +495,9 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			case <-config.Drain:
 				return nil
 			default:
+			}
+			if config.startupBlocked {
+				continue
 			}
 			var pending storage.PendingWorkerTask
 			if config.StreamAssignments {
@@ -509,7 +579,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			activeDone = make(chan error, 1)
 			done := activeDone
 			go func() {
-				done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, checkoutReserved: reserved, takeover: takeover(false)})
+				done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, poolStartup: true, checkoutReserved: reserved, takeover: takeover(false)})
 			}()
 		}
 	}
@@ -518,7 +588,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 // Only resume conversations with a recovery journal on this host. A slot may
 // have processed other tasks since this run, so its current instance is only
 // used for discovery. Run takes over from the saved conversation instance.
-func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.WorkerPool, slot storage.WorkerPoolSlot) (string, error) {
+func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.WorkerPool, slot storage.WorkerPoolSlot, failed map[string]bool) (string, error) {
 	ids, err := config.Client.PendingTaskConversations(ctx, pool.Project, slot.Owner)
 	var response *gatewayclient.HTTPError
 	if errors.As(err, &response) && response.Status == 404 {
@@ -532,7 +602,7 @@ func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.Wo
 		if err != nil {
 			return "", err
 		}
-		if id == "" {
+		if id == "" || failed[id] {
 			continue
 		}
 		run, err := config.Store.WorkerRun(ctx, id)
@@ -554,6 +624,29 @@ func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.Wo
 		return id, nil
 	}
 	return "", nil
+}
+
+func failPoolTaskStart(ctx context.Context, config PoolConfig, runID, taskID, reason string) error {
+	run, err := config.Store.WorkerRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if taskID == "" {
+		conv, err := retryValue(ctx, func() (*storage.Conversation, error) {
+			return config.Client.Conversation(ctx, run.Project, run.ConversationID)
+		})
+		if err != nil {
+			return err
+		}
+		taskID = conv.TaskID
+	}
+	task, err := retryValue(ctx, func() (*storage.Task, error) { return config.Client.Task(ctx, run.Project, taskID) })
+	if err != nil || !storage.IsActiveTaskStatus(task.Status) || task.OwnerOrigin == nil || *task.OwnerOrigin != run.Owner {
+		return err
+	}
+	return retry(ctx, func() error {
+		return config.Client.FailTaskProviderStart(ctx, run.Project, taskID, run.Owner, reason)
+	})
 }
 
 var errPoolTaskFinished = errors.New("worker pool task is no longer owned and active")

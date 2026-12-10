@@ -12,6 +12,7 @@ import (
 	"github.com/nitecon/amux/amuxruntime"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -28,6 +29,7 @@ func setLogger() {
 	zerolog.SetGlobalLevel(zerolog.InfoLevel)
 }
 func main() {
+	gatewayclient.PresenceVersion = version
 	setLogger()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

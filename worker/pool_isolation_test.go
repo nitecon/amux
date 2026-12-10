@@ -24,6 +24,13 @@ type pauseFailedSlotOmission struct {
 	once             sync.Once
 }
 
+type failedPoolSession struct {
+	*poolFixtureSession
+	err error
+}
+
+func (s failedPoolSession) Err() error { return s.err }
+
 func (p *pauseFailedSlotOmission) RoundTrip(request *http.Request) (*http.Response, error) {
 	if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/worker-presence") {
 		forward, body, err := captureRequestBody(request)
@@ -97,7 +104,9 @@ func TestRunPoolIsolatesFailedSlot(t *testing.T) {
 				return nil, openCtx.Err()
 			}
 			close(failed)
-			return nil, failure
+			session := &poolFixtureSession{done: make(chan struct{}), sink: sink, started: started, release: release}
+			_ = session.Close()
+			return failedPoolSession{poolFixtureSession: session, err: failure}, nil
 		}
 		successOpens.Add(1)
 		if err := sink(openCtx, conversation.Event{Kind: "session_ready", SessionID: "pool-native"}); err != nil {

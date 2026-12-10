@@ -52,6 +52,46 @@ func TestReassignTaskRequiresExactOwnerAndLiveCompatibleTarget(t *testing.T) {
 	}
 }
 
+func TestProviderStartFailoverDoesNotReturnToAFailedSession(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now().UTC()
+	s, task, first, target := reassignmentFixture(t, nil, now)
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", &first); err != nil {
+		t.Fatal(err)
+	}
+	const reason = "Three attempts: executable not found"
+	second := target.Origin
+	reportAssignmentPresence(t, s, now, "startup-failover", 1, idleAssignmentAgent("tasks", second, now))
+	if err := s.FailTaskProviderStart(ctx, "tasks", task.ID, first, reason, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FailTaskProviderStart(ctx, "tasks", task.ID, first, reason, now); err != nil {
+		t.Fatalf("replayed failure: %v", err)
+	}
+	detail, err := s.Task(ctx, "tasks", task.ID)
+	if err != nil || detail.Task.OwnerOrigin == nil || *detail.Task.OwnerOrigin != second {
+		t.Fatalf("failover target: %+v, %v", detail, err)
+	}
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", &second); err != nil {
+		t.Fatal(err)
+	}
+	first.InstanceID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+	if _, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: first, Generation: first.InstanceID}, now); err != nil {
+		t.Fatal(err)
+	}
+	reportAssignmentPresence(t, s, now, "startup-failover", 2, idleAssignmentAgent("tasks", first, now))
+	if err := s.FailTaskProviderStart(ctx, "tasks", task.ID, second, reason, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReconcileAssignments(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	detail, err = s.Task(ctx, "tasks", task.ID)
+	if err != nil || detail.Task.OwnerOrigin != nil || detail.Task.Status != "todo" || detail.Task.Handoff == nil || detail.Task.Handoff.Instructions != providerStartFailurePrefix+reason {
+		t.Fatalf("exhausted failover: %+v, %v", detail, err)
+	}
+}
+
 func TestReassignTaskRejectsManagedDispatchAndOSMismatch(t *testing.T) {
 	ctx := context.Background()
 	now := time.UnixMilli(1_800_000_000_000)

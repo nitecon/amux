@@ -137,6 +137,7 @@ func (a *Gateway) registerTaskRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/branch-retirement", a.taskBranchRetirement)
 	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/checkout-block", a.taskCheckoutBlock)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/reassign", a.reassignTask)
+	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/provider-start-failed", a.taskProviderStartFailed)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/assign", a.assignTask)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/comments", a.commentTask)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/questions", a.askTaskQuestion)
