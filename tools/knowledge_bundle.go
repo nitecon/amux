@@ -22,14 +22,36 @@ type KnowledgeBundle struct {
 	Diagnostics []KnowledgeDiagnostic
 }
 
+// ValidateKnowledgeBundle returns the pinned bundle summary and diagnostics
+// without opening an index or contacting the gateway.
+func ValidateKnowledgeBundle(ctx context.Context, directory, name string) (string, error) {
+	if name == "" {
+		return "", fmt.Errorf("OKF bundle path is required")
+	}
+	name, err := checkoutPath(directory, name)
+	if err != nil {
+		return "", err
+	}
+	bundle, err := LoadKnowledgeBundle(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "OKF %s: %d concepts, %d diagnostics\n", bundle.Version, len(bundle.Documents), len(bundle.Diagnostics))
+	for _, diagnostic := range bundle.Diagnostics {
+		fmt.Fprintf(&out, "%s %s %s: %s\n", diagnostic.Level, diagnostic.Code, diagnostic.Path, diagnostic.Message)
+	}
+	return out.String(), nil
+}
+
 // LoadKnowledgeBundle reads only the explicitly selected bundle directory.
 // It does not index files, persist state, or synthesize code resources.
 func LoadKnowledgeBundle(ctx context.Context, directory string) (*KnowledgeBundle, error) {
-	root, err := filepath.Abs(directory)
+	root, err := absoluteCheckoutPath(".", directory)
 	if err != nil {
 		return nil, err
 	}
-	root, err = filepath.EvalSymlinks(root)
+	root, err = resolveFilesystemPath(root)
 	if err != nil {
 		return nil, fmt.Errorf("resolve OKF bundle root: %w", err)
 	}
@@ -46,7 +68,7 @@ func LoadKnowledgeBundle(ctx context.Context, directory string) (*KnowledgeBundl
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		canonical, err := filepath.EvalSymlinks(dir)
+		canonical, err := resolveFilesystemPath(dir)
 		if err != nil {
 			return err
 		}
@@ -69,7 +91,7 @@ func LoadKnowledgeBundle(ctx context.Context, directory string) (*KnowledgeBundl
 				return err
 			}
 			if info.Mode()&os.ModeSymlink != 0 {
-				resolved, err := filepath.EvalSymlinks(name)
+				resolved, err := resolveFilesystemPath(name)
 				if err != nil {
 					return err
 				}
@@ -107,7 +129,7 @@ func LoadKnowledgeBundle(ctx context.Context, directory string) (*KnowledgeBundl
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		canonical, err := filepath.EvalSymlinks(filename)
+		canonical, err := resolveFilesystemPath(filename)
 		if err != nil {
 			return nil, err
 		}

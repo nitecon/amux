@@ -3,16 +3,80 @@ package client
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/nitecon/amux/memory"
+	"github.com/nitecon/amux/storage"
 )
 
 func memoriesPath(project string) string {
 	return "/v1/projects/" + url.PathEscape(project) + "/memories"
+}
+
+// GetMemory returns one scoped current record and records its aggregate usage.
+func (c *Client) GetMemory(ctx context.Context, project, id string) (storage.GatewayMemory, error) {
+	var record storage.GatewayMemory
+	if strings.TrimSpace(project) == "" {
+		return record, ErrInvalidMemoryProject
+	}
+	if err := memory.ValidateRecordID(id); err != nil {
+		return record, err
+	}
+	err := c.do(ctx, http.MethodGet, memoriesPath(project)+"/"+url.PathEscape(id), nil, nil, &record)
+	return record, err
+}
+
+// RetrieveMemories ranks the selected project, global guidance and prior art.
+func (c *Client) RetrieveMemories(ctx context.Context, project string, request memory.RetrievalRequest) (*memory.RetrievalResponse, error) {
+	if strings.TrimSpace(project) == "" {
+		return nil, ErrInvalidMemoryProject
+	}
+	if err := memory.ValidateRetrievalRequest(request); err != nil {
+		return nil, err
+	}
+	var response memory.RetrievalResponse
+	if err := c.do(ctx, http.MethodPost, memoriesPath(project)+"/search", request, nil, &response); err != nil {
+		return nil, memorySearchError(err)
+	}
+	return &response, nil
+}
+
+// RebuildMemorySearch rebuilds the selected project's ranked corpus. Its
+// potentially long duration is controlled by ctx, not the normal HTTP timeout.
+func (c *Client) RebuildMemorySearch(ctx context.Context, project string) (*memory.RebuildResult, error) {
+	if strings.TrimSpace(project) == "" {
+		return nil, ErrInvalidMemoryProject
+	}
+	longClient := *c
+	longHTTP := *c.http
+	longHTTP.Timeout = 0
+	longClient.http = &longHTTP
+	var response memory.RebuildResult
+	if err := longClient.do(ctx, http.MethodPost, memoriesPath(project)+"/rebuild", struct{}{}, nil, &response); err != nil {
+		return nil, memorySearchError(err)
+	}
+	return &response, nil
+}
+
+func memorySearchError(err error) error {
+	var response *HTTPError
+	if !errors.As(err, &response) {
+		return err
+	}
+	switch response.Code {
+	case "memory_search_index_incomplete":
+		return fmt.Errorf("%w: %w", memory.ErrSearchIndexIncomplete, err)
+	case "memory_search_unavailable":
+		return fmt.Errorf("%w: %w", memory.ErrSearchUnavailable, err)
+	case "memory_search_response_too_large":
+		return fmt.Errorf("memory search response exceeds the wire limit; reduce the result limit: %w: %w", ErrResponseTooLarge, err)
+	default:
+		return err
+	}
 }
 
 // SearchMemories reads gateway memories using the server's supported filters.
@@ -104,6 +168,9 @@ func (c *Client) PullMemories(ctx context.Context, project string, request memor
 	if err := c.doWithHeaders(ctx, http.MethodPost, memoriesPath(project)+"/pull", wire, http.Header{
 		"X-Memory-Capabilities": {"okf-markdown-v1"},
 	}, &response); err != nil {
+		if errors.Is(err, ErrResponseTooLarge) {
+			return nil, memory.ErrRecordPageTooLarge
+		}
 		return nil, err
 	}
 	return &response, nil

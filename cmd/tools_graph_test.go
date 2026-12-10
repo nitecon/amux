@@ -107,7 +107,7 @@ func TestToolsCodeGraphCommands(t *testing.T) {
 	}
 	for _, name := range []string{"graph", "refs", "imports", "impls"} {
 		t.Run("validation/"+name, func(t *testing.T) {
-			for _, args := range [][]string{{name, foo}, {name, "--project", "demo"}, {name, "--project", "demo", foo, "extra"}} {
+			for _, args := range [][]string{{name, "--project=", foo}, {name, "--project", "demo"}, {name, "--project", "demo", foo, "extra"}} {
 				command := newCommand()
 				command.Writer = &bytes.Buffer{}
 				command.ErrWriter = &bytes.Buffer{}
@@ -122,7 +122,7 @@ func TestToolsCodeGraphCommands(t *testing.T) {
 			if err := command.Run(ctx, []string{"amux", "tools", name, "--help"}); err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(output.String(), "canonical repo:// or symbol://") || !strings.Contains(output.String(), "Knowledge resources and name lookup are not yet supported") {
+			if !strings.Contains(output.String(), "current checkout resource URI") || !strings.Contains(output.String(), "omitted uses a fresh local snapshot") {
 				t.Fatalf("help=%q", output.String())
 			}
 		})

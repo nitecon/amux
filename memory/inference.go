@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/nitecon/amux/storage"
 	tok "github.com/sugarme/tokenizer"
@@ -80,6 +82,9 @@ func inferenceVerify(ctx context.Context, path string, asset inferenceAsset) err
 // initialize twice. One active inference instance owns that environment.
 var inferenceEnvironment = make(chan struct{}, 1)
 
+// ErrRerankUnavailable indicates that search opened without a usable reranker.
+var ErrRerankUnavailable = errors.New("memory reranker unavailable")
+
 // Inference owns the two native model sessions. Calls are serialized to bound
 // native work and protect tokenizer/session state. Close waits for active work.
 type Inference struct {
@@ -88,6 +93,7 @@ type Inference struct {
 	embed, rerank                   *ort.DynamicAdvancedSession
 	embedTokenizer, rerankTokenizer *tok.Tokenizer
 	releaseLibrary                  func()
+	rerankErr                       error
 }
 
 // OpenInference verifies and loads locally provisioned assets. Context can
@@ -128,6 +134,18 @@ func checkInference(ctx context.Context, root string) (retErr error) {
 }
 
 func openInference(ctx context.Context, root string) (_ *Inference, retErr error) {
+	return openInferenceMode(ctx, root, true)
+}
+
+func openSearchInference(ctx context.Context) (*Inference, error) {
+	root, err := InferenceAssetDirectory()
+	if err != nil {
+		return nil, err
+	}
+	return openInferenceMode(ctx, root, false)
+}
+
+func openInferenceMode(ctx context.Context, root string, requireRerank bool) (_ *Inference, retErr error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -150,18 +168,33 @@ func openInference(ctx context.Context, root string) (_ *Inference, retErr error
 		return nil, fmt.Errorf("memory inference unsupported on %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	paths := make(map[string]string)
+	var rerankErr error
 	for _, a := range manifest.Assets {
 		if a.Name == "minilm/model.onnx" || a.Name == "minilm/tokenizer.json" || a.Name == "jina/model.onnx" || a.Name == "jina/tokenizer.json" {
 			path := filepath.Join(root, filepath.FromSlash(a.Name))
 			if err := inferenceVerify(ctx, path, a); err != nil {
-				return nil, err
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if requireRerank || !strings.HasPrefix(a.Name, "jina/") {
+					return nil, err
+				}
+				if rerankErr == nil {
+					rerankErr = err
+				}
+				continue
 			}
 			paths[a.Name] = path
 		}
 	}
 	for _, name := range []string{"minilm/model.onnx", "minilm/tokenizer.json", "jina/model.onnx", "jina/tokenizer.json"} {
 		if paths[name] == "" {
-			return nil, fmt.Errorf("missing inference asset manifest entry %s", name)
+			if requireRerank || !strings.HasPrefix(name, "jina/") {
+				return nil, fmt.Errorf("missing inference asset manifest entry %s", name)
+			}
+			if rerankErr == nil {
+				rerankErr = fmt.Errorf("missing inference asset manifest entry %s", name)
+			}
 		}
 	}
 	var library string
@@ -215,12 +248,9 @@ func openInference(ctx context.Context, root string) (_ *Inference, retErr error
 			_ = embed.Destroy()
 		}
 	}()
-	rerank, err := ort.NewDynamicAdvancedSession(paths["jina/model.onnx"], []string{"input_ids", "attention_mask"}, []string{"logits"}, options)
-	if err != nil {
-		return nil, fmt.Errorf("open reranking model: %w", err)
-	}
+	var rerank *ort.DynamicAdvancedSession
 	defer func() {
-		if retErr != nil {
+		if retErr != nil && rerank != nil {
 			_ = rerank.Destroy()
 		}
 	}()
@@ -230,15 +260,37 @@ func openInference(ctx context.Context, root string) (_ *Inference, retErr error
 	}
 	et.WithNormalizer(normalizer.NewSequence([]normalizer.Normalizer{normalizer.NewNFD(), normalizer.NewBertNormalizer(true, true, true, true)}))
 	et.WithTruncation(&tok.TruncationParams{MaxLength: 256, Strategy: tok.LongestFirst})
-	rt, err := pretrained.FromFile(paths["jina/tokenizer.json"])
-	if err != nil {
-		return nil, fmt.Errorf("open reranking tokenizer: %w", err)
+	var rt *tok.Tokenizer
+	if rerankErr == nil {
+		rerank, err = ort.NewDynamicAdvancedSession(paths["jina/model.onnx"], []string{"input_ids", "attention_mask"}, []string{"logits"}, options)
+		if err != nil {
+			rerankErr = fmt.Errorf("open reranking model: %w", err)
+		}
 	}
-	rt.WithTruncation(&tok.TruncationParams{MaxLength: 512, Strategy: tok.LongestFirst})
+	if rerankErr == nil {
+		rt, err = pretrained.FromFile(paths["jina/tokenizer.json"])
+		if err != nil {
+			rerankErr = fmt.Errorf("open reranking tokenizer: %w", err)
+		}
+	}
+	if rerankErr != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if requireRerank {
+			return nil, rerankErr
+		}
+		if rerank != nil {
+			_ = rerank.Destroy()
+			rerank = nil
+		}
+	} else {
+		rt.WithTruncation(&tok.TruncationParams{MaxLength: 512, Strategy: tok.LongestFirst})
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return &Inference{gate: make(chan struct{}, 1), embed: embed, rerank: rerank, embedTokenizer: et, rerankTokenizer: rt, releaseLibrary: release}, nil
+	return &Inference{gate: make(chan struct{}, 1), embed: embed, rerank: rerank, embedTokenizer: et, rerankTokenizer: rt, releaseLibrary: release, rerankErr: rerankErr}, nil
 }
 
 func (i *Inference) acquire(ctx context.Context) error {
@@ -266,7 +318,10 @@ func (i *Inference) Close() error {
 		return nil
 	}
 	i.closed = true
-	e1 := i.rerank.Destroy()
+	var e1 error
+	if i.rerank != nil {
+		e1 = i.rerank.Destroy()
+	}
 	e2 := i.embed.Destroy()
 	e3 := ort.DestroyEnvironment()
 	i.releaseLibrary()
@@ -372,6 +427,9 @@ func (i *Inference) Rerank(ctx context.Context, query string, documents []string
 		return nil, err
 	}
 	defer func() { <-i.gate }()
+	if i.rerankErr != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRerankUnavailable, i.rerankErr)
+	}
 	scores := make([]float32, len(documents))
 	for j, document := range documents {
 		if err := ctx.Err(); err != nil {

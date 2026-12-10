@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"errors"
 	"math"
 	"reflect"
 	"strings"
@@ -99,6 +100,18 @@ func TestCosineSimilarityMatchesPinnedFormula(t *testing.T) {
 	// over its complete vector; retain that behavior for mismatched dimensions.
 	if got := CosineSimilarity([]float32{1, 1}, []float32{1}); math.Abs(float64(got-float32(1/math.Sqrt2))) > 1e-6 {
 		t.Fatalf("mismatched vector cosine = %f", got)
+	}
+}
+
+func TestRetrievalOptionsValidateGraphDepth(t *testing.T) {
+	for _, depth := range []int{0, 1, 2, 100} {
+		if err := ValidateRetrievalRequest(RetrievalRequest{Query: "query", GraphDepth: &depth}); err != nil {
+			t.Fatalf("depth %d: %v", depth, err)
+		}
+	}
+	negative := -1
+	if err := ValidateRetrievalRequest(RetrievalRequest{GraphDepth: &negative}); !errors.Is(err, ErrSearchRequest) {
+		t.Fatalf("negative graph depth error=%v", err)
 	}
 }
 

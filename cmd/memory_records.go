@@ -12,33 +12,34 @@ import (
 
 func memoryRecordCommands() []*cli.Command {
 	return []*cli.Command{
+		memoryRecallCommand(),
 		{
-			Name: "list", Usage: "List current gateway memories as JSON",
-			Flags: memoryScopeFlags(),
+			Name: "projects", Usage: "List gateway memory projects as JSON",
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if err := noArguments(cmd); err != nil {
 					return err
 				}
-				project, err := commandMemoryProject(cmd)
-				if err != nil {
-					return err
-				}
 				gateway, err := configuredGateway()
 				if err != nil {
 					return err
 				}
-				records, err := memory.CurrentRecords(ctx, gateway, project)
+				projects, err := gateway.MemoryProjects(ctx)
 				if err != nil {
 					return err
 				}
-				return writeMemoryJSON(cmd, records)
+				return writeMemoryJSON(cmd, projects)
 			},
 		},
 		{
-			Name: "get", Usage: "Fetch one current gateway memory by exact ID", ArgsUsage: "MEMORY_ID",
-			Flags: memoryScopeFlags(),
+			Name: "list", Usage: "List current gateway memories as JSON",
+			Flags: memoryFilterFlags(0), Action: memoryFilteredRecords,
+		},
+		{
+			Name: "get", Usage: "Fetch current gateway memories by ID or prefix", ArgsUsage: "MEMORY_ID [MEMORY_ID...]",
+			Description: "Resolve 1–100 IDs or prefixes within the explicitly selected project or global scope. One successful ID emits a record; batches emit ordered results with per-item errors.",
+			Flags:       memoryScopeFlags(),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
-				if err := exactArguments(cmd, 1); err != nil {
+				if err := memory.ValidateScopedLookupIDs(cmd.Args().Slice()); err != nil {
 					return err
 				}
 				project, err := commandMemoryProject(cmd)
@@ -49,16 +50,31 @@ func memoryRecordCommands() []*cli.Command {
 				if err != nil {
 					return err
 				}
-				record, err := memory.CurrentRecord(ctx, gateway, project, cmd.Args().First())
-				if err != nil {
+				if cmd.Args().Len() == 1 && memory.ValidateRecordID(cmd.Args().First()) == nil {
+					record, err := gateway.GetMemory(ctx, project, cmd.Args().First())
+					if err != nil {
+						return err
+					}
+					return writeMemoryJSON(cmd, record)
+				}
+				results, err := memory.GetScopedCurrentIDs(ctx, gateway, project, cmd.Args().Slice())
+				if results == nil {
 					return err
 				}
-				return writeMemoryJSON(cmd, record)
+				var output any = results
+				if len(results) == 1 && results[0].Memory != nil {
+					output = results[0].Memory
+				}
+				if writeErr := writeMemoryJSON(cmd, output); writeErr != nil {
+					return writeErr
+				}
+				return err
 			},
 		},
 		{
 			Name: "store", Usage: "Store one current gateway memory as JSON", ArgsUsage: "CONTENT",
-			Flags: append(memoryScopeFlags(), &cli.StringFlag{Name: "memory-type", Aliases: []string{"m"}, Usage: "Gateway memory type; global scope requires global, preference, or user_preference"}, &cli.StringFlag{Name: "tags", Aliases: []string{"t"}, Usage: "Comma-separated tags"}),
+			Description: "Creates a fresh structured memory; its complete OKF document, including metadata, is limited to 1 MiB.",
+			Flags:       append(memoryScopeFlags(), &cli.StringFlag{Name: "memory-type", Aliases: []string{"m"}, Usage: "Memory type (default user)"}, &cli.StringFlag{Name: "tags", Aliases: []string{"t"}, Usage: "Comma-separated tags"}, &cli.StringFlag{Name: "agent", Aliases: []string{"a"}, Usage: "Descriptive source agent"}, &cli.StringFlag{Name: "source-file", Aliases: []string{"f"}, Usage: "Descriptive source file path"}),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if err := exactArguments(cmd, 1); err != nil {
 					return err
@@ -75,7 +91,16 @@ func memoryRecordCommands() []*cli.Command {
 				if cmd.String("tags") != "" {
 					tags = strings.Split(cmd.String("tags"), ",")
 				}
-				result, err := memory.StoreCurrent(ctx, gateway, project, cmd.Args().First(), cmd.String("memory-type"), tags)
+				request := memory.StoreRequest{Content: cmd.Args().First(), MemoryType: cmd.String("memory-type"), Tags: tags}
+				if cmd.IsSet("agent") {
+					value := cmd.String("agent")
+					request.Agent = &value
+				}
+				if cmd.IsSet("source-file") {
+					value := cmd.String("source-file")
+					request.SourceFile = &value
+				}
+				result, err := memory.StoreCurrent(ctx, gateway, project, request)
 				if writeErr := writeMemoryMutationJSON(cmd, result); writeErr != nil {
 					return writeErr
 				}
@@ -83,7 +108,7 @@ func memoryRecordCommands() []*cli.Command {
 			},
 		},
 		{
-			Name: "update", Usage: "Update one current gateway memory with revision checking", ArgsUsage: "MEMORY_ID",
+			Name: "update", Usage: "Update a memory by ID or unique prefix (at least 4 characters)", ArgsUsage: "MEMORY_ID",
 			Flags: append(memoryScopeFlags(), &cli.StringFlag{Name: "content", Required: true, Usage: "Replacement memory content"}, &cli.StringFlag{Name: "memory-type", Aliases: []string{"m"}, Usage: "Replacement gateway memory type"}, &cli.StringFlag{Name: "tags", Aliases: []string{"t"}, Usage: "Replacement comma-separated tags"}),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if err := exactArguments(cmd, 1); err != nil {
@@ -111,7 +136,11 @@ func memoryRecordCommands() []*cli.Command {
 					}
 					tags = &value
 				}
-				result, err := memory.UpdateCurrent(ctx, gateway, project, cmd.Args().First(), &content, memoryType, tags)
+				id, err := memory.ResolveScopedCurrentID(ctx, gateway, project, cmd.Args().First())
+				if err != nil {
+					return err
+				}
+				result, err := memory.UpdateCurrent(ctx, gateway, project, id, &content, memoryType, tags)
 				if writeErr := writeMemoryMutationJSON(cmd, result); writeErr != nil {
 					return writeErr
 				}
@@ -119,21 +148,66 @@ func memoryRecordCommands() []*cli.Command {
 			},
 		},
 		{
-			Name: "forget", Usage: "Retain a revisioned tombstone for one gateway memory", ArgsUsage: "MEMORY_ID",
-			Flags: memoryScopeFlags(),
+			Name: "forget", Usage: "Delete memories by ID or a reviewed query plan", ArgsUsage: "[MEMORY_ID]",
+			Description: "An ID may be a unique prefix of at least 4 characters. Use --query to preview up to five matches. Save the JSON plan, then apply exactly those IDs and revisions with --plan-file FILE --apply; use - for stdin. No search or automatic retry occurs during apply.",
+			Flags:       append(memoryScopeFlags(), &cli.StringFlag{Name: "query", Usage: "Preview matching memories"}, &cli.StringFlag{Name: "plan-file", Usage: "Reviewed JSON plan file, or - for stdin"}, &cli.BoolFlag{Name: "apply", Usage: "Apply the reviewed plan"}),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
-				if err := exactArguments(cmd, 1); err != nil {
-					return err
+				query, hasQuery := cmd.String("query"), cmd.IsSet("query")
+				path, hasPlan := cmd.String("plan-file"), cmd.IsSet("plan-file")
+				if hasQuery && (hasPlan || cmd.Bool("apply") || cmd.NArg() != 0) || hasPlan && (!cmd.Bool("apply") || cmd.NArg() != 0 || path == "") || !hasPlan && cmd.Bool("apply") {
+					return fmt.Errorf("use --query alone to preview, or --plan-file FILE --apply to apply a reviewed plan")
+				}
+				if hasQuery && strings.TrimSpace(query) == "" {
+					return fmt.Errorf("forget query must not be empty")
+				}
+				if !hasQuery && !hasPlan {
+					if err := exactArguments(cmd, 1); err != nil {
+						return err
+					}
 				}
 				project, err := commandMemoryProject(cmd)
 				if err != nil {
 					return err
 				}
+				var plan *memory.ForgetQueryPlan
+				if hasPlan {
+					if path == "-" {
+						plan, err = memory.ReadForgetQueryPlan(cmd.Reader)
+					} else {
+						plan, err = memory.ReadForgetQueryPlanFile(ctx, path)
+					}
+					if err != nil {
+						return err
+					}
+					if plan.ProjectIdent != project {
+						return fmt.Errorf("forget plan does not match selected scope")
+					}
+				}
 				gateway, err := configuredGateway()
 				if err != nil {
 					return err
 				}
-				result, err := memory.ForgetCurrent(ctx, gateway, project, cmd.Args().First())
+				if hasQuery {
+					plan, err := memory.PreviewForgetQuery(ctx, gateway, project, query)
+					if err != nil {
+						return err
+					}
+					return writeMemoryJSON(cmd, plan)
+				}
+				if hasPlan {
+					result, err := memory.ApplyForgetQueryPlan(ctx, gateway, project, plan)
+					if result != nil {
+						if writeErr := writeMemoryJSON(cmd, result); writeErr != nil {
+							return writeErr
+						}
+					}
+					return err
+				}
+				id, err := memory.ResolveScopedCurrentID(ctx, gateway, project, cmd.Args().First())
+				if err != nil {
+					return err
+				}
+				result, err := memory.ForgetCurrent(ctx, gateway, project, id)
 				if writeErr := writeMemoryMutationJSON(cmd, result); writeErr != nil {
 					return writeErr
 				}

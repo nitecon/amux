@@ -42,6 +42,9 @@ func TestGatewayMemoryReadRoutesFilterAndDiscoverRetainedRows(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err := seedDB.ExecContext(ctx, `INSERT INTO gateway_memory_clocks(project_ident,revision) VALUES(?,?) ON CONFLICT(project_ident) DO UPDATE SET revision=MAX(revision,excluded.revision)`, project, revision); err != nil {
+			t.Fatal(err)
+		}
 	}
 	seed("live-1", "memory-demo", "agent notes", "project", `["go","gateway"]`, 1, 100, nil, "concept-1", `{"format":"okf"}`)
 	seed("live-3", "memory-demo", "newest agent notes", "project", `["go"]`, 3, 300, nil, "concept-3", `{"format":"okf3"}`)
@@ -376,13 +379,13 @@ func TestGatewayMemoryOKFRoundTripAndValidation(t *testing.T) {
 
 	item["base_gateway_revision"], item["tombstone"] = 4, true
 	checkPush("tombstoned", 5)
-	checkPush("conflict", 5)
+	checkPush("tombstoned", 5)
 	item["base_gateway_revision"] = 5
-	checkPush("linked", 5)
-	response := artifactWriteRequest(handler, http.MethodPost, path+"/pull", map[string]any{}, capabilities)
+	checkPush("tombstoned", 5)
+	response := artifactWriteRequest(handler, http.MethodPost, path+"/pull", map[string]any{"known": []map[string]any{{"gateway_memory_id": withOKF.ID, "server_revision": 4}}}, capabilities)
 	var deleted memorydomain.PullResponse
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &deleted) != nil || deleted.ServerRevision != 5 ||
-		len(deleted.Memories) != 0 || len(deleted.Tombstones) != 1 || deleted.Tombstones[0].GatewayMemoryID != withOKF.ID {
+		len(deleted.Memories) != 0 || len(deleted.Tombstones) != 0 || len(deleted.MissingIDs) != 1 || deleted.MissingIDs[0] != withOKF.ID {
 		t.Fatalf("unexpected tombstone after replay: status=%d body=%s", response.Code, response.Body.String())
 	}
 

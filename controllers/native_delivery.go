@@ -5,9 +5,16 @@ import (
 
 	"github.com/nitecon/amux/eventbus"
 	"github.com/nitecon/amux/fism"
+	"github.com/nitecon/amux/identity/agent"
 )
 
 const nativeDeliveryPluginID = "native-delivery"
+
+// StartupReminderCurrent fences a captured reminder against the current task.
+// The receiving instance may differ from the task's previous owner instance.
+func StartupReminderCurrent(status string, captured, current *agent.Origin) bool {
+	return status == "in_progress" && captured != nil && current != nil && captured.SessionID == current.SessionID && captured.Provider == current.Provider && captured.OS == current.OS
+}
 
 type NativeDeliveryStore interface {
 	ReconcileNativeDelivery(context.Context, *fism.Registry, fism.Event) (bool, error)

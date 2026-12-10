@@ -11,12 +11,14 @@ import (
 )
 
 // These are additive native tools, separate from the pinned twelve-tool Amux
-// compatibility catalog. Names and inputs follow agent-tools v2.0.0 MCP.
+// compatibility catalog. Filesystem names and inputs follow agent-tools
+// v2.0.0 MCP; okf_validate exposes its CLI bundle validation operation.
 var filesystemTools = []storage.TaskTool{
 	{Name: "tree", Description: "Show a directory tree with ignore rules.", InputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":["string","null"],"description":"Directory to display (default: current directory)"},"depth":{"type":["integer","null"],"minimum":0,"description":"Maximum depth (default: 3)"},"max_files":{"type":["integer","null"],"minimum":0,"description":"Maximum files per directory (default: 20)"}}}`)},
 	{Name: "list", Description: "List directory entries, directories first.", InputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":["string","null"],"description":"Directory to list (default: current directory)"},"sizes":{"type":["boolean","null"],"description":"Show file sizes"},"show_hidden":{"type":["boolean","null"],"description":"Show hidden files"}}}`)},
 	{Name: "file_ops", Description: "Copy, move, create, or remove checkout files and directories.", InputSchema: json.RawMessage(`{"type":"object","properties":{"operation":{"type":"string","description":"Operation: copy, move, mkdir, or remove"},"src":{"type":"string","description":"Source path"},"dst":{"type":["string","null"],"description":"Destination path for copy or move"}},"required":["operation","src"]}`)},
 	{Name: "project_summary", Description: "Summarize current checkout file metadata.", InputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":["string","null"],"description":"Directory to summarize (default: current directory)"}}}`)},
+	{Name: "okf_validate", Description: "Validate an explicitly selected authored OKF bundle without indexing or importing it.", InputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"Bundle directory path relative to the selected checkout, or an absolute path"}},"required":["path"]}`)},
 }
 
 func isFilesystemTool(name string) bool {
@@ -94,6 +96,18 @@ func callFilesystemTool(ctx context.Context, directory, name string, raw json.Ra
 			path = *args.Path
 		}
 		output, err = tools.Summary(ctx, directory, path)
+	case "okf_validate":
+		var args struct {
+			Path *string `json:"path"`
+		}
+		if err = filesystemArguments(raw, &args); err != nil {
+			break
+		}
+		if args.Path == nil {
+			err = fmt.Errorf("bundle path is required")
+			break
+		}
+		output, err = tools.ValidateKnowledgeBundle(ctx, directory, *args.Path)
 	case "file_ops":
 		var args struct {
 			Operation   *string `json:"operation"`

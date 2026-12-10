@@ -32,6 +32,25 @@ type GatewayMemory struct {
 	Tombstone           bool            `json:"tombstone"`
 }
 
+// UnmarshalJSON keeps provenance as JSON so gateway clients can return
+// arbitrary metadata without rounding its numbers during later writes.
+func (item *GatewayMemory) UnmarshalJSON(data []byte) error {
+	type wire GatewayMemory
+	var value wire
+	decoded := struct {
+		*wire
+		Provenance json.RawMessage `json:"provenance"`
+	}{wire: &value}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if decoded.Provenance != nil {
+		value.Provenance = decoded.Provenance
+	}
+	*item = GatewayMemory(value)
+	return nil
+}
+
 func migrateGatewayMemories(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS gateway_memories (
 		id TEXT PRIMARY KEY,
@@ -233,7 +252,17 @@ type GatewayMemoryProjectRow struct {
 }
 
 func (s *Store) GatewayMemoryProjectRows(ctx context.Context) ([]GatewayMemoryProjectRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT project_ident,COUNT(*) FILTER (WHERE tombstoned_at IS NULL),COALESCE(MAX(server_revision),0) FROM gateway_memories GROUP BY project_ident ORDER BY project_ident ASC`)
+	return gatewayMemoryProjectRows(ctx, s.db)
+}
+
+func (t *GatewayMemoryTx) ProjectRows(ctx context.Context) ([]GatewayMemoryProjectRow, error) {
+	return gatewayMemoryProjectRows(ctx, t.tx)
+}
+
+func gatewayMemoryProjectRows(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) ([]GatewayMemoryProjectRow, error) {
+	rows, err := db.QueryContext(ctx, `SELECT c.project_ident,COUNT(m.id) FILTER (WHERE m.tombstoned_at IS NULL),c.revision FROM gateway_memory_clocks c LEFT JOIN gateway_memories m ON m.project_ident=c.project_ident GROUP BY c.project_ident,c.revision ORDER BY c.project_ident ASC`)
 	if err != nil {
 		return nil, err
 	}

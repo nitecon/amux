@@ -148,12 +148,16 @@ func TestDiscordIngressStartsConsumerBeforeLargeSynchronousBackfill(t *testing.T
 	var mu sync.Mutex
 	released := false
 	var failedUIDs []string
+	failedEmit := make(chan struct{})
 	var accepted []fism.EmitRequest
 	emitter := fixtureRouterEmitter(func(_ context.Context, _ *fism.Registry, request fism.EmitRequest) (fism.EmitResult, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if !released {
 			failedUIDs = append(failedUIDs, request.UID)
+			if len(failedUIDs) == 1 {
+				close(failedEmit)
+			}
 			return fism.EmitResult{}, errors.New("fixture journal unavailable")
 		}
 		accepted = append(accepted, request)
@@ -168,6 +172,12 @@ func TestDiscordIngressStartsConsumerBeforeLargeSynchronousBackfill(t *testing.T
 			t.Fatal("synchronous provider backfill deadlocked before consumer startup")
 		}
 		time.Sleep(time.Millisecond)
+	}
+	select {
+	case <-failedEmit:
+	case <-time.After(time.Until(deadline)):
+		cancel()
+		t.Fatal("provider backfill did not reach the failing emitter")
 	}
 	mu.Lock()
 	if len(failedUIDs) == 0 {

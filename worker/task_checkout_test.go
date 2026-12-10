@@ -33,6 +33,10 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 	runGit(t, origin, "init", "--bare", "--initial-branch=main")
 	runGit(t, pool.Directory, "symbolic-ref", "HEAD", "refs/heads/main")
 	runGit(t, pool.Directory, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
+	if err := os.WriteFile(filepath.Join(pool.Directory, "pending-work"), []byte("initial\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, pool.Directory, "add", "pending-work")
 	runGit(t, pool.Directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "initial commit")
 	runGit(t, pool.Directory, "push", "origin", "main")
 	task, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "use a worktree", Reporter: "test"}, nil)
@@ -54,9 +58,11 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	opened := errors.New("provider fixture has opened")
+	var taskDirectory string
 	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	err = Run(runCtx, Config{Store: local, Client: client, RunID: run.ID, Open: func(ctx context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
+		taskDirectory = run.Directory
 		if filepath.Base(run.Directory) != task.ID || !worktrees.New(run.Directory).IsManagedWorktree(ctx) {
 			t.Fatalf("provider opened in the wrong directory: %s", run.Directory)
 		}
@@ -81,6 +87,96 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	saved.NativeSessionID = "fixture-native-session"
+	if _, err := remote.BindThreadSession(ctx, pool.Project, conv.ID, saved.NativeSessionID, saved.ThreadGeneration, &saved.Owner, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(taskDirectory, "pending-work"), []byte("same task pending work\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"missing session", "different session", "different generation"} {
+		t.Run("new assignment with "+mode, func(t *testing.T) {
+			attempt := *saved
+			switch mode {
+			case "missing session":
+				attempt.NativeSessionID = ""
+			case "different session":
+				attempt.NativeSessionID = "other-session"
+			case "different generation":
+				attempt.ThreadGeneration++
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			finished := make(chan error, 1)
+			go func() {
+				lease, err := taskCheckout(ctx, client, &attempt, nil, false)
+				if lease != nil {
+					lease.Close()
+				}
+				finished <- err
+			}()
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				current, err := client.Task(ctx, pool.Project, task.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if current.CheckoutBlock != nil {
+					if !strings.Contains(*current.CheckoutBlock, "pending changes") {
+						t.Fatalf("unexpected block: %s", *current.CheckoutBlock)
+					}
+					break
+				}
+				select {
+				case err := <-finished:
+					t.Fatalf("new assignment bypassed dirty checkout: %v", err)
+				case <-ctx.Done():
+					t.Fatal("checkout block not reported")
+				case <-ticker.C:
+				}
+			}
+			cancel()
+			if err := <-finished; !errors.Is(err, context.Canceled) {
+				t.Fatalf("blocked checkout did not stop: %v", err)
+			}
+			if err := client.SetTaskCheckoutBlock(t.Context(), pool.Project, task.ID, saved.Owner, ""); err != nil {
+				t.Fatal(err)
+			}
+			body, err := os.ReadFile(filepath.Join(taskDirectory, "pending-work"))
+			if err != nil || string(body) != "same task pending work\n" {
+				t.Fatalf("blocked assignment changed work: %q %v", body, err)
+			}
+		})
+	}
+	t.Run("new assignment with different owner", func(t *testing.T) {
+		attempt := *saved
+		attempt.Owner.SessionID = uuid.NewString()
+		lease, err := taskCheckout(t.Context(), client, &attempt, nil, false)
+		if lease != nil {
+			lease.Close()
+		}
+		if !errors.Is(err, storage.ErrTaskOwnership) {
+			t.Fatalf("different owner accepted: %v", err)
+		}
+	})
+	t.Run("follow-up while active", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		attempt := *saved
+		lease, err := taskCheckout(ctx, client, &attempt, nil, true)
+		if err != nil {
+			t.Fatalf("active follow-up: %v", err)
+		}
+		if lease == nil {
+			t.Fatal("active follow-up did not reserve checkout")
+		}
+		defer lease.Close()
+		body, err := os.ReadFile(filepath.Join(attempt.Directory, "pending-work"))
+		if err != nil || string(body) != "same task pending work\n" {
+			t.Fatalf("active follow-up changed pending work: %q %v", body, err)
+		}
+	})
 	review := "Confirm this result."
 	if _, err := remote.UpdateTaskWorkflow(ctx, pool.Project, task.ID, storage.TaskWorkflowUpdate{Status: "user_review", ReviewAction: &review, Changeset: json.RawMessage("null")}, &saved.Owner); err != nil {
 		t.Fatal(err)
@@ -94,6 +190,22 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 		t.Run("follow-up in "+status, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
+			stale := *saved
+			stale.ThreadGeneration++
+			if lease, err := taskCheckout(ctx, client, &stale, nil, true); !errors.Is(err, storage.ErrTaskOwnership) {
+				if lease != nil {
+					lease.Close()
+				}
+				t.Fatalf("follow-up accepted stale conversation generation: %v", err)
+			}
+			stale = *saved
+			stale.NativeSessionID = "other-native-session"
+			if lease, err := taskCheckout(ctx, client, &stale, nil, true); !errors.Is(err, storage.ErrTaskOwnership) {
+				if lease != nil {
+					lease.Close()
+				}
+				t.Fatalf("follow-up accepted different native session: %v", err)
+			}
 			attempt := *saved
 			lease, err := taskCheckout(ctx, client, &attempt, nil, true)
 			if err != nil {
@@ -104,6 +216,9 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 			}
 			if lease == nil || filepath.Base(attempt.Directory) != task.ID {
 				t.Fatalf("follow-up used main checkout: %+v", attempt)
+			}
+			if body, err := os.ReadFile(filepath.Join(attempt.Directory, "pending-work")); err != nil || string(body) != "same task pending work\n" {
+				t.Fatalf("follow-up changed pending work: %q %v", body, err)
 			}
 			if other, err := worktrees.New(attempt.Directory).LockCheckout(); err == nil {
 				_ = other.Close()
@@ -118,9 +233,9 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 }
 
 func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", false, http.DefaultTransport)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", false, http.DefaultTransport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
@@ -153,7 +268,7 @@ func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {
 		t.Fatalf("inspection tried to reserve a checkout: lease=%v err=%v", lease, err)
 	}
 	run := storage.WorkerRun{Project: pool.Project, Owner: slot.Owner, Directory: pool.Directory}
-	if lease, err := waitForTaskCheckout(ctx, client, &run, id, nil); err != nil || lease != nil || run.Directory != pool.Directory {
+	if lease, err := waitForTaskCheckout(ctx, client, &run, id, nil, false); err != nil || lease != nil || run.Directory != pool.Directory {
 		t.Fatalf("inspection tried to provision a checkout: dir=%s lease=%v err=%v", run.Directory, lease, err)
 	}
 	source, err := client.Task(ctx, pool.Project, id)
@@ -175,9 +290,9 @@ func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {
 func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	// This fixture starts many Git processes; Windows CI can spend most of a
 	// short deadline creating the two repositories under package-level load.
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", true, http.DefaultTransport)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", true, http.DefaultTransport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
@@ -261,7 +376,7 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease, err := provisionTaskCheckout(ctx, client, &run, project, task, secondLease)
+	lease, err := provisionTaskCheckout(ctx, client, &run, project, task, secondLease, false)
 	if err != nil || lease != nil || !run.LargeRepository || run.Directory != small {
 		t.Fatalf("second host did not provision on default: run=%+v lease=%v err=%v", run, lease, err)
 	}
@@ -273,7 +388,7 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provisionTaskCheckout(ctx, client, &run, project, priorTask, nil); err == nil || !strings.Contains(err.Error(), priorBinding.Branch) {
+	if _, err := provisionTaskCheckout(ctx, client, &run, project, priorTask, nil, false); err == nil || !strings.Contains(err.Error(), priorBinding.Branch) {
 		t.Fatalf("existing small binding did not report that its branch needs resolution: %v", err)
 	}
 	recorded, err := remote.TaskCheckoutBinding(ctx, pool.Project, prior.ID)

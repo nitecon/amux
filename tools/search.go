@@ -21,14 +21,19 @@ type IndexGateway interface {
 }
 
 type SearchOptions struct {
-	Type  string
-	File  string
-	Limit int
+	Type                                          string
+	File                                          *string
+	Kind                                          *string
+	Limit                                         int
+	Namespace, Status, Origin, Language, Relation *string
 }
 
-// currentIndex publishes current checkout contents and retrieves the matching
-// gateway snapshot before using any stored source positions.
+// currentIndex builds a fresh local snapshot or publishes and verifies the
+// matching gateway snapshot before using stored source positions.
 func currentIndex(ctx context.Context, gateway IndexGateway, project, directory string) (*storage.CodeIndex, error) {
+	if gateway == nil {
+		return localIndex(ctx, directory)
+	}
 	snapshot, err := Index(ctx, gateway, project, directory)
 	if err != nil {
 		return nil, err
@@ -46,33 +51,107 @@ func currentIndex(ctx context.Context, gateway IndexGateway, project, directory 
 	return saved, nil
 }
 
+func localIndex(ctx context.Context, directory string) (*storage.CodeIndex, error) {
+	checkout, err := projectid.FromParts(directory, "")
+	if err != nil {
+		return nil, err
+	}
+	return buildIndex(ctx, "", checkout, "", true)
+}
+
 // Search searches the current checkout's stored symbol or file index.
 func Search(ctx context.Context, gateway IndexGateway, project, directory, query string, options SearchOptions) (string, error) {
 	kind := options.Type
 	if kind == "" {
 		kind = "symbol"
 	}
-	if kind != "symbol" && kind != "file" {
+	if kind != "symbol" && kind != "file" && kind != "knowledge" && kind != "all" {
 		return "", fmt.Errorf("search type %q is not supported", kind)
 	}
 	if options.Limit < 0 {
 		return "", fmt.Errorf("search limit must be nonnegative")
 	}
-	index, err := currentIndex(ctx, gateway, project, directory)
-	if err != nil {
-		return "", err
-	}
-	if kind == "symbol" {
-		symbols, err := findIndexedSymbols(ctx, index, query, options.File, options.Limit)
+	var index *storage.CodeIndex
+	var out strings.Builder
+	var knowledgeSnapshot *KnowledgeSnapshot
+	var knowledgeMatches []KnowledgeSearchResult
+	if kind == "knowledge" || kind == "all" {
+		snapshot, err := LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
 		if err != nil {
 			return "", err
 		}
-		var out strings.Builder
+		index = snapshot.index
+		knowledgeSnapshot = snapshot
+		knowledgeMatches, err = snapshot.Search(ctx, query, KnowledgeSearchOptions{Namespace: options.Namespace, Kind: options.Kind, Status: options.Status, Origin: options.Origin, Path: options.File, Language: options.Language, Relation: options.Relation, Limit: options.Limit})
+		if err != nil {
+			return "", err
+		}
+		for _, item := range knowledgeMatches {
+			fmt.Fprintf(&out, "%-10s %-18s %s [%s:%s] %s\n", item.Resource.Namespace, item.Resource.Kind, item.Resource.URI, item.Resource.Status, item.Resource.Authority, item.Heading)
+		}
+		if kind == "knowledge" || options.Namespace != nil {
+			recordKnowledgeSearchAccess(ctx, knowledgeSnapshot, knowledgeMatches)
+			return out.String(), nil
+		}
+	} else {
+		var err error
+		index, err = currentIndex(ctx, gateway, project, directory)
+		if err != nil {
+			return "", err
+		}
+	}
+	file := ""
+	if options.File != nil {
+		file = *options.File
+	}
+	if kind == "symbol" {
+		symbols, err := findIndexedSymbols(ctx, index, query, file, options.Kind, options.Limit)
+		if err != nil {
+			return "", err
+		}
 		for _, s := range symbols {
 			fmt.Fprintf(&out, "%-10s %-30s %s:%d-%d\n", s.Kind, s.Name, s.File, s.StartLine, s.EndLine)
 		}
 		return out.String(), nil
 	}
+	if kind == "all" {
+		symbols, err := findIndexedSymbols(ctx, index, query, file, options.Kind, options.Limit)
+		if err != nil {
+			return "", err
+		}
+		for _, symbol := range symbols {
+			fmt.Fprintf(&out, "symbol     %s %s:%d %s\n", symbol.Kind, symbol.File, symbol.StartLine, symbol.Name)
+		}
+	}
+	files, err := findIndexedFiles(ctx, index, query, options.Limit)
+	if err != nil {
+		return "", err
+	}
+	for _, name := range files {
+		if kind == "all" {
+			fmt.Fprintf(&out, "file       file               %s\n", name)
+		} else {
+			fmt.Fprintln(&out, name)
+		}
+	}
+	if knowledgeSnapshot != nil {
+		recordKnowledgeSearchAccess(ctx, knowledgeSnapshot, knowledgeMatches)
+	}
+	return out.String(), nil
+}
+
+func recordKnowledgeSearchAccess(ctx context.Context, snapshot *KnowledgeSnapshot, matches []KnowledgeSearchResult) {
+	if snapshot == nil || len(matches) == 0 {
+		return
+	}
+	uris := make([]string, 0, len(matches))
+	for _, match := range matches {
+		uris = append(uris, match.Resource.URI)
+	}
+	snapshot.recordKnowledgeAccess(ctx, uris)
+}
+
+func findIndexedFiles(ctx context.Context, index *storage.CodeIndex, query string, limit int) ([]string, error) {
 	type match struct {
 		path     string
 		modified int64
@@ -80,7 +159,7 @@ func Search(ctx context.Context, gateway IndexGateway, project, directory, query
 	var matches []match
 	for _, file := range index.Files {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return nil, err
 		}
 		if !sqliteLike(file.Path, "%"+query+"%") {
 			continue
@@ -88,17 +167,17 @@ func Search(ctx context.Context, gateway IndexGateway, project, directory, query
 		matches = append(matches, match{file.Path, file.ModifiedAt})
 	}
 	sort.SliceStable(matches, func(i, j int) bool { return matches[i].modified > matches[j].modified })
-	var out strings.Builder
+	var out []string
 	for i, m := range matches {
-		if i >= options.Limit {
+		if i >= limit {
 			break
 		}
-		fmt.Fprintln(&out, m.path)
+		out = append(out, m.path)
 	}
-	return out.String(), nil
+	return out, nil
 }
 
-func findIndexedSymbols(ctx context.Context, index *storage.CodeIndex, query, filePattern string, limit int) ([]SymbolRecord, error) {
+func findIndexedSymbols(ctx context.Context, index *storage.CodeIndex, query, filePattern string, kind *string, limit int) ([]SymbolRecord, error) {
 	var result []SymbolRecord
 	for _, file := range index.Files {
 		if err := ctx.Err(); err != nil {
@@ -112,7 +191,7 @@ func findIndexedSymbols(ctx context.Context, index *storage.CodeIndex, query, fi
 			return nil, fmt.Errorf("decode indexed symbols for %s: %w", file.Path, err)
 		}
 		for _, symbol := range symbols {
-			if sqliteLike(symbol.Name, "%"+query+"%") {
+			if (kind == nil || symbol.Kind == *kind) && sqliteLike(symbol.Name, "%"+query+"%") {
 				result = append(result, symbol)
 			}
 		}
@@ -141,21 +220,29 @@ func findIndexedSymbols(ctx context.Context, index *storage.CodeIndex, query, fi
 
 // SymbolLookup extracts an exact symbol from the highest-ranked index result.
 func SymbolLookup(ctx context.Context, gateway IndexGateway, project, directory, name string) (string, error) {
-	checkout, err := projectid.ResolveCheckout(ctx, directory)
-	if err != nil {
-		return "", err
-	}
-	directory = checkout.Directory
 	index, err := currentIndex(ctx, gateway, project, directory)
 	if err != nil {
 		return "", err
 	}
-	matches, err := findIndexedSymbols(ctx, index, name, "", 10)
+	var checkout projectid.Identity
+	if index.Repository == "" {
+		checkout, err = projectid.FromParts(directory, "")
+	} else {
+		checkout, err = projectid.ResolveCheckout(ctx, directory)
+	}
+	if err != nil {
+		return "", err
+	}
+	if checkout.ID != index.CheckoutID || checkout.Upstream != index.Repository {
+		return "", fmt.Errorf("checkout identity changed after indexing")
+	}
+	directory = checkout.Directory
+	matches, err := findIndexedSymbols(ctx, index, name, "", nil, 10)
 	if err != nil {
 		return "", err
 	}
 	if len(matches) == 0 {
-		return "", fmt.Errorf("Symbol '%s' not found in index. Run `agent-tools index` first.\n", name)
+		return "", fmt.Errorf("Symbol '%s' not found in current checkout.\n", name)
 	}
 	first := matches[0]
 	for _, file := range index.Files {
@@ -172,6 +259,7 @@ func SymbolLookup(ctx context.Context, gateway IndexGateway, project, directory,
 		}
 		for _, symbol := range symbols {
 			if symbol.Name == name {
+				ObserveKnowledgePaths(ctx, gateway, project, directory, []string{file.Path})
 				return renderSymbol(source, symbol), nil
 			}
 		}

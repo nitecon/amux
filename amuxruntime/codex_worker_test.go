@@ -81,7 +81,34 @@ func TestNativeCodexWorkerFixture(t *testing.T) {
 				} `json:"input"`
 			}
 			_ = json.Unmarshal(req.Params, &params)
-			if params.ThreadID != threadID || len(params.Input) != 1 || params.Input[0].Text != "Inspect the headless task" {
+			if params.ThreadID != threadID || len(params.Input) != 1 {
+				os.Exit(16)
+			}
+			text := params.Input[0].Text
+			if os.Getenv("AMUX_CODEX_WORKER_MESSAGES_FIXTURE") == "1" {
+				const prefix = "[Current Amux worker identity]\n"
+				const trailer = "\nUse these execution values for task actions. Query the amux MCP agent_identity tool for registered agent details.\n\nInspect the headless task"
+				if !strings.HasPrefix(text, prefix) || !strings.HasSuffix(text, trailer) {
+					os.Exit(16)
+				}
+				var identity struct {
+					SessionID  string `json:"session_id"`
+					InstanceID string `json:"instance_id"`
+					Provider   string `json:"provider"`
+					OS         string `json:"os"`
+					Hostname   string `json:"hostname"`
+					Arch       string `json:"arch"`
+				}
+				payload := strings.TrimSuffix(strings.TrimPrefix(text, prefix), trailer)
+				if json.Unmarshal([]byte(payload), &identity) != nil ||
+					identity.SessionID == "" || identity.SessionID != os.Getenv("AMUX_AGENT_SESSION_ID") ||
+					identity.InstanceID == "" || identity.InstanceID != os.Getenv("AMUX_AGENT_INSTANCE_ID") ||
+					identity.Provider == "" || identity.Provider != os.Getenv("AMUX_AGENT_PROVIDER") ||
+					identity.OS == "" || identity.OS != os.Getenv("AMUX_AGENT_OS") ||
+					strings.TrimSpace(identity.Hostname) == "" || strings.TrimSpace(identity.Arch) == "" {
+					os.Exit(16)
+				}
+			} else if text != "Inspect the headless task" {
 				os.Exit(16)
 			}
 			f, err := os.OpenFile("codex-prompts", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)

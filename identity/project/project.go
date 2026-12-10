@@ -83,7 +83,19 @@ func (i Identity) SessionID(agentName string) string {
 
 // FromParts canonicalizes filesystem aliases and repository URLs before hashing.
 func FromParts(directory, upstream string) (Identity, error) {
-	directory, err := filepath.Abs(directory)
+	var err error
+	// Win32 normalizes paths before resolving symlinks. On Unix, the
+	// filesystem must resolve symlink/.. in order before lexical cleanup.
+	if runtime.GOOS == "windows" {
+		directory, err = filepath.Abs(directory)
+	} else if !filepath.IsAbs(directory) {
+		var cwd string
+		cwd, err = os.Getwd()
+		if err == nil {
+			// Preserve components in both the caller's path and a PWD alias.
+			directory = cwd + string(filepath.Separator) + directory
+		}
+	}
 	if err != nil {
 		return Identity{}, fmt.Errorf("resolve checkout directory: %w", err)
 	}
@@ -219,6 +231,10 @@ func IsGitContextError(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
+// ErrGitOutputLimit indicates that an otherwise successful Git observation
+// exceeded the bounded response size.
+var ErrGitOutputLimit = errors.New("Git checkout response exceeds limit")
+
 // ObserveGit runs Git with bounded output and a bounded, non-interactive environment.
 func ObserveGit(ctx context.Context, directory string, args ...string) (string, error) {
 	observeCtx, cancel := context.WithTimeout(ctx, observeTimeout)
@@ -243,7 +259,7 @@ func ObserveGit(ctx context.Context, directory string, args ...string) (string, 
 		return "", fmt.Errorf("cannot observe Git checkout")
 	}
 	if len(out.data) > 4098 {
-		return "", fmt.Errorf("Git checkout response exceeds limit")
+		return "", ErrGitOutputLimit
 	}
 	return string(out.data), nil
 }

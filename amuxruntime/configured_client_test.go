@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -106,6 +107,7 @@ func makeConfiguredCheckout(t *testing.T, root, name, remote string) string {
 }
 
 func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *testing.T) {
+	started := time.Now()
 	home := t.TempDir()
 	if os.PathSeparator == '\\' {
 		t.Setenv("USERPROFILE", home)
@@ -424,6 +426,9 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 	})
 	runFleetTurn := func(prompt string, cursor gatewayclient.Cursor) gatewayclient.Cursor {
 		t.Helper()
+		turnStarted := time.Now()
+		deadline, _ := ctx.Deadline()
+		t.Logf("fleet turn %q started after %s; parent budget remaining %s", prompt, turnStarted.Sub(started), time.Until(deadline))
 		commandID := uuid.NewString()
 		if err := operator.Enqueue(ctx, project, chat.ID, commandID, conversation.Command{Kind: "prompt", Text: prompt}); err != nil {
 			t.Fatal(err)
@@ -463,15 +468,30 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 			return nil
 		})
 		if !errors.Is(err, finished) || !receivedInput || !receivedOutput {
+			turnElapsed, remaining := time.Since(turnStarted), time.Until(deadline)
 			log, _ := os.ReadFile(hostLog.Name())
-			thread, lookupErr := operator.Conversation(ctx, project, chat.ID)
-			var slots []storage.WorkerPoolSlot
-			if store, err := storage.Open(ctx, journal); err == nil {
-				slots, _ = store.WorkerPoolSlots(ctx, poolIDs[0])
+			diagnosticCtx, stopDiagnostics := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stopDiagnostics()
+			var localState strings.Builder
+			if store, openErr := storage.Open(diagnosticCtx, journal); openErr == nil {
+				for _, poolID := range poolIDs {
+					slots, slotsErr := store.WorkerPoolSlots(diagnosticCtx, poolID)
+					fmt.Fprintf(&localState, "pool %s slots %+v (%v)\n", poolID, slots, slotsErr)
+					for _, slot := range slots {
+						if slot.RunID != "" {
+							run, runErr := store.WorkerRun(diagnosticCtx, slot.RunID)
+							commands, commandsErr := store.WorkerCommands(diagnosticCtx, slot.RunID)
+							fmt.Fprintf(&localState, "run %+v (%v), local commands %+v (%v)\n", run, runErr, commands, commandsErr)
+						}
+					}
+				}
 				store.Close()
+			} else {
+				fmt.Fprintf(&localState, "open journal: %v", openErr)
 			}
-			t.Fatalf("fleet turn %q got input %v, output %v, err %v, cursor %+v, latest command %+v, thread %+v (%v), local slots %+v\nhost log:\n%s",
-				prompt, receivedInput, receivedOutput, err, cursor, latestCommand, thread, lookupErr, slots, log)
+			thread, lookupErr := operator.Conversation(diagnosticCtx, project, chat.ID)
+			t.Fatalf("fleet turn %q got input %v, output %v, err %v, cursor %+v, latest command %+v, thread %+v (%v), elapsed %s, parent budget remaining %s\nlocal state:\n%s\nhost log:\n%s",
+				prompt, receivedInput, receivedOutput, err, cursor, latestCommand, thread, lookupErr, turnElapsed, remaining, localState.String(), log)
 		}
 		return cursor
 	}

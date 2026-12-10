@@ -22,7 +22,7 @@ func TestGuidedTaskCompletionHTTP(t *testing.T) {
 		t.Fatalf("question %d %s", question.Code, question.Body.String())
 	}
 	mutation := taskRequest(h, "POST", path+"/confirmation", `{"task_type":"software"}`, actor)
-	if mutation.Code != 200 || !strings.Contains(mutation.Body.String(), "task_set_changeset") {
+	if mutation.Code != 200 || !strings.Contains(mutation.Body.String(), "task_set_changeset") || !strings.Contains(mutation.Body.String(), "`id: "+task.ID+"`") || !strings.Contains(mutation.Body.String(), "`changeset: [every modified, added or deleted path]`") || strings.Contains(mutation.Body.String(), "amux set-changeset") {
 		t.Fatalf("mutation confirmation %d %s", mutation.Code, mutation.Body.String())
 	}
 	done := taskRequest(h, "POST", path+"/confirmation", `{"changeset":["main.go"]}`, actor)

@@ -25,9 +25,6 @@ func TestCurrentMemoryRejectsMalformedPushReceiptsWithoutRetry(t *testing.T) {
 		wantError string
 		wantPulls int
 	}{
-		{name: "store missing id", receipt: `{"action":"created","server_revision":1,"content_hash":"` + hash + `"}`, operation: "store", wantError: "missing its gateway memory ID"},
-		{name: "store missing revision", receipt: `{"action":"created","gateway_memory_id":"` + current + `","content_hash":"` + hash + `"}`, operation: "store", wantError: "missing a positive server revision"},
-		{name: "store malformed hash", receipt: `{"action":"created","gateway_memory_id":"` + current + `","server_revision":1,"content_hash":"bad"}`, operation: "store", wantError: "invalid content hash"},
 		{name: "update mismatched id", receipt: `{"action":"updated","gateway_memory_id":"` + other + `","server_revision":2,"content_hash":"` + hash + `"}`, operation: "update", wantError: "does not match the requested memory", wantPulls: 1},
 		{name: "forget mismatched id", receipt: `{"action":"tombstoned","gateway_memory_id":"` + other + `","server_revision":2,"content_hash":"` + hash + `"}`, operation: "forget", wantError: "does not match the requested memory", wantPulls: 1},
 	} {
@@ -55,8 +52,6 @@ func TestCurrentMemoryRejectsMalformedPushReceiptsWithoutRetry(t *testing.T) {
 			ctx := t.Context()
 			var mutationErr error
 			switch tc.operation {
-			case "store":
-				_, mutationErr = memory.StoreCurrent(ctx, client, project, "new content", "user", nil)
 			case "update":
 				content := "updated content"
 				_, mutationErr = memory.UpdateCurrent(ctx, client, project, current, &content, nil, nil)

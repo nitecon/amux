@@ -132,12 +132,22 @@ uses a worktree. Large repositories use the assigned existing checkout.
 
 amux then starts the agent with the worktree as its checkout.
 
+Before creating a worktree, Amux records a bounded creation intent under the
+checkout lease and asks Git to lock the new worktree with a unique reason. A
+retry can finish setup only when the intent, Git lock, repository, path,
+branch and expected commit agree and the checkout is clean. Unmarked
+worktrees without that evidence remain outside Amux's ownership. A crash
+before Git has created complete worktree metadata, or a changed base before an
+unmarked checkout is recovered, remains blocked for inspection. Amux does not
+delete or reset the partial checkout to recover it.
+
 ## Pushed work only
 
 Only pushed commits reach another machine. Handoff therefore means pushed:
 
-- `amux submit-work` in a task worktree commits the listed paths and pushes to
-  the task branch.
+- The native MCP `submit_work` tool in a bound task conversation commits the
+  listed paths and publishes them to the task branch. There is no public
+  standalone submit-work CLI.
 - A reviewer reviews the recorded submitted commit in the review's own
   worktree. Uncommitted changes in the author's worktree are never part of the
   review.

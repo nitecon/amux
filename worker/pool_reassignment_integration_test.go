@@ -3,8 +3,12 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -12,15 +16,41 @@ import (
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worktrees"
 )
 
 func TestPoolReassignedTaskResumesExistingNativeSession(t *testing.T) {
+	t.Run("adhoc", func(t *testing.T) { testPoolReassignedTaskResumesExistingNativeSession(t, false) })
+	t.Run("repository pending work", func(t *testing.T) { testPoolReassignedTaskResumesExistingNativeSession(t, true) })
+}
+
+func testPoolReassignedTaskResumesExistingNativeSession(t *testing.T, repository bool) {
+	t.Helper()
 	setupCtx := t.Context()
-	remote, local, client, host, pool, _ := poolRegistrationFixture(t, setupCtx, "", false, http.DefaultTransport)
+	remoteName := ""
+	if repository {
+		remoteName = "github.com/example/native-pool"
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+	}
+	remote, local, client, host, pool, _ := poolRegistrationFixture(t, setupCtx, remoteName, repository, http.DefaultTransport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
 	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	if repository {
+		origin := t.TempDir()
+		runGit(t, origin, "init", "--bare", "--initial-branch=main")
+		runGit(t, pool.Directory, "symbolic-ref", "HEAD", "refs/heads/main")
+		runGit(t, pool.Directory, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
+		if err := os.WriteFile(filepath.Join(pool.Directory, "marker"), []byte("initial\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, pool.Directory, "add", "marker")
+		runGit(t, pool.Directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "base")
+		runGit(t, pool.Directory, "push", "origin", "main")
+	}
 	task, err := remote.InsertTask(setupCtx, storage.TaskInsert{Project: pool.Project, Title: "Reassigned task", Reporter: "fixture"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +81,9 @@ func TestPoolReassignedTaskResumesExistingNativeSession(t *testing.T) {
 		select {
 		case <-done:
 		case <-time.After(3 * time.Second):
-			t.Error("pool shutdown timed out")
+			stacks := make([]byte, 1<<20)
+			n := runtime.Stack(stacks, true)
+			t.Errorf("pool shutdown timed out; goroutines:\n%s", stacks[:n])
 		}
 	}()
 	wait := func(name string, check func() (bool, error)) {
@@ -105,6 +137,14 @@ func TestPoolReassignedTaskResumesExistingNativeSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if repository {
+		if filepath.Base(first.Directory) != task.ID || !worktrees.New(first.Directory).IsManagedWorktree(ctx) {
+			t.Fatalf("first provider checkout: %s", first.Directory)
+		}
+		if err := os.WriteFile(filepath.Join(first.Directory, "marker"), []byte("pending same-session work\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := client.ResumeTask(ctx, pool.Project, task.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -120,9 +160,44 @@ func TestPoolReassignedTaskResumesExistingNativeSession(t *testing.T) {
 	if err := remote.ReconcileAssignments(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	wait("reassigned provider", func() (bool, error) { return len(opened) > 0, nil })
+	wait("reassigned provider", func() (bool, error) {
+		if len(opened) > 0 {
+			return true, nil
+		}
+		if repository {
+			detail, err := remote.Task(ctx, pool.Project, task.ID)
+			if err != nil {
+				return false, err
+			}
+			if detail.Task.CheckoutBlock != nil {
+				if detail.Task.OwnerOrigin == nil || detail.Task.OwnerOrigin.SessionID != first.Owner.SessionID {
+					return false, fmt.Errorf("blocked assignment changed session owner: %+v", detail.Task.OwnerOrigin)
+				}
+				thread, err := client.Conversation(ctx, pool.Project, first.ConversationID)
+				if err != nil || thread == nil || thread.NativeSessionID != "pool-native" {
+					return false, fmt.Errorf("blocked assignment lost native session: %+v %v", thread, err)
+				}
+				body, err := os.ReadFile(filepath.Join(first.Directory, "marker"))
+				if err != nil || string(body) != "pending same-session work\n" {
+					return false, fmt.Errorf("blocked checkout changed pending file: %q %v", body, err)
+				}
+				return false, fmt.Errorf("provider blocked before open: %s", *detail.Task.CheckoutBlock)
+			}
+		}
+		return false, nil
+	})
 	second := <-opened
 	secondSession := <-sessions
+	if repository {
+		body, err := os.ReadFile(filepath.Join(second.Directory, "marker"))
+		if second.Directory != first.Directory || err != nil || string(body) != "pending same-session work\n" {
+			t.Fatalf("resumed checkout %s: %q %v", second.Directory, body, err)
+		}
+		if other, err := worktrees.New(second.Directory).LockCheckout(); err == nil {
+			other.Close()
+			t.Fatal("provider opened without checkout lease")
+		}
+	}
 	if second.ID == first.ID || second.ConversationID != first.ConversationID || second.NativeSessionID != "pool-native" || second.Owner.SessionID != first.Owner.SessionID || second.Owner.InstanceID == first.Owner.InstanceID {
 		t.Fatalf("wrong resumed run: first=%+v second=%+v", first, second)
 	}

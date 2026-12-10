@@ -17,10 +17,14 @@ func (s *Session) handle(ctx context.Context, p *rpc.Peer, message rpc.Message) 
 		return nil
 	}
 	var params struct {
-		ThreadID  string          `json:"threadId"`
-		TurnID    string          `json:"turnId"`
-		ItemID    string          `json:"itemId"`
-		Delta     string          `json:"delta"`
+		ThreadID  string `json:"threadId"`
+		TurnID    string `json:"turnId"`
+		ItemID    string `json:"itemId"`
+		Delta     string `json:"delta"`
+		WillRetry *bool  `json:"willRetry"`
+		Error     *struct {
+			Message *string `json:"message"`
+		} `json:"error"`
 		RequestID json.RawMessage `json:"requestId"`
 		Thread    struct {
 			ID string `json:"id"`
@@ -76,6 +80,18 @@ func (s *Session) handle(ctx context.Context, p *rpc.Peer, message rpc.Message) 
 		}
 		return nil
 	}
+	if message.Method == "error" {
+		// A late diagnostic must not bind or interrupt a different active turn.
+		s.mu.Lock()
+		owned := s.active != nil && s.active.id == turnID && !s.active.ended
+		s.mu.Unlock()
+		if !owned {
+			return nil
+		}
+		if params.WillRetry == nil || params.Error == nil || params.Error.Message == nil {
+			return fmt.Errorf("invalid Codex error notification")
+		}
+	}
 	active, err := s.setTurn(turnID)
 	if err != nil {
 		return err
@@ -85,6 +101,14 @@ func (s *Session) handle(ctx context.Context, p *rpc.Peer, message rpc.Message) 
 	}
 	event := conversation.Event{Kind: "state", SessionID: thread, Data: message.Params}
 	switch message.Method {
+	case "error":
+		event.Kind = "local_error"
+		event.Text = "Codex error: " + *params.Error.Message
+		event.Status = "error"
+		if *params.WillRetry {
+			event.Status = "retrying"
+			event.Text = "Codex is retrying: " + *params.Error.Message
+		}
 	case "turn/started":
 		event.Kind = "turn_started"
 	case "turn/completed":
@@ -160,7 +184,7 @@ func (s *Session) handle(ctx context.Context, p *rpc.Peer, message rpc.Message) 
 
 func knownNotification(method string) bool {
 	switch method {
-	case "thread/started", "thread/status/changed", "serverRequest/resolved",
+	case "thread/started", "thread/status/changed", "serverRequest/resolved", "error",
 		"turn/started", "turn/completed", "item/started", "item/completed",
 		"item/agentMessage/delta", "item/reasoning/textDelta", "item/reasoning/summaryTextDelta",
 		"item/commandExecution/outputDelta", "item/fileChange/outputDelta":

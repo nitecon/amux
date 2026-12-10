@@ -163,6 +163,13 @@ func TestCodeIndexTracksWorktreeContentThroughGateway(t *testing.T) {
 	if response.StatusCode != http.StatusBadRequest {
 		t.Fatalf("cross-project index accepted: %d", response.StatusCode)
 	}
+	wrongRepository := "github.com/example/other"
+	if err := store.InsertProject(ctx, storage.Project{Ident: "wrong-binding", ChannelName: "wrong-binding", Kind: "repo", CanonicalRemote: &wrongRepository}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tools.Graph(ctx, remote, "wrong-binding", root, "repo://github.com/example/index/nested/code.go", tools.GraphOptions{Depth: 1, Limit: 20}); err == nil {
+		t.Fatal("graph accepted checkout with a different authenticated repository binding")
+	}
 	if err := remote.DeleteCodeIndex(ctx, "index", mainIndex.CheckoutID); err != nil {
 		t.Fatal(err)
 	}

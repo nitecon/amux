@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -17,6 +18,53 @@ func workerRunFixture(t *testing.T) (*Store, *WorkerRun) {
 		t.Fatal(err)
 	}
 	return s, &run
+}
+
+func TestWorkerRunCommitCancellationPreservesOtherErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+		change bool
+		want   error
+	}{
+		{name: "cancelled transaction", cancel: true, want: context.Canceled},
+		{name: "active transaction rolled back", want: sql.ErrTxDone},
+		{name: "change error after cancellation", cancel: true, change: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, run := workerRunFixture(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			changeErr := errors.New("fixture change failed")
+			err := s.mutateWorkerRun(ctx, run.ID, func(tx *sql.Tx, _ *WorkerRun) error {
+				if _, err := tx.ExecContext(ctx, "UPDATE amux_thread_worker_runs SET presence_sequence=42 WHERE id=?", run.ID); err != nil {
+					return err
+				}
+				if tc.cancel {
+					cancel()
+				}
+				if tc.change {
+					return changeErr
+				}
+				// Model database/sql's cancellation rollback winning the commit race.
+				if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+					return err
+				}
+				return nil
+			})
+			want := tc.want
+			if tc.change {
+				want = changeErr
+			}
+			if !errors.Is(err, want) {
+				t.Fatalf("mutation error = %v, want %v", err, want)
+			}
+			loaded, err := s.WorkerRun(t.Context(), run.ID)
+			if err != nil || loaded.PresenceSequence != run.PresenceSequence {
+				t.Fatalf("rolled-back run = %+v, %v", loaded, err)
+			}
+		})
+	}
 }
 func TestWorkerOutboxPreservesBindingOrderingAndAcknowledgements(t *testing.T) {
 	ctx := context.Background()
@@ -114,6 +162,35 @@ func TestWorkerInstanceRecoveryRequiresDrainedOutbox(t *testing.T) {
 	loaded, err := s.WorkerRun(ctx, run.ID)
 	if err != nil || loaded.Owner.InstanceID != prepared.PendingInstanceID || loaded.PendingInstanceID != "" {
 		t.Fatalf("activate %+v %v", loaded, err)
+	}
+}
+
+func TestWorkerLifecycleQueuesBeforeBindingAndDuringPendingInstance(t *testing.T) {
+	ctx := context.Background()
+	s, run := workerRunFixture(t)
+	if _, err := s.PrepareWorkerInstance(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []conversation.Event{
+		{Kind: "state", Status: "worker_starting"},
+		{Kind: "local_error", Status: "worker_failed", Text: "startup failed"},
+	} {
+		if _, err := s.QueueWorkerEvent(ctx, run.ID, event); err != nil {
+			t.Fatalf("queue %+v: %v", event, err)
+		}
+	}
+	for _, event := range []conversation.Event{
+		{Kind: "local_error", Text: "not lifecycle"},
+		{Kind: "state", Status: "worker_starting", SessionID: "other"},
+		{Kind: "session_ready", SessionID: "native"},
+	} {
+		if _, err := s.QueueWorkerEvent(ctx, run.ID, event); !errors.Is(err, ErrConversationConflict) {
+			t.Fatalf("queue %+v: got %v", event, err)
+		}
+	}
+	entries, err := s.WorkerOutbox(ctx, run.ID, 100)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("outbox = %+v, %v", entries, err)
 	}
 }
 

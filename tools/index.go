@@ -26,12 +26,26 @@ const ParserVersion = "tree-sitter-go/0.24.0;cpp/0.23.4;go/0.23.4;rust/0.23.3;py
 // validation without importing their own client implementation.
 type IndexWriter interface {
 	SaveCodeIndex(context.Context, storage.CodeIndex) error
+	Projects(context.Context) ([]storage.ProjectOverview, error)
 }
 
 // Index publishes this checkout's current snapshot to its gateway.
 // The caller supplies the gateway project binding, independently of directory.
 func Index(ctx context.Context, gateway IndexWriter, project, directory string) (*storage.CodeIndex, error) {
-	index, err := BuildIndex(ctx, project, directory)
+	selected, err := selectedIndexProject(ctx, gateway, project)
+	if err != nil {
+		return nil, err
+	}
+	var index *storage.CodeIndex
+	if selected.Kind == "adhoc" && selected.CanonicalRemote == nil {
+		local, resolveErr := projectid.FromParts(directory, "")
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		index, err = buildIndex(ctx, project, local, "", true)
+	} else {
+		index, err = BuildIndex(ctx, project, directory)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -39,6 +53,26 @@ func Index(ctx context.Context, gateway IndexWriter, project, directory string) 
 		return nil, err
 	}
 	return index, nil
+}
+
+func selectedIndexProject(ctx context.Context, gateway IndexWriter, project string) (*storage.Project, error) {
+	projects, err := gateway.Projects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load selected project: %w", err)
+	}
+	var selected *storage.Project
+	for i := range projects {
+		if projects[i].Ident == project {
+			if selected != nil {
+				return nil, fmt.Errorf("selected project %q is ambiguous", project)
+			}
+			selected = &projects[i].Project
+		}
+	}
+	if selected == nil {
+		return nil, fmt.Errorf("selected project %q was not found", project)
+	}
+	return selected, nil
 }
 
 // BuildIndex reads one checkout's current files, including uncommitted changes.
@@ -55,7 +89,11 @@ func BuildIndex(ctx context.Context, project, directory string) (*storage.CodeIn
 	if err != nil {
 		return nil, err
 	}
-	index := &storage.CodeIndex{ProjectIdent: project, CheckoutID: checkout.ID, Repository: checkout.Upstream, Revision: strings.TrimSpace(revision), ParserVersion: ParserVersion, Files: []storage.CodeIndexFile{}}
+	return buildIndex(ctx, project, checkout, strings.TrimSpace(revision), false)
+}
+
+func buildIndex(ctx context.Context, project string, checkout projectid.Identity, revision string, local bool) (*storage.CodeIndex, error) {
+	index := &storage.CodeIndex{ProjectIdent: project, CheckoutID: checkout.ID, Repository: checkout.Upstream, Revision: revision, ParserVersion: ParserVersion, Files: []storage.CodeIndexFile{}}
 	var paths []string
 	var traversalError error
 	options := checkoutWalkOptions{onError: func(path string, err error) {
@@ -106,6 +144,9 @@ func BuildIndex(ctx context.Context, project, directory string) (*storage.CodeIn
 		index.Files = append(index.Files, storage.CodeIndexFile{Path: path, ContentHash: contentHash, Language: languageName, ModifiedAt: info.ModTime().Unix(), Symbols: data, Relationships: edges})
 	}
 	index.ContentFingerprint = codeIndexFingerprint(index.Files)
+	if local {
+		index.Revision = index.ContentFingerprint
+	}
 	return index, nil
 }
 
@@ -120,6 +161,9 @@ func ValidateCodeIndex(index storage.CodeIndex, project, repository string) erro
 	}
 	if index.ParserVersion != ParserVersion || !validIndexHash(index.ContentFingerprint, 64) || !validIndexHash(index.Revision, 40) && !validIndexHash(index.Revision, 64) {
 		return fmt.Errorf("invalid code index version or fingerprint")
+	}
+	if repository == "" && index.Revision != index.ContentFingerprint {
+		return fmt.Errorf("local code index revision does not match its fingerprint")
 	}
 	paths := make(map[string]bool, len(index.Files))
 	for _, file := range index.Files {
@@ -185,7 +229,7 @@ func codeIndexFingerprint(files []storage.CodeIndexFile) string {
 }
 
 func hashIndexFile(ctx context.Context, path string) (string, error) {
-	file, err := os.Open(path)
+	file, err := openRegularKnowledgeFile(path)
 	if err != nil {
 		return "", err
 	}

@@ -19,9 +19,9 @@ import (
 )
 
 func TestNativeDeliveryUsesOneAdoptionPromptAndDeliversReminderAfterTurn(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "", false, http.DefaultTransport)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "", false, http.DefaultTransport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()

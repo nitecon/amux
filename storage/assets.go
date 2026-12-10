@@ -8,6 +8,17 @@ import (
 	"path/filepath"
 )
 
+// AssetTypeError reports a non-regular asset without changing the caller's
+// existing error message.
+type AssetTypeError struct {
+	Path string
+	Mode os.FileMode
+}
+
+func (e *AssetTypeError) Error() string {
+	return fmt.Sprintf("asset is not a regular file: %s", e.Path)
+}
+
 // OpenAsset opens a pre-provisioned regular file for streaming reads.
 func OpenAsset(path string) (*os.File, error) {
 	file, err := os.Open(path)
@@ -21,7 +32,7 @@ func OpenAsset(path string) (*os.File, error) {
 	}
 	if !info.Mode().IsRegular() {
 		file.Close()
-		return nil, fmt.Errorf("asset is not a regular file: %s", path)
+		return nil, &AssetTypeError{Path: path, Mode: info.Mode()}
 	}
 	return file, nil
 }

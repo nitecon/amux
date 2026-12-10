@@ -298,6 +298,44 @@ func (s *Store) NextWorkerPoolReport(ctx context.Context, poolID, slotID string)
 	return slot, nil
 }
 
+// AdoptIdleFollowUpOwner records a resumed run's exact owner on its idle slot.
+func (s *Store) AdoptIdleFollowUpOwner(ctx context.Context, poolID, slotID, runID string, expectedOwner, owner agent.Origin) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	pool, err := readWorkerPool(ctx, tx, poolID)
+	if err != nil {
+		return err
+	}
+	slot, err := readWorkerPoolSlot(ctx, tx, poolID, slotID)
+	if err != nil {
+		return err
+	}
+	run, err := readWorkerRun(ctx, tx, runID)
+	if err != nil {
+		return err
+	}
+	if slot.RunID != "" || slot.Owner != expectedOwner || run.Owner != owner || run.PendingInstanceID != "" || run.NativeSessionID == "" || slot.Owner.SessionID != owner.SessionID || slot.Owner.Provider != owner.Provider || slot.Owner.OS != owner.OS || !sameWorkerPoolRunConfig(pool, *run) {
+		return ErrWorkerPoolConflict
+	}
+	previous, _ := json.Marshal(expectedOwner)
+	next, _ := json.Marshal(owner)
+	result, err := tx.ExecContext(ctx, `UPDATE amux_worker_pool_slots SET owner_json=? WHERE pool_id=? AND id=? AND run_id='' AND owner_json=?`, string(next), poolID, slotID, string(previous))
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed != 1 {
+		return ErrWorkerPoolConflict
+	}
+	return tx.Commit()
+}
+
 // ClearMissingWorkerPoolRun saves a replacement owner only while the expected
 // slot still references a run absent from the current journal.
 func (s *Store) ClearMissingWorkerPoolRun(ctx context.Context, poolID, slotID, runID string, owner agent.Origin) error {

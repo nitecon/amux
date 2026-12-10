@@ -30,7 +30,7 @@ func TestServerRouterOwnsCompleteRegistryAndCompletionSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"assignment", "inbound", "native-delivery", "notifier", "presence", "project-inbox", "reclaim", "reminder", "remote", "retention", "review"}
+	want := []string{"assignment", "inbound", "native-delivery", "notifier", "presence", "project-inbox", "reclaim", "reminder", "remote", "retention", "review", "schedule"}
 	if got := builtins.Registry().ControllerIDs(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("incomplete registry: %v", got)
 	}

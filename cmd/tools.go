@@ -19,6 +19,16 @@ func toolsCommand() *cli.Command {
 			&cli.StringFlag{Name: "directory", Value: ".", Usage: "Checkout directory"},
 		},
 		Commands: append(append(codeGraphCommands(), textToolCommands()...), []*cli.Command{
+			knowledgeCommand(),
+			toolsSessionCommand(),
+			toolsSpecsCommand(),
+			toolsArtifactsCommand(),
+			toolsReviewsCommand(),
+			toolsCommsCommand(),
+			toolsFindFilesCommand(),
+			toolsOKFCommand(),
+			toolsPatternsCommand(),
+			toolsSyncCommand(),
 			{
 				Name: "summary", Usage: "Summarize current checkout files", ArgsUsage: "[PATH]",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -120,17 +130,24 @@ func toolsCommand() *cli.Command {
 				},
 			},
 			{
-				Name: "search", Usage: "Search symbols or files in this checkout's gateway index", ArgsUsage: "QUERY",
-				Flags: []cli.Flag{&cli.StringFlag{Name: "project", Required: true}, &cli.StringFlag{Name: "type", Value: "symbol"}, &cli.StringFlag{Name: "file"}, &cli.IntFlag{Name: "limit", Value: 20}},
+				Name: "search", Usage: "Search symbols, files or knowledge in this checkout", ArgsUsage: "QUERY",
+				Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: "Gateway project; omitted uses a fresh local snapshot"}, &cli.StringFlag{Name: "type", Value: "symbol"}, &cli.StringFlag{Name: "file"}, &cli.StringFlag{Name: "kind"}, &cli.StringFlag{Name: "namespace"}, &cli.StringFlag{Name: "status"}, &cli.StringFlag{Name: "origin"}, &cli.StringFlag{Name: "language"}, &cli.StringFlag{Name: "relation"}, &cli.IntFlag{Name: "limit", Value: 20}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := exactArguments(cmd, 1); err != nil {
 						return err
 					}
-					gateway, err := configuredGateway()
+					gateway, err := optionalToolsGateway(cmd)
 					if err != nil {
 						return err
 					}
-					output, err := tools.Search(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), tools.SearchOptions{Type: cmd.String("type"), File: cmd.String("file"), Limit: cmd.Int("limit")})
+					optional := func(name string) *string {
+						if !cmd.IsSet(name) {
+							return nil
+						}
+						value := cmd.String(name)
+						return &value
+					}
+					output, err := tools.Search(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), tools.SearchOptions{Type: cmd.String("type"), File: optional("file"), Kind: optional("kind"), Namespace: optional("namespace"), Status: optional("status"), Origin: optional("origin"), Language: optional("language"), Relation: optional("relation"), Limit: cmd.Int("limit")})
 					if err != nil {
 						return err
 					}
@@ -139,7 +156,7 @@ func toolsCommand() *cli.Command {
 				},
 			},
 			{
-				Name: "symbol", Usage: "Extract a symbol from a file or this checkout's gateway index", ArgsUsage: "NAME",
+				Name: "symbol", Usage: "Extract a symbol from a file or this checkout", ArgsUsage: "NAME",
 				Flags: []cli.Flag{&cli.StringFlag{Name: "project"}, &cli.StringFlag{Name: "file"}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := exactArguments(cmd, 1); err != nil {
@@ -147,13 +164,13 @@ func toolsCommand() *cli.Command {
 					}
 					var output string
 					var err error
+					if err := validateOptionalToolsProject(cmd); err != nil {
+						return err
+					}
 					if cmd.String("file") != "" {
 						output, err = tools.Symbol(ctx, cmd.String("directory"), cmd.Args().First(), cmd.String("file"))
 					} else {
-						if cmd.String("project") == "" {
-							return fmt.Errorf("select a gateway project with --project for indexed symbol lookup")
-						}
-						gateway, connectionErr := configuredGateway()
+						gateway, connectionErr := optionalToolsGateway(cmd)
 						if connectionErr != nil {
 							return connectionErr
 						}
@@ -162,19 +179,32 @@ func toolsCommand() *cli.Command {
 					if err != nil {
 						return err
 					}
+					if cmd.String("file") != "" {
+						if gateway, e := optionalToolsGateway(cmd); e == nil {
+							tools.ObserveKnowledgePaths(ctx, gateway, cmd.String("project"), cmd.String("directory"), []string{cmd.String("file")})
+						}
+					}
 					_, err = io.WriteString(cmd.Writer, output)
 					return err
 				},
 			},
 			{
-				Name: "index", Usage: "Index the selected checkout in its gateway project",
-				Flags: []cli.Flag{&cli.StringFlag{Name: "project", Required: true, Usage: "Gateway project identifier"}},
+				Name: "index", Usage: "Index the selected checkout locally or in its gateway project",
+				Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: "Gateway project; omitted uses a temporary local snapshot"}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := noArguments(cmd); err != nil {
 						return err
 					}
-					gateway, err := configuredGateway()
+					gateway, err := optionalToolsGateway(cmd)
 					if err != nil {
+						return err
+					}
+					if gateway == nil {
+						output, err := tools.RefreshIndex(ctx, nil, "", cmd.String("directory"), nil, false)
+						if err != nil {
+							return err
+						}
+						_, err = io.WriteString(cmd.Writer, output)
 						return err
 					}
 					index, err := tools.Index(ctx, gateway, cmd.String("project"), cmd.String("directory"))
@@ -187,13 +217,20 @@ func toolsCommand() *cli.Command {
 			},
 			{
 				Name: "symbols", Usage: "List symbols in a source file", ArgsUsage: "FILE",
+				Flags: []cli.Flag{&cli.StringFlag{Name: "project"}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := exactArguments(cmd, 1); err != nil {
+						return err
+					}
+					if err := validateOptionalToolsProject(cmd); err != nil {
 						return err
 					}
 					output, err := tools.Symbols(ctx, cmd.String("directory"), cmd.Args().First())
 					if err != nil {
 						return err
+					}
+					if gateway, e := optionalToolsGateway(cmd); e == nil {
+						tools.ObserveKnowledgePaths(ctx, gateway, cmd.String("project"), cmd.String("directory"), []string{cmd.Args().First()})
 					}
 					_, err = io.WriteString(cmd.Writer, output)
 					return err
@@ -201,21 +238,17 @@ func toolsCommand() *cli.Command {
 			},
 			{
 				Name:      "read",
-				Usage:     "Read a file, optionally limited to a line range",
-				ArgsUsage: "FILE",
+				Usage:     "Read a file or gateway-bound knowledge document",
+				ArgsUsage: "FILE_OR_RESOURCE",
 				Flags: []cli.Flag{
 					&cli.StringFlag{Name: "lines", Usage: "Line or range: N, START:END, START:, :END"},
+					&cli.StringFlag{Name: "project", Usage: "Gateway project for virtual resources; omitted uses local checkout"},
 				},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := exactArguments(cmd, 1); err != nil {
 						return err
 					}
-					output, err := tools.Read(ctx, cmd.String("directory"), cmd.Args().First(), cmd.String("lines"))
-					if err != nil {
-						return err
-					}
-					_, err = io.WriteString(cmd.Writer, output)
-					return err
+					return toolsDocument(ctx, cmd, "read", cmd.Args().First(), cmd.String("lines"))
 				},
 			},
 			{
@@ -225,33 +258,25 @@ func toolsCommand() *cli.Command {
 					{
 						Name:      "outline",
 						Usage:     "Show a Markdown heading outline",
-						ArgsUsage: "FILE",
+						ArgsUsage: "FILE_OR_RESOURCE",
+						Flags:     []cli.Flag{&cli.StringFlag{Name: "project", Usage: "Gateway project for virtual resources; omitted uses local checkout"}},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := exactArguments(cmd, 1); err != nil {
 								return err
 							}
-							output, err := tools.Outline(ctx, cmd.String("directory"), cmd.Args().First())
-							if err != nil {
-								return err
-							}
-							_, err = io.WriteString(cmd.Writer, output)
-							return err
+							return toolsDocument(ctx, cmd, "outline", cmd.Args().First(), "")
 						},
 					},
 					{
 						Name:      "section",
 						Usage:     "Return a Markdown section by heading",
-						ArgsUsage: "FILE HEADING",
+						ArgsUsage: "FILE_OR_RESOURCE HEADING",
+						Flags:     []cli.Flag{&cli.StringFlag{Name: "project", Usage: "Gateway project for virtual resources; omitted uses local checkout"}},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := exactArguments(cmd, 2); err != nil {
 								return err
 							}
-							output, err := tools.Section(ctx, cmd.String("directory"), cmd.Args().Get(0), cmd.Args().Get(1))
-							if err != nil {
-								return err
-							}
-							_, err = io.WriteString(cmd.Writer, output)
-							return err
+							return toolsDocument(ctx, cmd, "section", cmd.Args().Get(0), cmd.Args().Get(1))
 						},
 					},
 				},

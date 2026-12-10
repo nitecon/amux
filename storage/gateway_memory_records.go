@@ -55,7 +55,7 @@ func (t *GatewayMemoryTx) LinkedMemoryID(ctx context.Context, project, client, l
 }
 func (t *GatewayMemoryTx) Revision(ctx context.Context, project string) (int64, error) {
 	var revision int64
-	err := t.tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(server_revision),0) FROM gateway_memories WHERE project_ident=?`, project).Scan(&revision)
+	err := t.tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM gateway_memory_clocks WHERE project_ident=?),0)`, project).Scan(&revision)
 	return revision, err
 }
 func (t *GatewayMemoryTx) SaveLink(ctx context.Context, project, client, local, id string, now int64) error {
@@ -78,8 +78,18 @@ func memoryJSON(value any) (any, error) {
 
 // UpdateMemoryState stores revision, source and lifecycle fields only.
 func (t *GatewayMemoryTx) UpdateMemoryState(ctx context.Context, record GatewayMemory) error {
-	_, err := t.tx.ExecContext(ctx, `UPDATE gateway_memories SET server_revision=?,source_agent_id=?,source_hostname=?,source_client=?,source_client_version=?,updated_at=?,tombstoned_at=? WHERE project_ident=? AND id=?`, record.ServerRevision, record.SourceAgentID, record.SourceHostname, record.SourceClient, record.SourceClientVersion, record.UpdatedAt, record.TombstonedAt, record.ProjectIdent, record.ID)
-	return err
+	result, err := t.tx.ExecContext(ctx, `UPDATE gateway_memories SET server_revision=?,source_agent_id=?,source_hostname=?,source_client=?,source_client_version=?,updated_at=?,tombstoned_at=? WHERE project_ident=? AND id=?`, record.ServerRevision, record.SourceAgentID, record.SourceHostname, record.SourceClient, record.SourceClientVersion, record.UpdatedAt, record.TombstonedAt, record.ProjectIdent, record.ID)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	return t.FloorMemoryRevision(ctx, record.ProjectIdent, record.ServerRevision)
 }
 func memoryRecordValues(record GatewayMemory) (any, any, any, error) {
 	tags, err := memoryJSON(record.Tags)
@@ -101,7 +111,10 @@ func (t *GatewayMemoryTx) InsertMemory(ctx context.Context, record GatewayMemory
 		return err
 	}
 	_, err = t.tx.ExecContext(ctx, `INSERT INTO gateway_memories(id,project_ident,server_revision,content,memory_type,tags,content_hash,concept_hash,okf_json,source_agent_id,source_hostname,source_client,source_client_version,provenance_json,client_created_at,client_updated_at,created_at,updated_at,tombstoned_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, record.ID, record.ProjectIdent, record.ServerRevision, record.Content, record.MemoryType, tags, record.ContentHash, record.ConceptHash, okf, record.SourceAgentID, record.SourceHostname, record.SourceClient, record.SourceClientVersion, provenance, record.ClientCreatedAt, record.ClientUpdatedAt, record.CreatedAt, record.UpdatedAt, record.TombstonedAt)
-	return err
+	if err != nil {
+		return err
+	}
+	return t.FloorMemoryRevision(ctx, record.ProjectIdent, record.ServerRevision)
 }
 
 // UpdateMemory stores a complete existing record.
@@ -110,6 +123,16 @@ func (t *GatewayMemoryTx) UpdateMemory(ctx context.Context, record GatewayMemory
 	if err != nil {
 		return err
 	}
-	_, err = t.tx.ExecContext(ctx, `UPDATE gateway_memories SET server_revision=?,content=?,memory_type=?,tags=?,content_hash=?,concept_hash=?,okf_json=?,source_agent_id=?,source_hostname=?,source_client=?,source_client_version=?,provenance_json=?,client_created_at=?,client_updated_at=?,created_at=?,updated_at=?,tombstoned_at=? WHERE project_ident=? AND id=?`, record.ServerRevision, record.Content, record.MemoryType, tags, record.ContentHash, record.ConceptHash, okf, record.SourceAgentID, record.SourceHostname, record.SourceClient, record.SourceClientVersion, provenance, record.ClientCreatedAt, record.ClientUpdatedAt, record.CreatedAt, record.UpdatedAt, record.TombstonedAt, record.ProjectIdent, record.ID)
-	return err
+	result, err := t.tx.ExecContext(ctx, `UPDATE gateway_memories SET server_revision=?,content=?,memory_type=?,tags=?,content_hash=?,concept_hash=?,okf_json=?,source_agent_id=?,source_hostname=?,source_client=?,source_client_version=?,provenance_json=?,client_created_at=?,client_updated_at=?,created_at=?,updated_at=?,tombstoned_at=? WHERE project_ident=? AND id=?`, record.ServerRevision, record.Content, record.MemoryType, tags, record.ContentHash, record.ConceptHash, okf, record.SourceAgentID, record.SourceHostname, record.SourceClient, record.SourceClientVersion, provenance, record.ClientCreatedAt, record.ClientUpdatedAt, record.CreatedAt, record.UpdatedAt, record.TombstonedAt, record.ProjectIdent, record.ID)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	return t.FloorMemoryRevision(ctx, record.ProjectIdent, record.ServerRevision)
 }

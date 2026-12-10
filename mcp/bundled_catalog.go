@@ -22,6 +22,7 @@ type bundledArg struct {
 	Name, Description, Flag string
 	Required                bool
 	Kind                    bundledArgKind
+	JSONTypes               []string
 }
 
 type bundledToolSpec struct {
@@ -33,19 +34,19 @@ type bundledToolSpec struct {
 var bundledToolCatalog = []bundledToolSpec{
 	{
 		Name: "memory_search", Description: "Search stored memories (project and global) by meaning and keywords.", Binary: "memory", Command: []string{"search"},
-		Args: []bundledArg{{Name: "query", Description: "Search query", Required: true}, {Name: "limit", Description: "Number of results (default 10)", Flag: "--limit", Kind: bundledOption}},
+		Args: append(memoryRetrievalArgs("query", "Search query", 10), bundledArg{Name: "scope", Description: "project (default) or global", Flag: "--scope", Kind: bundledOption}),
 	},
 	{
-		Name: "memory_store", Description: "Store a durable memory for this project, or globally with scope global.", Binary: "memory", Command: []string{"store"},
-		Args: []bundledArg{{Name: "content", Description: "Memory content", Required: true}, {Name: "memory_type", Description: "user, feedback, project or reference (default user)", Flag: "--memory-type", Kind: bundledOption}, {Name: "tags", Description: "Comma-separated tags", Flag: "--tags", Kind: bundledOption}, {Name: "scope", Description: "project (default) or global", Flag: "--scope", Kind: bundledOption}},
+		Name: "memory_store", Description: "Store a fresh durable memory for this project, or globally with scope global. The complete structured document is limited to 1 MiB.", Binary: "memory", Command: []string{"store"},
+		Args: []bundledArg{{Name: "content", Description: "Memory content", Required: true}, {Name: "memory_type", Description: "user, feedback, project or reference (default user)", Flag: "--memory-type", Kind: bundledOption}, {Name: "tags", Description: "Comma-separated tags", Flag: "--tags", Kind: bundledOption}, {Name: "scope", Description: "project (default) or global", Flag: "--scope", Kind: bundledOption}, {Name: "agent", Description: "Descriptive source agent", Flag: "--agent", Kind: bundledOption, JSONTypes: []string{"string", "null"}}, {Name: "source_file", Description: "Descriptive source file path", Flag: "--source-file", Kind: bundledOption, JSONTypes: []string{"string", "null"}}},
 	},
 	{
 		Name: "memory_get", Description: "Fetch the full content of memories by ID.", Binary: "memory", Command: []string{"get"},
-		Args: []bundledArg{{Name: "ids", Description: "Space-separated memory IDs or ID prefixes", Required: true, Kind: bundledWords}},
+		Args: []bundledArg{{Name: "ids", Description: "Space-separated memory IDs or ID prefixes", Required: true, Kind: bundledWords}, {Name: "scope", Description: "Optional project or global scope", Flag: "--scope", Kind: bundledOption}},
 	},
 	{
 		Name: "memory_update", Description: "Update an existing durable memory by ID after inspecting it; preserve unrelated guidance.", Binary: "memory", Command: []string{"update"},
-		Args: []bundledArg{{Name: "id", Description: "Existing memory ID or ID prefix", Required: true}, {Name: "content", Description: "Replacement memory content", Flag: "--content", Required: true, Kind: bundledOption}, {Name: "tags", Description: "Optional replacement comma-separated tags", Flag: "--tags", Kind: bundledOption}},
+		Args: []bundledArg{{Name: "id", Description: "Existing memory ID or ID prefix", Required: true}, {Name: "content", Description: "Replacement memory content", Flag: "--content", Required: true, Kind: bundledOption}, {Name: "tags", Description: "Optional replacement comma-separated tags", Flag: "--tags", Kind: bundledOption}, {Name: "scope", Description: "Optional project or global scope", Flag: "--scope", Kind: bundledOption}},
 	},
 	{
 		Name: "code_read", Description: "Read a file, optionally limited to a line range.", Binary: "agent-tools", Command: []string{"read"},
@@ -56,8 +57,8 @@ var bundledToolCatalog = []bundledToolSpec{
 		Args: []bundledArg{{Name: "file", Description: "File path", Required: true}},
 	},
 	{
-		Name: "code_symbol", Description: "Extract one symbol's source by name.", Binary: "agent-tools", Command: []string{"symbol"},
-		Args: []bundledArg{{Name: "name", Description: "Symbol name", Required: true}, {Name: "file", Description: "File to search (default: the project index)", Flag: "--file", Kind: bundledOption}},
+		Name: "code_symbol", Description: "Extract a symbol's source by name. In a gateway-bound session, omit file to search the selected checkout; in local MCP, provide file.", Binary: "agent-tools", Command: []string{"symbol"},
+		Args: []bundledArg{{Name: "name", Description: "Symbol name", Required: true}, {Name: "file", Description: "Optional file to search directly; required in local MCP without a gateway-bound checkout", Flag: "--file", Kind: bundledOption}},
 	},
 	{
 		Name: "code_search", Description: "Search the project index for symbols, files or knowledge concepts.", Binary: "agent-tools", Command: []string{"search"},
@@ -77,7 +78,7 @@ var bundledToolCatalog = []bundledToolSpec{
 	},
 	{
 		Name: "knowledge_graph", Description: "Traverse the project knowledge graph from a resource.", Binary: "agent-tools", Command: []string{"graph"},
-		Args: []bundledArg{{Name: "resource", Description: "Resource URI, title or symbol", Required: true}, {Name: "relation", Description: "Relationship to follow: calls, imports, inherits, implements, ...", Flag: "--relation", Kind: bundledOption}, {Name: "depth", Description: "Maximum depth (default 1)", Flag: "--depth", Kind: bundledOption}},
+		Args: []bundledArg{{Name: "resource", Description: "Resource URI, title or symbol", Required: true}, {Name: "relation", Description: "Relationship to follow: calls, imports, inherits, implements, ...", Flag: "--relation", Kind: bundledOption, JSONTypes: []string{"string", "null"}}, {Name: "depth", Description: "Maximum depth (default 1)", Flag: "--depth", Kind: bundledOption, JSONTypes: []string{"string", "integer", "null"}}, {Name: "direction", Description: "in, out or both (default both)", Flag: "--direction", Kind: bundledOption, JSONTypes: []string{"string", "null"}}, {Name: "limit", Description: "Maximum edges (default 20)", Flag: "--limit", Kind: bundledOption, JSONTypes: []string{"string", "integer", "null"}}},
 	},
 }
 
@@ -85,7 +86,11 @@ func bundledToolDefinition(spec bundledToolSpec) storage.TaskTool {
 	properties := make(map[string]any, len(spec.Args))
 	required := make([]string, 0, len(spec.Args))
 	for _, arg := range spec.Args {
-		properties[arg.Name] = map[string]string{"type": "string", "description": arg.Description}
+		var types any = "string"
+		if len(arg.JSONTypes) > 0 {
+			types = arg.JSONTypes
+		}
+		properties[arg.Name] = map[string]any{"type": types, "description": arg.Description}
 		if arg.Required {
 			required = append(required, arg.Name)
 		}

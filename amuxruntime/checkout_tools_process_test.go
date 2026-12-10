@@ -49,6 +49,7 @@ func TestNativeCheckoutToolsOverProductionMCPWithoutHelpers(t *testing.T) {
 		{"doc_section", map[string]string{"file": name, "section": "section"}},
 		{"code_read", map[string]string{"file": name, "lines": "3:1"}},
 		{"code_symbols", map[string]string{"file": "code.go"}},
+		{"code_symbol", map[string]string{"name": "WorktreeOnly", "file": "code.go"}},
 	} {
 		requests = append(requests, map[string]any{"jsonrpc": "2.0", "id": i + 3, "method": "tools/call", "params": map[string]any{"name": call.name, "arguments": call.args}})
 	}
@@ -64,8 +65,8 @@ func TestNativeCheckoutToolsOverProductionMCPWithoutHelpers(t *testing.T) {
 		t.Fatalf("production MCP: %v (%s)", err, &diagnostics)
 	}
 	lines := bytes.Split(bytes.TrimSpace(output.Bytes()), []byte("\n"))
-	if len(lines) != 7 {
-		t.Fatalf("expected initialize/list/five calls, got %d: %s", len(lines), &output)
+	if len(lines) != 8 {
+		t.Fatalf("expected initialize/list/six calls, got %d: %s", len(lines), &output)
 	}
 	var listed struct {
 		Result struct{ Tools []storage.TaskTool }
@@ -73,8 +74,26 @@ func TestNativeCheckoutToolsOverProductionMCPWithoutHelpers(t *testing.T) {
 	if err := json.Unmarshal(lines[1], &listed); err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Result.Tools) != 8 {
-		t.Fatalf("helper-free tools: %+v", listed.Result.Tools)
+	wantTools := map[string]bool{
+		"build_index": true, "search_symbols": true, "knowledge_refs": true, "memory_projects": true,
+		"code_search": true, "knowledge_get": true, "knowledge_graph": true,
+		"memory_get": true, "memory_search": true, "memory_store": true, "memory_update": true,
+		"memory_context": true, "memory_recall": true, "memory_forget": true, "memory_move": true, "memory_copy": true,
+		"memory_forget_query": true,
+		"memory_prune": true, "memory_okf_get": true, "memory_okf_list": true, "memory_okf_graph": true, "memory_okf_put": true,
+		"code_read": true, "code_symbol": true, "code_symbols": true,
+		"doc_outline": true, "doc_section": true, "file_ops": true, "find_files": true,
+		"grep": true, "list": true, "memory_okf_validate": true, "okf_validate": true,
+		"project_summary": true, "sed": true, "tree": true,
+	}
+	for _, tool := range listed.Result.Tools {
+		if !wantTools[tool.Name] {
+			t.Fatalf("unexpected or duplicate helper-free tool %q", tool.Name)
+		}
+		delete(wantTools, tool.Name)
+	}
+	if len(wantTools) != 0 {
+		t.Fatalf("helper-free catalog missing tools: %v", wantTools)
 	}
 	for i, want := range []string{"selected worktree\r\n", "# Top (L1)\n  ## Section (L2)\n", "## Section\nselected worktree\n"} {
 		var response struct{ Result storage.ToolResult }
@@ -89,6 +108,10 @@ func TestNativeCheckoutToolsOverProductionMCPWithoutHelpers(t *testing.T) {
 	var symbols struct{ Result storage.ToolResult }
 	if err := json.Unmarshal(lines[6], &symbols); err != nil || symbols.Result.IsError || len(symbols.Result.Content) != 1 || !strings.Contains(symbols.Result.Content[0].Text, "WorktreeOnly") || strings.Contains(symbols.Result.Content[0].Text, "Wrong") {
 		t.Fatalf("symbols used the wrong checkout: %s (%v)", lines[6], err)
+	}
+	var symbol struct{ Result storage.ToolResult }
+	if err := json.Unmarshal(lines[7], &symbol); err != nil || symbol.Result.IsError || len(symbol.Result.Content) != 1 || !strings.Contains(symbol.Result.Content[0].Text, "WorktreeOnly") || strings.Contains(symbol.Result.Content[0].Text, "Wrong") {
+		t.Fatalf("code_symbol used the wrong checkout: %s (%v)", lines[7], err)
 	}
 	if _, err := os.Stat(filepath.Join(checkout, "not-a-command")); !os.IsNotExist(err) {
 		t.Fatalf("literal filename executed: %v", err)

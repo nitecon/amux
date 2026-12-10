@@ -12,7 +12,7 @@ func memoryCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "memory",
 		Usage: "Manage current gateway memories and local inference models",
-		Commands: append(memoryRecordCommands(), &cli.Command{
+		Commands: append(memoryRecordCommands(), memoryMoveCommand(), memoryCopyCommand(), memoryPruneCommand(), memoryEnrichCommand(), memorySearchCommand(), memoryContextCommand(), memoryRebuildSearchCommand(), memoryOKFCommand(), &cli.Command{
 			Name:  "models",
 			Usage: "Install and check local inference models",
 			Commands: []*cli.Command{

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -15,12 +14,28 @@ import (
 	"unicode/utf8"
 )
 
+// CheckoutTargetExists follows symlinks and reports whether a target exists,
+// matching the pinned file-or-resource resolver's path check. A rebasing error
+// stays on the native path so the caller cannot accidentally invoke a helper.
+func CheckoutTargetExists(directory, target string) bool {
+	path, err := checkoutPath(directory, target)
+	if err != nil {
+		return true
+	}
+	_, err = os.Stat(path)
+	return err == nil
+}
+
 // Read returns a UTF-8 file, optionally restricted to a one-based line range.
 func Read(ctx context.Context, directory, file, lines string) (string, error) {
 	text, err := readFile(ctx, directory, file, false)
 	if err != nil {
 		return "", err
 	}
+	return readTextRange(text, lines)
+}
+
+func readTextRange(text, lines string) (string, error) {
 	if lines == "" {
 		return text, nil
 	}
@@ -89,11 +104,15 @@ func Outline(ctx context.Context, directory, file string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return outlineText(text), nil
+}
+
+func outlineText(text string) string {
 	var out strings.Builder
 	for _, h := range headings(text) {
 		fmt.Fprintf(&out, "%s%s %s (L%d)\n", strings.Repeat("  ", h.level-1), strings.Repeat("#", h.level), h.text, h.line)
 	}
-	return out.String(), nil
+	return out.String()
 }
 
 // Section returns the first case-insensitive matching heading and its section.
@@ -102,6 +121,10 @@ func Section(ctx context.Context, directory, file, section string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	return sectionText(text, file, section)
+}
+
+func sectionText(text, file, section string) (string, error) {
 	lines := markdownLines(text)
 	hs := headings(text)
 	for i, h := range hs {
@@ -232,9 +255,9 @@ func readUTF8File(ctx context.Context, directory, file string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	path := file
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(directory, path)
+	path, err := checkoutPath(directory, file)
+	if err != nil {
+		return "", err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

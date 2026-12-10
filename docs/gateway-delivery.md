@@ -43,10 +43,10 @@ agent owns the work. The requester is a server-stored exact native origin plus
 execution generation; it is never inferred from the reporter, display name or
 comment author. Project, OS, goal and own-event suppression still apply.
 
-These notices are informational, with a read-only task lookup command. They do
+These notices are informational, with read-only task lookup tools. They do
 not claim, reopen or schedule execution. They wait on the desktop until the
 requester has had no terminal output for 30 seconds and has no draft, within the
-five-minute lifetime. See [CLI and native controls](gateway-cli.md#requesting-task-results).
+five-minute lifetime. See [native task result controls](gateway-cli.md#requesting-task-results).
 
 ## Queued work assignment
 
@@ -99,17 +99,19 @@ completed deployments merely to reconcile ticket state.
 An explicit agent release also records that execution's session and instance for
 the task. Automatic assignment skips the unchanged task for that execution,
 including after terminal output or a server restart. Other eligible executions
-can take it; an explicit `amux tasks claim ID` can always reclaim it under normal
-ownership rules. Task edits (title, description, specification, labels, goal,
+can take it; an eligible native task conversation can call `task_claim` with
+the task `id` under normal ownership rules. Task edits (title, description, specification, labels, goal,
 routing or rank), moving to Done, Cancelled or User review, or a new comment from
 another execution or the user clear the guard. The releasing execution's own
 comments and automatic assignment comments do not clear it. A fresh execution
 instance is eligible.
 
 For an execution dependency, keep the existing result subscription on the
-handoff (`--notify-results` or an authorized `tasks watch`), record what remains,
-then `amux tasks release ID`. Read the dependency result when it arrives and
-explicitly claim the waiting task when ready. A readiness comment from the
+handoff (`notify_results: true` or an authorized `task_set_requester`), record
+what remains, then release the current task with `task_release` and its `id`.
+Include the complete `changeset` array, or `null` when no files changed. Read
+the dependency result when it arrives and call `task_claim` with the waiting
+task's `id` when ready. A readiness comment from the
 dependency owner on the waiting task also restores automatic pickup.
 A result on a different task remains informational;
 it does not establish readiness for every waiting task. For a blocking human
@@ -169,14 +171,13 @@ remains available.
 
 OS-restricted tasks use one explicit `os:windows`, `os:linux` or `os:macos`
 label; only agents on that OS receive them. See the project-agent and OS-routing
-commands in [gateway-cli.md](gateway-cli.md#project-agents-and-os-routing).
+tools in [gateway-cli.md](gateway-cli.md#project-agents-and-os-routing).
 
 ## Questions
 
 When an owning agent needs a human decision to continue an active
 (`in_progress` or `stalled`) task, it calls the MCP tool `task_ask` instead of
-moving the task to User review. `task_ask` is MCP-only (there is no
-`amux tasks ask` CLI command) and accepts `id`, `question` (non-empty, at most
+moving the task to User review. This MCP-only tool accepts `id`, `question` (non-empty, at most
 8192 bytes) and optional `options` (at most 8 suggested answers, each a single
 non-empty line of at most 200 bytes). Only the task's active owner may ask. Task
 status and ownership stay unchanged, and the question is also posted as an agent
@@ -214,8 +215,8 @@ HTTP API routes for questions:
 state for work that must leave automatic assignment until a human returns or
 closes it. When an owning agent only needs a user decision to continue, it
 should use `task_ask` (see [Questions](#questions)) rather than parking the
-task. Parking via `task_user_review`, `amux tasks user-review <task-id> "<action>"`
-(`review` is an alias), or the desktop **Send to user review** control clears
+task. Parking via the native MCP `task_user_review` tool with `id` and `action`,
+or the desktop **Send to user review** control clears
 ownership and requires a concrete user action. The gateway
 requires `review_action` alongside `status: "user_review"` in PATCH requests;
 blank actions and actions over 4096 bytes are rejected. Reordering cannot enter
@@ -234,7 +235,7 @@ Agents cannot resume parked work themselves. Users and agents can explicitly
 complete ordinary tasks regardless of status or owner, including parked,
 cancelled, unclaimed and previously completed tasks. Completion does not grant
 claim, release or submission rights over another execution's work.
-`amux tasks done` retains file-change confirmation; pending answers stay bound
+The native MCP `task_done` tool retains file-change confirmation; pending answers stay bound
 to the requesting execution and the task snapshot. Desktop Close and dragging
 to Done use the same completion policy. Credential-bound dispatch tasks retain
 their dedicated lifecycle API.
@@ -253,10 +254,11 @@ plugin queues one code review and one documentation review as sibling tasks unde
 the original. Work without file changes queues neither. Agents confirm every
 changed path with a `changeset` array, or explicit null for no file changes;
 omitting confirmation leaves the task unchanged. Completion and User review
-questions offer `set-task` then `set-changeset` follow-ups (or `set-changeset null`
-for no mutations), and the final answer finishes the requested transition. See
-[file changes and task transitions](gateway-cli.md#file-changes-and-task-transitions)
-for commands and upgrade requirements.
+questions use `task_confirm_mutation` followed by `task_set_changeset` with
+`id` and the complete `changeset` array, or `task_set_changeset` with
+`changeset: null` when no files changed. The final call finishes the requested
+transition. See [file changes and task transitions](gateway-cli.md#file-changes-and-task-transitions)
+for the MCP fields and confirmation workflow.
 
 Review assignment is best effort: prefer an available agent from the
 other provider in the same project with the required OS and goal, then prefer
@@ -330,12 +332,10 @@ IDs. After the pool wraps, a numeric suffix keeps names distinct. The desktop al
 discovers providers started in ordinary shell tabs after `cd`.
 
 Amux launches each agent with its identity in `AMUX_AGENT_*` environment
-variables, so agents run plain `amux tasks ...` and `amux whoami` without naming
-themselves. Notifications and reminders never ask for an ID. `--agent <id>` remains
-an explicit override for headless use such as cron jobs, where no agent terminal
-supplies the environment; it resolves the stored assignment directly, without OS
-ancestry lookup, and rejects an unknown or ambiguous one. Without either, task
-commands fail with a clear error rather than guessing an identity.
+variables. Bound MCP task calls use that native execution context; the current
+public CLI has no top-level `amux tasks` or `amux whoami` command and does not accept an `--agent`
+identity override. The `agent_identity` MCP tool reports the bound execution.
+Notifications and reminders never ask for a caller-supplied identity.
 
 Amux advertises each session's machine automatically. Notifications snapshot the
 sender and owner hostnames from these registrations; agents need no hostname
@@ -345,11 +345,10 @@ recorded creation host stays separate from its owner's machine. Remote owner
 labels use the latest live registration for the session after a restart; task
 mutation and delivery authorization still require the exact execution identity.
 
-Use the bundled `amux agents` command to inspect local running peers. The desktop
-makes the bundled CLI available on terminal PATH.
-Gateway task commands use the saved gateway preferences and resolve the project
-automatically from the enrolled native profile. amux
-owns assignment and registration. No agent-tools update, provider hook,
+Use the desktop Agents view for local registrations and `task_agents` for
+connected agents in the current project. Gateway task MCP tools use the bound
+worker project and configured gateway. Amux owns assignment and registration.
+No agent-tools update, provider hook,
 or actor announcement is required. Notifications are filtered per native agent: assigned task creation, comments,
 and completion go only to the owner; unassigned TODO work waits for assignment to
 an eligible idle agent. The exact `owner_origin` takes precedence. When a legacy snapshot

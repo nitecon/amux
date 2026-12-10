@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -155,12 +156,12 @@ func normalizedGatewayMemoryType(value string, global bool) (string, error) {
 	if value == "working_context" {
 		return "", fmt.Errorf("working_context memories are never synced to the gateway")
 	}
-	globalType := value == "global" || value == "preference" || value == "user_preference"
-	if globalType && !global {
+	reservedGlobalType := value == "global" || value == "preference" || value == "user_preference"
+	if reservedGlobalType && !global {
 		return "", fmt.Errorf("only project-scoped durable memories may be pushed")
 	}
-	if !globalType && global {
-		return "", fmt.Errorf("only global-scoped durable memories may be pushed under __global__")
+	if global && !reservedGlobalType && value != "user" && value != "feedback" && value != "project" && value != "reference" {
+		return "", fmt.Errorf("unsupported global memory type %q", value)
 	}
 	return value, nil
 }
@@ -286,18 +287,15 @@ func pushGatewayMemoryItem(ctx context.Context, tx *storage.GatewayMemoryTx, pro
 			return PushResult{}, err
 		}
 	}
+	if !exists && gatewayID == nil && item.BaseRevision != nil && *item.BaseRevision != 0 {
+		return reject("base revision requires an existing client link")
+	}
 	if item.tombstoneRequested() {
 		if !exists {
 			return reject("tombstone push requires gateway_memory_id or an existing client link")
 		}
 		if item.BaseRevision != nil && *item.BaseRevision != record.ServerRevision {
 			return memoryConflictResult(item, clientID, record), nil
-		}
-		if record.TombstonedAt != nil {
-			if err := upsertGatewayMemoryLink(ctx, tx, project, clientID, localID, record.ID); err != nil {
-				return PushResult{}, err
-			}
-			return gatewayMemoryResult("linked", item, clientID, record), nil
 		}
 		record, err = tombstoneGatewayMemory(ctx, tx, project, record, source, clientID, localID)
 		if err != nil {
@@ -487,7 +485,13 @@ func validMemoryHash(value string) bool {
 
 func nextGatewayMemoryRevision(ctx context.Context, tx *storage.GatewayMemoryTx, project string) (int64, error) {
 	revision, err := tx.Revision(ctx, project)
-	return revision + 1, err
+	if err != nil {
+		return 0, err
+	}
+	if revision == math.MaxInt64 {
+		return 0, fmt.Errorf("memory scope revision exhausted")
+	}
+	return revision + 1, nil
 }
 func cleanGatewayMemoryTags(tags []string) []string {
 	out := []string{}
@@ -531,6 +535,10 @@ func createGatewayMemory(ctx context.Context, tx *storage.GatewayMemoryTx, proje
 		record.Provenance = item.Provenance
 	}
 	if err := tx.InsertMemory(ctx, record); err != nil {
+		return storage.GatewayMemory{}, err
+	}
+	// A pushed record may have been used before it reached this gateway.
+	if err := tx.InitializeMemoryAccess(ctx, project, record.ID, false); err != nil {
 		return storage.GatewayMemory{}, err
 	}
 	if err := upsertGatewayMemoryLink(ctx, tx, project, client, local, record.ID); err != nil {
@@ -577,7 +585,17 @@ func updateGatewayMemory(ctx context.Context, tx *storage.GatewayMemoryTx, proje
 	record.UpdatedAt = gatewayMemoryNow()
 	record.TombstonedAt = nil
 	record.Tombstone = false
+	if record.Provenance != nil {
+		cleaned, err := scrubStaleImportBodies(gatewayMemoryProvenance(record.Provenance), revision, false)
+		if err != nil {
+			return storage.GatewayMemory{}, err
+		}
+		record.Provenance = cleaned
+	}
 	if err := tx.UpdateMemory(ctx, record); err != nil {
+		return storage.GatewayMemory{}, err
+	}
+	if err := tx.InvalidateMemorySearch(ctx, record.ID); err != nil {
 		return storage.GatewayMemory{}, err
 	}
 	if err := upsertGatewayMemoryLink(ctx, tx, project, client, local, record.ID); err != nil {
@@ -599,10 +617,7 @@ func tombstoneGatewayMemory(ctx context.Context, tx *storage.GatewayMemoryTx, pr
 	record.UpdatedAt = now
 	record.TombstonedAt = &now
 	record.Tombstone = true
-	if err := tx.UpdateMemoryState(ctx, record); err != nil {
-		return storage.GatewayMemory{}, err
-	}
-	if err := upsertGatewayMemoryLink(ctx, tx, project, client, local, record.ID); err != nil {
+	if err := tx.DeleteMemory(ctx, project, record.ID, revision); err != nil {
 		return storage.GatewayMemory{}, err
 	}
 	return record, nil

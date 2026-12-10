@@ -20,12 +20,18 @@ import (
 // Copy copies a file or recursively merges a directory into dst. Relative
 // paths are resolved against directory; absolute paths retain their meaning.
 func Copy(ctx context.Context, directory, src, dst string) error {
-	source := resolveMutationPath(directory, src)
-	destination := resolveMutationPath(directory, dst)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := validateMutationPaths(src, dst); err != nil {
+		return err
+	}
+	source, err := checkoutPath(directory, src)
+	if err != nil {
+		return err
+	}
+	destination, err := checkoutPath(directory, dst)
+	if err != nil {
 		return err
 	}
 	info, err := os.Stat(source)
@@ -41,15 +47,23 @@ func Copy(ctx context.Context, directory, src, dst string) error {
 // Move moves a file or directory, falling back to copy followed by remove if
 // rename fails, matching the pinned command's cross-filesystem behavior.
 func Move(ctx context.Context, directory, src, dst string) error {
-	source := resolveMutationPath(directory, src)
-	destination := resolveMutationPath(directory, dst)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := validateMutationPaths(src, dst); err != nil {
 		return err
 	}
-	if filepath.Clean(source) == filepath.Clean(destination) {
+	source, err := checkoutPath(directory, src)
+	if err != nil {
+		return err
+	}
+	destination, err := checkoutPath(directory, dst)
+	if err != nil {
+		return err
+	}
+	// Go rejects renaming a directory to the identical spelling even though
+	// the underlying rename succeeds. Do not normalize either path here.
+	if source == destination {
 		if _, err := os.Lstat(source); err == nil {
 			return nil
 		}
@@ -83,7 +97,10 @@ func Mkdir(ctx context.Context, directory, path string) error {
 	if err := validateMutationPaths(path); err != nil {
 		return err
 	}
-	target := resolveMutationPath(directory, path)
+	target, err := checkoutPath(directory, path)
+	if err != nil {
+		return err
+	}
 	if err := mkdirAllLikeRust(target); err != nil {
 		return mutationError("Failed to create directory "+path, err)
 	}
@@ -99,7 +116,10 @@ func Remove(ctx context.Context, directory, path string) error {
 	if err := validateMutationPaths(path); err != nil {
 		return err
 	}
-	target := resolveMutationPath(directory, path)
+	target, err := checkoutPath(directory, path)
+	if err != nil {
+		return err
+	}
 	info, err := os.Stat(target)
 	if err == nil && info.IsDir() {
 		if err := os.RemoveAll(target); err != nil {
@@ -120,13 +140,6 @@ func validateMutationPaths(paths ...string) error {
 		}
 	}
 	return nil
-}
-
-func resolveMutationPath(directory, path string) string {
-	if filepath.IsAbs(path) {
-		return path
-	}
-	return filepath.Join(directory, path)
 }
 
 func copyDirectory(ctx context.Context, src, dst, srcDisplay, dstDisplay string, ancestors []os.FileInfo) error {
@@ -157,8 +170,14 @@ func copyDirectory(ctx context.Context, src, dst, srcDisplay, dstDisplay string,
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		sourcePath := filepath.Join(src, entry.Name())
-		destinationPath := filepath.Join(dst, entry.Name())
+		sourcePath, err := checkoutPath(src, entry.Name())
+		if err != nil {
+			return err
+		}
+		destinationPath, err := checkoutPath(dst, entry.Name())
+		if err != nil {
+			return err
+		}
 		sourceDisplay := filepath.Join(srcDisplay, entry.Name())
 		destinationDisplay := filepath.Join(dstDisplay, entry.Name())
 		info, err := os.Stat(sourcePath)
@@ -227,7 +246,7 @@ func copyFile(ctx context.Context, src, dst, srcDisplay, dstDisplay string) erro
 // rejectCopyIntoSource resolves existing symlink ancestors, including those of
 // a destination that does not exist yet, before any destination is created.
 func rejectCopyIntoSource(src, dst string) error {
-	source, err := filepath.EvalSymlinks(src)
+	source, err := resolveFilesystemPath(src)
 	if err != nil {
 		return err
 	}
@@ -247,27 +266,64 @@ func rejectCopyIntoSource(src, dst string) error {
 }
 
 func resolveExistingAncestors(path string) (string, error) {
-	path, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
+	if !filepath.IsAbs(path) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		path, err = checkoutPath(cwd, path)
+		if err != nil {
+			return "", err
+		}
 	}
 	var suffix []string
 	for {
-		resolved, err := filepath.EvalSymlinks(path)
+		resolved, err := resolveFilesystemPath(path)
 		if err == nil {
+			// Missing directories may be created before a later .. reaches an
+			// existing symlink. Resume symlink resolution once that happens.
+			missing := 0
 			for i := len(suffix) - 1; i >= 0; i-- {
-				resolved = filepath.Join(resolved, suffix[i])
+				part := suffix[i]
+				if part == "." {
+					continue
+				}
+				resolved = filepath.Join(resolved, part)
+				if part == ".." && missing > 0 {
+					missing--
+					continue
+				}
+				if missing > 0 {
+					missing++
+					continue
+				}
+				if part == ".." {
+					continue
+				}
+				next, lookupErr := resolveFilesystemPath(resolved)
+				if lookupErr == nil {
+					resolved = next
+				} else if os.IsNotExist(lookupErr) {
+					missing = 1
+				} else {
+					return "", lookupErr
+				}
 			}
 			return resolved, nil
 		}
 		if !os.IsNotExist(err) {
 			return "", err
 		}
-		parent := filepath.Dir(path)
+		minimum := len(filepath.VolumeName(path)) + 1
+		for len(path) > minimum && os.IsPathSeparator(path[len(path)-1]) {
+			path = path[:len(path)-1]
+		}
+		parent := parentPath(path)
 		if parent == path {
 			return "", err
 		}
-		suffix = append(suffix, filepath.Base(path))
+		_, part := filepath.Split(path)
+		suffix = append(suffix, part)
 		path = parent
 	}
 }
@@ -300,7 +356,7 @@ func copyWithContext(ctx context.Context, dst io.Writer, src io.Reader) (int64, 
 }
 
 func makeParentDirectories(path string) error {
-	parent := filepath.Dir(path)
+	parent := parentPath(path)
 	if parent == "" {
 		return nil
 	}

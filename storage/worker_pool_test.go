@@ -138,6 +138,17 @@ func TestWorkerPoolAttachRetryPreservesRunStateAndFinishKeepsReportHistory(t *te
 		finished.Owner.SessionID != next.Owner.SessionID || finished.ReportSequence != 2 || finished.LastActivityAt != finishedAt.UnixMilli() {
 		t.Fatalf("finished slot %+v: %v", finished, err)
 	}
+	runOwner := next.Owner
+	if err := s.AdoptIdleFollowUpOwner(ctx, pool.ID, slot.ID, run.ID, next.Owner, runOwner); !errors.Is(err, ErrWorkerPoolConflict) {
+		t.Fatalf("stale expected owner accepted: %v", err)
+	}
+	unchanged := onlyPoolSlot(t, s, pool.ID)
+	if unchanged.Owner != finished.Owner {
+		t.Fatalf("stale adoption changed slot owner: %+v", unchanged.Owner)
+	}
+	if err := s.AdoptIdleFollowUpOwner(ctx, pool.ID, slot.ID, run.ID, finished.Owner, runOwner); err != nil {
+		t.Fatalf("current expected owner rejected: %v", err)
+	}
 }
 
 func TestWorkerPoolRejectsInvalidAndConflictingAttachments(t *testing.T) {

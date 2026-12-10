@@ -5,10 +5,15 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -22,6 +27,7 @@ type GraphOptions struct {
 type graphEdge struct {
 	source, target, rawTarget, kind, confidence, file string
 	line, ordinal                                     int
+	resolveReference                                  bool
 }
 type codeGraph struct {
 	resources map[string]struct{}
@@ -35,8 +41,7 @@ type traversedEdge struct {
 	direction string
 }
 
-// Graph traverses code relationships from a canonical repo:// or symbol:// URI.
-// The code graph does not yet include authored or synthesized knowledge nodes.
+// Graph traverses current knowledge and code relationships in this checkout.
 func Graph(ctx context.Context, gateway IndexGateway, project, directory, query string, options GraphOptions) (string, error) {
 	if options.Direction == "" {
 		options.Direction = "both"
@@ -47,7 +52,7 @@ func Graph(ctx context.Context, gateway IndexGateway, project, directory, query 
 	if options.Depth < 0 || options.Limit < 0 {
 		return "", fmt.Errorf("graph depth and limit must be non-negative")
 	}
-	g, err := loadCodeGraph(ctx, gateway, project, directory, query)
+	g, query, err := loadKnowledgeGraph(ctx, gateway, project, directory, query)
 	if err != nil {
 		return "", err
 	}
@@ -55,18 +60,21 @@ func Graph(ctx context.Context, gateway IndexGateway, project, directory, query 
 	if err != nil {
 		return "", err
 	}
+	if access, ok := gateway.(KnowledgeAccessGateway); ok {
+		recordKnowledgeAccess(ctx, access, project, []string{query})
+	}
 	if len(edges) == 0 {
 		return fmt.Sprintf("No matching relationships from %s\n", query), nil
 	}
 	return renderGraphEdges(edges), nil
 }
 
-// Refs returns incoming and outgoing calls for a canonical code resource.
+// Refs returns incoming and outgoing calls for a current resource.
 func Refs(ctx context.Context, gateway IndexGateway, project, directory, query string, limit int, all bool) (string, error) {
 	if limit < 0 {
 		return "", fmt.Errorf("graph limit must be non-negative")
 	}
-	g, err := loadCodeGraph(ctx, gateway, project, directory, query)
+	g, query, err := loadKnowledgeGraph(ctx, gateway, project, directory, query)
 	if err != nil {
 		return "", err
 	}
@@ -81,6 +89,9 @@ func Refs(ctx context.Context, gateway IndexGateway, project, directory, query s
 	edges, err := g.traverse(ctx, query, "calls", "both", 1, fetch)
 	if err != nil {
 		return "", err
+	}
+	if access, ok := gateway.(KnowledgeAccessGateway); ok {
+		recordKnowledgeAccess(ctx, access, project, []string{query})
 	}
 	hidden := 0
 	if !all {
@@ -119,7 +130,7 @@ func Implementations(ctx context.Context, gateway IndexGateway, project, directo
 	if limit < 0 {
 		return "", fmt.Errorf("graph limit must be non-negative")
 	}
-	g, err := loadCodeGraph(ctx, gateway, project, directory, query)
+	g, query, err := loadKnowledgeGraph(ctx, gateway, project, directory, query)
 	if err != nil {
 		return "", err
 	}
@@ -150,42 +161,150 @@ func Implementations(ctx context.Context, gateway IndexGateway, project, directo
 	return renderGraphEdges(edges), nil
 }
 
-func loadCodeGraph(ctx context.Context, gateway IndexGateway, project, directory, query string) (*codeGraph, error) {
+func loadKnowledgeGraph(ctx context.Context, gateway IndexGateway, project, directory, query string) (*codeGraph, string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if !strings.HasPrefix(query, "repo://") && !strings.HasPrefix(query, "symbol://") {
-		return nil, fmt.Errorf("code graph requires a canonical repo:// or symbol:// URI; knowledge and name lookup are not yet supported")
-	}
-	index, err := currentIndex(ctx, gateway, project, directory)
+	snapshot, err := LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	g, err := buildCodeGraph(ctx, index)
+	resource, err := snapshot.Resolve(query)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if _, ok := g.resources[query]; !ok {
-		return nil, fmt.Errorf("Error: No graph resource found matching '%s'. Run `agent-tools index` first.\n", query)
+	if resource == nil {
+		return nil, "", fmt.Errorf("knowledge resource %q was not found in the selected checkout", query)
 	}
-	return g, nil
+	return snapshot.graph, resource.URI, nil
 }
 
-func buildCodeGraph(ctx context.Context, index *storage.CodeIndex) (*codeGraph, error) {
+func indexedCheckout(ctx context.Context, index *storage.CodeIndex, directory string) (projectid.Identity, error) {
+	var checkout projectid.Identity
+	var err error
+	if index.Repository == "" {
+		checkout, err = projectid.FromParts(directory, "")
+	} else {
+		checkout, err = projectid.ResolveCheckout(ctx, directory)
+	}
+	if err != nil {
+		return checkout, err
+	}
+	if checkout.ID != index.CheckoutID || checkout.Upstream != index.Repository {
+		return checkout, fmt.Errorf("checkout repository changed after indexing")
+	}
+	return checkout, nil
+}
+
+// In explicit local mode only, an unsuccessful Git origin command uses the
+// canonical selected directory as the public namespace, as the pinned tool
+// does. This display identity does not affect the index's local binding.
+func graphPublicNamespace(ctx context.Context, directory string, local bool) (string, error) {
+	origin, err := projectid.ObserveGit(ctx, directory, "remote", "get-url", "origin")
+	if err != nil {
+		if !local || projectid.IsGitContextError(err) || errors.Is(err, projectid.ErrGitOutputLimit) {
+			return "", fmt.Errorf("observe checkout origin: %w", err)
+		}
+		return localGraphNamespace(directory)
+	}
+	origin = strings.TrimSpace(origin)
+	if local && origin == "" {
+		return localGraphNamespace(directory)
+	}
+	return graphPublicRepository(origin)
+}
+
+// Rust's Windows canonical paths use verbatim prefixes, while checkout IDs
+// deliberately use the ordinary drive or UNC spelling.
+func localGraphNamespace(directory string) (string, error) {
+	if runtime.GOOS != "windows" {
+		return directory, nil
+	}
+	if strings.HasPrefix(directory, `\\?\`) || strings.HasPrefix(directory, `\\.\`) {
+		return "", fmt.Errorf("local checkout path cannot be represented as a graph namespace")
+	}
+	if strings.HasPrefix(directory, `\\`) {
+		return `\\?\UNC\` + strings.TrimPrefix(directory, `\\`), nil
+	}
+	volume := filepath.VolumeName(directory)
+	if len(volume) == 2 && volume[1] == ':' && filepath.IsAbs(directory) {
+		return `\\?\` + directory, nil
+	}
+	return "", fmt.Errorf("local checkout path cannot be represented as a graph namespace")
+}
+
+// graphPublicRepository reproduces the pinned URI spelling independently of
+// the authenticated canonical binding, while removing URL credentials and
+// query/fragment data before they can enter a public resource identifier.
+func graphPublicRepository(origin string) (string, error) {
+	invalid := func() (string, error) { return "", fmt.Errorf("checkout origin cannot be represented safely") }
+	if marker := strings.Index(origin, "://"); marker >= 0 {
+		parsed, err := url.Parse(origin)
+		if err != nil || parsed.Host == "" {
+			return invalid()
+		}
+		switch strings.ToLower(parsed.Scheme) {
+		case "http", "https", "ssh", "git":
+		default:
+			return invalid()
+		}
+		authorityStart := marker + 3
+		authorityEnd := len(origin)
+		if end := strings.IndexAny(origin[authorityStart:], "/?#"); end >= 0 {
+			authorityEnd = authorityStart + end
+		}
+		authority := origin[authorityStart:authorityEnd]
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			authority = authority[at+1:]
+		}
+		origin = origin[:authorityStart] + authority + origin[authorityEnd:]
+		var safe bool
+		origin, safe = projectid.SanitizeCloneOriginURL(origin)
+		if !safe {
+			return invalid()
+		}
+	} else {
+		if end := strings.IndexAny(origin, "?#"); end >= 0 {
+			origin = origin[:end]
+		}
+		colon := strings.IndexByte(origin, ':')
+		if at := strings.IndexByte(origin, '@'); at >= 0 && colon > at {
+			origin = origin[at+1:]
+		}
+	}
+	if _, err := projectid.CanonicalRemote(origin); err != nil {
+		return invalid()
+	}
+	for _, scheme := range []string{"https://", "http://", "ssh://"} {
+		if rest, found := strings.CutPrefix(origin, scheme); found {
+			origin = rest
+			break
+		}
+	}
+	if colon := strings.IndexByte(origin, ':'); colon >= 0 {
+		slash := strings.IndexByte(origin, '/')
+		if slash < 0 || colon < slash {
+			origin = origin[:colon] + "/" + origin[colon+1:]
+		}
+	}
+	return origin, nil
+}
+
+func buildCodeGraph(ctx context.Context, index *storage.CodeIndex, publicRepository string) (*codeGraph, error) {
 	g := &codeGraph{resources: make(map[string]struct{}), outgoing: make(map[string][]int), incoming: make(map[string][]int)}
 	var snapshots []relationshipSnapshot
 	for _, file := range index.Files {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		g.resources["repo://"+index.Repository+"/"+file.Path] = struct{}{}
+		g.resources["repo://"+publicRepository+"/"+file.Path] = struct{}{}
 		var symbols []SymbolRecord
 		if err := json.Unmarshal(file.Symbols, &symbols); err != nil {
 			return nil, fmt.Errorf("decode symbols for %s: %w", file.Path, err)
 		}
 		keys := stableSymbolKeys(symbols)
 		for _, key := range keys {
-			g.resources["symbol://"+index.Repository+"/"+file.Path+"#"+key] = struct{}{}
+			g.resources["symbol://"+publicRepository+"/"+file.Path+"#"+key] = struct{}{}
 		}
 		var rels []relationship
 		if err := json.Unmarshal(file.Relationships, &rels); err != nil {
@@ -202,15 +321,15 @@ func buildCodeGraph(ctx context.Context, index *storage.CodeIndex) (*codeGraph, 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		source := "repo://" + index.Repository + "/" + match.SourcePath
+		source := "repo://" + publicRepository + "/" + match.SourcePath
 		if rel.SourceStableKey != "" {
-			source = "symbol://" + index.Repository + "/" + match.SourcePath + "#" + rel.SourceStableKey
+			source = "symbol://" + publicRepository + "/" + match.SourcePath + "#" + rel.SourceStableKey
 		}
 		edge := graphEdge{source: source, rawTarget: rel.Target, kind: rel.Kind, confidence: match.Confidence, file: match.SourcePath, line: rel.StartLine, ordinal: len(g.edges)}
 		if match.TargetPath != "" {
-			edge.target = "repo://" + index.Repository + "/" + match.TargetPath
+			edge.target = "repo://" + publicRepository + "/" + match.TargetPath
 			if match.TargetKind != "file" {
-				edge.target = "symbol://" + index.Repository + "/" + match.TargetPath + "#" + match.TargetStableKey
+				edge.target = "symbol://" + publicRepository + "/" + match.TargetPath + "#" + match.TargetStableKey
 			}
 		}
 		g.edges = append(g.edges, edge)

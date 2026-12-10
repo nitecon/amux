@@ -2,17 +2,24 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 )
 
 type graphTestGateway struct{ index *storage.CodeIndex }
+
+func (*graphTestGateway) Projects(context.Context) ([]storage.ProjectOverview, error) {
+	return []storage.ProjectOverview{{Project: storage.Project{Ident: "demo", Kind: "repo"}}}, nil
+}
 
 func (g *graphTestGateway) SaveCodeIndex(_ context.Context, index storage.CodeIndex) error {
 	g.index = &index
@@ -129,8 +136,12 @@ func TestCodeGraphUsesFreshCheckoutSnapshot(t *testing.T) {
 	if err != nil || !strings.Contains(after, "-> ?Bar [extracted]") || strings.Contains(after, "#Bar:fn [resolved]") {
 		t.Fatalf("edited graph=%q err=%v", after, err)
 	}
-	if _, err := Graph(ctx, gateway, "demo", dir, "Foo", GraphOptions{Depth: 1, Limit: 20}); err == nil || !strings.Contains(err.Error(), "canonical") {
+	if _, err := Graph(ctx, gateway, "demo", dir, "Foo", GraphOptions{Depth: 1, Limit: 20}); err == nil || !strings.Contains(err.Error(), "ambiguous") {
 		t.Fatalf("name lookup=%v", err)
+	}
+	writeFixture(t, dir, ".agents/knowledge/flow.md", "---\ntype: Runbook\ntitle: Local call map\n---\n# Local call map\n[Foo]("+foo+")\n")
+	if got, err := Graph(ctx, gateway, "demo", dir, "Local call map", GraphOptions{Depth: 1, Limit: 20}); err != nil || !strings.Contains(got, "cites") || !strings.Contains(got, foo) {
+		t.Fatalf("authored graph=%q err=%v", got, err)
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
@@ -185,4 +196,238 @@ func TestGraphParentRelativeImportAmbiguity(t *testing.T) {
 			t.Fatalf("native=%q reference=%q err=%v", got, want, err)
 		}
 	}
+}
+
+func TestCodeGraphPublicOriginReferenceParity(t *testing.T) {
+	binary := os.Getenv("AMUX_REFERENCE_AGENT_TOOLS")
+	if binary == "" {
+		t.Skip("AMUX_REFERENCE_AGENT_TOOLS not set")
+	}
+	binary, err := filepath.Abs(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ name, origin, public, replace string }{
+		{"https", "https://github.com/Example/Mixed.git", "github.com/Example/Mixed.git", ""},
+		{"scp", "git@github.com:Example/Mixed.git", "github.com/Example/Mixed.git", ""},
+		{"ssh user", "ssh://alice@github.com/Example/Mixed.git", "github.com/Example/Mixed.git", ""},
+		{"insteadOf", "https://github.com/Example/Mixed.git", "github.com/Rewritten/Repo.git", "https://github.com/Rewritten/Repo.git"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := graphFixture(t)
+			env := referenceAgentToolsEnv(t)
+			git := func(args ...string) {
+				t.Helper()
+				cmd := exec.Command("git", args...)
+				cmd.Dir = dir
+				cmd.Env = env
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %s %v", args, out, err)
+				}
+			}
+			git("remote", "set-url", "origin", tc.origin)
+			if tc.replace != "" {
+				git("config", "--local", "url."+tc.replace+".insteadOf", tc.origin)
+			}
+			ctx := t.Context()
+			gateway := &graphTestGateway{}
+			foo := "symbol://" + tc.public + "/main.go#Foo:fn"
+			main := "repo://" + tc.public + "/main.go"
+			for _, c := range []struct {
+				name string
+				args []string
+				call func() (string, error)
+			}{
+				{"refs", []string{"refs", foo, "--all"}, func() (string, error) { return Refs(ctx, gateway, "demo", dir, foo, 20, true) }},
+				{"graph", []string{"graph", foo, "--relation", "calls", "--depth", "2"}, func() (string, error) {
+					return Graph(ctx, gateway, "demo", dir, foo, GraphOptions{Relation: "calls", Direction: "both", Depth: 2, Limit: 20})
+				}},
+				{"imports", []string{"imports", main}, func() (string, error) { return Imports(ctx, gateway, "demo", dir, main, 20) }},
+			} {
+				cmd := exec.Command(binary, c.args...)
+				cmd.Dir, cmd.Env = dir, env
+				want, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("%s reference=%q err=%v", c.name, want, err)
+				}
+				got, err := c.call()
+				if err != nil || got != string(want) {
+					t.Fatalf("%s native=%q err=%v reference=%q", c.name, got, err, want)
+				}
+			}
+			canonicalQuery := "symbol://github.com/example/mixed/main.go#Foo:fn"
+			if _, err := Refs(ctx, gateway, "demo", dir, canonicalQuery, 20, true); err == nil {
+				t.Fatal("canonical binding spelling unexpectedly resolved as public resource")
+			}
+		})
+	}
+}
+
+func TestGraphPublicOriginSanitizesSecrets(t *testing.T) {
+	for _, tc := range []struct{ origin, want string }{
+		{"https://http://example.com/Repo.git", "http///example.com/Repo.git"},
+		{"https://alice:password@github.com/Example/Mixed.git?token=secret#hidden", "github.com/Example/Mixed.git"},
+		{"ssh://alice@github.com/Example/Mixed.git?token=secret#hidden", "github.com/Example/Mixed.git"},
+		{"alice@github.com:Example/Mixed.git?token=secret#hidden", "github.com/Example/Mixed.git"},
+	} {
+		got, err := graphPublicRepository(tc.origin)
+		if err != nil || got != tc.want {
+			t.Fatalf("safe namespace got=%q err=%v want=%q", got, err, tc.want)
+		}
+		for _, secret := range []string{"alice", "password", "secret", "hidden"} {
+			if strings.Contains(got, secret) {
+				t.Fatalf("namespace leaked %q", secret)
+			}
+		}
+	}
+	if got, err := graphPublicRepository("ssh://alice:password@/bad?secret=token"); err == nil || strings.Contains(fmt.Sprint(err), "password") || got != "" {
+		t.Fatalf("unsafe origin got=%q err=%v", got, err)
+	}
+}
+
+func TestCodeGraphRewrittenOriginNeverLeaksSecrets(t *testing.T) {
+	dir := graphFixture(t)
+	env := referenceAgentToolsEnv(t)
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git config failed: %s %v", out, err)
+		}
+	}
+	git("config", "--local", "url.https://alice:password@github.com/Example/Mixed.git?token=secret#hidden.insteadOf", "https://github.com/example/demo")
+	query := "symbol://github.com/Example/Mixed.git/main.go#Foo:fn"
+	output, err := Refs(t.Context(), &graphTestGateway{}, "demo", dir, query, 20, true)
+	if err != nil || !strings.Contains(output, "github.com/Example/Mixed.git") {
+		t.Fatalf("safe graph output=%q err=%v", output, err)
+	}
+	for _, secret := range []string{"alice", "password", "secret", "hidden", "token"} {
+		if strings.Contains(output, secret) || strings.Contains(fmt.Sprint(err), secret) {
+			t.Fatalf("origin leaked %q", secret)
+		}
+	}
+}
+
+type graphOriginChangeGateway struct {
+	graphTestGateway
+	directory string
+}
+
+func (g *graphOriginChangeGateway) CodeIndex(ctx context.Context, project, checkout string) (*storage.CodeIndex, error) {
+	saved, err := g.graphTestGateway.CodeIndex(ctx, project, checkout)
+	if err != nil {
+		return nil, err
+	}
+	command := exec.CommandContext(ctx, "git", "-C", g.directory, "remote", "set-url", "origin", "https://github.com/Other/Repo.git")
+	if err := command.Run(); err != nil {
+		return nil, err
+	}
+	return saved, nil
+}
+func TestCodeGraphRejectsOriginChangeAfterIndexing(t *testing.T) {
+	dir := graphFixture(t)
+	gateway := &graphOriginChangeGateway{directory: dir}
+	_, err := Refs(t.Context(), gateway, "demo", dir, "symbol://github.com/example/demo/main.go#Foo:fn", 20, true)
+	if err == nil || !strings.Contains(err.Error(), "checkout repository changed after indexing") {
+		t.Fatalf("origin change error=%v", err)
+	}
+}
+
+func TestLocalGraphPublicNamespaceFallbackAndErrors(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	makeGit := func(t *testing.T) string {
+		t.Helper()
+		root := t.TempDir()
+		cmd := exec.Command("git", "-C", root, "init", "-q")
+		cmd.Env = referenceAgentToolsEnv(t)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git init %s %v", out, err)
+		}
+		identity, err := projectid.FromParts(root, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return identity.Directory
+	}
+	configure := func(t *testing.T, root, origin string) {
+		t.Helper()
+		cmd := exec.Command("git", "-C", root, "config", "--local", "remote.origin.url", origin)
+		cmd.Env = referenceAgentToolsEnv(t)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git config: %s %v", out, err)
+		}
+	}
+	t.Run("missing origin", func(t *testing.T) {
+		root := makeGit(t)
+		want, err := localGraphNamespace(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := graphPublicNamespace(t.Context(), root, true)
+		if err != nil || got != want {
+			t.Fatalf("namespace=%q err=%v", got, err)
+		}
+	})
+	t.Run("corrupt git", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, ".git"), []byte("invalid gitdir"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		identity, err := projectid.FromParts(root, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := localGraphNamespace(identity.Directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := graphPublicNamespace(t.Context(), identity.Directory, true)
+		if err != nil || got != want {
+			t.Fatalf("namespace=%q err=%v", got, err)
+		}
+	})
+	t.Run("malformed origin", func(t *testing.T) {
+		root := makeGit(t)
+		configure(t, root, "invalid-origin")
+		if got, err := graphPublicNamespace(t.Context(), root, true); err == nil || got != "" {
+			t.Fatalf("malformed origin accepted: %q %v", got, err)
+		}
+	})
+	t.Run("output limit", func(t *testing.T) {
+		root := makeGit(t)
+		configure(t, root, "https://github.com/"+strings.Repeat("a", 4100))
+		if got, err := graphPublicNamespace(t.Context(), root, true); !errors.Is(err, projectid.ErrGitOutputLimit) || got != "" {
+			t.Fatalf("oversized origin=%q err=%v", got, err)
+		}
+	})
+	t.Run("cancellation", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if got, err := graphPublicNamespace(ctx, t.TempDir(), true); !errors.Is(err, context.Canceled) || got != "" {
+			t.Fatalf("canceled namespace=%q err=%v", got, err)
+		}
+	})
+	t.Run("successful empty origin", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX synthetic Git executable")
+		}
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nprintf '  \\n'\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+		root := t.TempDir()
+		got, err := graphPublicNamespace(t.Context(), root, true)
+		if err != nil || got != root {
+			t.Fatalf("local empty origin=%q err=%v", got, err)
+		}
+		if got, err := graphPublicNamespace(t.Context(), root, false); err == nil || got != "" {
+			t.Fatalf("repository empty origin=%q err=%v", got, err)
+		}
+	})
 }

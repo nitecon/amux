@@ -104,9 +104,9 @@ func TestMemoryClientGatewayCRUDAndRevisionExchange(t *testing.T) {
 	}
 
 	thirdRevision := secondPage.ServerRevision
-	withTombstones, err := client.PullMemories(ctx, "memory-fixture", memory.PullRequest{SinceRevision: &thirdRevision, IncludeTombstones: true})
-	if err != nil || len(withTombstones.Tombstones) != 1 || withTombstones.Tombstones[0].GatewayMemoryID != firstID {
-		t.Fatalf("tombstone pull = %+v, err=%v", withTombstones, err)
+	withTombstones, err := client.PullMemories(ctx, "memory-fixture", memory.PullRequest{SinceRevision: &thirdRevision, IncludeTombstones: true, Known: []memory.KnownRevision{{GatewayMemoryID: firstID}}})
+	if err != nil || len(withTombstones.Tombstones) != 0 || len(withTombstones.MissingIDs) != 1 || withTombstones.MissingIDs[0] != firstID {
+		t.Fatalf("missing memory pull = %+v, err=%v", withTombstones, err)
 	}
 	withoutTombstones, err := client.PullMemories(ctx, "memory-fixture", memory.PullRequest{SinceRevision: &thirdRevision, IncludeTombstones: false})
 	if err != nil || len(withoutTombstones.Tombstones) != 0 || len(withoutTombstones.Memories) != 0 {

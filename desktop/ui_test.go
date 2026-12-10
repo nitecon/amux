@@ -294,6 +294,52 @@ func TestOwnerAndCommandFramesKeepOnlyClaimedPromptActive(t *testing.T) {
 	}
 }
 
+func TestWorkerLifecycleRetiresPromptAndPermissionsButProviderRetryDoesNot(t *testing.T) {
+	fynetest.NewApp()
+	for _, terminal := range []conversation.Event{
+		{Kind: "local_error", Status: "worker_failed", Text: "checkout failed"},
+		{Kind: "state", Status: "worker_stopped", Text: "worker stopped"},
+	} {
+		t.Run(terminal.Status, func(t *testing.T) {
+			client, err := gatewayclient.New("http://localhost", "test-key", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			callbacks := newUICallbacks()
+			model := newFixtureModel(t)
+			ui, err := New(Config{Client: client, Project: testProject, ConversationID: testConv, Model: model, Dispatch: callbacks.dispatch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { ui.Close(); ui.Wait(); callbacks.pump() }()
+			ui.mu.Lock()
+			ui.activePrompt = "prompt"
+			ui.mu.Unlock()
+			seq := model.Sequence()
+			retry := storage.ConversationEvent{ID: "provider-retry", ConversationID: testConv, Sequence: seq + 1, Event: conversation.Event{Kind: "local_error", SessionID: testSession, Status: "retrying", Text: "provider retrying"}}
+			if err := ui.consume(gatewayclient.Frame{Type: "event", Event: &retry}); err != nil {
+				t.Fatal(err)
+			}
+			ui.mu.Lock()
+			active := ui.activePrompt
+			ui.mu.Unlock()
+			if active != "prompt" || len(model.Snapshot().Permissions) != 1 {
+				t.Fatal("provider retry retired active work")
+			}
+			event := storage.ConversationEvent{ID: "worker-terminal", ConversationID: testConv, Sequence: seq + 2, Event: terminal}
+			if err := ui.consume(gatewayclient.Frame{Type: "event", Event: &event}); err != nil {
+				t.Fatal(err)
+			}
+			ui.mu.Lock()
+			active = ui.activePrompt
+			ui.mu.Unlock()
+			if active != "" || len(model.Snapshot().Permissions) != 0 {
+				t.Fatal("terminal worker retained active work")
+			}
+		})
+	}
+}
+
 func writeHUDPNG(canvas fyne.Canvas, path string) error {
 	file, err := os.Create(path)
 	if err != nil {

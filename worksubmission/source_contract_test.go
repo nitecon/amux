@@ -306,7 +306,7 @@ func TestSourceRebaseConflictKeepsTaskCommitAndRestoresForeignDrafts(t *testing.
 		t.Fatalf("conflicting submission succeeded: %+v %v", outcome, err)
 	}
 	kept := sourceGit(t, f.root, "rev-parse", "HEAD")
-	if !strings.Contains(err.Error(), kept) || !strings.Contains(err.Error(), "resume-commit") {
+	if !strings.Contains(err.Error(), kept) || !strings.Contains(err.Error(), "resume_commit") {
 		t.Fatalf("recovery error lost retained commit and retry instruction: %v", err)
 	}
 	if sourceGit(t, f.remote, "rev-parse", "refs/heads/main") != remote {
@@ -322,7 +322,7 @@ func TestSourceRebaseConflictKeepsTaskCommitAndRestoresForeignDrafts(t *testing.
 	if sourceGit(t, f.root, "diff", "--name-only", "--diff-filter=U") != "" {
 		t.Fatal("submission left unresolved rebase index conflicts")
 	}
-	for _, step := range []string{"git stash push --include-untracked", "git rev-parse refs/stash", "Run git pull --rebase", "git add the resolved files", "git -c core.editor=true rebase --continue", "retry amux submit-work --resume-commit", "git stash apply --index <saved-stash-id>", "before dropping only that saved stash"} {
+	for _, step := range []string{"git stash push --include-untracked", "git rev-parse refs/stash", "Run git pull --rebase", "git add the resolved files", "git -c core.editor=true rebase --continue", "retry submission through `submit_work` with `task_id`, the original `message` and exact `paths`, and `resume_commit` set to the recovered commit", "git stash apply --index <saved-stash-id>", "before dropping only that saved stash"} {
 		if !strings.Contains(err.Error(), step) {
 			t.Fatalf("recovery instructions omit %q: %v", step, err)
 		}

@@ -139,9 +139,9 @@ func parseSyntax(ctx context.Context, directory, file string, withRelationships 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	path := file
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(directory, file)
+	path, err := checkoutPath(directory, file)
+	if err != nil {
+		return nil, err
 	}
 	source, err := os.ReadFile(path)
 	if err != nil {

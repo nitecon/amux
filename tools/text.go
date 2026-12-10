@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,7 +45,7 @@ func TextPayload(ctx context.Context, directory, path string) (string, error) {
 // SedRead returns selected lines from explicit files without modifying them.
 func SedRead(ctx context.Context, directory string, paths []string, lines string) (TextResult, error) {
 	if len(paths) == 0 {
-		return TextResult{}, fmt.Errorf("error: unsupported: we do not have this implemented; you may use similar functionality with `agent-tools read <path> --lines %s` for line ranges or `agent-tools grep <pattern> <path>` for matching lines", lines)
+		return TextResult{}, fmt.Errorf("error: unsupported: use `amux tools read --lines %s <path>` for line ranges or `amux tools grep <pattern> <path>` for matching lines", lines)
 	}
 	if lines == "" {
 		return TextResult{}, fmt.Errorf("error: invalid-input: missing line range")
@@ -81,11 +82,11 @@ func SedPrint(ctx context.Context, directory string, paths []string, script stri
 			return SedRead(ctx, directory, paths, body)
 		}
 	}
-	readHint := "`agent-tools read <path> --lines START:END`"
+	readHint := "`amux tools read --lines START:END <path>`"
 	if len(paths) > 0 {
-		readHint = fmt.Sprintf("`agent-tools read %s --lines START:END`", paths[0])
+		readHint = fmt.Sprintf("`amux tools read --lines START:END %s`", paths[0])
 	}
-	return TextResult{}, fmt.Errorf("error: unsupported: we do not have this implemented; you may use similar functionality with %s for line ranges or `agent-tools grep <pattern> <path>` for matching lines", readHint)
+	return TextResult{}, fmt.Errorf("error: unsupported: use %s for line ranges or `amux tools grep <pattern> <path>` for matching lines", readHint)
 }
 
 // ParseSedExpression decodes the reference s<delimiter>pattern<delimiter>replacement<delimiter>flags form.
@@ -170,8 +171,9 @@ func validSedDelimiter(delim rune) bool {
 
 // TextResult retains the reference command's output and exit classification.
 type TextResult struct {
-	Output   string
-	ExitCode int
+	Output      string   `json:"output"`
+	ExitCode    int      `json:"exit_code"`
+	AccessPaths []string `json:"-"`
 }
 
 type textFile struct {
@@ -189,8 +191,7 @@ func (s textSummary) render(truncated bool) string {
 	return fmt.Sprintf("summary: files=%d matched=%d changed=%d replacements=%d skipped=%d warnings=%d errors=%d truncated=%t\n", s.files, s.matched, s.changed, s.replacements, s.skipped, s.warnings, s.errors, truncated)
 }
 
-// Grep searches UTF-8 text using supported Rust regex syntax and Unicode
-// classes. Unicode word boundaries on non-ASCII input are not yet supported.
+// Grep searches UTF-8 text using Go regular expressions.
 func Grep(ctx context.Context, directory, pattern string, options GrepOptions) (TextResult, error) {
 	pathModes := 0
 	for _, enabled := range []bool{options.FilesWithMatches, options.FilesWithoutMatch, options.PathsOnly} {
@@ -213,7 +214,7 @@ func Grep(ctx context.Context, directory, pattern string, options GrepOptions) (
 	if options.Skip < 0 || options.Before < 0 || options.After < 0 {
 		return TextResult{}, fmt.Errorf("error: invalid-input: negative offset or context")
 	}
-	matcher, asciiBoundary, err := textMatcher(pattern, options.Fixed, options.IgnoreCase)
+	matcher, err := textMatcher(pattern, options.Fixed, options.IgnoreCase)
 	if err != nil {
 		return TextResult{}, err
 	}
@@ -241,14 +242,13 @@ func Grep(ctx context.Context, directory, pattern string, options GrepOptions) (
 			return TextResult{}, err
 		}
 	}
-	if err := requireASCIIBoundaries(files, asciiBoundary); err != nil {
-		return TextResult{}, err
-	}
 	records := []string{}
 	rawPaths := []string{}
 	stats := textSummary{}
 	success := false
 	partial := false
+	accessPaths := make([]string, 0, len(files))
+	seenAccessPaths := make(map[string]struct{}, len(files))
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
 			return TextResult{}, err
@@ -274,6 +274,12 @@ func Grep(ctx context.Context, directory, pattern string, options GrepOptions) (
 		matched := len(hits) > 0
 		if matched {
 			stats.matched++
+			if !file.stdin && file.resolved != "" {
+				if _, seen := seenAccessPaths[file.resolved]; !seen {
+					seenAccessPaths[file.resolved] = struct{}{}
+					accessPaths = append(accessPaths, file.resolved)
+				}
+			}
 		}
 		success = success || matched
 		switch {
@@ -328,7 +334,7 @@ func Grep(ctx context.Context, directory, pattern string, options GrepOptions) (
 		if partial {
 			code = 3
 		}
-		return TextResult{output.String(), code}, nil
+		return TextResult{Output: output.String(), ExitCode: code, AccessPaths: accessPaths}, nil
 	}
 	if stats.warnings > 0 {
 		statsMatched := stats
@@ -345,7 +351,7 @@ func Grep(ctx context.Context, directory, pattern string, options GrepOptions) (
 	if partial {
 		code = 3
 	}
-	return TextResult{output, code}, nil
+	return TextResult{Output: output, ExitCode: code, AccessPaths: accessPaths}, nil
 }
 
 // Sed performs a line-oriented substitution. It previews by default; Write
@@ -365,7 +371,7 @@ func Sed(ctx context.Context, directory, pattern, replacement string, options Se
 	if options.Skip < 0 {
 		return TextResult{}, fmt.Errorf("error: invalid-input: negative offset")
 	}
-	matcher, asciiBoundary, err := textMatcher(pattern, options.Fixed, options.IgnoreCase)
+	matcher, err := textMatcher(pattern, options.Fixed, options.IgnoreCase)
 	if err != nil {
 		return TextResult{}, err
 	}
@@ -380,9 +386,6 @@ func Sed(ctx context.Context, directory, pattern, replacement string, options Se
 	}
 	files, err := textFiles(ctx, directory, options.TextTargets)
 	if err != nil {
-		return TextResult{}, err
-	}
-	if err := requireASCIIBoundaries(files, asciiBoundary); err != nil {
 		return TextResult{}, err
 	}
 	records := []string{}
@@ -494,159 +497,23 @@ func Sed(ctx context.Context, directory, pattern, replacement string, options Se
 	if partial {
 		code = 3
 	}
-	return TextResult{output, code}, nil
+	return TextResult{Output: output, ExitCode: code}, nil
 }
 
-func textMatcher(pattern string, fixed, ignoreCase bool) (*regexp.Regexp, bool, error) {
-	boundary := false
+func textMatcher(pattern string, fixed, ignoreCase bool) (*regexp.Regexp, error) {
 	if fixed {
 		pattern = regexp.QuoteMeta(pattern)
-	} else {
-		var err error
-		pattern, boundary, err = unicodeTextClasses(pattern)
-		if err != nil {
-			return nil, false, err
-		}
 	}
 	if ignoreCase {
 		pattern = "(?i:" + pattern + ")"
 	}
 	compiled, err := regexp.Compile(pattern)
 	if err != nil {
-		return nil, false, fmt.Errorf("error: invalid-expression: %w", err)
+		return nil, fmt.Errorf("error: invalid-expression: %w", err)
 	}
-	return compiled, boundary, nil
+	return compiled, nil
 }
 
-// Rust's Perl classes use Unicode; Go's shorthand classes are ASCII. Expand
-// the supported classes to explicit Unicode ranges before Go compiles them.
-func unicodeTextClasses(pattern string) (string, bool, error) {
-	var word string
-	space := `\x{9}-\x{d}\x{20}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}`
-	var out strings.Builder
-	inside := false
-	boundary := false
-	for i := 0; i < len(pattern); i++ {
-		c := pattern[i]
-		if c != '\\' || i+1 >= len(pattern) {
-			if inside && c == '[' && i+1 < len(pattern) && pattern[i+1] == ':' {
-				if end := strings.Index(pattern[i+2:], ":]"); end >= 0 {
-					end += i + 4
-					out.WriteString(pattern[i:end])
-					i = end - 1
-					continue
-				}
-			}
-			if inside && c == '[' && i+1 < len(pattern) && pattern[i+1] != ':' {
-				return "", false, fmt.Errorf("error: unsupported: nested regex character class")
-			}
-			// Rust regex treats these as character-class set operators. Go
-			// treats the same bytes as literals, which would silently change
-			// matches and, for sed, could rewrite the wrong text.
-			if inside && i+1 < len(pattern) && (c == '&' || c == '-' || c == '~') && pattern[i+1] == c {
-				return "", false, fmt.Errorf("error: unsupported: regex character-class set operator %q", pattern[i:i+2])
-			}
-			if c == '[' {
-				inside = true
-			}
-			if c == ']' {
-				inside = false
-			}
-			out.WriteByte(c)
-			continue
-		}
-		i++
-		c = pattern[i]
-		if c == 'Q' {
-			// Go accepts \Q...\E, but the pinned Rust regex parser does not.
-			return "", false, fmt.Errorf("error: invalid-expression: unrecognized escape sequence \\Q")
-		}
-		var class string
-		negated := false
-		switch c {
-		case 'w', 'W':
-			if word == "" {
-				word = `\p{L}\p{Nl}\p{M}\p{Nd}\p{Pc}\x{200c}\x{200d}` + textUnicodeRanges(unicode.Other_Alphabetic)
-			}
-			class, negated = word, c == 'W'
-		case 'd', 'D':
-			class, negated = `\p{Nd}`, c == 'D'
-		case 's', 'S':
-			class, negated = space, c == 'S'
-		case 'b', 'B':
-			if inside {
-				return "", false, fmt.Errorf("error: unsupported: regex boundary inside a character class")
-			}
-			boundary = true
-			out.WriteByte('\\')
-			out.WriteByte(c)
-			continue
-		default:
-			out.WriteByte('\\')
-			out.WriteByte(c)
-			continue
-		}
-		if inside && c == 'D' {
-			out.WriteString(`\P{Nd}`)
-			continue
-		}
-		if inside && negated {
-			return "", false, fmt.Errorf("error: unsupported: complemented Unicode regex class \\%c inside a character class", c)
-		}
-		if inside {
-			out.WriteString(class)
-			continue
-		}
-		out.WriteByte('[')
-		if negated {
-			out.WriteByte('^')
-		}
-		out.WriteString(class)
-		out.WriteByte(']')
-	}
-	return out.String(), boundary, nil
-}
-
-func requireASCIIBoundaries(files []textFile, required bool) error {
-	if !required {
-		return nil
-	}
-	for _, file := range files {
-		if file.skip != "" {
-			continue
-		}
-		data := file.data
-		if !file.stdin {
-			data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
-		}
-		for _, b := range data {
-			if b >= utf8.RuneSelf {
-				return fmt.Errorf("error: unsupported: Unicode word boundaries in non-ASCII text")
-			}
-		}
-	}
-	return nil
-}
-
-func textUnicodeRanges(table *unicode.RangeTable) string {
-	var out strings.Builder
-	emit := func(first, last, stride uint32) {
-		if stride == 1 {
-			fmt.Fprintf(&out, `\x{%x}-\x{%x}`, first, last)
-			return
-		}
-		for value := first; value <= last; value += stride {
-			fmt.Fprintf(&out, `\x{%x}`, value)
-		}
-	}
-	for _, r := range table.R16 {
-		emit(uint32(r.Lo), uint32(r.Hi), uint32(r.Stride))
-	}
-	for _, r := range table.R32 {
-		emit(r.Lo, r.Hi, r.Stride)
-	}
-	return out.String()
-}
 func textValidateReplacement(matcher *regexp.Regexp, replacement string) error {
 	for i := 0; i < len(replacement); i++ {
 		if replacement[i] != '$' {
@@ -796,7 +663,18 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 	if options.Limit <= 0 || options.Skip < 0 {
 		return nil, fmt.Errorf("error: invalid-input: invalid limit or skip")
 	}
-	root, err := filepath.Abs(directory)
+	root, err := absoluteCheckoutPath(directory, ".")
+	if err != nil {
+		return nil, err
+	}
+	if runtime.GOOS == "windows" {
+		// The child's Windows working directory preserves short-name aliases.
+		// Keep that spelling for strip-prefix display and preview identifiers;
+		// resolveFilesystemPath still checks each actual file's target below.
+		root, err = filepath.Abs(root)
+	} else {
+		root, err = resolveFilesystemPath(root)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -810,18 +688,25 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 		paths = []string{"."}
 	}
 	var result []textFile
-	add := func(path string) error {
+	add := func(path, logical string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		absolute := path
-		if !filepath.IsAbs(path) {
-			absolute = filepath.Join(root, path)
+		absolute, err := checkoutPath(root, path)
+		if err != nil {
+			return err
 		}
-		absolute = filepath.Clean(absolute)
-		display := absolute
-		if rel, e := filepath.Rel(root, absolute); e == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			display = rel
+		display := logical
+		if display == "" {
+			display = absolute
+		}
+		if logical == "" {
+			if rel, found := strings.CutPrefix(absolute, strings.TrimRight(root, string(filepath.Separator))+string(filepath.Separator)); found {
+				display = rel
+				for strings.HasPrefix(display, "."+string(filepath.Separator)) {
+					display = display[2:]
+				}
+			}
 		}
 		display = filepath.ToSlash(display)
 		matched := func(patterns []string) bool {
@@ -847,7 +732,7 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 			result = append(result, textFile{path: display, absolute: absolute, skip: fmt.Sprintf("skip: warning: traversal-error %s: cannot capture file identity\n", display), partial: true})
 			return nil
 		}
-		resolved, e := filepath.EvalSymlinks(absolute)
+		resolved, e := resolveFilesystemPath(absolute)
 		if e != nil {
 			result = append(result, textFile{path: display, absolute: absolute, skip: fmt.Sprintf("skip: warning: traversal-error %s: %s\n", display, e), partial: true})
 			return nil
@@ -877,16 +762,23 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 		if path == "-" {
 			return nil, fmt.Errorf("error: unsupported: stdin text input")
 		}
-		absolute := path
-		if !filepath.IsAbs(path) {
-			absolute = filepath.Join(root, path)
+		absolute, err := checkoutPath(root, path)
+		if err != nil {
+			return nil, err
+		}
+		logical := ""
+		if runtime.GOOS == "windows" && filepath.VolumeName(path) != "" && !filepath.IsAbs(path) {
+			logical = path
 		}
 		info, e := os.Stat(absolute)
 		if e != nil {
+			if logical != "" {
+				return nil, fmt.Errorf("error: invalid-path: %s", filepath.ToSlash(logical))
+			}
 			return nil, fmt.Errorf("error: invalid-path: %s", filepath.ToSlash(filepath.Clean(path)))
 		}
 		if info.Mode().IsRegular() {
-			if err := add(absolute); err != nil {
+			if err := add(absolute, logical); err != nil {
 				return nil, err
 			}
 			continue
@@ -898,22 +790,47 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 		if err != nil {
 			return nil, err
 		}
+		walkRoot := absolute
+		if logical != "" {
+			if resolved, resolveErr := resolveFilesystemPath(absolute); resolveErr == nil {
+				walkRoot = resolved
+			}
+		}
 		var traversalErr error
 		walkOptions := checkoutWalkOptions{gitWithoutRepo: true, globalIgnore: globalIgnore, onError: func(path string, err error) {
+			if logical != "" {
+				if relative, relErr := filepath.Rel(walkRoot, path); relErr == nil && filepath.IsLocal(relative) {
+					path = logical
+					if relative != "." {
+						path = driveRelativeDisplayChild(logical, relative)
+					}
+					if pathErr, ok := err.(*os.PathError); ok {
+						err = &os.PathError{Op: pathErr.Op, Path: path, Err: pathErr.Err}
+					}
+				}
+			}
 			result = append(result, textFile{path: filepath.ToSlash(path), skip: fmt.Sprintf("warning: traversal-error: %s: %s\n", path, err), partial: true, diagnosticOnly: true})
 		}}
 		e = walkCheckoutWithOptions(ctx, absolute, -1, walkOptions, func(relative string, entry os.DirEntry) {
 			if traversalErr != nil {
 				return
 			}
-			target := filepath.Join(absolute, relative)
+			target, err := checkoutPath(absolute, relative)
+			if err != nil {
+				traversalErr = err
+				return
+			}
 			if entry.IsDir() {
 				return
 			}
 			if entry.Type()&os.ModeSymlink != 0 || !entry.Type().IsRegular() {
 				return
 			}
-			traversalErr = add(target)
+			display := ""
+			if logical != "" {
+				display = driveRelativeDisplayChild(logical, relative)
+			}
+			traversalErr = add(target, display)
 		})
 		if e != nil {
 			return nil, e
@@ -929,6 +846,15 @@ func textFiles(ctx context.Context, directory string, options TextTargets) ([]te
 		return result[i].path < result[j].path
 	})
 	return result, nil
+}
+
+// Preserve the Rust walker's original drive-relative spelling for display and
+// preview identities. In particular, C: followed by a name stays C:name.
+func driveRelativeDisplayChild(root, relative string) string {
+	if len(root) == len(filepath.VolumeName(root)) || strings.HasSuffix(root, `\`) || strings.HasSuffix(root, "/") {
+		return root + relative
+	}
+	return root + `\` + relative
 }
 
 func textGlobalIgnore(ctx context.Context, directory string) (string, error) {
@@ -986,7 +912,7 @@ func textGlob(pattern, value string) bool {
 var errTextDrift = errors.New("file changed since preview")
 
 func textAtomicWrite(file textFile, data []byte) error {
-	target, err := filepath.EvalSymlinks(file.absolute)
+	target, err := resolveFilesystemPath(file.absolute)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errTextDrift, err)
 	}
@@ -1024,7 +950,7 @@ func textAtomicWrite(file textFile, data []byte) error {
 	if err = temp.Close(); err != nil {
 		return err
 	}
-	again, err := filepath.EvalSymlinks(file.absolute)
+	again, err := resolveFilesystemPath(file.absolute)
 	if err != nil || again != target {
 		return fmt.Errorf("%w: file target changed since preview", errTextDrift)
 	}

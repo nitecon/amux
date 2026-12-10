@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	projectid "github.com/nitecon/amux/identity/project"
@@ -20,6 +21,8 @@ var (
 	ErrRecordNotFound         = errors.New("gateway memory was not found")
 	ErrRecordConflict         = errors.New("gateway memory changed during the operation")
 	ErrDocumentUpdateNeedsOKF = errors.New("changing this document-backed memory requires a coordinated OKF document update")
+	ErrRecordPageTooLarge     = errors.New("gateway response exceeds wire limit")
+	ErrRecordNoOKF            = errors.New("gateway memory has no stored OKF document snapshot")
 )
 
 type RecordScope string
@@ -61,8 +64,35 @@ func RecordProject(project string, scope RecordScope) (string, error) {
 	}
 }
 
+// CurrentOKFDocument returns the stored document snapshot without changing its
+// source identifiers or interpreting its relationships.
+func CurrentOKFDocument(ctx context.Context, gateway RecordTransport, project, id string) (string, error) {
+	record, err := CurrentRecord(ctx, gateway, project, id)
+	if err != nil {
+		return "", err
+	}
+	return currentRecordOKFDocument(record)
+}
+
+func currentRecordOKFDocument(record storage.GatewayMemory) (string, error) {
+	item := PushItem{OKF: record.OKF, ConceptHash: record.ConceptHash}
+	if !item.okfPresent() {
+		return "", ErrRecordNoOKF
+	}
+	if err := validateGatewayMemoryOKF(item); err != nil {
+		return "", fmt.Errorf("invalid stored OKF envelope: %w", err)
+	}
+	var envelope struct {
+		Document string `json:"document"`
+	}
+	if err := json.Unmarshal(record.OKF, &envelope); err != nil {
+		return "", fmt.Errorf("invalid stored OKF envelope: %w", err)
+	}
+	return envelope.Document, nil
+}
+
 // CurrentRecords returns all active current records using revision pages.
-// Tombstones remain retained by the gateway and are excluded from this view.
+// Deleted records are absent from the reconciled scope snapshot.
 func CurrentRecords(ctx context.Context, gateway RecordTransport, project string) ([]storage.GatewayMemory, error) {
 	latest := make(map[string]storage.GatewayMemory)
 	tombstones := make(map[string]int64)
@@ -94,13 +124,12 @@ func CurrentRecords(ctx context.Context, gateway RecordTransport, project string
 // selected scope. It deliberately does not accept prefixes or consult
 // client-side state.
 func CurrentRecord(ctx context.Context, gateway RecordTransport, project, id string) (storage.GatewayMemory, error) {
-	parsedID, err := uuid.Parse(id)
-	if err != nil || parsedID.String() != id {
-		return storage.GatewayMemory{}, errors.New("memory ID must be a canonical UUID")
+	if err := ValidateRecordID(id); err != nil {
+		return storage.GatewayMemory{}, err
 	}
 	var found storage.GatewayMemory
 	matched := false
-	err = walkCurrentRecords(ctx, gateway, project, func(record storage.GatewayMemory) bool {
+	err := walkCurrentRecords(ctx, gateway, project, func(record storage.GatewayMemory) bool {
 		if record.ID != id {
 			return true
 		}
@@ -128,40 +157,80 @@ func walkCurrentRecordPages(ctx context.Context, gateway RecordTransport, projec
 	if project == "" {
 		return errors.New("gateway memory project is required")
 	}
-	since := int64(0)
-	pageSize := recordPageSize
-	for {
-		page, err := gateway.PullMemories(ctx, project, PullRequest{SinceRevision: &since, PageSize: &pageSize, IncludeTombstones: true})
-		if err != nil {
-			return err
+	for attempt := 0; attempt < 2; attempt++ {
+		since := int64(0)
+		pageSize := recordPageSize
+		var revision int64
+		first := true
+		var records []storage.GatewayMemory
+		var tombstones []Tombstone
+		changed := false
+		for {
+			page, err := gateway.PullMemories(ctx, project, PullRequest{SinceRevision: &since, PageSize: &pageSize, IncludeTombstones: true})
+			if err != nil {
+				if errors.Is(err, ErrRecordPageTooLarge) && pageSize > 1 {
+					pageSize = max(1, pageSize/2)
+					continue
+				}
+				return err
+			}
+			if page == nil || projectid.NormalizeIdent(page.ProjectIdent) != project {
+				return errors.New("gateway returned a memory page for a different project")
+			}
+			if first {
+				revision = page.ServerRevision
+				first = false
+			} else if page.ServerRevision != revision {
+				changed = true
+				break
+			}
+			records = append(records, page.Memories...)
+			tombstones = append(tombstones, page.Tombstones...)
+			if !page.HasMore {
+				break
+			}
+			if page.NextSinceRevision <= since {
+				return errors.New("gateway memory pagination did not advance")
+			}
+			since = page.NextSinceRevision
 		}
-		if page == nil || projectid.NormalizeIdent(page.ProjectIdent) != project {
-			return errors.New("gateway returned a memory page for a different project")
+		if changed {
+			continue
 		}
-		for _, record := range page.Memories {
+		for _, record := range records {
 			if !visit(record) {
 				return nil
 			}
 		}
 		if visitTombstone != nil {
-			for _, tombstone := range page.Tombstones {
+			for _, tombstone := range tombstones {
 				visitTombstone(tombstone)
 			}
 		}
-		if !page.HasMore {
-			return nil
-		}
-		if page.NextSinceRevision <= since {
-			return errors.New("gateway memory pagination did not advance")
-		}
-		since = page.NextSinceRevision
+		return nil
 	}
+	return errors.New("gateway memory snapshot changed during pagination")
 }
 
-// StoreCurrent creates one durable current record. Project-scoped stores keep
-// the historical user default; global scope requires an explicit gateway
-// memory type because the gateway does not accept legacy global user types.
-func StoreCurrent(ctx context.Context, gateway RecordTransport, project, content, memoryType string, tags []string) (PushResult, error) {
+// StoreRequest describes new content and optional descriptive source metadata.
+type StoreRequest struct {
+	Content    string
+	MemoryType string
+	Tags       []string
+	Agent      *string
+	SourceFile *string
+}
+
+// StoreCurrent creates one durable current record. The historical user default
+// applies to explicit project and global scopes.
+func StoreCurrent(ctx context.Context, gateway OKFDocumentTransport, project string, request StoreRequest) (PushResult, error) {
+	content, memoryType, tags := request.Content, request.MemoryType, request.Tags
+	if err := ctx.Err(); err != nil {
+		return PushResult{}, err
+	}
+	if gateway == nil {
+		return PushResult{}, errors.New("gateway memory transport is required")
+	}
 	project = projectid.NormalizeIdent(project)
 	if project == "" {
 		return PushResult{}, errors.New("gateway memory project is required")
@@ -169,25 +238,54 @@ func StoreCurrent(ctx context.Context, gateway RecordTransport, project, content
 	if strings.TrimSpace(content) == "" {
 		return PushResult{}, errors.New("memory content is required")
 	}
+	if !validStoreSource(request.Agent, request.SourceFile) {
+		return PushResult{}, errors.New("memory source metadata must be valid UTF-8")
+	}
 	memoryType = strings.TrimSpace(memoryType)
 	if memoryType == "" {
-		if project == GlobalScopeIdent {
-			return PushResult{}, errors.New("global memory store requires --memory-type (global, preference, or user_preference)")
-		}
 		memoryType = "user"
 	}
-	projectField, scopeField := project, string(ProjectScope)
-	if project == GlobalScopeIdent {
-		scopeField = string(GlobalScope)
+	memoryType, err := normalizedGatewayMemoryType(memoryType, project == GlobalScopeIdent)
+	if err != nil {
+		return PushResult{}, err
 	}
-	result, err := pushCurrent(ctx, gateway, project, PushSource{}, PushItem{
-		ProjectIdent: &projectField,
-		Scope:        &scopeField,
-		Content:      &content,
-		MemoryType:   &memoryType,
-		Tags:         &tags,
-	})
-	return result, err
+	tags = cleanGatewayMemoryTags(tags)
+	encodedType, err := json.Marshal(memoryType)
+	if err != nil {
+		return PushResult{}, err
+	}
+	encodedConceptType, err := json.Marshal("Agent Memory/" + memoryType)
+	if err != nil {
+		return PushResult{}, err
+	}
+	encodedTags, err := json.Marshal(tags)
+	if err != nil {
+		return PushResult{}, err
+	}
+	document := "---\ntype: " + string(encodedConceptType) + "\ntags: " + string(encodedTags) + "\nx-agent-memory:\n  memory_type: " + string(encodedType) + "\n---\n" + content
+	if len(document) > okfCodecMaxDocumentBytes {
+		return PushResult{}, fmt.Errorf("memory document exceeds OKF byte limit")
+	}
+	parsed, err := semanticParseConcept(document)
+	if err != nil {
+		return PushResult{}, err
+	}
+	if parsed.fields["body"] != content {
+		return PushResult{}, errors.New("memory content cannot be represented exactly")
+	}
+	created, err := gateway.CreateMemoryOKF(ctx, project, OKFCreateRequest{Document: document, Enrich: true, Agent: request.Agent, SourceFile: request.SourceFile})
+	if err != nil {
+		return PushResult{}, err
+	}
+	if created == nil || !created.Created || created.DryRun || created.SemanticRevision != 1 || created.ServerRevision < 1 || ValidateRecordID(created.GatewayMemoryID) != nil {
+		return PushResult{}, errors.New("memory store outcome uncertain: invalid gateway response")
+	}
+	id, revision, hash := created.GatewayMemoryID, created.ServerRevision, memoryHash(content)
+	return PushResult{Action: "created", GatewayMemoryID: &id, ServerRevision: &revision, ContentHash: &hash}, nil
+}
+
+func validStoreSource(agent, sourceFile *string) bool {
+	return (agent == nil || utf8.ValidString(*agent)) && (sourceFile == nil || utf8.ValidString(*sourceFile))
 }
 
 // UpdateCurrent replaces supplied current fields using the revision read from
@@ -205,6 +303,12 @@ func UpdateCurrent(ctx context.Context, gateway RecordTransport, project, id str
 	}
 	if content != nil && strings.TrimSpace(updatedContent) == "" {
 		return PushResult{}, errors.New("memory content cannot be empty")
+	}
+	if len(current.OKF) != 0 || current.ConceptHash != nil {
+		result, handled, err := updateStructuredCurrent(ctx, gateway, project, current, content, memoryType, tags)
+		if handled || err != nil {
+			return result, err
+		}
 	}
 	contentChanged := updatedContent != current.Content
 	if !contentChanged {
@@ -228,7 +332,7 @@ func UpdateCurrent(ctx context.Context, gateway RecordTransport, project, id str
 			tags = &normalizedTags
 		}
 	}
-	if len(current.OKF) != 0 && (contentChanged || memoryType != nil || tagsChanged) {
+	if (len(current.OKF) != 0 || current.ConceptHash != nil) && (contentChanged || memoryType != nil || tagsChanged) {
 		return PushResult{}, ErrDocumentUpdateNeedsOKF
 	}
 	if !contentChanged && memoryType == nil && !tagsChanged {
@@ -253,8 +357,7 @@ func UpdateCurrent(ctx context.Context, gateway RecordTransport, project, id str
 	return pushCurrent(ctx, gateway, project, recordPushSource(current), item)
 }
 
-// ForgetCurrent creates a revisioned tombstone. The gateway retains the
-// deleted record and reports conflicts rather than overwriting a newer edit.
+// ForgetCurrent deletes the current record if its revision is unchanged.
 func ForgetCurrent(ctx context.Context, gateway RecordTransport, project, id string) (PushResult, error) {
 	project = projectid.NormalizeIdent(project)
 	current, err := CurrentRecord(ctx, gateway, project, id)

@@ -251,9 +251,18 @@ func TestHeadlessClientAcceptsAssignmentFromAnotherEnrolledPeer(t *testing.T) {
 	if _, err := operator.SetPluginEnabled(ctx, "assignment", true); err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("assignment accepted after %s of execution", time.Since(executionStarted))
+	logAssignmentState := func() {
+		diagnostic, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		detail, detailErr := operator.TaskDetail(diagnostic, project, task.ID)
+		conversations, conversationErr := operator.TaskConversations(diagnostic, project, task.ID, "", 10)
+		t.Logf("headless assignment after %s: task=%+v taskErr=%v conversations=%+v conversationErr=%v", time.Since(executionStarted), detail, detailErr, conversations, conversationErr)
+	}
 	for {
 		conversations, err := operator.TaskConversations(ctx, project, task.ID, "", 10)
 		if err != nil {
+			logAssignmentState()
 			t.Fatal(err)
 		}
 		if len(conversations) == 1 && conversations[0].NativeSessionID == "native-headless" {
@@ -269,10 +278,8 @@ func TestHeadlessClientAcceptsAssignmentFromAnotherEnrolledPeer(t *testing.T) {
 		}
 		select {
 		case <-ctx.Done():
-			diagnostic, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			detail, detailErr := operator.TaskDetail(diagnostic, project, task.ID)
-			t.Fatalf("headless assignment or checkout report missing for %s: conversations=%+v task=%+v detailErr=%v", task.ID, conversations, detail, detailErr)
+			logAssignmentState()
+			t.Fatalf("headless assignment or checkout report missing for %s: conversations=%+v", task.ID, conversations)
 		case <-tick.C:
 		}
 	}

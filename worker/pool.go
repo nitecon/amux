@@ -39,6 +39,10 @@ var poolGuards sync.Map
 // Run. Slot state is the recovery record: active runs resume in place, while
 // idle slots may adopt one server assignment at a time.
 func RunPool(parent context.Context, config PoolConfig) error {
+	return runPool(parent, config, time.Now)
+}
+
+func runPool(parent context.Context, config PoolConfig, retryNow func() time.Time) error {
 	if config.Store == nil || config.Client == nil || config.PoolID == "" {
 		return fmt.Errorf("worker pool requires local journal, gateway and pool ID")
 	}
@@ -81,7 +85,7 @@ func RunPool(parent context.Context, config PoolConfig) error {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			if err := runPoolSlot(ctx, config, *pool, slot); err != nil && (ctx.Err() == nil || !errors.Is(err, ctx.Err())) {
+			if err := runPoolSlot(ctx, config, *pool, slot, retryNow); err != nil && (ctx.Err() == nil || !errors.Is(err, ctx.Err())) {
 				result := fmt.Errorf("worker pool slot %s: %w", slot.ID, err)
 				log.Error().Err(result).Msg("worker pool slot stopped")
 				results <- result
@@ -134,7 +138,44 @@ func poolMachineMetadata() (string, *string) {
 	return agent.MachineMetadata()
 }
 
-func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool, initial storage.WorkerPoolSlot) error {
+func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool, initial storage.WorkerPoolSlot, retryNow func() time.Time) error {
+	var presenceMu sync.Mutex
+	report := func(ctx context.Context, slot storage.WorkerPoolSlot, busy bool) error {
+		presenceMu.Lock()
+		defer presenceMu.Unlock()
+		return poolPresence(ctx, config, pool, slot, busy)
+	}
+	takeover := func(followUp bool) func(context.Context, *storage.WorkerRun, agent.Origin) (*storage.WorkerRun, error) {
+		return func(ctx context.Context, planned *storage.WorkerRun, owner agent.Origin) (*storage.WorkerRun, error) {
+			presenceMu.Lock()
+			defer presenceMu.Unlock()
+			current, err := poolSlot(ctx, config.Store, pool.ID, initial.ID)
+			if err != nil {
+				return nil, err
+			}
+			run, err := resumeWorker(ctx, Config{Store: config.Store, Client: config.Client}, planned, owner)
+			if err != nil {
+				return nil, err
+			}
+			if followUp {
+				if err := config.Store.AdoptIdleFollowUpOwner(ctx, pool.ID, initial.ID, run.ID, current.Owner, owner); err != nil {
+					return nil, err
+				}
+			} else {
+				current, err := poolSlot(ctx, config.Store, pool.ID, initial.ID)
+				if err != nil {
+					return nil, err
+				}
+				if current.RunID != run.ID {
+					return nil, storage.ErrWorkerPoolConflict
+				}
+			}
+			if err := poolPresence(ctx, config, pool, initial, true); err != nil {
+				return nil, err
+			}
+			return run, nil
+		}
+	}
 	slot, err := poolSlot(ctx, config.Store, pool.ID, initial.ID)
 	if err != nil {
 		return err
@@ -170,7 +211,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		}
 		omitPoolSlot(config, pool, slot)
 	}()
-	if err := poolPresence(ctx, config, pool, slot, slot.RunID != ""); err != nil && ctx.Err() == nil {
+	if err := report(ctx, slot, slot.RunID != ""); err != nil && ctx.Err() == nil {
 		if slot.RunID != "" && gatewayErrorCode(err, "agent_instance_retired") {
 			// Resume the prepared instance before refreshing its presence.
 		} else if slot.RunID != "" || !gatewayErrorCode(err, "agent_session_retired") {
@@ -184,7 +225,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			if readErr != nil {
 				return readErr
 			}
-			if err := poolPresence(ctx, config, pool, slot, false); err != nil {
+			if err := report(ctx, slot, false); err != nil {
 				return err
 			}
 		}
@@ -201,7 +242,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		changes = config.Store.WorkerTaskChanges()
 	}
 	startFollowUp := func(polled bool) error {
-		if !polled || time.Now().Before(followUpRetryAt) {
+		if !polled || retryNow().Before(followUpRetryAt) {
 			return nil
 		}
 		id, err := pendingPoolFollowUp(ctx, config, pool, slot)
@@ -212,7 +253,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		if id == "" {
 			return nil
 		}
-		if err := poolPresence(ctx, config, pool, slot, true); err != nil {
+		if err := report(ctx, slot, true); err != nil {
 			return err
 		}
 		runCtx, stop := context.WithCancel(ctx)
@@ -220,7 +261,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		followUpDone = make(chan error, 1)
 		done := followUpDone
 		go func() {
-			done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true})
+			done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true, takeover: takeover(true)})
 		}()
 		return nil
 	}
@@ -264,7 +305,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				} else {
 					followUpDelay = min(2*followUpDelay, 30*time.Second)
 				}
-				followUpRetryAt = time.Now().Add(followUpDelay)
+				followUpRetryAt = retryNow().Add(followUpDelay)
 			} else {
 				followUpDelay = 0
 				followUpRetryAt = time.Time{}
@@ -274,7 +315,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				return nil
 			default:
 			}
-			if err := poolPresence(ctx, config, pool, slot, false); err != nil {
+			if err := report(ctx, slot, false); err != nil {
 				return err
 			}
 			scan = ready
@@ -285,7 +326,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				return err
 			}
 			slot = fresh
-			if err = poolPresence(ctx, config, pool, slot, slot.RunID != "" || followUpDone != nil); err != nil {
+			if err = report(ctx, slot, slot.RunID != "" || followUpDone != nil); err != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
@@ -329,7 +370,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 							return nil
 						default:
 						}
-						if err = poolPresence(ctx, config, pool, slot, false); err != nil {
+						if err = report(ctx, slot, false); err != nil {
 							return err
 						}
 						continue
@@ -367,7 +408,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 							return nil
 						default:
 						}
-						if err = poolPresence(ctx, config, pool, slot, false); err != nil {
+						if err = report(ctx, slot, false); err != nil {
 							return err
 						}
 						continue
@@ -379,7 +420,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				activeDone = make(chan error, 1)
 				done := activeDone
 				go func() {
-					done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance})
+					done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, takeover: takeover(false)})
 				}()
 				continue
 			}
@@ -456,7 +497,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				}
 			}
 			slot.RunID = run.ID
-			if err = poolPresence(ctx, config, pool, slot, true); err != nil {
+			if err = report(ctx, slot, true); err != nil {
 				if reserved != nil {
 					_ = reserved.Close()
 				}
@@ -468,7 +509,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			activeDone = make(chan error, 1)
 			done := activeDone
 			go func() {
-				done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, checkoutReserved: reserved})
+				done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, checkoutReserved: reserved, takeover: takeover(false)})
 			}()
 		}
 	}
@@ -498,10 +539,19 @@ func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.Wo
 		if err != nil {
 			return "", err
 		}
-		if run.NativeSessionID != "" && run.Owner.SessionID == slot.Owner.SessionID &&
-			run.Directory == pool.Directory && run.Owner.Provider == pool.Provider && run.Owner.OS == pool.OS {
-			return id, nil
+		if run.Owner.SessionID != slot.Owner.SessionID || run.Directory != pool.Directory || run.Owner.Provider != pool.Provider || run.Owner.OS != pool.OS {
+			continue
 		}
+		if run.NativeSessionID == "" {
+			recovered, err := missingThreadRestarted(ctx, config.Client, run)
+			if err != nil {
+				return "", err
+			}
+			if !recovered {
+				continue
+			}
+		}
+		return id, nil
 	}
 	return "", nil
 }

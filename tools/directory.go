@@ -24,9 +24,9 @@ func List(ctx context.Context, directory, path string, sizes, all bool) (string,
 	if path == "" {
 		path = "."
 	}
-	target := path
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(directory, target)
+	target, err := checkoutPath(directory, path)
+	if err != nil {
+		return "", err
 	}
 	entries, err := os.ReadDir(target)
 	if err != nil {
@@ -112,20 +112,34 @@ func Tree(ctx context.Context, directory, path string, depth, maxFiles int) (str
 	if path == "" {
 		path = "."
 	}
-	root := path
-	if !filepath.IsAbs(root) {
-		root = filepath.Join(directory, root)
-	}
-	root, err := filepath.Abs(root)
+	root, err := absoluteCheckoutPath(directory, path)
 	if err != nil {
 		return "", err
 	}
 	var out strings.Builder
-	name := filepath.Base(root)
-	if name == string(filepath.Separator) {
+	nameRoot := root
+	if runtime.GOOS == "windows" && filepath.VolumeName(path) != "" && !filepath.IsAbs(path) {
+		nameRoot = path
+	}
+	for len(nameRoot) > 0 && os.IsPathSeparator(nameRoot[len(nameRoot)-1]) {
+		nameRoot = nameRoot[:len(nameRoot)-1]
+	}
+	for nameRoot != "" && nameRoot != filepath.VolumeName(nameRoot) && filepath.Base(nameRoot) == "." {
+		nameRoot = parentPath(nameRoot)
+	}
+	name := filepath.Base(nameRoot)
+	if name == string(filepath.Separator) || name == ".." || nameRoot == "" {
 		name = "."
 	}
 	fmt.Fprintf(&out, "%s/\n", strings.ToValidUTF8(name, "\uFFFD"))
+	// The pinned walker does not attach children to the drive-relative dot
+	// root (for example, C:.), even when the directory has entries.
+	if runtime.GOOS == "windows" && filepath.VolumeName(path) != "" && path[len(filepath.VolumeName(path)):] == "." {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return out.String(), nil
+	}
 	children := make(map[string][]os.DirEntry)
 	if err := walkCheckout(ctx, root, depth, func(relative string, entry os.DirEntry) {
 		parent := filepath.Dir(relative)
@@ -182,6 +196,11 @@ func walkCheckoutWithOptions(ctx context.Context, root string, maxDepth int, opt
 	}
 	if maxDepth == 0 {
 		return nil
+	}
+	// Resolve the selected root before deriving ancestors and child paths.
+	// Cleaning its spelling first could select a different symlink/.. target.
+	if resolved, err := resolveFilesystemPath(root); err == nil {
+		root = resolved
 	}
 	anchor := filepath.VolumeName(root) + string(filepath.Separator)
 	scope := func(path string) string {

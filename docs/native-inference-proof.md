@@ -7,7 +7,9 @@ The backend and its release packaging passed all three platforms at `5fc1ca3`,
 including both model tests in the isolated offline scratch image. Explicit
 provisioning and readiness checks passed all three platforms at `6de6253`
 (CI run `47647070853`), including actual offline execution in the production
-Linux Docker image. Retrieval wiring remains incomplete. The existing product
+Linux Docker image. The gateway now provides native hybrid retrieval, while
+bound MCP retrieval and startup recall now share that native path. A local
+offline memory store and complete legacy-data import remain incomplete. The existing product
 minimum remains macOS 12.0. These fixtures do not establish full retrieval parity.
 
 ## Backend and observed evidence
@@ -63,8 +65,10 @@ threads and one inter-op thread. Context cancellation is checked during asset
 verification, while waiting for ownership, and around inference calls. An
 in-flight native call itself cannot be interrupted; `Close` waits for it.
 The explicit CLI commands are `amux memory models install` and
-`amux memory models check`. Retrieval integration, MCP retrieval and a local
-offline memory store are not yet implemented.
+`amux memory models check`. For gateway retrieval, run them as the gateway's
+operating-system user so the gateway can read that user's installed assets.
+MCP retrieval, native startup recall and a local offline memory store are not
+yet implemented.
 
 ## Reproducible artifact inventory
 
@@ -198,11 +202,11 @@ ONNX Runtime initialization segfaulted on that host. The dynamically linked
 scratch proof does not make static loading safe. The backend detects and
 rejects a static Linux executable before loading the runtime.
 
-## Deployment boundary to evaluate
+## Deployment boundary
 
-Server-only inference can remove the ONNX library, VC runtime, and model files
-from desktop/headless client installations when clients use the authenticated
-gateway for memory search and startup recall. Keep inference, tokenization,
+Gateway inference removes the need for the ONNX library, VC runtime, and model
+files in clients using authenticated gateway memory search. Native startup
+recall is not yet wired to that path. Keep inference, tokenization,
 ranking, and orchestration in `memory/`; keep SQLite persistence CRUD in
 `storage/` and transport adapters thin. A server-only candidate still needs
 Linux, macOS, and Windows server feasibility if those platforms remain

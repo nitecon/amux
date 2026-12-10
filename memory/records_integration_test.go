@@ -16,7 +16,7 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
-func TestCurrentMemoryCRUDPagesConflictsAndRetainsTombstones(t *testing.T) {
+func TestCurrentMemoryCRUDPagesConflictsAndDeletes(t *testing.T) {
 	ctx := t.Context()
 	store, client, host := currentMemoryGateway(t, "records")
 	if err := store.InsertProject(ctx, storage.Project{Ident: "records", ChannelName: "records", RoomID: "records", Kind: "adhoc"}); err != nil {
@@ -119,8 +119,12 @@ func TestCurrentMemoryCRUDPagesConflictsAndRetainsTombstones(t *testing.T) {
 		}
 		since = page.NextSinceRevision
 	}
-	if !seenTombstone {
-		t.Fatal("gateway did not retain the forgotten record as a tombstone")
+	if seenTombstone {
+		t.Fatal("gateway retained the forgotten record as a tombstone")
+	}
+	missing, err := client.PullMemories(ctx, "records", memory.PullRequest{Known: []memory.KnownRevision{{GatewayMemoryID: id}}})
+	if err != nil || len(missing.MissingIDs) != 1 || missing.MissingIDs[0] != id {
+		t.Fatalf("missing scope acknowledgment=%+v err=%v", missing, err)
 	}
 	if err := store.InsertProject(ctx, storage.Project{Ident: "other", ChannelName: "other", RoomID: "other", Kind: "adhoc"}); err != nil {
 		t.Fatal(err)
@@ -237,6 +241,9 @@ func TestCurrentMemoryUpdateRequiresOKFWhenDocumentChanges(t *testing.T) {
 		t.Fatalf("document-backed no-op=%+v err=%v", noOp, err)
 	}
 	newContent := "updated concise content"
+	if _, err := memory.UpdateCurrent(ctx, &incompleteDocumentTransport{RecordTransport: client}, "documents", id, &newContent, nil, nil); !errors.Is(err, memory.ErrDocumentUpdateNeedsOKF) {
+		t.Fatalf("hash-backed memory without document update err=%v, want coordinated OKF error", err)
+	}
 	if _, err := memory.UpdateCurrent(ctx, client, "documents", id, &newContent, nil, nil); !errors.Is(err, memory.ErrDocumentUpdateNeedsOKF) {
 		t.Fatalf("document-backed content update err=%v, want coordinated OKF error", err)
 	}
@@ -252,11 +259,50 @@ func TestCurrentMemoryUpdateRequiresOKFWhenDocumentChanges(t *testing.T) {
 	if err != nil || current.Content != content || len(current.OKF) == 0 || current.ConceptHash == nil || *current.ConceptHash != conceptHash {
 		t.Fatalf("document-backed record changed on rejected update: record=%+v err=%v", current, err)
 	}
+	malformed := &invalidEnvelopeTransport{RecordTransport: client}
+	if document, err := memory.CurrentOKFDocument(ctx, malformed, "documents", id); err == nil || document != "" {
+		t.Fatalf("invalid stored envelope returned document=%q err=%v", document, err)
+	}
+}
+
+type invalidEnvelopeTransport struct{ memory.RecordTransport }
+
+type incompleteDocumentTransport struct{ memory.RecordTransport }
+
+func (t *incompleteDocumentTransport) PullMemories(ctx context.Context, project string, req memory.PullRequest) (*memory.PullResponse, error) {
+	page, err := t.RecordTransport.PullMemories(ctx, project, req)
+	if err == nil && page != nil {
+		for i := range page.Memories {
+			page.Memories[i].OKF = nil
+		}
+	}
+	return page, err
+}
+
+func (t *invalidEnvelopeTransport) PullMemories(ctx context.Context, project string, req memory.PullRequest) (*memory.PullResponse, error) {
+	page, err := t.RecordTransport.PullMemories(ctx, project, req)
+	if err == nil && page != nil && len(page.Memories) > 0 {
+		page.Memories[0].ConceptHash = stringPointer(strings.Repeat("b", 64))
+	}
+	return page, err
 }
 
 func TestCurrentRecordRequiresCanonicalUUID(t *testing.T) {
 	if _, err := memory.CurrentRecord(t.Context(), nil, "records", "not-a-uuid"); err == nil || err.Error() != "memory ID must be a canonical UUID" {
 		t.Fatalf("invalid ID error=%v", err)
+	}
+}
+
+func TestStoreCurrentDefaultsToUserInGlobalScope(t *testing.T) {
+	_, client, _ := currentMemoryGateway(t, "global-store")
+	content := "global user memory"
+	result, err := memory.StoreCurrent(t.Context(), client, memory.GlobalScopeIdent, memory.StoreRequest{Content: content})
+	if err != nil || result.Action != "created" || result.GatewayMemoryID == nil {
+		t.Fatalf("global default store result=%+v err=%v", result, err)
+	}
+	current, err := memory.CurrentRecord(t.Context(), client, memory.GlobalScopeIdent, *result.GatewayMemoryID)
+	if err != nil || current.MemoryType != "user" || current.Content != content {
+		t.Fatalf("global current record=%+v err=%v", current, err)
 	}
 }
 

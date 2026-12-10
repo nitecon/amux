@@ -20,15 +20,11 @@ func Summary(ctx context.Context, directory, path string) (string, error) {
 	if path == "" {
 		path = "."
 	}
-	root := path
-	if !filepath.IsAbs(root) {
-		root = filepath.Join(directory, root)
-	}
-	root, err := filepath.Abs(root)
+	root, err := absoluteCheckoutPath(directory, path)
 	if err != nil {
 		return "", err
 	}
-	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+	if resolved, err := resolveFilesystemPath(root); err == nil {
 		root = resolved
 	}
 	if info, err := os.Stat(root); err == nil && info.Mode().IsRegular() {
@@ -36,13 +32,8 @@ func Summary(ctx context.Context, directory, path string) (string, error) {
 	}
 	files := make(map[string]int64)
 	err = walkCheckout(ctx, root, -1, func(relative string, entry os.DirEntry) {
-		full := filepath.Join(root, relative)
-		info, err := os.Stat(full)
-		if err != nil || !info.Mode().IsRegular() {
-			return
-		}
-		canonical, err := filepath.EvalSymlinks(full)
-		if err != nil || !withinDirectory(root, canonical) {
+		info, ok := checkoutFileInfo(root, relative)
+		if !ok {
 			return
 		}
 		files[filepath.ToSlash(relative)] = info.Size()
@@ -64,11 +55,7 @@ func Summary(ctx context.Context, directory, path string) (string, error) {
 		}
 		paths = append(paths, file)
 		totalSize += size
-		base := filepath.Base(file)
-		ext := strings.TrimPrefix(filepath.Ext(base), ".")
-		if strings.HasPrefix(base, ".") && !strings.Contains(base[1:], ".") {
-			ext = ""
-		}
+		ext := fileExtension(file)
 		if ext == "" {
 			continue
 		}
