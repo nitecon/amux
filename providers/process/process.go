@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,26 @@ type Process struct {
 }
 
 const stderrTailLimit = 64 << 10
+
+// Executable resolves the user-local binary directory for desktop launches.
+func Executable(name string) string {
+	if name == "" || filepath.Base(name) != name {
+		return name
+	}
+	if _, err := exec.LookPath(name); err == nil {
+		return name
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		file := name
+		if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(file), ".exe") {
+			file += ".exe"
+		}
+		if path, err := exec.LookPath(filepath.Join(home, ".local", "bin", file)); err == nil {
+			return path
+		}
+	}
+	return name
+}
 
 type stderrTail struct {
 	mu   sync.Mutex
@@ -105,7 +126,7 @@ func Start(ctx context.Context, options Options) (*Process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	command := exec.Command(options.Command[0], options.Command[1:]...)
+	command := exec.Command(Executable(options.Command[0]), options.Command[1:]...)
 	command.Dir = options.Directory
 	command.Env = options.Env
 	tail := &stderrTail{}
