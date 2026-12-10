@@ -206,7 +206,8 @@ func waitForTaskCheckout(ctx context.Context, client *gatewayclient.Client, run 
 			}
 		}
 		question := storage.CheckoutBlockQuestion(err.Error())
-		if !task.WaitingOnUser && question != lastQuestion && !gatewayclient.Retryable(err) && !errors.Is(err, storage.ErrTaskCheckoutPrerequisite) {
+		if !task.WaitingOnUser && question != lastQuestion && !gatewayclient.Retryable(err) &&
+			!errors.Is(err, storage.ErrTaskCheckoutPrerequisite) && !errors.Is(err, storage.ErrTaskCheckoutEvidence) {
 			if _, askErr := client.AskTaskQuestion(ctx, run.Project, task.ID, question, nil, &run.Owner); askErr == nil {
 				lastQuestion = question
 			} else {

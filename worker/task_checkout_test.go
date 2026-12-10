@@ -89,7 +89,18 @@ func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {
 	if err := remote.InsertProject(ctx, storage.Project{Ident: "receiver", ChannelName: "receiver", Kind: "adhoc"}); err != nil {
 		t.Fatal(err)
 	}
-	delegated, err := remote.DelegateTask(ctx, storage.TaskDelegationInput{SourceProject: pool.Project, TargetProject: "receiver", Title: "Inspect", Reporter: "test"}, nil)
+	parent, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "Operations parent", Reporter: "test"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.UpdateTaskWorkflow(ctx, pool.Project, parent.ID, storage.TaskWorkflowUpdate{
+		Status: "done", Changeset: json.RawMessage("null"), Policy: storage.TaskTransitionPolicy{HumanRequest: true},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	delegated, err := remote.DelegateTask(ctx, storage.TaskDelegationInput{
+		SourceProject: pool.Project, TargetProject: "receiver", Title: "Inspect", Reporter: "test", ParentID: &parent.ID,
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,12 +113,16 @@ func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {
 	if _, err := remote.TransitionTask(ctx, pool.Project, id, "in_progress", &slot.Owner); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := remote.BindTaskCheckout(ctx, pool.Project, id, storage.TaskCheckoutBinding{
-		Repository: "github.com/example/native-pool", Remote: "origin", Branch: "amux/" + id, Prefix: "amux/", DefaultBranch: "main", Published: true,
-	}, &slot.Owner); err != nil {
+	reason := "parent task " + parent.ID + " has no published checkout branch"
+	if err := remote.SetTaskCheckoutBlock(ctx, pool.Project, id, slot.Owner, reason); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := remote.AskTaskQuestion(ctx, pool.Project, id, storage.CheckoutBlockQuestion("previous execution could not clone"), nil, &slot.Owner); err != nil {
+	question, err := remote.AskTaskQuestion(ctx, pool.Project, id, storage.CheckoutBlockQuestion(reason), nil, &slot.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := remote.AnswerTaskQuestion(ctx, pool.Project, id, question.ID, "Inspect the completed delegation")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if lease, err := reserveLargeCheckout(ctx, client, pool.Project, pool.Directory, id, slot.Owner); err != nil || lease != nil {
@@ -117,9 +132,19 @@ func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {
 	if lease, err := waitForTaskCheckout(ctx, client, &run, id, nil); err != nil || lease != nil || run.Directory != pool.Directory {
 		t.Fatalf("inspection tried to provision a checkout: dir=%s lease=%v err=%v", run.Directory, lease, err)
 	}
-	source, err := client.Task(ctx, pool.Project, id)
-	if err != nil || source.WaitingOnUser || source.Status != "in_progress" {
+	source, err := client.TaskDetail(ctx, pool.Project, id)
+	if err != nil || source.Task.WaitingOnUser || source.Task.CheckoutBlock != nil || source.Task.Status != "in_progress" {
 		t.Fatalf("sender should be ready for inspection: %+v, %v", source, err)
+	}
+	foundAnswer := false
+	for _, comment := range source.Comments {
+		if comment.ID == answer.ID {
+			foundAnswer = true
+			break
+		}
+	}
+	if !foundAnswer {
+		t.Fatal("user answer is missing from the task available to the inspecting worker")
 	}
 	completed, err := remote.UpdateTaskWorkflow(ctx, pool.Project, id, storage.TaskWorkflowUpdate{
 		Status: "done", Changeset: json.RawMessage("null"),
