@@ -183,8 +183,11 @@ func runFixture() int {
 			if !stream("event-6", map[string]any{"type": "content_block_start", "index": 1, "content_block": map[string]any{"type": "tool_use", "id": "toolu-native-3", "name": "Write", "input": map[string]any{}}}) {
 				return 36
 			}
-			if !stream("event-7", map[string]any{"type": "content_block_delta", "index": 1, "delta": map[string]any{"type": "input_json_delta", "partial_json": `{"file_path":`}}) {
-				return 37
+			// A real tool input arrives as hundreds of fragments.
+			for range 500 {
+				if !stream("event-7", map[string]any{"type": "content_block_delta", "index": 1, "delta": map[string]any{"type": "input_json_delta", "partial_json": `{"file_path":`}}) {
+					return 37
+				}
 			}
 			if !send(map[string]any{"type": "assistant", "session_id": sessionID, "message": map[string]any{"id": "assistant-message-9", "content": []any{map[string]any{"type": "tool_use", "id": "toolu-native-3", "name": "Write", "input": map[string]any{"file_path": "fixture.txt"}}}}}) {
 				return 38
@@ -261,7 +264,8 @@ func TestNativeStreamJSONAndExactResume(t *testing.T) {
 	deltaTexts := map[string]bool{}
 	messageIDs := map[string]bool{}
 	toolIDs := map[string]bool{}
-	toolUpdate, snapshot, seenResult, seenInit := false, false, false, false
+	toolInput, snapshot, seenResult, seenInit := false, false, false, false
+	toolEvents := 0
 	blankContent := false
 	for !seenResult {
 		select {
@@ -274,9 +278,11 @@ func TestNativeStreamJSONAndExactResume(t *testing.T) {
 				snapshot = event.MessageID == "assistant-message-9" && event.Text == "hello world"
 				messageIDs[event.MessageID] = true
 			case "tool_call":
+				toolEvents++
 				toolIDs[event.ToolCallID] = true
+				toolInput = toolInput || strings.Contains(string(event.Data), `"input":{"file_path":"fixture.txt"}`)
 			case "tool_update":
-				toolUpdate = event.ToolCallID == "toolu-native-3" && len(event.Data) != 0
+				toolEvents++
 			case "content":
 				blankContent = true
 			case "turn_completed":
@@ -288,8 +294,8 @@ func TestNativeStreamJSONAndExactResume(t *testing.T) {
 			t.Fatal("terminal result was not delivered")
 		}
 	}
-	if !deltaTexts["hello "] || !deltaTexts["world"] || !seenInit || !snapshot || len(messageIDs) != 1 || !toolUpdate || !toolIDs["toolu-native-3"] || blankContent {
-		t.Fatalf("stream mapping deltas=%v messages=%v toolIDs=%v update=%v snapshot=%v init=%v blankContent=%v", deltaTexts, messageIDs, toolIDs, toolUpdate, snapshot, seenInit, blankContent)
+	if !deltaTexts["hello "] || !deltaTexts["world"] || !seenInit || !snapshot || len(messageIDs) != 1 || !toolInput || toolEvents != 2 || !toolIDs["toolu-native-3"] || blankContent {
+		t.Fatalf("stream mapping deltas=%v messages=%v toolIDs=%v toolInput=%v toolEvents=%d snapshot=%v init=%v blankContent=%v", deltaTexts, messageIDs, toolIDs, toolInput, toolEvents, snapshot, seenInit, blankContent)
 	}
 	select {
 	case <-session.Done():
