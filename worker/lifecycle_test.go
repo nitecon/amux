@@ -26,6 +26,10 @@ import (
 )
 
 func lifecycleGatewayFixture(t *testing.T, intercept func(http.Handler) http.Handler) (*storage.Store, *storage.Store, *gatewayclient.Client, storage.WorkerRun, *storage.Conversation) {
+	return lifecycleGatewayProviderFixture(t, intercept, "codex")
+}
+
+func lifecycleGatewayProviderFixture(t *testing.T, intercept func(http.Handler) http.Handler, provider string) (*storage.Store, *storage.Store, *gatewayclient.Client, storage.WorkerRun, *storage.Conversation) {
 	t.Helper()
 	ctx := t.Context()
 	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
@@ -40,7 +44,7 @@ func lifecycleGatewayFixture(t *testing.T, intercept func(http.Handler) http.Han
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}
+	owner := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: provider, OS: "linux"}
 	thread, err := remote.CreateConversation(ctx, "demo", task.ID, &owner)
 	if err != nil {
 		t.Fatal(err)

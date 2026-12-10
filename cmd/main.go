@@ -84,7 +84,7 @@ func newCommand() *cli.Command {
 			}
 			return startDesktop(ctx, cmd)
 		},
-		Commands: []*cli.Command{updateCommand(), fleetCommand(), conversationCommand(),
+		Commands: []*cli.Command{updateCommand(), fleetCommand(), conversationCommand(), scheduleCommand(),
 			toolsCommand(),
 			memoryCommand(),
 			{

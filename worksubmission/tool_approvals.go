@@ -74,13 +74,9 @@ func LoadDirectoryToolApprovals(path, directory string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read directory tool approvals: %w", err)
 	}
-	raw, exists := root[directoryToolApprovalsKey]
-	if !exists {
-		return global, nil
-	}
-	var entries []DirectoryToolApproval
-	if err := json.Unmarshal(raw, &entries); err != nil {
-		return nil, fmt.Errorf("directory tool approvals must be a list: %w", err)
+	entries, err := decodeDirectoryToolApprovals(root)
+	if err != nil {
+		return nil, err
 	}
 	for _, entry := range entries {
 		if entry.Directory == canonical {
@@ -97,11 +93,9 @@ func AddDirectoryToolApproval(path, directory, rule string) error {
 		return errors.New("tool approval directory must be absolute")
 	}
 	return updateToolApproval(path, rule, directoryToolApprovalsKey, func(root map[string]json.RawMessage, _ []string, rule string) (any, bool, error) {
-		var entries []DirectoryToolApproval
-		if raw, exists := root[directoryToolApprovalsKey]; exists {
-			if err := json.Unmarshal(raw, &entries); err != nil {
-				return nil, false, fmt.Errorf("refusing to overwrite invalid directory tool approvals: %w", err)
-			}
+		entries, err := decodeDirectoryToolApprovals(root)
+		if err != nil {
+			return nil, false, fmt.Errorf("refusing to overwrite invalid directory tool approvals: %w", err)
 		}
 		for i := range entries {
 			if entries[i].Directory == canonical {
@@ -147,16 +141,118 @@ func AddToolApproval(path, rule string) error {
 	})
 }
 
-// updateToolApproval validates path and rule, locks the shared preferences
-// document, verifies existing tool approvals, and lets mutate compute the
-// replacement value for key before atomically writing the preferences root.
-func updateToolApproval(path, rule, key string, mutate func(root map[string]json.RawMessage, rules []string, rule string) (any, bool, error)) error {
-	if path == "" {
-		return errors.New("work preferences path is required")
+// SavedToolApprovals lists every saved rule for display: the global rules
+// under an empty Directory, then each stored directory entry as written.
+func SavedToolApprovals(path string) ([]DirectoryToolApproval, error) {
+	global, err := LoadToolApprovals(path)
+	if err != nil || path == "" {
+		return nil, err
 	}
+	var saved []DirectoryToolApproval
+	if len(global) > 0 {
+		saved = append(saved, DirectoryToolApproval{Rules: global})
+	}
+	root, err := readPreferencesRoot(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return saved, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read directory tool approvals: %w", err)
+	}
+	entries, err := decodeDirectoryToolApprovals(root)
+	if err != nil {
+		return nil, err
+	}
+	return append(saved, entries...), nil
+}
+
+func decodeDirectoryToolApprovals(root map[string]json.RawMessage) ([]DirectoryToolApproval, error) {
+	raw, exists := root[directoryToolApprovalsKey]
+	if !exists {
+		return nil, nil
+	}
+	var entries []DirectoryToolApproval
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil, fmt.Errorf("directory tool approvals must be a list: %w", err)
+	}
+	return entries, nil
+}
+
+// ReplaceToolApproval changes one saved rule to replacement, or removes it when
+// replacement is empty. directory is the stored directory exactly as listed by
+// SavedToolApprovals; an empty directory selects the global rules.
+func ReplaceToolApproval(path, directory, rule, replacement string) error {
+	replacement = strings.TrimSpace(replacement)
+	if replacement != "" {
+		if err := validateToolApprovalRule(replacement); err != nil {
+			return err
+		}
+	}
+	missing := errors.New("tool approval rule is no longer saved")
+	if directory == "" {
+		return changeToolApprovals(path, toolApprovalsKey, func(_ map[string]json.RawMessage, rules []string) (any, bool, error) {
+			updated, found := replaceRule(rules, rule, replacement)
+			if !found {
+				return nil, false, missing
+			}
+			return updated, true, nil
+		})
+	}
+	return changeToolApprovals(path, directoryToolApprovalsKey, func(root map[string]json.RawMessage, _ []string) (any, bool, error) {
+		entries, err := decodeDirectoryToolApprovals(root)
+		if err != nil {
+			return nil, false, fmt.Errorf("refusing to overwrite invalid directory tool approvals: %w", err)
+		}
+		for i := range entries {
+			if entries[i].Directory != directory {
+				continue
+			}
+			updated, found := replaceRule(entries[i].Rules, rule, replacement)
+			if !found {
+				continue
+			}
+			entries[i].Rules = updated
+			if len(updated) == 0 {
+				entries = slices.Delete(entries, i, i+1)
+			}
+			return entries, true, nil
+		}
+		return nil, false, missing
+	})
+}
+
+// replaceRule swaps rule for replacement, or deletes it when replacement is
+// empty or already present elsewhere in rules.
+func replaceRule(rules []string, rule, replacement string) ([]string, bool) {
+	i := slices.Index(rules, rule)
+	if i < 0 {
+		return nil, false
+	}
+	if replacement == "" || (replacement != rule && slices.Contains(rules, replacement)) {
+		return slices.Delete(rules, i, i+1), true
+	}
+	rules[i] = replacement
+	return rules, true
+}
+
+// updateToolApproval validates rule, then lets mutate compute the replacement
+// value for key under changeToolApprovals.
+func updateToolApproval(path, rule, key string, mutate func(root map[string]json.RawMessage, rules []string, rule string) (any, bool, error)) error {
 	rule = strings.TrimSpace(rule)
 	if err := validateToolApprovalRule(rule); err != nil {
 		return err
+	}
+	return changeToolApprovals(path, key, func(root map[string]json.RawMessage, rules []string) (any, bool, error) {
+		return mutate(root, rules, rule)
+	})
+}
+
+// changeToolApprovals locks the shared preferences document, verifies existing
+// tool approvals, and lets mutate compute the replacement value for key before
+// atomically writing the preferences root.
+func changeToolApprovals(path, key string, mutate func(root map[string]json.RawMessage, rules []string) (any, bool, error)) error {
+	if path == "" {
+		return errors.New("work preferences path is required")
 	}
 	unlock, err := lockPreferences(path)
 	if err != nil {
@@ -173,7 +269,7 @@ func updateToolApproval(path, rule, key string, mutate func(root map[string]json
 	if err != nil {
 		return fmt.Errorf("refusing to overwrite invalid tool approvals: %w", err)
 	}
-	value, changed, err := mutate(root, rules, rule)
+	value, changed, err := mutate(root, rules)
 	if err != nil || !changed {
 		return err
 	}
