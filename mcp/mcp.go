@@ -239,7 +239,11 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 			if isMemoryExtra(name) {
 				return callMemoryExtra(callCtx, memoryClient, memoryProject, name, args), nil
 			}
-			return callNativeMemory(callCtx, memoryClient, memoryProject, name, args), nil
+			provider := origin.Provider
+			if provider == "" {
+				provider = os.Getenv("AMUX_AGENT_PROVIDER")
+			}
+			return callNativeMemory(callCtx, memoryClient, memoryProject, provider, name, args), nil
 		}
 		if name == "knowledge_refs" {
 			return callCodeRefs(callCtx, indexGateway, project, runner.workingDirectory(), args), nil

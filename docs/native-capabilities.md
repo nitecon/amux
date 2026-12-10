@@ -210,7 +210,9 @@ item receipts, with no automatic retry. Global scope uses `--scope global`.
 Memory `list` and `recall` accept `--agent` to match the descriptive agent in
 a verified current snapshot or current plain-import metadata. Stale source
 metadata is ignored; conflicting current sources produce an error. An
-authenticated execution ID is separate from this descriptive field.
+authenticated execution ID is separate from this descriptive field. MCP
+`memory_store` records the session's provider, such as `claude` or `codex`, as
+the descriptive agent when the call names none.
 
 Native `memory store` creates a fresh structured record and a known zero
 access baseline in one transaction, including deterministic title, description
@@ -642,7 +644,9 @@ carried forward; forwarded source metadata still identifies the stored origin,
 not the CLI user as a new editor.
 
 `amux memory projects` lists gateway project IDs, live memory counts, and latest
-server revisions from the scope counters. A previously used scope can remain
+server revisions from the scope counters. A live count uses the same
+definition of current as `list`: it leaves out tombstones and imported records
+that a later memory superseded. A previously used scope can remain
 with zero live records, without retaining deleted IDs or bodies. It omits
 scopes that have never had memories. Unlike the legacy local command, it
 does not include unsynced local or unscoped records, infer a project from the
