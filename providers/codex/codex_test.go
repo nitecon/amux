@@ -14,6 +14,8 @@ import (
 
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers/rpc"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 func TestNativeCodexFixture(t *testing.T) {
@@ -201,8 +203,12 @@ func TestNativeCodexFixture(t *testing.T) {
 }
 
 func TestCodexResumeOtherErrorsAreNotMissingThread(t *testing.T) {
+	previous := log.Logger
+	defer func() { log.Logger = previous }()
 	for _, fixture := range []string{"other-thread", "other-code", "auth"} {
 		t.Run(fixture, func(t *testing.T) {
+			var logs bytes.Buffer
+			log.Logger = zerolog.New(&logs)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			session, err := Start(ctx, Config{Directory: t.TempDir(), ResumeID: "saved-thread", Command: []string{os.Args[0], "-test.run=^TestNativeCodexFixture$"}, Env: append(os.Environ(), "AMUX_CODEX_FIXTURE=1", "AMUX_CODEX_MISSING="+fixture)}, func(context.Context, conversation.Event) error { return nil })
@@ -212,6 +218,12 @@ func TestCodexResumeOtherErrorsAreNotMissingThread(t *testing.T) {
 			}
 			if err == nil || errors.Is(err, ErrMissingThread) {
 				t.Fatalf("incorrect missing thread classification: %v", err)
+			}
+			if fixture != "other-code" && (!strings.Contains(logs.String(), "unrecognized wording") || !strings.Contains(logs.String(), "saved-thread")) {
+				t.Fatalf("near-miss not logged: %s", logs.String())
+			}
+			if fixture == "other-code" && logs.Len() != 0 {
+				t.Fatalf("unexpected near-miss log: %s", logs.String())
 			}
 		})
 	}

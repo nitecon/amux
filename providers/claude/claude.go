@@ -28,6 +28,9 @@ type Config struct {
 	CancelTimeout       time.Duration
 }
 
+// ErrMissingSession identifies a failed resume of the requested native session.
+var ErrMissingSession = errors.New("Claude native session is missing")
+
 const sessionSettings = `{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false,"permissions":{"allow":["mcp__amux__*"],"deny":["TaskCreate","TaskGet","TaskList","TaskUpdate","TodoWrite"]}}`
 
 type controlRequest struct {
@@ -59,6 +62,7 @@ type Session struct {
 	eventMu       sync.Mutex
 	writeGate     chan struct{}
 	id            string
+	resumeID      string
 	active        *turn
 	pending       map[string]controlRequest
 	closed        bool
@@ -95,6 +99,7 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 	}
 	command = appendMCPConfig(command, config.MCP)
 	command = append(command, "--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host")
+	resumeID := config.ResumeID
 	if config.ResumeID != "" {
 		command = append(command, "--resume", config.ResumeID)
 	} else {
@@ -110,6 +115,7 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 	writeGate := make(chan struct{}, 1)
 	writeGate <- struct{}{}
 	s := &Session{ctx: sessionCtx, cancel: sessionCancel, process: child, sink: sink, id: config.ResumeID, pending: map[string]controlRequest{}, readerDone: make(chan struct{}), writeGate: writeGate, toolByBlock: map[int]string{}, openTimeout: config.OpenTimeout, cancelTimeout: config.CancelTimeout}
+	s.resumeID = resumeID
 	if s.openTimeout <= 0 {
 		s.openTimeout = 15 * time.Second
 	}
@@ -425,17 +431,18 @@ func readErrOrClosed(err error) error {
 
 func (s *Session) handleLine(line []byte) error {
 	var message struct {
-		Type      string          `json:"type"`
-		Subtype   string          `json:"subtype"`
-		SessionID string          `json:"session_id"`
-		UUID      string          `json:"uuid"`
-		RequestID string          `json:"request_id"`
-		Request   json.RawMessage `json:"request"`
-		Response  json.RawMessage `json:"response"`
-		Event     json.RawMessage `json:"event"`
-		Message   json.RawMessage `json:"message"`
-		Result    string          `json:"result"`
-		IsError   bool            `json:"is_error"`
+		Type                 string          `json:"type"`
+		Subtype              string          `json:"subtype"`
+		SessionID            string          `json:"session_id"`
+		UUID                 string          `json:"uuid"`
+		RequestID            string          `json:"request_id"`
+		Request              json.RawMessage `json:"request"`
+		Response             json.RawMessage `json:"response"`
+		Event                json.RawMessage `json:"event"`
+		Message              json.RawMessage `json:"message"`
+		Result               string          `json:"result"`
+		IsError              bool            `json:"is_error"`
+		StartupFailureReason string          `json:"startup_failure_reason"`
 	}
 	if err := json.Unmarshal(line, &message); err != nil {
 		return fmt.Errorf("invalid Claude stream-json frame: %w", err)
@@ -496,6 +503,9 @@ func (s *Session) handleLine(line []byte) error {
 	case "user":
 		return s.handleUser(message.SessionID, message.Message)
 	case "result":
+		if s.resumeID != "" && message.SessionID == s.resumeID && message.IsError && message.StartupFailureReason == "resume_target_not_found" {
+			return fmt.Errorf("%w: %s", ErrMissingSession, s.resumeID)
+		}
 		if message.SessionID == "" || message.SessionID != s.ID() {
 			return fmt.Errorf("Claude result belongs to a different session")
 		}
