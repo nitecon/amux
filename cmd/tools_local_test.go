@@ -9,6 +9,7 @@ import (
 )
 
 func TestToolsLocalCLIWithoutGatewayOrHelpers(t *testing.T) {
+	t.Setenv("AMUX_GATEWAY_PROJECT", "")
 	home, root, helpers := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -120,6 +121,7 @@ func TestToolsLocalCLIWithoutGatewayOrHelpers(t *testing.T) {
 }
 
 func TestToolsLocalCLINoGitOrConfiguration(t *testing.T) {
+	t.Setenv("AMUX_GATEWAY_PROJECT", "")
 	home, root := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)

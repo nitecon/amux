@@ -456,7 +456,10 @@ read a verified tracked import's recorded destination scope as local data;
 inconsistent import scopes are rejected and never become gateway authority.
 CLI index, search, name-only symbol, knowledge and graph commands also use a
 fresh local snapshot when `--project` is omitted. Supplying a project selects
-the authenticated gateway path; an explicitly empty project is rejected. The
+the authenticated gateway path; an explicitly empty project is rejected.
+`knowledge get` and `knowledge graph` instead resolve the project as described
+under "Current native retrieval and peers" and use a local snapshot only when
+no project can be resolved. The
 explicit `knowledge --import-directory` view reads only that local import and
 uses a supplied project solely to check its recorded scope.
 
@@ -638,7 +641,9 @@ chooses `--scope global`, which rejects `--project`. They emit JSON. IDs are
 exact canonical gateway UUIDs, not legacy local IDs. `get` also accepts prefixes
 of at least four characters and batches of up to 100 inputs, with explicit
 misses and ambiguities; without `--project` or `--scope` it looks in every scope
-the caller may read, and with either flag only in that scope. `move` and `copy`
+the caller may read. With either flag that scope is searched first and decides
+a prefix shared across scopes, and an ID or prefix missing there is then looked
+up in the other readable scopes. `move` and `copy`
 default an omitted `--source-project` or `--target-project` to the resolved
 project. Listing
 and prefix lookup follow revision pages; writes

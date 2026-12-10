@@ -36,7 +36,7 @@ func memoryRecordCommands() []*cli.Command {
 		},
 		{
 			Name: "get", Usage: "Fetch current gateway memories by ID or prefix", ArgsUsage: "MEMORY_ID [MEMORY_ID...]",
-			Description: "Resolve 1–100 IDs or prefixes. Without --project or --scope the lookup covers every scope this caller may read; either flag limits it to that scope. One successful ID emits a record; batches emit ordered results with per-item errors.",
+			Description: "Resolve 1–100 IDs or prefixes. Without --project or --scope the lookup covers every scope this caller may read. With either flag that scope is searched first and decides a prefix shared across scopes; an ID or prefix missing there is then looked up in the other readable scopes. One successful ID emits a record; batches emit ordered results with per-item errors.",
 			Flags:       memoryScopeFlags(),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if err := memory.ValidateScopedLookupIDs(cmd.Args().Slice()); err != nil {
@@ -69,15 +69,16 @@ func memoryRecordCommands() []*cli.Command {
 					return err
 				}
 				if cmd.Args().Len() == 1 && memory.ValidateRecordID(cmd.Args().First()) == nil {
-					record, err := gateway.GetMemory(ctx, project, cmd.Args().First())
-					if err != nil {
-						return err
+					if record, err := gateway.GetMemory(ctx, project, cmd.Args().First()); err == nil {
+						return writeMemoryJSON(cmd, record)
 					}
-					return writeMemoryJSON(cmd, record)
 				}
-				results, err = memory.GetScopedCurrentIDs(ctx, gateway, project, cmd.Args().Slice())
+				results, err = memory.GetPreferredCurrentIDs(ctx, gateway, project, cmd.Args().Slice())
 				if results == nil {
 					return err
+				}
+				if err == nil && len(results) == 1 && results[0].Memory == nil {
+					return fmt.Errorf("%s: %s", results[0].Input, results[0].Error)
 				}
 				var output any = results
 				if len(results) == 1 && results[0].Memory != nil {

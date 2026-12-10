@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/identity/agent"
@@ -43,4 +44,14 @@ func NativeSessionContext(ctx context.Context, project, agentID string, requireB
 		return "", nil, fmt.Errorf("bound Amux worker project is required; run this command inside a worker")
 	}
 	return project, normalized, nil
+}
+
+// OptionalProject selects the gateway project for commands that also work on a
+// local snapshot. It returns an empty project when none is selected.
+func OptionalProject(ctx context.Context, explicit string) (string, error) {
+	project, err := worktrees.ResolveProject(ctx, explicit)
+	if errors.Is(err, worktrees.ErrNoProject) {
+		return "", nil
+	}
+	return project, err
 }

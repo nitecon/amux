@@ -99,8 +99,15 @@ func TestMemoryCommandsResolveProjectWithoutFlag(t *testing.T) {
 			t.Fatalf("get %s output=%q err=%v", id, output, err)
 		}
 	}
-	if output, err = runMemoryCLI(ctx, "memory", "get", "--project", "alpha", foreign); err == nil {
-		t.Fatalf("explicit scope crossed projects: %q", output)
+	// A wrong explicit project still finds a full ID or unique prefix.
+	for _, id := range []string{foreign, "bbbb"} {
+		output, err = runMemoryCLI(ctx, "memory", "get", "--project", "alpha", id)
+		if err != nil || json.Unmarshal([]byte(output), &record) != nil || record.ID != foreign || record.ProjectIdent != "beta" {
+			t.Fatalf("get --project alpha %s output=%q err=%v", id, output, err)
+		}
+	}
+	if output, err = runMemoryCLI(ctx, "memory", "get", "--project", "alpha", "cccc3333-0000-4000-8000-000000000003"); err == nil || output != "" {
+		t.Fatalf("missing scoped ID output=%q err=%v", output, err)
 	}
 	if output, err = runMemoryCLI(ctx, "memory", "get", "cccc3333-0000-4000-8000-000000000003"); err == nil || output != "" {
 		t.Fatalf("missing ID output=%q err=%v", output, err)
