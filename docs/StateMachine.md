@@ -452,8 +452,13 @@ Rules carried over from the desktop:
   OS, goal and project eligibility still apply. Existing task-change and comment
   release-guard resets still apply. Revoked conversations retain
   transcripts but cannot resume, claim new prompts or mutate tasks. Native pools
-  stop and join the old provider before freeing its slot. Amux does not track
-  agent-created worktrees, so cleanup remains the creator's responsibility until explicit task/worktree registration exists.
+  stop and join the old provider before freeing its slot. Configured clients
+  reconcile managed worktrees on gateway broadcasts, startup, reconnect and
+  every five minutes, without agent participation. Open tasks (including User
+  review) and parents with open descendants retain their worktrees; closed-task
+  worktrees are removed only when unused, clean and remotely recoverable.
+  Unmanaged worktrees remain outside automatic cleanup (see
+  [worktree cleanup](worktrees.md#cleanup)).
   Queued reservations use the same ping/release schedule but stay `todo` until
   explicitly claimed; unrelated owner output cannot promote or renew them.
   Releasing an unstarted reservation does not exclude its owner from later
