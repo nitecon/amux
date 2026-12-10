@@ -161,6 +161,7 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	}
 	cancel()
 	ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 
 	// A historical review of the same parent must see the submitted revision,
 	// even after both the unrelated upstream change and the follow-up landed.
