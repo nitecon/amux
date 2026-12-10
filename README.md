@@ -147,6 +147,7 @@ To run the server itself without a desktop, see the
 | Stop approving the same command | Choose **Always allow…** on a permission card. See [tool approval rules](docs/Operations.md#tool-approval-rules). |
 | Choose how agents publish work | Direct commit and push, or a pull request per task, under **Work submission settings**. |
 | Turn automatic reviews on or off | **Server plugin settings** in the desktop app. |
+| Run a saved task on a cron schedule | `amux schedule add`. See [scheduled tasks](docs/Operations.md#scheduled-tasks). |
 | Host a server for a team | [Deployment guide](deploy/README.md): systemd, Docker, and mTLS enrollment. |
 
 ## How it fits together

@@ -405,6 +405,70 @@ executable directly. This explicit conversation mode does not yet implement
 full routing, project discovery, delegation,
 or the remaining MCP catalog. Headless worker capability parity is still incomplete.
 
+## Scheduled tasks
+
+A schedule saves a task for one project and starts a new copy of it at each
+occurrence of a cron expression. The server keeps the schedule and checks it on
+its one-second clock, so no host crontab or wrapper script is involved. Each
+started task is ordinary queued work: it is unowned and auto-routed, an
+enrolled worker pool for the project picks it up through normal assignment, and
+the worker runs it in its own task conversation with its own execution identity
+and session-scoped MCP tools (`task_get`, `task_comment`, `submit_work`,
+`task_done`, and the rest).
+
+Manage schedules from any machine with a configured client profile
+(`~/.amux/config.yaml`). Every command prints JSON.
+
+```sh
+~/amux/amux schedule add --project sre --name hourly-loop \
+  --cron "0 * * * *" --timezone America/New_York \
+  --title "SRE hourly loop" \
+  --specification-file /path/to/specification.md \
+  --label os:linux
+~/amux/amux schedule list --project sre
+~/amux/amux schedule runs --project sre --name hourly-loop --limit 24
+~/amux/amux schedule pause --project sre --name hourly-loop
+~/amux/amux schedule resume --project sre --name hourly-loop
+~/amux/amux schedule remove --project sre --name hourly-loop
+```
+
+`--cron` takes a five-field expression (minute, hour, day of month, month, day
+of week) or a descriptor such as `@hourly` or `@daily`. `--timezone` is an IANA
+name and defaults to `UTC`. Pass the task text with `--specification` or
+`--specification-file`; write it so that a worker with no other context can
+complete one run, for example by naming the checked-in instructions to follow.
+Each started task carries that text followed by `schedule:` and
+`scheduled_for:` lines. Labels apply to every started task, so `os:linux`
+restricts runs to Linux workers. A schedule cannot be edited in place: remove
+it and add it again. Names are unique within a project, and `add` refuses an
+existing name, so repeating a setup command never re-enables a paused schedule.
+
+At each occurrence the server records exactly one outcome:
+
+| Outcome | Meaning |
+| --- | --- |
+| `started` | A new task was created. `task_id` and the task's current `task_status` are listed. |
+| `skipped_overlap` | The task from the previous run is still `todo`, `in_progress`, or `stalled`, so no task was created. A run parked in user review does not block the next one. |
+| `missed` | The server first saw the occurrence more than five minutes late, usually after downtime. All occurrences missed in that gap are recorded as one entry and none is replayed. |
+| `failed` | The task could not be created, for example because the project is archived. `detail` gives the reason. |
+
+Completed tasks are never reopened; every run has its own task, comments, and
+conversation transcript. `pause` stops new runs until `resume`, which continues
+from the next occurrence without catching up and survives server restarts. A
+task that is already running is not affected by pausing. `remove` deletes the
+schedule and its run records and keeps the tasks it started. The newest 500 run
+records are kept per schedule.
+
+To follow a schedule, use `schedule runs` for outcomes and task IDs, the task
+board or `amux conversation export --project sre --id TASK_UUID` for what a run
+did, and the server log (`journalctl -u amux-server`) for one
+`task schedule occurrence settled` line per occurrence. If runs stay `todo`,
+check that an enrolled worker pool for the project is connected and matches
+the task's OS label.
+
+Schedules require a gateway and a client CLI from the first release after
+v0.13.5. Workers need no change beyond the enrolled pool they already run.
+
 ## Worker pools
 
 Native worker pools advertise stable slots and consume ordinary and review assignments.
