@@ -8,16 +8,42 @@ The compatibility baseline is the checksum-pinned `agent-tools` v2.0.0 and `memo
 
 ## Storage and execution boundaries
 
-The Amux Go gateway database is the authoritative store for persistent tool data. Memory records and their search indexes, persisted code indexes, and any knowledge records or graph edges that require persistence belong in that database. Scope stored records to the gateway project and apply the existing authorization rules, including explicit access to global memory. Desktop, headless workers, and the standard CLI access persistent data through enrolled gateway APIs. Reuse [gateway memory storage and routes](../gateway/gateway_memories.go).
+All replacement agent-tools functionality belongs in one Go package at `tools/`.
+All memory functionality belongs in one Go package at `memory/`. CLI, MCP, and
+gateway handlers call these packages; they do not own separate implementations.
+Do not introduce `tools-client`, `tools-runtime`, or equivalent sibling packages.
+The retirement scope includes the broken functionality of both original
+applications, including their CLI and skill workflows, beyond the twelve tools
+already exposed through MCP. Inventory those surfaces before removing either
+application. Stabilize providers and task checkouts before cutting over tools.
 
-The checkout remains the source for file contents, Markdown, and file-backed OKF. Run format parsing, document lookup, and OKF graph traversal natively when the checkout provides everything needed for the correct result. Those operations should also work with the gateway disconnected. When a lookup needs persisted resources, edges, or indexes, use the gateway database. Any client-side scratch state is rebuildable. Existing client databases and indexes are migration sources.
+Keep persistence in `storage/`, limited to CRUD. Domain validation, parsing,
+indexing, retrieval/ranking, and orchestration belong in `tools/` or `memory/`.
+
+Project identity comes from the authenticated gateway binding. Code lookups
+must use the selected execution checkout and identify the revision or content
+indexed there. Memory scope must survive a task worktree being moved or removed.
+
+Current memory records, aggregate access counts and rebuildable search/code
+indexes use gateway SQLite. Repository knowledge and its version history use
+project files and Git; do not add canonical resource/version/history tables.
+Scope gateway records to authenticated projects and explicit global memory.
+Desktop, headless workers and the CLI reuse enrolled gateway APIs and the
+existing [memory storage and routes](../gateway/gateway_memories.go).
+
+The checkout is the source for file contents, Markdown and Git-backed OKF.
+Parsing, document lookup and file-backed graph traversal also work with the
+gateway disconnected. Gateway indexes are derived views of verified checkout
+content. Existing client databases are read-only import sources until verified
+import and delegated cleanup. Shared working context is replaced by the
+current task's details and comments. Go regexp is the selected regex contract.
 
 | Tools | Data source |
 |---|---|
 | `code_read`, `doc_outline`, `doc_section`, `code_symbols` | Native reads and parsing against the selected checkout. |
 | `code_symbol` | Native parsing for a specific file. Use the gateway index for project-wide lookup when persistence is required. |
 | `code_search` | Use the gateway for persisted project indexes. Evaluate file-backed OKF natively where its data is sufficient, and verify mixed results against the reference. |
-| `knowledge_get`, `knowledge_graph` | Use native OKF files and links first when they supply the full result. Read and write persisted knowledge records or relationships through the gateway where required. |
+| `knowledge_get`, `knowledge_graph` | Use Git-backed OKF files and links, with rebuildable indexes where needed. Git supplies history. |
 | `memory_store`, `memory_get`, `memory_update`, `memory_search` | Store and retrieve through the gateway memory service. Run persistent index maintenance and search against gateway-owned data. |
 
 ## Compatibility and validation rules
@@ -95,10 +121,17 @@ Verify a fresh enrolled client on another machine can retrieve the same project 
 **Preflight.** YAGNI requires inventorying the legacy data and importing only durable records needed for the shipped tools. DRY requires reuse of the code indexer, native OKF parser, and migration reporting conventions from Milestone 6. KISS favors rebuilding derived indexes from the mapped checkout and importing only durable records that cannot be recovered from source.
 
 - Add `amux --migrate tools` to the standard CLI. Discover the existing agent-tools data and associated checkout, or accept an explicit source. Resolve the gateway project before writing. Report imported, skipped, rebuilt, and conflicted records.
-- Preserve durable resource IDs, metadata, and relationships required for parity. Keep source-backed OKF in its existing files when native reads reproduce the result. Import database-backed knowledge and any indispensable index metadata into the gateway database. Rebuild disposable symbol and search caches against the matching checkout and report data with no recoverable source.
+- Preserve durable resource IDs, metadata and relationships. Keep source-backed
+  OKF in its existing files where possible. Import database-backed knowledge
+  into project files with Git history, without new resource/version tables.
+  Rebuild disposable symbol/search caches from the matching checkout and report
+  records with no recoverable source. Exclude the retired shared working context.
 - Verify by executing the pinned agent-tools against a real legacy fixture, running the migration command, and comparing symbol lookup, search, knowledge cards, and graph traversal from native MCP. Cover file-backed OKF with the gateway disconnected and durable knowledge from a clean enrolled client with no legacy cache. Repeat the migration and verify the source files and legacy store stay unchanged.
 
-Both commands must report the selected source and gateway project before importing, summarize partial failures, and be safe to retry. The Go gateway must enforce authorization and reject ambiguous mappings and unauthorized global writes.
+Both commands report the selected source and project, summarize partial
+failures and support retries. Enforce authorization and reject ambiguous
+mappings and unauthorized global writes. Reconcile IDs, content, metadata,
+relationships and counts before delegating legacy cleanup to its owning project.
 
 ## Milestone 8 — Cutover and release
 

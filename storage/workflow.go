@@ -20,7 +20,7 @@ var ErrTaskGuidedQuestion = errors.New("task mutation confirmation required")
 type TaskGuidedQuestion struct{ TaskID string }
 
 func (e *TaskGuidedQuestion) Error() string {
-	return fmt.Sprintf("Did this task mutate any files?\nTask: %s\nThe task has not moved. If files were mutated, run `amux set-task %s software` (MCP `task_confirm_mutation`), then follow the changeset instruction. If no files were mutated, run `amux set-changeset %s null` (MCP `task_set_changeset` with changeset null).", e.TaskID, e.TaskID, e.TaskID)
+	return fmt.Sprintf("Did this task mutate any files?\nTask: %s\nThe task has not moved. If files were mutated, call `task_confirm_mutation` with `id: %s`, then call `task_set_changeset` with `id: %s` and `changeset: [every changed path]`. If no files were mutated, call `task_set_changeset` with `id: %s` and `changeset: null`.", e.TaskID, e.TaskID, e.TaskID, e.TaskID)
 }
 func (e *TaskGuidedQuestion) Unwrap() error { return ErrTaskGuidedQuestion }
 
@@ -429,7 +429,7 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 				}
 				return requestTaskMerge(ctx, tx, t)
 			}
-			if nextType == "software" && !hasLabel(t.Labels, "task-review") && !(t.Kind == "delegated" && t.DelegationReady) {
+			if !human && nextType == "software" && !hasLabel(t.Labels, "task-review") && !(t.Kind == "delegated" && t.DelegationReady) {
 				binding, err := readTaskCheckoutBinding(ctx, tx, t.ProjectIdent, t.ID)
 				if err != nil {
 					return nil, err
@@ -596,7 +596,7 @@ func (s *Store) ConfirmTaskWorkflow(ctx context.Context, project, id string, inp
 		return TaskConfirmationResult{}, fmt.Errorf("%w: supply mutation confirmation or a changeset, not both", ErrTaskConflict)
 	}
 	if input.TaskType != nil && *input.TaskType != "software" {
-		return TaskConfirmationResult{}, fmt.Errorf("%w: set-task confirms software mutation only; for no changes use set-changeset null", ErrTaskConflict)
+		return TaskConfirmationResult{}, fmt.Errorf("%w: task_confirm_mutation confirms software mutation only; for no changes call task_set_changeset with changeset null", ErrTaskConflict)
 	}
 	if input.Changeset != nil {
 		if _, err := ValidateChangeset(input.Changeset); err != nil {

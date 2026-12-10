@@ -37,6 +37,8 @@ jobs:
       CGO_ENABLED: '1'
       AMUX_BUNDLED_DIR: ${{ github.workspace }}/target/bundled
       AMUX_BUNDLED_CONTRACT_DIR: ${{ github.workspace }}/target/bundled
+      AMUX_REFERENCE_AGENT_TOOLS: ${{ github.workspace }}/target/bundled/agent-tools${{ matrix.ext }}
+      AMUX_REFERENCE_MEMORY: ${{ github.workspace }}/target/bundled/memory${{ matrix.ext }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,14 +72,23 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev libwayland-dev libxkbcommon-dev xorg-dev
       - name: Fetch pinned bundled tools
-        run: go run ./tools/amux-release tools --target ${{ matrix.target }} --output target/bundled
+        run: go run ./cmd/amux-release tools --target ${{ matrix.target }} --output target/bundled
       - name: Test Go packages
         # Windows Git subprocess fixtures can exceed the default package timeout.
-        run: go test -timeout 20m ./...
+        # Process tests build the CLI from other packages; cached results do not track those subprocess inputs.
+        run: go test ${{ runner.os == 'Windows' && '-p=1' || '' }} -count=1 -timeout 20m ./...
       - name: Check concurrent checkout and workflow operations
         if: runner.os == 'Linux'
         # The serial SQLite storage suite can exceed 30 minutes under race instrumentation.
         run: go test -race -timeout 45m ./identity/project ./worktrees ./worksubmission ./worker ./storage
+      - name: Verify static server image and native parser
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -t amux-native-ci .
+          docker run --rm amux-native-ci --help
+          docker run --rm -v "$PWD/tools/tools.go:/sample.go:ro" amux-native-ci tools symbols /sample.go
       - name: Resolve package version and prepare build directory
         shell: bash
         run: |
@@ -87,19 +98,19 @@ jobs:
           else
             tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*')"
           fi
-          go run ./tools/amux-release check-tag "$tag"
+          go run ./cmd/amux-release check-tag "$tag"
           printf 'RELEASE_TAG=%s\n' "$tag" >> "$GITHUB_ENV"
           mkdir -p bin
       - name: Build Amux
         shell: bash
-        run: go build -tags desktop -trimpath -ldflags "-X main.version=${RELEASE_TAG#v}" -o "bin/amux${{ matrix.ext }}" ./cmd
+        run: go build -tags desktop -trimpath -ldflags "-s -w -X main.version=${RELEASE_TAG#v}" -o "bin/amux${{ matrix.ext }}" ./cmd
       - name: Preserve desktop launcher
         if: runner.os != 'Windows'
         run: cp bin/amux bin/amux-desktop
       - name: Build Windows desktop
         if: runner.os == 'Windows'
         shell: bash
-        run: go build -tags desktop -trimpath -ldflags "-H=windowsgui -X main.version=${RELEASE_TAG#v}" -o bin/amux-desktop.exe ./cmd
+        run: go build -tags desktop -trimpath -ldflags "-H=windowsgui -s -w -X main.version=${RELEASE_TAG#v}" -o bin/amux-desktop.exe ./cmd
       - name: Desktop CLI argument smoke
         shell: bash
         run: |
@@ -115,7 +126,7 @@ jobs:
           mkdir -p dist/install
           cp "bin/amux${{ matrix.ext }}" "bin/amux-desktop${{ matrix.ext }}" dist/install/
           cp "target/bundled/agent-tools${{ matrix.ext }}" "target/bundled/memory${{ matrix.ext }}" dist/install/
-          cp LICENSE dist/install/
+          cat LICENSE packaging/third-party-licenses.txt > dist/install/LICENSE
           cp assets/models.json dist/install/models.json
           version_args=(--version "$RELEASE_TAG")
           if [ "$GITHUB_REF_TYPE" = tag ]; then
@@ -125,8 +136,12 @@ jobs:
             version_args+=(--candidate-only)
           fi
           package_name="amux-${{ matrix.platform }}-$package_id.${{ matrix.archive }}"
-          go run ./tools/amux-release package --bundle dist/install --target "${{ matrix.target }}" --revision "$GITHUB_SHA" --output "dist/$package_name" "${version_args[@]}"
-          go run ./tools/amux-release smoke --bundle "dist/$package_name" --target "${{ matrix.target }}" --revision "$GITHUB_SHA" --output dist/installed
+          go run ./cmd/amux-release package --bundle dist/install --target "${{ matrix.target }}" --revision "$GITHUB_SHA" --output "dist/$package_name" "${version_args[@]}"
+          go run ./cmd/amux-release smoke --bundle "dist/$package_name" --target "${{ matrix.target }}" --revision "$GITHUB_SHA" --output dist/installed
+          if [ "$RUNNER_OS" = Linux ]; then
+            tar -czf "dist/amux-skill-$package_id.tar.gz" -C skills amux
+            tar -tzf "dist/amux-skill-$package_id.tar.gz"
+          fi
       - name: Verify upgrade with the shipped updater
         shell: bash
         run: |
@@ -134,7 +149,7 @@ jobs:
           directory=dist
           if [ "$GITHUB_REF_TYPE" != tag ]; then
             directory=dist/handoff
-            go run ./tools/amux-release package --bundle dist/install --target "${{ matrix.target }}" --revision "$GITHUB_SHA" \
+            go run ./cmd/amux-release package --bundle dist/install --target "${{ matrix.target }}" --revision "$GITHUB_SHA" \
               --version "$RELEASE_TAG" --output "$directory/amux-${{ matrix.platform }}-$RELEASE_TAG.${{ matrix.archive }}"
           fi
           python scripts/test_release_handoff.py "$directory/amux-${{ matrix.platform }}-$RELEASE_TAG.${{ matrix.archive }}" --source-bin bin
@@ -142,13 +157,14 @@ jobs:
         if: github.ref_type != 'tag' || github.ref == 'refs/tags/v0.12.0'
         shell: bash
         run: |
-          go build -trimpath -o "dist/amux-migrate-v0.12.0-${{ matrix.platform }}${{ matrix.ext }}" ./tools/migrate-v0.12.0
+          go build -trimpath -o "dist/amux-migrate-v0.12.0-${{ matrix.platform }}${{ matrix.ext }}" ./cmd/migrate-v0.12.0
           "dist/amux-migrate-v0.12.0-${{ matrix.platform }}${{ matrix.ext }}" -help
       - uses: actions/upload-artifact@v4
         with:
           name: amux-${{ matrix.platform }}-${{ github.sha }}
           path: |
             dist/amux-${{ matrix.platform }}-*.${{ matrix.archive }}
+            dist/amux-skill-*.tar.gz
             dist/amux-migrate-v0.12.0-${{ matrix.platform }}${{ matrix.ext }}
           if-no-files-found: error
           retention-days: 14
@@ -175,11 +191,12 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          go run ./tools/amux-release check-tag "$TAG"
+          go run ./cmd/amux-release check-tag "$TAG"
           mkdir -p dist
           for asset in "amux-linux-x86_64-$TAG.tar.gz" "amux-windows-x86_64-$TAG.zip" "amux-macos-aarch64-$TAG.zip"; do
             cp "artifacts/amux-"*/"$asset" dist/
           done
+          cp "artifacts/amux-linux-x86_64-"*/"amux-skill-$TAG.tar.gz" dist/
           if [[ "$TAG" == v0.12.0 ]]; then
             for platform in linux-x86_64 windows-x86_64.exe macos-aarch64; do
               cp "artifacts/amux-"*/"amux-migrate-v0.12.0-$platform" dist/

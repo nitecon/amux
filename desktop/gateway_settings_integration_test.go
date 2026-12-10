@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"fyne.io/fyne/v2"
 	fynetest "fyne.io/fyne/v2/test"
 	"github.com/google/uuid"
 	server "github.com/nitecon/amux/gateway"
@@ -40,7 +41,69 @@ type desktopGatewayFixture struct {
 	stopOnce          sync.Once
 }
 
+type enrollmentObservedApp struct {
+	fyne.App
+	driver *enrollmentObservedDriver
+}
+
+func (a *enrollmentObservedApp) Driver() fyne.Driver { return a.driver }
+
+type enrollmentObservedDriver struct {
+	fyne.Driver
+	mu      sync.Mutex
+	updates chan struct{}
+}
+
+const enrollmentTestTimeout = time.Minute
+
+func (d *enrollmentObservedDriver) DoFromGoroutine(fn func(), wait bool) {
+	d.Driver.DoFromGoroutine(func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		fn()
+		select {
+		case d.updates <- struct{}{}:
+		default:
+		}
+	}, wait)
+}
+
+func observeEnrollment(app fyne.App) *enrollmentObservedApp {
+	driver := &enrollmentObservedDriver{Driver: app.Driver(), updates: make(chan struct{}, 4)}
+	observed := &enrollmentObservedApp{App: app, driver: driver}
+	fyne.SetCurrentApp(observed)
+	return observed
+}
+
+func waitEnrollmentTerminal(driver *enrollmentObservedDriver, panel *gatewaySettingsPanel, timeout time.Duration) (string, bool) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		select {
+		case <-driver.updates:
+			driver.mu.Lock()
+			busy, status := panel.busy, panel.status.Text
+			driver.mu.Unlock()
+			if !busy {
+				return status, true
+			}
+		case <-timer.C:
+			return "", false
+		}
+	}
+}
+
+func enrollmentBusy(driver *enrollmentObservedDriver, panel *gatewaySettingsPanel) bool {
+	driver.mu.Lock()
+	defer driver.mu.Unlock()
+	return panel.busy
+}
+
 func startDesktopGatewayFixture(t *testing.T, profile string, port int, seedProject bool, instanceID string) *desktopGatewayFixture {
+	return startDesktopGatewayFixtureWithEnrollmentDelay(t, profile, port, seedProject, instanceID, 0)
+}
+
+func startDesktopGatewayFixtureWithEnrollmentDelay(t *testing.T, profile string, port int, seedProject bool, instanceID string, delay time.Duration) *desktopGatewayFixture {
 	t.Helper()
 	ctx := context.Background()
 	securityLock, err := server.LockSecurityProfile(profile)
@@ -134,6 +197,22 @@ func startDesktopGatewayFixture(t *testing.T, profile string, port int, seedProj
 		appLock.Close()
 		t.Fatal(err)
 	}
+	var secureHandler http.Handler = handler
+	if delay > 0 {
+		next := secureHandler
+		secureHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && r.URL.Path == "/v1/enrollment/requests" {
+				timer := time.NewTimer(delay)
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 	secureListener, _, err := server.TrackSecureConnections(rawListener, &tls.Config{
 		MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate},
 		ClientCAs: clientRoots, ClientAuth: tls.VerifyClientCertIfGiven,
@@ -145,7 +224,7 @@ func startDesktopGatewayFixture(t *testing.T, profile string, port int, seedProj
 	}
 	serverCtx, cancel := context.WithCancel(context.Background())
 	secureDone := make(chan error, 1)
-	go func() { secureDone <- server.Serve(serverCtx, secureListener, handler, 2*time.Second) }()
+	go func() { secureDone <- server.Serve(serverCtx, secureListener, secureHandler, 2*time.Second) }()
 	discoveryInfo := enrollment.Discovery(uint16(securePort))
 	discovery := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/v1/discovery" {
@@ -226,7 +305,9 @@ func TestGatewaySettingsEnrollmentPersistsAuthenticatingPeerAcrossRestart(t *tes
 	profile := filepath.Join(t.TempDir(), "server-profile")
 	stateDir := filepath.Join(t.TempDir(), "client-state")
 	prefsPath := filepath.Join(t.TempDir(), "gateway.json")
-	host := startDesktopGatewayFixture(t, profile, 0, true, "")
+	// PairRemote's secure request timeout is 15 seconds. This controlled delay
+	// exceeds the old five-second UI wait while remaining inside that budget.
+	host := startDesktopGatewayFixtureWithEnrollmentDelay(t, profile, 0, true, "", 6*time.Second)
 	admin := gatewayAdminClient(t, profile)
 	defer admin.CloseIdleConnections()
 	first, status := requestGatewayInvitation(t, admin, host.endpoint, http.MethodPost)
@@ -237,8 +318,7 @@ func TestGatewaySettingsEnrollmentPersistsAuthenticatingPeerAcrossRestart(t *tes
 	if status != http.StatusOK || copied.Invitation != first.Invitation {
 		t.Fatalf("copy invitation status=%d got=%v want same active key", status, copied)
 	}
-	application := fynetest.NewApp()
-	defer application.Quit()
+	application := observeEnrollment(fynetest.NewApp())
 	wizardDone := make(chan struct{}, 1)
 	panel := newGatewaySettingsPanel(GatewaySetupConfig{
 		FirstLaunch: true, Preferences: DefaultGatewayPreferences(), PreferencesPath: prefsPath,
@@ -247,11 +327,26 @@ func TestGatewaySettingsEnrollmentPersistsAuthenticatingPeerAcrossRestart(t *tes
 	fynetest.Tap(panel.clientMode)
 	panel.endpoint.SetText(host.endpoint)
 	panel.invitation.SetText(copied.Invitation)
+	// This cleanup is registered after the gateway fixture, so LIFO cleanup
+	// waits for the UI callback and quits the app before stopping the server.
+	t.Cleanup(func() {
+		if enrollmentBusy(application.driver, panel) {
+			if status, settled := waitEnrollmentTerminal(application.driver, panel, enrollmentTestTimeout); !settled {
+				t.Errorf("enrollment did not settle before fixture shutdown; status=%q", status)
+			}
+		}
+		application.Quit()
+	})
 	panel.enroll()
+	if status, settled := waitEnrollmentTerminal(application.driver, panel, enrollmentTestTimeout); !settled {
+		t.Fatal("first-launch enrollment did not settle before the test deadline")
+	} else if status != "Saved. Restarting gateway connection…" {
+		t.Fatalf("first-launch enrollment failed: %s", status)
+	}
 	select {
 	case <-wizardDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("first-launch enrollment did not restart the desktop")
+	default:
+		t.Fatal("successful first-launch enrollment did not restart the desktop")
 	}
 	prefs, err := LoadGatewayPreferences(prefsPath)
 	if err != nil {
@@ -312,5 +407,42 @@ func TestGatewaySettingsEnrollmentPersistsAuthenticatingPeerAcrossRestart(t *tes
 	defer adminAfter.CloseIdleConnections()
 	if _, status := requestGatewayInvitation(t, adminAfter, restarted.endpoint, http.MethodGet); status != http.StatusNotFound {
 		t.Fatalf("invitation survived a secure server restart: status=%d", status)
+	}
+}
+
+func TestGatewaySettingsEnrollmentReportsFailureBeforeFixtureShutdown(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "server-profile")
+	stateDir := filepath.Join(t.TempDir(), "client-state")
+	prefsPath := filepath.Join(t.TempDir(), "gateway.json")
+	host := startDesktopGatewayFixture(t, profile, 0, true, "")
+	admin := gatewayAdminClient(t, profile)
+	defer admin.CloseIdleConnections()
+	invitation, status := requestGatewayInvitation(t, admin, host.endpoint, http.MethodPost)
+	if status != http.StatusOK || invitation.Invitation == "" {
+		t.Fatalf("read invitation status=%d invitation=%v", status, invitation)
+	}
+	application := observeEnrollment(fynetest.NewApp())
+	panel := newGatewaySettingsPanel(GatewaySetupConfig{
+		FirstLaunch: true, Preferences: DefaultGatewayPreferences(), PreferencesPath: prefsPath,
+		StateDirectory: stateDir,
+	})
+	fynetest.Tap(panel.clientMode)
+	panel.endpoint.SetText(host.endpoint)
+	panel.invitation.SetText(invitation.Invitation + "-invalid")
+	t.Cleanup(func() {
+		if enrollmentBusy(application.driver, panel) {
+			if _, settled := waitEnrollmentTerminal(application.driver, panel, enrollmentTestTimeout); !settled {
+				t.Error("failed enrollment did not settle before fixture shutdown")
+			}
+		}
+		application.Quit()
+	})
+	panel.enroll()
+	statusText, settled := waitEnrollmentTerminal(application.driver, panel, enrollmentTestTimeout)
+	if !settled {
+		t.Fatal("enrollment error was not reported before the client request budget expired")
+	}
+	if statusText == "" || statusText == "Saved. Restarting gateway connection…" {
+		t.Fatalf("enrollment failure was not shown in the UI: %q", statusText)
 	}
 }

@@ -356,6 +356,23 @@ func (s *Store) ReconcileNativeDelivery(ctx context.Context, registry *fism.Regi
 		}
 		return true, nil
 	}
+	if event.Source == "plugin:reminder" && notice.Mode == "recipient" && notice.Event.Kind == "task_created" {
+		current, err := readTask(ctx, tx, identity.project, identity.taskID)
+		if err != nil && !errors.Is(err, ErrTaskNotFound) {
+			return false, err
+		}
+		valid := current != nil && controllers.StartupReminderCurrent(current.Status, notificationTaskOwner(notice.Event.Task), current.OwnerOrigin)
+		if !valid {
+			if err := completeNativeNotice(ctx, tx, registry, event, identity, "skipped", "task-owner-changed", now); err != nil {
+				return false, err
+			}
+			if err := tx.Commit(); err != nil {
+				return false, err
+			}
+			s.publishNativeDeliveryOutcome()
+			return false, nil
+		}
+	}
 	if notice.Mode == "assigned" && notice.reminder {
 		current, err := readTask(ctx, tx, identity.project, identity.taskID)
 		if err != nil && !errors.Is(err, ErrTaskNotFound) {

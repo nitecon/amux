@@ -15,8 +15,7 @@ import (
 )
 
 func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -91,7 +90,9 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := storage.WorkerRun{Project: pool.Project, Directory: root, Owner: slot.Owner}
-	lease, err := waitForTaskCheckout(ctx, client, &run, child.ID, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer func() { cancel() }()
+	lease, err := waitForTaskCheckout(ctx, client, &run, child.ID, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,13 +114,15 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 		runGit(t, otherHome, "clone", origin, clone)
 		runGit(t, clone, "remote", "set-url", "origin", "git@github.com:example/native-pool.git")
 		runGit(t, clone, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
+		phaseCtx, phaseCancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer phaseCancel()
 		second := storage.WorkerRun{Project: pool.Project, Directory: clone, Owner: slot.Owner}
-		secondLease, err := waitForTaskCheckout(ctx, client, &second, child.ID, nil)
+		secondLease, err := waitForTaskCheckout(phaseCtx, client, &second, child.ID, nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer secondLease.Close()
-		binding, err := client.TaskCheckoutBinding(ctx, pool.Project, child.ID)
+		binding, err := client.TaskCheckoutBinding(phaseCtx, pool.Project, child.ID)
 		if err != nil || binding == nil || binding.BaseBranch != "main" || binding.IntegrationTarget != "main" ||
 			binding.RequiredCommit != landed || binding.Branch != "amux/"+child.ID {
 			t.Fatalf("unexpected recovered binding: %+v, %v", binding, err)
@@ -128,6 +131,8 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 			t.Fatal("fresh checkout did not reopen the published task branch")
 		}
 	})
+	cancel()
+	ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
 	if err := os.WriteFile(filepath.Join(run.Directory, "followup.txt"), []byte("follow-up\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +141,8 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cancel()
+	ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
 	if _, err := client.TaskUpdate(ctx, pool.Project, child.ID, storage.TaskWorkflowUpdate{Status: "done"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -152,6 +159,8 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	if data, err := os.ReadFile(dirty); err != nil || string(data) != "unpublished" {
 		t.Fatalf("shared checkout changes were disturbed: %q %v", data, err)
 	}
+	cancel()
+	ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
 
 	// A historical review of the same parent must see the submitted revision,
 	// even after both the unrelated upstream change and the follow-up landed.
@@ -166,7 +175,7 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 		t.Fatal(err)
 	}
 	reviewRun := storage.WorkerRun{Project: pool.Project, Directory: root, Owner: reviewer}
-	reviewLease, err := waitForTaskCheckout(ctx, client, &reviewRun, review.ID, nil)
+	reviewLease, err := waitForTaskCheckout(ctx, client, &reviewRun, review.ID, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

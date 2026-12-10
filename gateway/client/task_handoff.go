@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/identity/agent"
@@ -61,14 +63,29 @@ func (c *Client) PreviewTaskHandoff(ctx context.Context, project, id, recipient,
 		return nil, err
 	}
 	var target *storage.RegisteredTargetIdentity
+	var observations []string
+	goal := func(value *string) string {
+		if value == nil {
+			return "<none>"
+		}
+		return strconv.Quote(*value)
+	}
 	for _, entry := range targets.Targets {
 		if entry.Target.Origin.SessionID == actor.SessionID {
 			continue
 		}
 		if entry.Target.Origin.SessionID == recipient || (entry.Agent != nil && entry.Agent.ID == recipient) {
 			var available bool
+			var matched bool
 			for _, candidate := range presence {
 				available = available || candidate.AvailableForHandoff(task, entry.Target.Origin)
+				if candidate.ProjectIdent == task.ProjectIdent && candidate.Origin == entry.Target.Origin {
+					matched = true
+					observations = append(observations, fmt.Sprintf("session=%s instance=%s state=%s busy=%t draft=%t auto_assign=%t task_goal=%s presence_goal=%s", entry.Target.Origin.SessionID, entry.Target.Origin.InstanceID, candidate.State, candidate.Busy, candidate.Draft, candidate.AutoAssign, goal(task.Goal), goal(candidate.Goal)))
+				}
+			}
+			if !matched {
+				observations = append(observations, fmt.Sprintf("session=%s instance=%s has no matching presence", entry.Target.Origin.SessionID, entry.Target.Origin.InstanceID))
 			}
 			if !available {
 				continue
@@ -81,6 +98,9 @@ func (c *Client) PreviewTaskHandoff(ctx context.Context, project, id, recipient,
 		}
 	}
 	if target == nil {
+		if len(observations) > 0 {
+			return nil, fmt.Errorf("recipient is not eligible for handoff: %s", strings.Join(observations, "; "))
+		}
 		return nil, fmt.Errorf("recipient is unavailable, incompatible, or not registered for the project")
 	}
 	commit, err := worktrees.New(directory).PublishedTaskCommit(ctx, binding.Repository, binding.Remote, binding.Branch)

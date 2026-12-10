@@ -1,0 +1,11 @@
+{
+  "query": "How do cats sleep?",
+  "project": "inference-fixture",
+  "documents": [
+    "A feline rests comfortably on a warm bed.",
+    "A train crosses the bridge at sunrise.",
+    "Kittens often nap for many hours each day."
+  ],
+  "boosted_order": [0, 2, 1],
+  "no_project_boost_order": [2, 0, 1]
+}

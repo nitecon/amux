@@ -14,13 +14,19 @@ import (
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
+	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers"
+	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/tools"
 )
 
 // Open transfers ownership only on success. On error it must clean up any
 // partial provider resources; Run will not call methods on the failed result.
 type Open func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error)
+
+var errFollowUpNoProgress = errors.New("task conversation follow-up expired before a prompt started")
 
 // EventObserver receives journal events after the gateway acknowledges them.
 type EventObserver func(storage.WorkerRun, string, conversation.Event)
@@ -37,6 +43,7 @@ type Config struct {
 	RunID             string
 	Open              Open
 	followUp          bool
+	takeover          func(context.Context, *storage.WorkerRun, agent.Origin) (*storage.WorkerRun, error)
 	checkoutReserved  *os.File
 	AdvertisePresence bool
 }
@@ -76,7 +83,11 @@ func flush(ctx context.Context, store *storage.Store, client *gatewayclient.Clie
 			return nil
 		}
 		for _, entry := range entries {
-			sequence, err := client.Publish(ctx, *r, entry)
+			publication, err := lifecyclePublisher(ctx, client, *r, entry)
+			if err != nil {
+				return err
+			}
+			sequence, err := client.Publish(ctx, publication, entry)
 			if err != nil {
 				return err
 			}
@@ -86,7 +97,7 @@ func flush(ctx context.Context, store *storage.Store, client *gatewayclient.Clie
 			if observe != nil && entry.Kind == "event" {
 				var event conversation.Event
 				if err := json.Unmarshal(entry.Payload, &event); err == nil {
-					observe(*r, entry.ID, event)
+					observe(publication, entry.ID, event)
 				}
 			}
 		}
@@ -153,25 +164,83 @@ func Run(parent context.Context, config Config) (runErr error) {
 			return nil
 		}
 	}
-	if err := retry(parent, func() error { return Flush(parent, config.Store, config.Client, config.RunID) }); err != nil {
+	// A staged restart must settle before a lifecycle event can use its binding.
+	// Ordinary pending events retain the normal startup/outage journaling path.
+	entries, err := config.Store.WorkerOutbox(parent, config.RunID, 1)
+	if err != nil {
 		return err
 	}
+	recoveredRestart := false
+	if len(entries) > 0 && entries[0].Kind == "restart_missing" {
+		if err := retry(parent, func() error { return flush(parent, config.Store, config.Client, config.RunID, config.Observe) }); err != nil {
+			return err
+		}
+		afterFlush, err := config.Store.WorkerRun(parent, config.RunID)
+		if err != nil {
+			return err
+		}
+		recoveredRestart = saved.NativeSessionID != "" && afterFlush.NativeSessionID == ""
+	}
+	phase := "connect"
+	backgroundFailure := false
+	handedOff := false
+	defer func() {
+		if handedOff {
+			return
+		}
+		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
+		defer cancel()
+		// Handoff owns its own final publication barrier. Do not append behind
+		// it or report a successfully transferred task as a worker failure.
+		handoff, err := config.Store.WorkerHandoff(finishCtx, config.RunID)
+		if err != nil {
+			runErr = errors.Join(runErr, err)
+			return
+		}
+		if handoff != nil {
+			return
+		}
+		status := "worker_stopped"
+		if runErr != nil && (parent.Err() == nil || backgroundFailure || (!errors.Is(runErr, context.Canceled) && !errors.Is(runErr, context.DeadlineExceeded))) {
+			status = "worker_failed"
+		}
+		if err := recordLifecycle(finishCtx, config, phase, status, runErr); err != nil {
+			runErr = errors.Join(runErr, err)
+			return
+		}
+		runErr = errors.Join(runErr, flushWithLifecycle(finishCtx, config))
+	}()
+	if err := recordLifecycle(parent, config, phase, "worker_starting", nil); err != nil {
+		return err
+	}
+	if err := flushWithLifecycle(parent, config); err != nil {
+		return err
+	}
+	phase = "prepare"
 	planned, err := config.Store.PrepareWorkerInstance(parent, config.RunID)
 	if err != nil {
 		return err
 	}
-	if config.followUp && planned.NativeSessionID == "" {
-		return fmt.Errorf("follow-up requires the saved native session")
+	if config.followUp && planned.NativeSessionID == "" && !recoveredRestart {
+		allowed, err := missingThreadRestarted(parent, config.Client, planned)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return fmt.Errorf("follow-up requires the saved native session")
+		}
+		recoveredRestart = true
 	}
 	owner := planned.Owner
 	owner.InstanceID = planned.PendingInstanceID
-	if err = retry(parent, func() error { return config.Client.Resume(parent, *planned, owner) }); err != nil {
-		return err
+	takeover := config.takeover
+	if takeover == nil {
+		takeover = func(ctx context.Context, planned *storage.WorkerRun, owner agent.Origin) (*storage.WorkerRun, error) {
+			return resumeWorker(ctx, config, planned, owner)
+		}
 	}
-	if err = config.Store.ActivateWorkerInstance(parent, config.RunID, owner.InstanceID); err != nil {
-		return err
-	}
-	r, err := config.Store.WorkerRun(parent, config.RunID)
+	phase = "claim"
+	r, err := takeover(parent, planned, owner)
 	if err != nil {
 		return err
 	}
@@ -194,6 +263,15 @@ func Run(parent context.Context, config Config) (runErr error) {
 		clientRun = uuid.NewString()
 	}
 	ctx, cancelRun := context.WithCancelCause(parent)
+	defer func() {
+		// Foreground I/O may report cancellation after a background failure
+		// cancels the run, before the main loop can consume that failure.
+		cause := context.Cause(ctx)
+		backgroundFailure = cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) && !errors.Is(cause, errPoolTaskFinished)
+		if errors.Is(runErr, context.Canceled) && cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, errPoolTaskFinished) {
+			runErr = errors.Join(runErr, cause)
+		}
+	}()
 	stop := func() { cancelRun(nil) }
 	var group sync.WaitGroup
 	var session providers.Session
@@ -208,17 +286,12 @@ func Run(parent context.Context, config Config) (runErr error) {
 			_ = config.Maintenance(maintenanceCtx, *r)
 			cancel()
 		}
-		if config.followUp && parent.Err() == nil {
-			// Publish the final result while this engine still owns the journal.
-			if err := retry(parent, func() error { return flush(parent, config.Store, config.Client, r.ID, config.Observe) }); err != nil {
-				runErr = errors.Join(runErr, err)
-			}
-		}
 		if config.AdvertisePresence {
 			omitRunPresence(config.Client, config.Store, r.ID, clientRun)
 		}
 	}()
 	if config.AdvertisePresence {
+		phase = "presence"
 		current, report, hostname, reportErr := nextRunPresence(parent, config.Store, r.ID, clientRun, false)
 		if reportErr != nil {
 			return reportErr
@@ -227,7 +300,52 @@ func Run(parent context.Context, config Config) (runErr error) {
 			return reportErr
 		}
 	}
-	checkoutLease, err = taskCheckout(parent, config.Client, r, config.checkoutReserved)
+	failures := make(chan error, 3)
+	launch := func(fn func() error) {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			if err := fn(); err != nil && ctx.Err() == nil {
+				select {
+				case failures <- err:
+				case <-ctx.Done():
+				}
+				cancelRun(err)
+			}
+		}()
+	}
+	var stopFlusher context.CancelFunc
+	var flusherDone <-chan struct{}
+	startFlusher := func() {
+		flusherCtx, cancel := context.WithCancel(ctx)
+		stopFlusher = cancel
+		done := make(chan struct{})
+		flusherDone = done
+		launch(func() error {
+			defer close(done)
+			for {
+				changed := config.Store.ConversationChanges()
+				if err := flushWithLifecycle(flusherCtx, config); err != nil {
+					if flusherCtx.Err() != nil {
+						return nil
+					}
+					return err
+				}
+				select {
+				case <-flusherCtx.Done():
+					return nil
+				case <-changed:
+				}
+			}
+		})
+	}
+	startFlusher()
+	defer func() { stopFlusher() }()
+	phase = "checkout"
+	if err := recordLifecycle(ctx, config, phase, "worker_starting", nil); err != nil {
+		return err
+	}
+	checkoutLease, err = taskCheckoutRecovered(ctx, config.Client, r, config.checkoutReserved, config.followUp, recoveredRestart)
 	if err != nil {
 		if parent.Err() != nil {
 			return nil
@@ -238,28 +356,23 @@ func Run(parent context.Context, config Config) (runErr error) {
 		instructions string
 		watermark    int64
 	}
-	history, err := retryValue(parent, func() (preload, error) {
-		instructions, watermark, err := preloadConversation(parent, config.Client, r)
+	promptState := &tools.PromptState{}
+	phase = "preload"
+	if err := recordLifecycle(ctx, config, phase, "worker_starting", nil); err != nil {
+		return err
+	}
+	history, err := retryValue(ctx, func() (preload, error) {
+		instructions, watermark, err := preloadConversation(ctx, config.Client, r, promptState)
 		return preload{instructions, watermark}, err
 	})
 	if err != nil {
 		return err
 	}
-	failures := make(chan error, 3)
-	launch := func(fn func() error) {
-		group.Add(1)
-		go func() {
-			defer group.Done()
-			if err := fn(); err != nil && ctx.Err() == nil {
-				failures <- err
-				stop()
-			}
-		}()
-	}
 	if config.AdvertisePresence && !config.followUp {
+		taskRun := *r
 		launch(func() error {
 			conv, err := retryValue(ctx, func() (*storage.Conversation, error) {
-				return config.Client.Conversation(ctx, r.Project, r.ConversationID)
+				return config.Client.Conversation(ctx, taskRun.Project, taskRun.ConversationID)
 			})
 			if err != nil {
 				return err
@@ -276,7 +389,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 					return nil
 				case <-ticker.C:
 				}
-				err := checkRunTask(ctx, config.Store, config.Client, r.ID, taskID)
+				err := checkRunTask(ctx, config.Store, config.Client, taskRun.ID, taskID)
 				if errors.Is(err, errPoolTaskFinished) {
 					cancelRun(errPoolTaskFinished)
 					return nil
@@ -318,32 +431,77 @@ func Run(parent context.Context, config Config) (runErr error) {
 		}
 		return nil
 	}
+	phase = "provider_start"
+	if err := recordLifecycle(ctx, config, phase, "worker_starting", nil); err != nil {
+		return err
+	}
 	opened, err := config.Open(ctx, *r, sink)
+	if err != nil && errors.Is(err, codex.ErrMissingThread) && r.Owner.Provider == "codex" && r.NativeSessionID != "" && !r.Standalone {
+		stopFlusher()
+		<-flusherDone
+		// Publish the failure and every earlier event before rotating the binding.
+		if saveErr := recordLifecycle(ctx, config, phase, "worker_failed", err); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
+		if saveErr := flushWithLifecycle(ctx, config); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
+		if saveErr := config.Store.StageMissingWorkerThreadRestart(ctx, *r); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
+		if saveErr := retry(ctx, func() error { return flush(ctx, config.Store, config.Client, config.RunID, config.Observe) }); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
+		loaded, loadErr := config.Store.WorkerRun(ctx, config.RunID)
+		if loadErr != nil {
+			return loadErr
+		}
+		if loaded.Owner != r.Owner || loaded.ThreadGeneration != r.ThreadGeneration || loaded.NativeSessionID != "" {
+			return storage.ErrConversationConflict
+		}
+		r.NativeSessionID = ""
+		promptState = &tools.PromptState{}
+		history, err = retryValue(ctx, func() (preload, error) {
+			instructions, watermark, err := preloadConversation(ctx, config.Client, r, promptState)
+			return preload{instructions, watermark}, err
+		})
+		if err != nil {
+			return err
+		}
+		opened, err = config.Open(ctx, *r, sink)
+		if err == nil {
+			startFlusher()
+		}
+	}
 	if err != nil {
 		return err
 	}
 	session = opened
+	if err := recordLifecycle(ctx, config, phase, "worker_connected", nil); err != nil {
+		return err
+	}
+	phase = "running"
 	launch(func() error {
-		for {
-			changed := config.Store.ConversationChanges()
-			if err := retry(ctx, func() error { return flush(ctx, config.Store, config.Client, r.ID, config.Observe) }); err != nil {
-				return err
-			}
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-changed:
-			}
-		}
-	})
-	launch(func() error {
+		disconnected := false
 		return retry(ctx, func() error {
 			current, err := config.Store.WorkerRun(ctx, r.ID)
 			if err != nil {
 				return err
 			}
 			current.EventCursor = max(current.EventCursor, history.watermark)
-			return config.Client.Watch(ctx, *current, func(c storage.ConversationCommand) error { return config.Store.ObserveWorkerCommand(ctx, r.ID, c) })
+			err = config.Client.WatchWithReady(ctx, *current, func(c storage.ConversationCommand) error {
+				return config.Store.ObserveWorkerCommand(ctx, r.ID, c)
+			}, func() error {
+				disconnected = false
+				return recordLifecycle(ctx, config, "gateway_stream", "worker_connected", nil)
+			})
+			if err != nil && ctx.Err() == nil && gatewayclient.Retryable(err) && !disconnected {
+				disconnected = true
+				if saveErr := recordLifecycle(ctx, config, "gateway_stream", "worker_disconnected", err); saveErr != nil {
+					return saveErr
+				}
+			}
+			return err
 		})
 	})
 	if config.AdvertisePresence {
@@ -477,14 +635,30 @@ func Run(parent context.Context, config Config) (runErr error) {
 					// Record input before invoking the provider; do not rely on a provider
 					// echoing user text in its update stream.
 					current, err := config.Store.WorkerRun(turnCtx, r.ID)
+					var promptContext tools.PromptContext
 					if err == nil {
-						err = sink(turnCtx, conversation.Event{Kind: "user_message", SessionID: current.NativeSessionID, MessageID: id, Text: text})
+						binding := promptBinding(current)
+						binding.Directory = r.Directory
+						promptContext = tools.BuildPromptContext(turnCtx, config.Client, binding, text, promptState)
+						err = sink(turnCtx, conversation.Event{Kind: "user_message", SessionID: current.NativeSessionID, MessageID: id, Text: text, Data: promptContext.Receipt})
+						if err == nil {
+							promptState.Accept(promptContext.Receipt)
+						}
 					}
 					if err == nil {
 						mu.Lock()
 						replayingPrompt = prior != ""
 						mu.Unlock()
-						_, err = session.Prompt(turnCtx, prior+text)
+						prompt := prior + text
+						if promptContext.Text != "" {
+							prompt += "\n\n" + promptContext.Text
+						}
+						if recall := memory.TurnRecall(turnCtx, config.Client, r.Project, text); recall != "" {
+							prompt += "\n\n[Relevant memory]\n" + recall
+						}
+						if err = turnCtx.Err(); err == nil {
+							_, err = session.Prompt(turnCtx, prompt)
+						}
 						mu.Lock()
 						replayingPrompt = false
 						mu.Unlock()
@@ -573,7 +747,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 			}
 			return fmt.Errorf("native provider session stopped")
 		case <-followUpDeadline:
-			return nil
+			return errFollowUpNoProgress
 		case result := <-turns:
 			if result.id == activeID {
 				activeID = ""
@@ -595,6 +769,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 					return finishErr
 				}
 				if done {
+					handedOff = true
 					return nil
 				}
 			}
@@ -618,6 +793,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 					return finishErr
 				}
 				if done {
+					handedOff = true
 					return nil
 				}
 			}
@@ -634,4 +810,14 @@ func Run(parent context.Context, config Config) (runErr error) {
 		return nil
 	}
 	return ctx.Err()
+}
+
+func resumeWorker(ctx context.Context, config Config, planned *storage.WorkerRun, owner agent.Origin) (*storage.WorkerRun, error) {
+	if err := retry(ctx, func() error { return config.Client.Resume(ctx, *planned, owner) }); err != nil {
+		return nil, err
+	}
+	if err := config.Store.ActivateWorkerInstance(ctx, planned.ID, owner.InstanceID); err != nil {
+		return nil, err
+	}
+	return config.Store.WorkerRun(ctx, planned.ID)
 }

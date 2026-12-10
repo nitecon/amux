@@ -30,7 +30,7 @@ func (w *Worktrees) PublishedTaskCommit(ctx context.Context, repository, remote,
 		return "", err
 	}
 	defer operation.Close()
-	head, err := validateTaskCheckout(ctx, checkout.Directory, checkout.Directory, branch, true)
+	head, _, err := validateTaskCheckout(ctx, checkout.Directory, checkout.Directory, branch, true, false)
 	if err != nil {
 		return "", fmt.Errorf("prepare the checkout before handing off: %w", err)
 	}

@@ -37,36 +37,37 @@ Codex's configured developer instructions are preserved.
 Task assignments receive task identity, concise workflow hints and durable recall
 based on the task. Updates and results retain their existing ownership and
 informational boundaries. Hints cover reading and claiming work, fitting parent
-scope, cross-project delegation, submission through `amux submit-work`, and
-asking the user with `task_ask` (rather than only a comment, conversation reply,
+scope, cross-project delegation, submission through the `submit_work` MCP tool,
+and asking the user with `task_ask` (rather than only a comment, conversation reply,
 or moving the task to User review) when a user decision is needed to continue.
-Substantive untracked work should be associated with a fitting task. Task output
-is read as normal text, without `--json` or parsing scripts.
+Substantive untracked work should be associated with a fitting task. Use task tool
+responses directly rather than parsing command output.
 
-Agents normally create subtasks under a fitting parent. Root-task exceptions use
-`amux tasks create TITLE --root-reason REASON --specification TEXT`:
+Agents normally create subtasks with `task_create` and its `parent` field.
+Root-task exceptions use `task_create` with `root_reason` and `specification`:
 `user-directed` records an explicit user request, and `principle` records a
 concrete DRY/refactor or similar core-principle finding. The specification must
 record the request or finding, evidence and bounded acceptance criteria. Reasons
 cannot accompany a parent. Otherwise, ask the user to create the root. Review
 findings and cross-project handoffs still require fitting parents.
 
-Available MCP tools determine tool hints. Memory supports `memory_search`,
-`memory_get`, `memory_store` and `memory_update`; code exploration uses
-`code_search`, `code_symbols`, `code_symbol`, `code_read`, `doc_outline` and
-`doc_section`. Sessions without amux MCP receive CLI hints only for present bundled
-executables. Templates are visible in Settings.
+Available MCP tools determine tool hints. Memory supports the `memory_search`,
+`memory_get`, `memory_store` and `memory_update` MCP tools; they currently use the
+bundled memory helper. Code exploration uses the `code_search`, `code_symbols`,
+`code_symbol`, `code_read`, `doc_outline` and `doc_section` MCP tools. Sessions
+without amux MCP receive CLI hints only for present bundled executables. Templates
+are visible in Settings.
 
 Task creation no longer asks agents to select General or Software. On completion,
 release, User review or cancellation, the tool workflow asks whether files were
 mutated. Reply with a `changeset` array of every changed path, or explicit null
 when no files were changed; omission leaves the task unchanged. For completion
-and User review, the question offers `amux set-task ID software` (MCP
-`task_confirm_mutation`), followed by `amux set-changeset ID '["path"]'` (MCP
-`task_set_changeset`). With no mutations, use `amux set-changeset ID null`
-directly. The final call finishes the recorded transition, preserving the User
-review action. Follow-ups require the same requesting execution and unchanged task;
-repeat the original transition if either changed. Internal classification is
+and User review, call `task_confirm_mutation` with the task `id`, followed by
+`task_set_changeset` with the same `id` and a `changeset` array. With no mutations,
+call `task_set_changeset` with the task `id` and `changeset: null` directly. The
+final call finishes the recorded transition, preserving the User review action.
+Follow-ups require the same requesting execution and unchanged task; repeat the
+original transition if either changed. Internal classification is
 updated by the response workflow, never chosen when creating work. This question
 comes from the tool response, without an additional terminal injection.
 

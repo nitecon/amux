@@ -30,7 +30,7 @@ func TestBundledCatalogHasExactUniqueSourceTools(t *testing.T) {
 		tool := bundledToolDefinition(spec)
 		var schema struct {
 			Properties map[string]struct {
-				Type string `json:"type"`
+				Type json.RawMessage `json:"type"`
 			} `json:"properties"`
 			Required []string `json:"required"`
 		}
@@ -38,8 +38,30 @@ func TestBundledCatalogHasExactUniqueSourceTools(t *testing.T) {
 			t.Fatalf("%s schema: %v", spec.Name, err)
 		}
 		for _, arg := range spec.Args {
-			if schema.Properties[arg.Name].Type != "string" {
-				t.Errorf("%s.%s schema type = %q, want string", spec.Name, arg.Name, schema.Properties[arg.Name].Type)
+			wantType := `"string"`
+			if spec.Name == "memory_search" {
+				switch arg.Name {
+				case "limit", "graph_depth":
+					wantType = `["string","integer","null"]`
+				case "only", "concept_type", "tag":
+					wantType = `["string","null"]`
+				case "no_project_boost":
+					wantType = `["string","boolean","null"]`
+				}
+			}
+			if spec.Name == "memory_store" && (arg.Name == "agent" || arg.Name == "source_file") {
+				wantType = `["string","null"]`
+			}
+			if spec.Name == "knowledge_graph" {
+				switch arg.Name {
+				case "depth", "limit":
+					wantType = `["string","integer","null"]`
+				case "relation", "direction":
+					wantType = `["string","null"]`
+				}
+			}
+			if string(schema.Properties[arg.Name].Type) != wantType {
+				t.Errorf("%s.%s schema type = %s, want %s", spec.Name, arg.Name, schema.Properties[arg.Name].Type, wantType)
 			}
 			contains := false
 			for _, required := range schema.Required {
@@ -55,14 +77,82 @@ func TestBundledCatalogHasExactUniqueSourceTools(t *testing.T) {
 	}
 }
 
+func TestMemoryRetrievalToolsShareOptionsAndUseDifferentQueries(t *testing.T) {
+	for _, test := range []struct {
+		name, query string
+		args        []bundledArg
+	}{
+		{name: "memory_search", query: "query", args: bundledToolCatalog[0].Args},
+		{name: "memory_context", query: "description", args: memoryExtraSpecs[0].Args},
+	} {
+		seen := map[string]bool{}
+		for _, arg := range test.args {
+			seen[arg.Name] = true
+		}
+		for _, name := range []string{test.query, "limit", "scope", "only", "no_project_boost", "graph_depth", "concept_type", "tag"} {
+			if name == "scope" && test.name == "memory_context" {
+				if !seen[name] {
+					t.Fatalf("%s does not expose scope", test.name)
+				}
+				continue
+			}
+			if !seen[name] {
+				t.Errorf("%s missing %s", test.name, name)
+			}
+		}
+		if seen["query"] != (test.query == "query") || seen["description"] != (test.query == "description") {
+			t.Errorf("%s query field mismatch: %#v", test.name, seen)
+		}
+		definition := bundledToolDefinition(bundledToolSpec{Name: test.name, Args: test.args})
+		var schema struct {
+			Properties map[string]struct {
+				Type json.RawMessage `json:"type"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(definition.InputSchema, &schema); err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range map[string]string{
+			"limit":            `["string","integer","null"]`,
+			"only":             `["string","null"]`,
+			"no_project_boost": `["string","boolean","null"]`,
+			"graph_depth":      `["string","integer","null"]`,
+			"concept_type":     `["string","null"]`,
+			"tag":              `["string","null"]`,
+		} {
+			if got := string(schema.Properties[name].Type); got != want {
+				t.Errorf("%s.%s type=%s want=%s", test.name, name, got, want)
+			}
+		}
+	}
+}
+
 func TestCombinedMCPToolCatalogNamesAreUnique(t *testing.T) {
 	tools := server.AgentTaskTools()
 	tools = append(tools, submitWorkMCPTool())
 	for _, spec := range bundledToolCatalog {
 		tools = append(tools, bundledToolDefinition(spec))
 	}
-	if len(tools) != 30 {
-		t.Fatalf("combined MCP catalog has %d tools, want 30", len(tools))
+	for _, spec := range memoryExtraSpecs {
+		tools = append(tools, bundledToolDefinition(spec))
+	}
+	tools = append(tools, memoryForgetQueryTool)
+	tools = append(tools, filesystemTools...)
+	tools = append(tools, textTools...)
+	tools = append(tools, memoryOKFValidateTool)
+	tools = append(tools, projectMessageMCPTools...)
+	tools = append(tools, artifactMCPTools...)
+	tools = append(tools, designReviewMCPTools...)
+	tools = append(tools, specMCPTools...)
+	tools = append(tools, remotePatternTools...)
+	tools = append(tools, indexedQueryTools...)
+	tools = append(tools, knowledgeRefsTool)
+	tools = append(tools, memoryProjectsTool)
+	tools = append(tools, findFilesTool)
+	tools = append(tools, skillSyncTools...)
+	tools = append(tools, taskRoutingMCPTools...)
+	if len(tools) != 99 {
+		t.Fatalf("combined MCP catalog has %d tools, want 99", len(tools))
 	}
 	seen := make(map[string]struct{}, len(tools))
 	for _, tool := range tools {

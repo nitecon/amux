@@ -193,7 +193,9 @@ func runNativeMCPTaskFixture(tool acp.MCPServer) error {
 	if _, err := toolCall(7, "task_confirm_mutation", map[string]any{"id": taskID}); err != nil {
 		return err
 	}
-	if _, err := toolCall(8, "task_set_changeset", map[string]any{"id": taskID}, "changeset is required"); err != nil {
+	// Schema validation can reject malformed inputs before the gateway; retain
+	// the offending field check without depending on the gateway's wording.
+	if _, err := toolCall(8, "task_set_changeset", map[string]any{"id": taskID}, "changeset"); err != nil {
 		return err
 	}
 	if _, err := toolCall(9, "task_set_changeset", map[string]any{"id": taskID, "changeset": []string{"docs/two words.md"}}); err != nil {
@@ -203,7 +205,7 @@ func runNativeMCPTaskFixture(tool acp.MCPServer) error {
 	if err != nil {
 		return err
 	}
-	if _, err := toolCall(11, "task_set_changeset", map[string]any{"id": taskID, "changeset": true}, "changeset must be null or a non-empty array"); err != nil {
+	if _, err := toolCall(11, "task_set_changeset", map[string]any{"id": taskID, "changeset": true}, "changeset"); err != nil {
 		return err
 	}
 	afterRejectedChangeset, err := toolCall(12, "task_get", map[string]any{"id": taskID})

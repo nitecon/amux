@@ -339,6 +339,45 @@ func (s *Store) BindThreadSession(ctx context.Context, project, id, nativeID str
 	})
 }
 
+// RestartMissingTaskThread clears only the expected missing provider binding.
+// An empty binding is an idempotent replay of the same operation.
+func (s *Store) RestartMissingTaskThread(ctx context.Context, project, id, nativeID string, generation int64, origin *agent.Origin, event conversation.Event) (*Conversation, error) {
+	if nativeID == "" || generation < 1 || event.SessionID != nativeID {
+		return nil, ErrConversationInput
+	}
+	return s.mutateConversation(ctx, project, id, origin, func(tx *sql.Tx, c *Conversation, actor agent.Origin) error {
+		if c.Owner != actor {
+			return ErrTaskOwnership
+		}
+		if c.TaskID == "" || c.Generation != generation || (c.NativeSessionID != "" && c.NativeSessionID != nativeID) {
+			return ErrConversationConflict
+		}
+		if c.NativeSessionID == "" {
+			var prior bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_events WHERE conversation_id=? AND instance_id=? AND json_extract(event_json,'$.kind')=? AND json_extract(event_json,'$.status')=? AND json_extract(event_json,'$.data.missing_native')=1 AND json_extract(event_json,'$.data.owner_session')=? AND json_extract(event_json,'$.data.generation')=? AND json_extract(event_json,'$.session_id')=?)`, id, actor.InstanceID, event.Kind, event.Status, actor.SessionID, generation, nativeID).Scan(&prior); err != nil {
+				return err
+			}
+			if !prior {
+				return ErrConversationConflict
+			}
+			return nil
+		}
+		marker, err := encodeConversationEvent(event)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO amux_thread_events(conversation_id,sequence,event_id,event_json,created_at,instance_id) VALUES(?,?,?,?,?,?)`, id, c.Watermark+1, uuid.NewString(), string(marker), time.Now().UnixMilli(), actor.InstanceID); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE amux_threads SET native_session_id='' WHERE id=?", id); err != nil {
+			return err
+		}
+		c.NativeSessionID = ""
+		c.Watermark++
+		return nil
+	})
+}
+
 // handoffConversationCommands settles queued work when a conversation moves to
 // a new owner instance. Unclaimed prompts retain durable user intent and follow
 // the conversation. Claimed work has an uncertain execution boundary; never
@@ -478,7 +517,7 @@ func (s *Store) AppendThreadEvent(ctx context.Context, project, id string, gener
 		if c.Owner != actor {
 			return ErrTaskOwnership
 		}
-		if c.Generation != generation || c.NativeSessionID == "" || c.NativeSessionID != event.SessionID {
+		if c.Generation != generation {
 			return ErrConversationConflict
 		}
 		var stored string
@@ -503,6 +542,9 @@ func (s *Store) AppendThreadEvent(ctx context.Context, project, id string, gener
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if c.NativeSessionID != event.SessionID || (c.NativeSessionID == "" && !conversation.IsWorkerLifecycle(event)) {
+			return ErrConversationConflict
+		}
 		e.Author, err = readAgentAttribution(ctx, tx, project, actor)
 		if err != nil {
 			return err
@@ -517,7 +559,7 @@ func (s *Store) AppendThreadEvent(ctx context.Context, project, id string, gener
 		e.Sequence = c.Watermark + 1
 		e.CreatedAt = time.Now().UnixMilli()
 		_, err = tx.ExecContext(ctx, "INSERT INTO amux_thread_events(conversation_id,sequence,event_id,event_json,created_at,instance_id,author_json) VALUES(?,?,?,?,?,?,?)", id, e.Sequence, eventID, string(raw), e.CreatedAt, actor.InstanceID, string(author))
-		if err == nil && event.Kind != "user_message" && event.Kind != "session_ready" && event.Kind != "closed" {
+		if err == nil && !conversation.IsWorkerLifecycle(event) && event.Kind != "user_message" && event.Kind != "session_ready" && event.Kind != "closed" {
 			resumed, err = resumeStalledTask(ctx, tx, c.TaskID, &actor)
 		}
 		result = &e

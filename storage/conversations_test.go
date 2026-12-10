@@ -91,6 +91,63 @@ func TestTaskConversationDurableReplayAndRetry(t *testing.T) {
 	}
 }
 
+func TestWorkerLifecycleBeforeSessionPreservesFencesAndStalledTask(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	task := makeTask(t, s, nil)
+	owner := taskActor()
+	c, err := s.CreateConversation(ctx, "tasks", task.ID, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET status='stalled' WHERE id=?", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	event := conversation.Event{Kind: "local_error", Status: "worker_failed", Text: "provider start failed"}
+	id := uuid.NewString()
+	first, err := s.AppendThreadEvent(ctx, "tasks", c.ID, c.Generation, id, event, owner)
+	if err != nil || first.Sequence != 1 {
+		t.Fatalf("append: %+v %v", first, err)
+	}
+	replayed, err := s.AppendThreadEvent(ctx, "tasks", c.ID, c.Generation, id, event, owner)
+	if err != nil || replayed.Sequence != first.Sequence {
+		t.Fatalf("replay: %+v %v", replayed, err)
+	}
+	assertReclaimValue(t, s, "SELECT status FROM tasks WHERE id=?", "stalled", task.ID)
+	other := *owner
+	other.InstanceID = uuid.NewString()
+	if _, err := s.AppendThreadEvent(ctx, "tasks", c.ID, c.Generation, uuid.NewString(), event, &other); !errors.Is(err, ErrTaskOwnership) {
+		t.Fatalf("stale owner: %v", err)
+	}
+	if _, err := s.AppendThreadEvent(ctx, "tasks", c.ID, c.Generation+1, uuid.NewString(), event, owner); !errors.Is(err, ErrConversationConflict) {
+		t.Fatalf("wrong generation: %v", err)
+	}
+	for _, invalid := range []conversation.Event{
+		{Kind: "text_delta", Text: "unbound provider event"},
+		{Kind: "local_error", Text: "unclassified"},
+		{Kind: "state", Status: "worker_starting", SessionID: "other"},
+	} {
+		if _, err := s.AppendThreadEvent(ctx, "tasks", c.ID, c.Generation, uuid.NewString(), invalid, owner); !errors.Is(err, ErrConversationConflict) {
+			t.Fatalf("invalid event %+v: %v", invalid, err)
+		}
+	}
+	if _, err := s.BindConversationSession(ctx, "tasks", c.ID, "native", owner); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err = s.AppendThreadEvent(ctx, "tasks", c.ID, c.Generation, id, event, owner)
+	if err != nil || replayed.Sequence != first.Sequence {
+		t.Fatalf("replay after bind: %+v %v", replayed, err)
+	}
+	changed := event
+	changed.Text = "changed"
+	if _, err := s.AppendThreadEvent(ctx, "tasks", c.ID, c.Generation, id, changed, owner); !errors.Is(err, ErrConversationConflict) {
+		t.Fatalf("changed replay after bind: %v", err)
+	}
+	if _, err := s.AppendThreadEvent(ctx, "tasks", c.ID, c.Generation, uuid.NewString(), event, owner); !errors.Is(err, ErrConversationConflict) {
+		t.Fatalf("empty session after binding: %v", err)
+	}
+}
+
 func TestCreateConversationWithGoalValidatesBeforeClaimAndCreatesAtomically(t *testing.T) {
 	ctx := context.Background()
 	s := taskStore(t)

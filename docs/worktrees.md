@@ -52,6 +52,8 @@ agent opens its own worktree for that commit on the existing branch. In the
 confirmation saves the request locally. The worker checks the clean checkout
 and remote branch again after draining the current turn, before transferring
 ownership. Forced handoff uses published Git without waiting on the sender.
+It does not authorize deleting local work. A dirty or divergent receiving
+checkout blocks execution until its unpublished work is reconciled.
 Record the repository identity, remote, branch, and prefix when the branch is
 first published. Confirm that the receiving checkout belongs to the same
 repository and can fetch the recorded commit.
@@ -116,10 +118,8 @@ uses a worktree. Large repositories use the assigned existing checkout.
 
 1. **The folder exists.** Fetch the task branch and fast-forward. If the folder
    has uncommitted changes or has diverged from the remote branch, stop and
-   report on the task. Never reset. The exception is a folder left by an
-   execution that was fenced by forced reassignment: after verifying the old
-   worker has stopped and the checkout lock is held, its unpublished changes
-   are discarded and the folder is brought to the published branch.
+   report on the task. Preserve unpublished work, including after forced
+   reassignment; never reset or discard it.
 2. **The folder is missing and the branch is on the remote.** Fetch the branch
    and add the worktree from it.
 3. **Neither exists on first checkout.** Create the branch, add the worktree,
@@ -130,19 +130,33 @@ uses a worktree. Large repositories use the assigned existing checkout.
 
 amux then starts the agent with the worktree as its checkout.
 
+Before creating a worktree, Amux records a bounded creation intent under the
+checkout lease and asks Git to lock the new worktree with a unique reason. A
+retry can finish setup only when the intent, Git lock, repository, path,
+branch and expected commit agree and the checkout is clean. Unmarked
+worktrees without that evidence remain outside Amux's ownership. A crash
+before Git has created complete worktree metadata, or a changed base before an
+unmarked checkout is recovered, remains blocked for inspection. Amux does not
+delete or reset the partial checkout to recover it.
+
 ## Pushed work only
 
 Only pushed commits reach another machine. Handoff therefore means pushed:
 
-- `amux submit-work` in a task worktree commits the listed paths and pushes to
-  the task branch.
+- The native MCP `submit_work` tool in a bound task conversation commits the
+  listed paths and publishes them to the task branch. There is no public
+  standalone submit-work CLI.
 - A reviewer reviews the recorded submitted commit in the review's own
   worktree. Uncommitted changes in the author's worktree are never part of the
   review.
 - Ignored and untracked files, including build output, do not travel. A fresh
   worktree needs its own build.
-- Forced reassignment discards the failed execution's unpublished work. The
-  successor starts from the last published commit. See
+- Forced reassignment preserves unpublished work in existing checkouts. A
+  clean successor checkout starts from the last published commit; dirty or
+  divergent checkouts block. Once the old writer has stopped, an operator can
+  reconcile and publish the recovered work to the bound task branch; the
+  waiting worker retries. Timed forced handoffs do not pin a commit. A voluntary
+  handoff pins its verified commit and blocks if the branch has since advanced. See
   [delegation and recovery](goals/tasks.md#delegation-and-recovery).
 
 One agent writes in a task folder at a time. The author, each subtask, and the
@@ -249,8 +263,9 @@ checkout and use its existing task branch. Do not create another worktree.”
   subtask uses its recorded base according to the parent’s integration state.
   A review gets its own worktree at the submitted commit.
 - **Handoff and cleanup.** Same-project delegation requires a verified published
-  commit. Forced reassignment discards unpublished work, and the successor
-  starts from the last published commit. The successor preloads the existing
+  commit. Forced reassignment preserves unpublished local work and blocks a
+  dirty or divergent checkout. A clean successor starts from the last published
+  commit. The successor preloads the existing
   server conversation before execution. When a task and its subtasks close,
   Amux removes their worktrees on every machine with the project, and a
   reconciliation loop catches any that were missed. The maintenance hook

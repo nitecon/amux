@@ -5,12 +5,26 @@ import (
 	"testing"
 
 	"github.com/nitecon/amux/fism"
+	"github.com/nitecon/amux/identity/agent"
 )
 
 type nativeDeliveryFake struct{ pending bool }
 
 func (f *nativeDeliveryFake) ReconcileNativeDelivery(context.Context, *fism.Registry, fism.Event) (bool, error) {
 	return f.pending, nil
+}
+
+func TestStartupReminderCurrentAllowsSameSessionRestartOnly(t *testing.T) {
+	before := &agent.Origin{SessionID: "session", InstanceID: "old", Provider: "codex", OS: "linux"}
+	after := *before
+	after.InstanceID = "new"
+	if !StartupReminderCurrent("in_progress", before, &after) {
+		t.Fatal("same-session restart rejected")
+	}
+	after.SessionID = "foreign"
+	if StartupReminderCurrent("in_progress", before, &after) || StartupReminderCurrent("user_review", before, before) || StartupReminderCurrent("in_progress", before, nil) {
+		t.Fatal("stale or missing owner accepted")
+	}
 }
 
 func TestNativeDeliveryPluginSubscribesWithoutFIFOOrSwitchSetting(t *testing.T) {

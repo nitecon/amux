@@ -13,9 +13,9 @@ import (
 )
 
 func TestRunPoolCarriesSelectedGoalThroughAllocationAndSavedNativeRun(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	remote, local, client, host, base, _ := poolRegistrationFixture(t, t.Context(), "", false, http.DefaultTransport)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	remote, local, client, host, base, _ := poolRegistrationFixture(t, ctx, "", false, http.DefaultTransport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()

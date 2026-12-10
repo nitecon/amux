@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	taskSchedulesMigration = 51
+	taskSchedulesMigration = 57
 	// An occurrence older than this when the server observes it is recorded as
 	// missed instead of started late.
 	taskScheduleGraceMS  int64 = 5 * 60_000

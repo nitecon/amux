@@ -77,16 +77,18 @@ func (s *Store) ReconcileProjectInbox(ctx context.Context, event fism.Event) err
 }
 
 func (s *Store) projectInboxRecipients(ctx context.Context, now int64) ([]projectInboxRecipient, error) {
+	// Find the owner's taskless conversation first so its JSON identity is not
+	// scanned again for every project message.
 	rows, err := s.db.QueryContext(ctx, `SELECT a.project_ident,a.instance_id,a.session_id,a.provider,a.os,a.source,a.sequence,a.generation
 		FROM amux_presence_agents a JOIN projects p ON p.ident=lower(trim(a.project_ident))
 		WHERE a.report_kind='native' AND a.state!='gone' AND ?-a.seen_at<?
-		AND EXISTS(SELECT 1 FROM messages m WHERE m.project_ident=a.project_ident
-		 AND (m.source='user' OR m.deliver_to_agents=1)
-		 AND EXISTS(SELECT 1 FROM amux_threads c WHERE c.project_ident=a.project_ident AND c.task_id IS NULL
-		   AND json_extract(c.owner_json,'$.session_id')=a.session_id
-		   AND json_extract(c.owner_json,'$.instance_id')=a.instance_id
-		   AND COALESCE(m.event_at,m.sent_at)>=c.created_at)
-		 AND NOT EXISTS(SELECT 1 FROM agent_confirmations c WHERE c.agent_id=a.session_id AND c.project_ident=m.project_ident AND c.message_id=m.id))
+		AND EXISTS(SELECT 1 FROM amux_threads c WHERE c.project_ident=a.project_ident AND c.task_id IS NULL
+		 AND json_extract(c.owner_json,'$.session_id')=a.session_id
+		 AND json_extract(c.owner_json,'$.instance_id')=a.instance_id
+		 AND EXISTS(SELECT 1 FROM messages m WHERE m.project_ident=a.project_ident
+		   AND (m.source='user' OR m.deliver_to_agents=1)
+		   AND COALESCE(m.event_at,m.sent_at)>=c.created_at
+		   AND NOT EXISTS(SELECT 1 FROM agent_confirmations ack WHERE ack.agent_id=a.session_id AND ack.project_ident=m.project_ident AND ack.message_id=m.id)))
 		ORDER BY a.project_ident,a.session_id,a.instance_id`, now, presenceGoneAfter)
 	if err != nil {
 		return nil, err

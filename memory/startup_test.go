@@ -1,0 +1,183 @@
+package memory
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nitecon/amux/storage"
+)
+
+type recallTransport func(context.Context, string, RetrievalRequest) (*RetrievalResponse, error)
+
+func (f recallTransport) RetrieveMemories(ctx context.Context, project string, req RetrievalRequest) (*RetrievalResponse, error) {
+	return f(ctx, project, req)
+}
+
+func TestStartupRecallNativeScopeAndLimit(t *testing.T) {
+	transport := recallTransport(func(ctx context.Context, project string, req RetrievalRequest) (*RetrievalResponse, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > 5*time.Second || project != "stable-project" || req.Query != "stable-project project decisions and conventions" || req.Limit != 5 {
+			t.Fatalf("request %q %+v deadline %v", project, req, deadline)
+		}
+		return &RetrievalResponse{Results: []RetrievalResult{
+			{Memory: storage.GatewayMemory{ProjectIdent: "stable-project", Content: "local"}},
+			{Memory: storage.GatewayMemory{ProjectIdent: GlobalScopeIdent, Content: "global"}},
+			{Memory: storage.GatewayMemory{ProjectIdent: "another-project", Content: "prior"}},
+		}}, nil
+	})
+	got := StartupRecall(t.Context(), transport, "stable-project")
+	for _, part := range []string{"[bound project: stable-project] local", "[global: __global__] global", "[prior art: another-project] prior"} {
+		if !strings.Contains(got, part) {
+			t.Fatalf("missing %q: %s", part, got)
+		}
+	}
+	if got := StartupRecall(t.Context(), transport, ""); got != "" {
+		t.Fatalf("empty scope: %q", got)
+	}
+}
+
+func TestStartupRecallBoundUTF8AndFailSoft(t *testing.T) {
+	big := recallTransport(func(context.Context, string, RetrievalRequest) (*RetrievalResponse, error) {
+		return &RetrievalResponse{Results: []RetrievalResult{{Memory: storage.GatewayMemory{ProjectIdent: "p", Content: strings.Repeat("界", 8000) + string([]byte{0xff})}}}}, nil
+	})
+	got := StartupRecall(t.Context(), big, "p")
+	if len(got) > 10000 || !utf8.ValidString(got) || got == "" {
+		t.Fatalf("invalid bound: %d %v", len(got), utf8.ValidString(got))
+	}
+	failed := recallTransport(func(context.Context, string, RetrievalRequest) (*RetrievalResponse, error) {
+		return nil, errors.New("offline")
+	})
+	if got := StartupRecall(t.Context(), failed, "p"); got != "" {
+		t.Fatalf("error leaked: %q", got)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got := StartupRecall(ctx, big, "p"); got != "" {
+		t.Fatalf("canceled recall: %q", got)
+	}
+	started := make(chan struct{})
+	blocking := recallTransport(func(ctx context.Context, _ string, _ RetrievalRequest) (*RetrievalResponse, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	ctx, cancel = context.WithCancel(t.Context())
+	done := make(chan string, 1)
+	go func() { done <- StartupRecall(ctx, blocking, "p") }()
+	<-started
+	cancel()
+	if got := <-done; got != "" {
+		t.Fatalf("in-flight canceled recall: %q", got)
+	}
+}
+
+func TestTurnRecallUsesOriginalPromptAndBounds(t *testing.T) {
+	calls := 0
+	transport := recallTransport(func(ctx context.Context, project string, req RetrievalRequest) (*RetrievalResponse, error) {
+		calls++
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > 5*time.Second || project != "project" || req.Query != "  original prompt\n" || req.Limit != 5 {
+			t.Fatalf("unexpected request: %q %+v deadline %v", project, req, deadline)
+		}
+		return &RetrievalResponse{Results: []RetrievalResult{{Memory: storage.GatewayMemory{ProjectIdent: project, Content: strings.Repeat("界", 8000)}}}}, nil
+	})
+	got := TurnRecall(t.Context(), transport, "project", "  original prompt\n")
+	if calls != 1 || len(got) > 10000 || !utf8.ValidString(got) || got == "" {
+		t.Fatalf("calls=%d bytes=%d valid=%v", calls, len(got), utf8.ValidString(got))
+	}
+	if TurnRecall(t.Context(), transport, "project", " \n") != "" || calls != 1 {
+		t.Fatal("empty prompt queried retrieval")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if TurnRecall(ctx, transport, "project", "query") != "" || calls != 1 {
+		t.Fatal("canceled turn queried retrieval")
+	}
+}
+
+func TestTurnRecallBoundsQueryWithoutSplittingUTF8(t *testing.T) {
+	prompt := strings.Repeat("x", searchMaxQueryBytes-1) + "界 remaining task text"
+	calls := 0
+	transport := recallTransport(func(_ context.Context, _ string, request RetrievalRequest) (*RetrievalResponse, error) {
+		calls++
+		if err := ValidateRetrievalRequest(request); err != nil || !strings.HasPrefix(prompt, request.Query) || len(request.Query) != searchMaxQueryBytes-1 {
+			t.Fatalf("bounded query: bytes=%d valid=%v err=%v", len(request.Query), utf8.ValidString(request.Query), err)
+		}
+		return &RetrievalResponse{}, nil
+	})
+	TurnRecall(t.Context(), transport, "project", prompt)
+	if calls != 1 {
+		t.Fatalf("recall calls=%d", calls)
+	}
+}
+
+func TestTurnRecallCancellationAndResultLimit(t *testing.T) {
+	started := make(chan struct{})
+	blocking := recallTransport(func(ctx context.Context, _ string, _ RetrievalRequest) (*RetrievalResponse, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan string, 1)
+	go func() { done <- TurnRecall(ctx, blocking, "project", "prompt") }()
+	<-started
+	cancel()
+	if got := <-done; got != "" {
+		t.Fatalf("canceled recall: %q", got)
+	}
+	many := recallTransport(func(context.Context, string, RetrievalRequest) (*RetrievalResponse, error) {
+		results := make([]RetrievalResult, 6)
+		for i := range results {
+			results[i].Memory = storage.GatewayMemory{ProjectIdent: "project", Content: fmt.Sprintf("result-%d", i)}
+		}
+		return &RetrievalResponse{Results: results}, nil
+	})
+	got := TurnRecall(t.Context(), many, "project", "prompt")
+	if !strings.Contains(got, "result-4") || strings.Contains(got, "result-5") {
+		t.Fatalf("result limit: %q", got)
+	}
+}
+
+func TestFormatRecallPreservesOrderAndBoundsUTF8(t *testing.T) {
+	results := []RetrievalResult{
+		{Memory: storage.GatewayMemory{ProjectIdent: "demo", Content: "local"}},
+		{Memory: storage.GatewayMemory{ProjectIdent: GlobalScopeIdent, Content: "global"}},
+		{Memory: storage.GatewayMemory{ProjectIdent: "other", Content: "prior"}},
+		{Memory: storage.GatewayMemory{ProjectIdent: "demo", Content: "deleted", Tombstone: true}},
+		{Memory: storage.GatewayMemory{ProjectIdent: "demo", Content: strings.Repeat("界", 8000) + string([]byte{0xff})}},
+	}
+	out := FormatRecall("demo", results)
+	if !strings.HasPrefix(out, "[bound project: demo] local\n[global: __global__] global\n[prior art: other] prior\n") || strings.Contains(out, "deleted") || len(out) > 10000 || !utf8.ValidString(out) {
+		t.Fatalf("format size=%d valid=%v prefix=%q", len(out), utf8.ValidString(out), out[:min(len(out), 100)])
+	}
+	many := make([]RetrievalResult, 7)
+	for i := range many {
+		many[i].Memory = storage.GatewayMemory{ProjectIdent: "demo", Content: fmt.Sprintf("item-%d", i)}
+	}
+	if got := FormatRecall("demo", many); !strings.Contains(got, "item-6") {
+		t.Fatalf("explicit formatter incorrectly capped at five: %q", got)
+	}
+	invalid := FormatRecall("demo", []RetrievalResult{{Memory: storage.GatewayMemory{ProjectIdent: "demo", Content: string([]byte{0xff}) + "valid"}}})
+	if !utf8.ValidString(invalid) || !strings.Contains(invalid, "�valid") {
+		t.Fatalf("invalid UTF-8 was not repaired: %q", invalid)
+	}
+}
+
+func TestFormatRecallIncludesNativeGraphDistance(t *testing.T) {
+	relation := "supports"
+	distance := 2
+	got := FormatRecall("demo", []RetrievalResult{{
+		Memory:        storage.GatewayMemory{ProjectIdent: "demo", Content: "related current record"},
+		GraphRelation: &relation,
+		GraphDistance: &distance,
+	}})
+	if got != "[bound project: demo] [neighbor=supports@2] related current record\n" {
+		t.Fatalf("graph recall=%q", got)
+	}
+}

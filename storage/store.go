@@ -29,6 +29,8 @@ type Store struct {
 	bus                 *eventbus.Bus
 	workerRuns          sync.Map
 	routerReviews       atomic.Bool
+	closeOnce           sync.Once
+	closeErr            error
 }
 
 // Open opens an explicit local database path and transactionally applies the
@@ -122,8 +124,22 @@ func Open(ctx context.Context, path string) (*Store, error) {
 }
 
 func (s *Store) Close() error {
-	s.bus.Close()
-	return s.db.Close()
+	s.closeOnce.Do(func() {
+		s.bus.Close()
+		// Open uses one connection. Acquiring it waits for an asynchronous
+		// database/sql transaction rollback to return the connection before
+		// DB.Close releases the database file.
+		conn, err := s.db.Conn(context.Background())
+		if err != nil {
+			s.closeErr = err
+		} else {
+			s.closeErr = conn.Close()
+		}
+		if err := s.db.Close(); s.closeErr == nil {
+			s.closeErr = err
+		}
+	})
+	return s.closeErr
 }
 
 // UseRouterReviews selects durable router delivery as the production owner of
@@ -393,6 +409,24 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	if err := migrateUserAccounts(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateCodeIndex(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateCodeIndexRelationships(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateGatewayMemorySearch(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateGatewayMemoryAccess(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateGatewayMemoryClock(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateGatewayKnowledgeAccess(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()

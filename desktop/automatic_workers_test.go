@@ -48,6 +48,7 @@ func (s *automaticFixtureSession) Prompt(ctx context.Context, text string) (stri
 }
 
 func TestAutomaticWorkerRegistersAndAppendsAssignedTask(t *testing.T) {
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var streams, adoptionRequests, opens atomic.Int32
@@ -69,6 +70,8 @@ func TestAutomaticWorkerRegistersAndAppendsAssignedTask(t *testing.T) {
 		}
 		return false
 	})
+	deadline, _ := ctx.Deadline()
+	t.Logf("fixture setup took %s; budget remaining %s", time.Since(started), time.Until(deadline))
 	checkout := t.TempDir()
 	if output, err := exec.Command("git", "-C", checkout, "init", "--quiet").CombinedOutput(); err != nil {
 		t.Fatalf("initialize fixture checkout: %v: %s", err, output)
@@ -94,6 +97,10 @@ func TestAutomaticWorkerRegistersAndAppendsAssignedTask(t *testing.T) {
 	var target storage.RegisteredTargetIdentity
 	waitFor := func(phase string, condition func() bool) {
 		t.Helper()
+		phaseStarted := time.Now()
+		defer func() {
+			t.Logf("phase %s took %s; elapsed %s; budget remaining %s", phase, time.Since(phaseStarted), time.Since(started), time.Until(deadline))
+		}()
 		ticker := time.NewTicker(20 * time.Millisecond)
 		defer ticker.Stop()
 		for !condition() {
@@ -191,8 +198,8 @@ func TestAutomaticWorkerRegistersAndAppendsAssignedTask(t *testing.T) {
 }
 
 func TestAssignmentStreamBootstrapsAlreadyOwnedTasks(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	started := time.Now()
+	ctx := t.Context()
 	manager, local, remote, client, _ := workerManagerFixture(t, nil)
 	pool, err := manager.automaticPool(ctx, uuid.NewString(), "demo", t.TempDir(), "codex")
 	if err != nil {
@@ -210,6 +217,14 @@ func TestAssignmentStreamBootstrapsAlreadyOwnedTasks(t *testing.T) {
 	if _, err := remote.TransitionTask(ctx, "demo", task.ID, "in_progress", &owner); err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("assignment fixture setup took %s", time.Since(started))
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	actionStarted := time.Now()
+	defer func() {
+		t.Logf("assignment action elapsed %s; budget remaining %s", time.Since(actionStarted), time.Until(deadline))
+	}()
 	manager.useTaskStream = true
 	if err := manager.Start(ctx); err != nil {
 		t.Fatal(err)

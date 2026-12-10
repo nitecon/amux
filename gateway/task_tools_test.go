@@ -204,7 +204,7 @@ func TestTaskToolLifecycleAndStrictArguments(t *testing.T) {
 	if got := call("task_done", `{"id":"`+id+`"}`); !got.IsError || !strings.Contains(got.Content[0].Text, "Did this task mutate any files?") {
 		t.Fatalf("guided question: %+v", got)
 	}
-	if got := call("task_confirm_mutation", `{"id":"`+id+`"}`); got.IsError || !strings.Contains(got.Content[0].Text, "task_set_changeset") {
+	if got := call("task_confirm_mutation", `{"id":"`+id+`"}`); got.IsError || !strings.Contains(got.Content[0].Text, "task_set_changeset") || !strings.Contains(got.Content[0].Text, "id: "+id) || !strings.Contains(got.Content[0].Text, "changeset:") || strings.Contains(got.Content[0].Text, "amux set-changeset") {
 		t.Fatalf("confirm: %+v", got)
 	}
 	if got := call("task_set_changeset", `{"id":"`+id+`","changeset":["file.go"]}`); got.IsError {

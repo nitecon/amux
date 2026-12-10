@@ -77,7 +77,7 @@ func (m *Model) Apply(e storage.ConversationEvent) error {
 	if e.Sequence < 1 || e.ID == "" {
 		return fmt.Errorf("invalid conversation event identity")
 	}
-	if e.ConversationID == "" || e.Event.SessionID == "" {
+	if e.ConversationID == "" || (e.Event.SessionID == "" && !conversation.IsWorkerLifecycle(e.Event)) {
 		return fmt.Errorf("conversation event has no conversation or native session identity")
 	}
 	if m.conversationID != "" && e.ConversationID != m.conversationID {
@@ -107,6 +107,8 @@ func (m *Model) Apply(e storage.ConversationEvent) error {
 	}
 	if m.conversationID == "" {
 		m.conversationID = e.ConversationID
+	}
+	if m.sessionID == "" && e.Event.SessionID != "" {
 		m.sessionID = e.Event.SessionID
 	}
 	e.Event = cloneEvent(e.Event)
@@ -215,6 +217,9 @@ func (m *Model) reduce(e storage.ConversationEvent) error {
 		}
 	}
 	ev := e.Event
+	if conversation.IsWorkerLifecycle(ev) && (ev.Status == "worker_failed" || ev.Status == "worker_stopped") {
+		m.permissions = nil
+	}
 	if ev.Kind == "permission" {
 		if ev.RequestID == "" {
 			return fmt.Errorf("permission event has no request ID")
