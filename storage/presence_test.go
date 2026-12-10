@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nitecon/amux/identity/agent"
 )
 
@@ -222,4 +223,57 @@ func TestPresenceRejectsInvalidReportsAndArchivedProjects(t *testing.T) {
 	if _, err := s.ReportPresence(ctx, PresenceReport{Source: "worker:a", Sequence: 1, Agents: []PresenceAgent{agent}}, start); !errors.Is(err, ErrTaskNotFound) {
 		t.Fatalf("archived project error = %v", err)
 	}
+}
+
+func TestPresenceRestartHistoryIsBounded(t *testing.T) {
+	ctx := context.Background()
+	s := presenceStore(t, filepath.Join(t.TempDir(), "presence.db"))
+	start := time.UnixMilli(1_800_000_000_000)
+	const restarts = 300
+	restarted, stopped := uuid.NewString(), uuid.NewString()
+	var current string
+	// Every restart reports a fresh instance of the same session; the prior
+	// instance is omitted and therefore marked gone.
+	for i := 1; i <= restarts; i++ {
+		current = uuid.NewString()
+		agents := []PresenceAgent{presenceAgent(restarted, current)}
+		if i < restarts {
+			agents = append(agents, presenceAgent(stopped, uuid.NewString()))
+		}
+		if accepted, err := s.ReportPresence(ctx, PresenceReport{Source: "worker:a", Sequence: int64(i), Agents: agents}, start.Add(time.Duration(i)*time.Second)); err != nil || !accepted {
+			t.Fatalf("restart %d accepted=%v err=%v", i, accepted, err)
+		}
+	}
+	count := func() (rows int) {
+		t.Helper()
+		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_presence_agents").Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	if rows := count(); rows != 2*restarts-1 {
+		t.Fatalf("restart history before reconcile = %d rows", rows)
+	}
+	check := func(when string) {
+		t.Helper()
+		items, err := s.Presence(ctx, "presence")
+		if err != nil || len(items) != 2 {
+			t.Fatalf("%s: presence = %d rows, %v", when, len(items), err)
+		}
+		for _, item := range items {
+			live := item.Origin.SessionID == restarted && item.Origin.InstanceID == current && item.State != "gone"
+			last := item.Origin.SessionID == stopped && item.State == "gone"
+			if !live && !last {
+				t.Fatalf("%s: unexpected presence row %+v", when, item)
+			}
+		}
+	}
+	check("before reconcile")
+	if err := s.ReconcilePresence(ctx, start.Add(restarts*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if rows := count(); rows != 2 {
+		t.Fatalf("restart history after reconcile = %d rows", rows)
+	}
+	check("after reconcile")
 }
