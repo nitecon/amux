@@ -62,7 +62,7 @@ func TestAdhocLocalIndexSearchAndIsolation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(first, "code.go"), []byte("package fixture\nfunc EditedLocal() {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	source, err := tools.SymbolLookup(ctx, client, "local", first, "EditedLocal")
+	source, err := tools.SymbolLookup(ctx, client, "local", first, "EditedLocal", "")
 	if err != nil || !strings.Contains(source, "EditedLocal") {
 		t.Fatalf("edited lookup=%q err=%v", source, err)
 	}

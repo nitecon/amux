@@ -414,6 +414,16 @@ authenticated principal for bearer clients. Caller-supplied owner scopes are
 rejected. Bearer clients using the shared API key share that principal's
 namespace; enrolled machine identity is needed for independent machine scopes.
 
+The tools CLI keeps the short flags of the earlier agent-tools binary
+(`list -s -a`, `tree -d -m`, `search -t -f -l`, `symbol -f -t`, `symbols -t`,
+`graph -r -d -D -l`), grouped short flags, and attached values such as
+`grep -C1`. `symbol` and `symbols` accept `--type KIND` with the displayed kind
+(`fn`, `method`, `struct`, `interface`, `type`, ...). `knowledge get --json`
+emits the resource, its direct edges and access count. An ambiguous name on
+`refs`, `graph`, `imports`, `impls` or `knowledge get` lists the candidate URIs
+to pass instead. `index --rebuild` is accepted and ignored because every index
+is already a fresh snapshot.
+
 `amux tools symbols FILE` runs local extraction. `amux tools index --project ID`
 uses the selected directory and authenticated gateway configuration. Each
 snapshot identifies project, canonical repository, checkout UUID, Git revision,
