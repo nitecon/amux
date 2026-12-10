@@ -44,9 +44,15 @@ outcome was not confirmed; a design-review create is not deduplicated, and a
 reused state-transition key can still apply a new state.
 
 Memory commands use current gateway records. `amux memory projects` lists
-available project IDs. Select a project with `--project ID`, or use
-`--scope global` for global memory; global operations do not need a Git
-checkout. Do not infer a gateway project ID from a directory name. Search and
+available project IDs. Memory and gateway-backed `amux tools` commands select
+the project themselves: an explicit `--project ID` wins, then the bound worker,
+then the Amux-owned project checkout or task worktree containing the working
+directory. Do not pass `--project` from an Amux-owned checkout. Use
+`--scope global` for global memory; it rejects `--project` and does not need a
+checkout. `amux memory get ID` without `--project` or `--scope` finds a full ID
+or unique prefix in any scope you may read. Project resolution never replaces
+the worker identity that artifact, review, spec, pattern and message writes
+require. Search and
 context support `--only`, `--no-project-boost`, `--graph-depth`,
 `--concept-type`, and `--tag`. Graph depth defaults to 1, 0 disables neighbors,
 and effective depth is capped at 2. CLI search and MCP `memory_search` default

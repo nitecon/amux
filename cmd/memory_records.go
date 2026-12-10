@@ -36,13 +36,31 @@ func memoryRecordCommands() []*cli.Command {
 		},
 		{
 			Name: "get", Usage: "Fetch current gateway memories by ID or prefix", ArgsUsage: "MEMORY_ID [MEMORY_ID...]",
-			Description: "Resolve 1–100 IDs or prefixes within the explicitly selected project or global scope. One successful ID emits a record; batches emit ordered results with per-item errors.",
+			Description: "Resolve 1–100 IDs or prefixes. Without --project or --scope the lookup covers every scope this caller may read; either flag limits it to that scope. One successful ID emits a record; batches emit ordered results with per-item errors.",
 			Flags:       memoryScopeFlags(),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if err := memory.ValidateScopedLookupIDs(cmd.Args().Slice()); err != nil {
 					return err
 				}
-				project, err := commandMemoryProject(cmd)
+				var results []memory.LookupResult
+				if !cmd.IsSet("project") && !cmd.IsSet("scope") {
+					gateway, err := configuredGateway()
+					if err != nil {
+						return err
+					}
+					results, err = memory.GetCurrentIDs(ctx, gateway, cmd.Args().Slice())
+					if err != nil {
+						return err
+					}
+					if len(results) == 1 && results[0].Memory == nil {
+						return fmt.Errorf("%s: %s", results[0].Input, results[0].Error)
+					}
+					if len(results) == 1 {
+						return writeMemoryJSON(cmd, results[0].Memory)
+					}
+					return writeMemoryJSON(cmd, results)
+				}
+				project, err := commandMemoryProject(ctx, cmd)
 				if err != nil {
 					return err
 				}
@@ -57,7 +75,7 @@ func memoryRecordCommands() []*cli.Command {
 					}
 					return writeMemoryJSON(cmd, record)
 				}
-				results, err := memory.GetScopedCurrentIDs(ctx, gateway, project, cmd.Args().Slice())
+				results, err = memory.GetScopedCurrentIDs(ctx, gateway, project, cmd.Args().Slice())
 				if results == nil {
 					return err
 				}
@@ -79,7 +97,7 @@ func memoryRecordCommands() []*cli.Command {
 				if err := exactArguments(cmd, 1); err != nil {
 					return err
 				}
-				project, err := commandMemoryProject(cmd)
+				project, err := commandMemoryProject(ctx, cmd)
 				if err != nil {
 					return err
 				}
@@ -114,7 +132,7 @@ func memoryRecordCommands() []*cli.Command {
 				if err := exactArguments(cmd, 1); err != nil {
 					return err
 				}
-				project, err := commandMemoryProject(cmd)
+				project, err := commandMemoryProject(ctx, cmd)
 				if err != nil {
 					return err
 				}
@@ -165,7 +183,7 @@ func memoryRecordCommands() []*cli.Command {
 						return err
 					}
 				}
-				project, err := commandMemoryProject(cmd)
+				project, err := commandMemoryProject(ctx, cmd)
 				if err != nil {
 					return err
 				}
@@ -219,13 +237,13 @@ func memoryRecordCommands() []*cli.Command {
 
 func memoryScopeFlags() []cli.Flag {
 	return []cli.Flag{
-		&cli.StringFlag{Name: "project", Usage: "Gateway project ID (required for project scope)"},
+		&cli.StringFlag{Name: "project", Usage: "Gateway project ID (defaults to the bound worker or Amux-owned checkout)"},
 		&cli.StringFlag{Name: "scope", Value: string(memory.ProjectScope), Usage: "Memory scope: project or global"},
 	}
 }
 
-func commandMemoryProject(cmd *cli.Command) (string, error) {
-	return memory.RecordProject(cmd.String("project"), memory.RecordScope(cmd.String("scope")))
+func commandMemoryProject(ctx context.Context, cmd *cli.Command) (string, error) {
+	return memory.RecordProject(ctx, cmd.String("project"), memory.RecordScope(cmd.String("scope")))
 }
 
 func writeMemoryJSON(cmd *cli.Command, value any) error {
@@ -240,4 +258,23 @@ func writeMemoryMutationJSON(cmd *cli.Command, result memory.PushResult) error {
 		return nil
 	}
 	return writeMemoryJSON(cmd, result)
+}
+
+// commandMemoryEndpoints selects the source and destination scopes of a move
+// or copy. An omitted side is the resolved project.
+func commandMemoryEndpoints(ctx context.Context, cmd *cli.Command) (source, target string, err error) {
+	scopes := [2]string{cmd.String("source-project"), cmd.String("target-project")}
+	for i, scope := range scopes {
+		if strings.TrimSpace(scope) == memory.GlobalScopeIdent {
+			scopes[i] = memory.GlobalScopeIdent
+			continue
+		}
+		if scopes[i], err = memory.RecordProject(ctx, scope, memory.ProjectScope); err != nil {
+			return "", "", err
+		}
+	}
+	if scopes[0] == scopes[1] {
+		return "", "", fmt.Errorf("source and target scopes must differ; set --source-project or --target-project")
+	}
+	return scopes[0], scopes[1], nil
 }

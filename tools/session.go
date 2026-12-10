@@ -1,22 +1,23 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/worktrees"
 	"os"
 )
 
-// NativeSessionContext selects an explicit gateway project and optional native binding.
-func NativeSessionContext(project, agentID string, requireBinding bool) (string, *agent.Origin, error) {
+// NativeSessionContext selects the gateway project through the shared resolver
+// and reads the optional native binding. Project resolution never substitutes
+// for the worker identity.
+func NativeSessionContext(ctx context.Context, project, agentID string, requireBinding bool) (string, *agent.Origin, error) {
 	boundProject := projectid.NormalizeIdent(os.Getenv("AMUX_GATEWAY_PROJECT"))
-	project = projectid.NormalizeIdent(project)
-	if project == "" {
-		project = boundProject
-	}
-	if project == "" {
-		return "", nil, fmt.Errorf("select a project with --project or run inside a bound Amux worker")
+	project, err := worktrees.ResolveProject(ctx, project)
+	if err != nil {
+		return "", nil, err
 	}
 	origin := agent.Origin{SessionID: os.Getenv("AMUX_AGENT_SESSION_ID"), InstanceID: os.Getenv("AMUX_AGENT_INSTANCE_ID"), Provider: os.Getenv("AMUX_AGENT_PROVIDER"), OS: os.Getenv("AMUX_AGENT_OS")}
 	if origin == (agent.Origin{}) && !requireBinding && agentID == "" {

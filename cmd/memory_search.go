@@ -56,7 +56,7 @@ func memoryRetrieve(ctx context.Context, cmd *cli.Command, defaultLimit int) (*m
 	if err := memory.ValidateRetrievalRequest(request); err != nil {
 		return nil, "", err
 	}
-	project, err := commandMemoryProject(cmd)
+	project, err := commandMemoryProject(ctx, cmd)
 	if err != nil {
 		return nil, "", err
 	}
@@ -86,7 +86,7 @@ func memoryRebuildSearchCommand() *cli.Command {
 			if err := noArguments(cmd); err != nil {
 				return err
 			}
-			project, err := commandMemoryProject(cmd)
+			project, err := commandMemoryProject(ctx, cmd)
 			if err != nil {
 				return err
 			}

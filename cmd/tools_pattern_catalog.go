@@ -46,7 +46,7 @@ func patternCatalogCommands() []*cli.Command {
 			if err := exactArguments(cmd, entry.count); err != nil {
 				return err
 			}
-			_, origin, err := tools.NativeSessionContext("", cmd.String("agent-id"), true)
+			_, origin, err := tools.NativeSessionContext(ctx, "", cmd.String("agent-id"), true)
 			if err != nil {
 				return err
 			}
