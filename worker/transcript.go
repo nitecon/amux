@@ -60,6 +60,15 @@ func preloadConversation(ctx context.Context, client *gatewayclient.Client, run 
 	run.Standalone = thread.TaskID == ""
 	var history strings.Builder
 	encode := json.NewEncoder(&history)
+	encodeHistory := func(entry storage.ConversationEvent) error {
+		if conversation.IsWorkerLifecycle(entry.Event) || entry.Event.Kind == "owner_handoff" {
+			return nil
+		}
+		if entry.Event.Kind == "user_message" {
+			entry.Event.Data = tools.StripPromptReceipt(entry.Event.Data)
+		}
+		return encode.Encode(entry)
+	}
 	fresh := run.NativeSessionID == ""
 	missingNative := ""
 	recoveredTurn := false
@@ -74,11 +83,8 @@ func preloadConversation(ctx context.Context, client *gatewayclient.Client, run 
 		if missingNative != "" && entry.Event.SessionID != missingNative && entry.Event.Kind == "turn_completed" {
 			recoveredTurn = true
 		}
-		if fresh && !conversation.IsWorkerLifecycle(entry.Event) {
-			if entry.Event.Kind == "user_message" {
-				entry.Event.Data = tools.StripPromptReceipt(entry.Event.Data)
-			}
-			return encode.Encode(entry)
+		if fresh {
+			return encodeHistory(entry)
 		}
 		return nil
 	})
@@ -89,15 +95,7 @@ func preloadConversation(ctx context.Context, client *gatewayclient.Client, run 
 		return "", thread.Watermark, nil
 	}
 	if !fresh {
-		err = client.ReplayConversation(ctx, *thread, 0, func(entry storage.ConversationEvent) error {
-			if conversation.IsWorkerLifecycle(entry.Event) {
-				return nil
-			}
-			if entry.Event.Kind == "user_message" {
-				entry.Event.Data = tools.StripPromptReceipt(entry.Event.Data)
-			}
-			return encode.Encode(entry)
-		})
+		err = client.ReplayConversation(ctx, *thread, 0, encodeHistory)
 		if err != nil {
 			return "", 0, fmt.Errorf("read server transcript: %w", err)
 		}
