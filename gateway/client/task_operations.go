@@ -237,7 +237,13 @@ func (c *Client) TaskComment(ctx context.Context, project, id, content string, o
 	err := c.do(ctx, "POST", taskPath(project)+"/"+url.PathEscape(id)+"/comments", input, origin, &result)
 	if err == nil {
 		var comment storage.TaskComment
-		if json.Unmarshal(result, &comment) != nil || comment.TaskID != id || comment.Author != author || comment.AuthorType != kind || (origin != nil && (comment.Origin == nil || *comment.Origin != *origin)) {
+		parseErr := json.Unmarshal(result, &comment)
+		commentID, idErr := uuid.Parse(comment.ID)
+		authorMatches := comment.Author == author && comment.Origin == nil && comment.Attribution == nil
+		if origin != nil {
+			authorMatches = comment.Origin != nil && *comment.Origin == *origin && agent.MatchesAuthor(comment.Author, comment.Attribution, *origin)
+		}
+		if parseErr != nil || idErr != nil || commentID == uuid.Nil || comment.TaskID != id || comment.Content != content || comment.AuthorType != kind || !authorMatches {
 			err = fmt.Errorf("gateway comment did not match the task or author")
 		}
 	}

@@ -402,11 +402,8 @@ func TestSubmissionRejectsCommittedWrongCommentAcknowledgement(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := "Work submitted: commit abc123\n\nFiles:\n- main.go"
-	raw, err := client.TaskComment(ctx, "demo", task.ID, content, &origin)
-	if err != nil {
-		t.Fatalf("server comment write itself failed: %v", err)
-	}
-	if _, err := validateSubmissionComment(raw, task.ID, content, origin); err == nil {
+	_, err = client.TaskComment(ctx, "demo", task.ID, content, &origin)
+	if err == nil {
 		t.Fatal("accepted a mismatched committed comment acknowledgement")
 	}
 	detail, err := store.Task(ctx, "demo", task.ID)

@@ -118,6 +118,16 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 		}
 		t.Fatalf("conversation %s missing", id)
 	}
+	selectProject := func(id string) {
+		t.Helper()
+		for i, project := range b.visibleProjects {
+			if project.Ident == id {
+				b.projects.Select(i)
+				return
+			}
+		}
+		t.Fatalf("project %s missing from rail", id)
+	}
 	selectTask(first.ID)
 	wait("load first conversation", func() bool { return len(b.conversationItems) == 1 && b.conversationItems[0].ID == c1.ID })
 	captureHUDState(t, "selected-task", window.Canvas())
@@ -202,15 +212,24 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 	if err := s.InsertProject(ctx, storage.Project{Ident: "other", ChannelName: "internal", Kind: "adhoc"}); err != nil {
 		t.Fatal(err)
 	}
+	wait("settle the previous project refresh", func() bool { return !b.projectLoading })
+	b.Refresh()
+	wait("discover the new project in the rail", func() bool {
+		return !b.projectLoading && projectExists(b.projectItems, "other") && projectExists(b.visibleProjects, "other")
+	})
 	b.setMainView("Tasks")
-	b.selectProject("other")
+	selectProject("other")
 	b.setMainView("Conversations")
-	wait("load conversation list for the new project", func() bool { return !b.projectConversationsLoading })
+	wait("load conversation list for the new project", func() bool { return b.selectedProject == "other" && !b.projectConversationsLoading })
 	if len(b.projectConversationItems) != 0 {
 		t.Fatalf("conversation list leaked across projects: %+v", b.projectConversationItems)
 	}
 	if _, empty := b.standaloneChatHost.Objects[0].(*widget.Label); !empty {
 		t.Fatal("the previous project's transcript stayed open")
+	}
+	selectProject("demo")
+	if b.selectedProject != "demo" || b.chats[chatKey("demo", c1.ID)] != firstChat || firstChat.composer.Text != "Draft survives navigation" {
+		t.Fatal("project navigation replaced the cached chat or its draft")
 	}
 }
 

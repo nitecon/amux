@@ -85,6 +85,8 @@ func (s *Store) DeleteProject(ctx context.Context, ident, confirmation string) (
 		`DELETE FROM router_task_outbox WHERE project=?1`,
 		`DELETE FROM task_event_deliveries WHERE event_id IN (SELECT id FROM task_events WHERE project_ident=?1)`,
 		`DELETE FROM task_events WHERE project_ident=?1`,
+		`DELETE FROM gateway_memory_segments_fts WHERE rowid IN (
+			SELECT s.id FROM gateway_memory_search_segments s JOIN gateway_memories m ON m.id=s.memory_id WHERE m.project_ident=?1)`,
 		`DELETE FROM projects WHERE ident=?1`,
 		`INSERT INTO amux_deleted_projects(ident) VALUES(?1) ON CONFLICT DO NOTHING`,
 	}

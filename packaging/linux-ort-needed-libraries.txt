@@ -1,0 +1,10 @@
+# DT_NEEDED entries from Microsoft.ML.OnnxRuntime 1.18.1 linux-x64
+# libonnxruntime.so SHA-256: 1147caa734d19f7549f90a659aa9ca444366eeb80a596900d19d242145a9f4c9
+libdl.so.2
+librt.so.1
+libpthread.so.0
+libstdc++.so.6
+libm.so.6
+libgcc_s.so.1
+libc.so.6
+ld-linux-x86-64.so.2

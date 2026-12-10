@@ -122,42 +122,6 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 				continue
 			}
 			isReview := isReviewAssignment(task)
-			if isReview {
-				selected, err := reviewRank(ctx, tx, &task, origin)
-				if err != nil {
-					return err
-				}
-				if selected != (reviewPreference{}) && !candidate.presence.ReviewContextClear {
-					continue
-				}
-				preferredPeer := false
-				for _, peer := range candidates {
-					if !ready[peer.origin.SessionID] || peer.presence.ProjectIdent != candidate.presence.ProjectIdent || peer.origin.SessionID == origin.SessionID {
-						continue
-					}
-					peerEligible, err := assignmentEligible(ctx, tx, task, peer)
-					if err != nil {
-						return err
-					}
-					if !peerEligible {
-						continue
-					}
-					rank, err := reviewRank(ctx, tx, &task, peer.origin)
-					if err != nil {
-						return err
-					}
-					if rank != (reviewPreference{}) && !peer.presence.ReviewContextClear {
-						continue
-					}
-					if rank.betterThan(selected) {
-						preferredPeer = true
-						break
-					}
-				}
-				if preferredPeer {
-					continue
-				}
-			}
 			newTask := false
 			if registry != nil {
 				encodedTask, err := json.Marshal(task)
@@ -368,8 +332,43 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	if !taskplatform.Matches(task.Labels, candidate.origin.OS) {
 		return false, nil
 	}
-	if task.IntegrationEvaluation && hasLabel(task.Labels, "review-exclude:"+candidate.origin.SessionID) {
-		return false, nil
+	// Automatic assignment waits for a preferred reviewer that is online. An
+	// excluded session reviews only when it is the project's sole session, and a
+	// wrong-provider session only when no preferred reviewer is online.
+	rank, err := reviewRank(ctx, q, &task, candidate.origin)
+	if err != nil {
+		return false, err
+	}
+	if rank != (reviewPreference{}) {
+		if !candidate.presence.ReviewContextClear {
+			return false, nil
+		}
+		rows, err := q.QueryContext(ctx, `SELECT DISTINCT session_id,provider FROM amux_presence_agents
+			WHERE project_ident=? AND state!='gone' AND session_id!=?`, candidate.presence.ProjectIdent, candidate.origin.SessionID)
+		if err != nil {
+			return false, err
+		}
+		var others []agent.Origin
+		for rows.Next() {
+			var other agent.Origin
+			if err := rows.Scan(&other.SessionID, &other.Provider); err != nil {
+				rows.Close()
+				return false, err
+			}
+			others = append(others, other)
+		}
+		if err := rows.Close(); err != nil {
+			return false, err
+		}
+		if rank.Contributor && len(others) > 0 {
+			return false, nil
+		}
+		for _, other := range others {
+			peer, err := reviewRank(ctx, q, &task, other)
+			if err != nil || peer == (reviewPreference{}) {
+				return false, err
+			}
+		}
 	}
 	if task.OwnerOrigin != nil && (task.OwnerOrigin.SessionID != candidate.origin.SessionID || task.OwnerOrigin.InstanceID != candidate.origin.InstanceID) {
 		return false, nil
@@ -383,7 +382,7 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 		}
 	}
 	var reworkSession sql.NullString
-	err := q.QueryRowContext(ctx, `SELECT session_id FROM amux_review_rework WHERE source_task_id=?`, task.ID).Scan(&reworkSession)
+	err = q.QueryRowContext(ctx, `SELECT session_id FROM amux_review_rework WHERE source_task_id=?`, task.ID).Scan(&reworkSession)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}

@@ -64,71 +64,40 @@ do not copy or provision those credentials.
 
 ## Task and project commands
 
-Amux automatically registers MCP for each worker’s server conversation. The chat can list
-and inspect tasks, read project message threads, create and comment on tasks,
-and delegate across projects. It also exposes agent identity, worker discovery,
-and available bundled tools. Own-conversation `task_delegate` calls require an explicit
-`parent` UUID from the source project.
+Use the desktop task interface or the native MCP tools in a bound worker
+conversation for task work. The current public CLI registers
+`amux tools comms`, but not `amux tasks`, `amux messages`, `amux submit-work`,
+or `amux work-submission`. The supported operations and MCP fields are
+documented in [gateway-cli.md](gateway-cli.md). Task tools include
+`task_list`, `task_get`, `task_create`, `task_delegate`,
+`task_update_delegation`, `task_set_requester`, `task_claim`, `task_started`,
+`task_comment`, `task_ask`, `task_release`, `task_user_review`, `task_done`,
+`task_finish_review`, `task_confirm_mutation`, and `task_set_changeset`.
+Routing tools include `task_agents` and managed-run `task_reassign`.
 
-An agent’s own conversation offers read, comment, and task creation tools. Task workers handle result subscriptions (`notify_results` or
-`task_set_requester`), task claiming, completion, reassignment, and `submit_work`.
-Use queued tasks to have task workers execute the work and submit changes.
+Task creation accepts `title`, optional `parent`, `root_reason`,
+`specification`, and `notify_results`. Delegation accepts `title`,
+`target_project`, optional `parent`, `specification`, and `notify_results`;
+when called in a task conversation, `parent` defaults to that conversation's
+task. A standalone conversation must supply a parent. Inspect both projects
+before retrying an uncertain cross-project delegation.
 
-Console task commands use the same guarded gateway API and emit JSON on stdout:
+For a same-project handoff, use `task_agents` to list eligible live agents, then
+call `task_reassign` with `id` and `recipient_session_id` (and optional
+`instructions`) to preview the transfer. Confirm with the same `id` and the
+returned preview in `handoff`, setting `proof.confirmed` to `true`. Finish the
+current provider reply promptly after confirmation is accepted.
 
-```sh
-./bin/amux tasks --server https://gateway.example --project demo list
-./bin/amux tasks --server https://gateway.example --project demo --human \
-  create "Prepare release" --root-reason user-directed --specification "User requested a release review."
-./bin/amux tasks --server https://gateway.example --project demo \
-  --session SESSION_UUID --instance INSTANCE_UUID --provider codex --os linux \
-  --goal release claim TASK_UUID
-./bin/amux tasks create --help
-```
-
-Writes require a complete native execution identity or explicit `--human`;
-`claim`, `started`, and `cancel` require native identity. Supported operations include
-`list`, `get`, `create`, `claim`, `started`, `rank`, `set-os`, `comment`,
-`user-review`, `done`, `release`, `confirm-mutation`, `set-changeset`, `cancel`,
-`cancellation`, `delegate`, `update-delegation`, `watch`, and `submit-work`.
-Keep server/project/identity options before the operation; operation flags can
-follow its positional arguments. Native goal-scoped lists and claims require
-the selected goal. Mutations are never automatically retried. Workspace/profile
-discovery, legacy agent aliases, and report remain incomplete.
-
-`tasks delegate TITLE --parent UUID --target-project IDENT --specification TEXT`
-creates a source tracking task and an unassigned target task atomically. It
-requires native identity and a source-project parent. Target completion makes
-the tracker available for inspection; only closing that tracker after the target
-is done accepts the handoff. In a server-backed task conversation using native MCP,
-`task_delegate` defaults to the conversation's task as its parent. Inspect both
-projects before retrying an unconfirmed handoff. `tasks update-delegation TASK_ID`
-edits the source contract and mirrors its title, description,
-specification, and labels to the linked target. The update, paired system notes,
-and target-project nudge record are atomic. A shared-tick inbox plugin delivers
-project nudges into an eligible native conversation. Source comments are mirrored to the target;
-target comments are not echoed back. The SDK pins both linked task IDs before
-the update, validates the receipt, and does not retry uncertain writes. Native
-MCP exposes this as `task_update_delegation`. The Fyne editor continues to use
-the source-compatible generic selected-task edit path; the dedicated paired
-contract update remains a separate CLI/MCP operation. Credential-bound
-dispatch/session handoffs remain pending.
+Result subscriptions are available through `notify_results` on task creation
+and delegation or through `task_set_requester` with `id` and optional `clear`.
+The subscription identifies the exact native execution separately from the task
+owner. Queued results are checked again before delivery.
 
 The [same-project delegation target](goals/tasks.md#delegation-and-recovery)
 transfers ownership of the existing task and primary conversation. It preserves the task branch where
 worktrees are enabled and the published default-branch commit in large repositories.
 For example, a Linux worker can hand the same task to a Windows worker for
 testing. The tracker and target behavior above applies to cross-project work.
-
-Use `--notify-results` on `tasks create` or `tasks delegate` to subscribe the
-calling execution to results. `tasks watch TASK_ID` sets that subscription;
-`tasks watch TASK_ID --clear` removes it. The caller must have a current registered
-target, which native workers advertise automatically. A requester is separate
-from the task's executor. Queued results are checked again before delivery, so
-removed or changed subscriptions do not receive stale prompts. In server-backed
-task conversations, native MCP exposes `notify_results` on creation and delegation,
-along with `task_set_requester`. These writes check server capability and exact
-acknowledgements and are never automatically retried.
 
 Native project inbox access uses `GET /v1/projects/{ident}/messages/unread`
 and `POST /v1/projects/{ident}/messages/{id}/confirm` with complete native
@@ -188,43 +157,36 @@ are tracked in [go-parity.json](go-parity.json). Live Discord provider and
 platform runtime acceptance are not established.
 Thread-list/inbox UI remains pending.
 
-The CLI can list message threads, read a full thread by its root message ID, and
-send an inline message:
+The native project-message CLI is `amux tools comms`:
 
 ```sh
-./bin/amux messages --gateway-url https://gateway.example --project demo list --limit 50
-./bin/amux messages --gateway-url https://gateway.example --project demo get 81
-./bin/amux messages --gateway-url https://gateway.example --project demo send --subject 'Review handoff' -- 'Review context and findings, inline.'
+amux tools comms --project demo list --state unresolved --limit 50
+amux tools comms --project demo send --subject 'Review handoff' 'Review context and findings, inline.'
+amux tools comms --project demo recv
+amux tools comms --project demo confirm 81
 ```
 
-Reads require gateway credentials but no worker identity. Sending requires the
-complete native worker identity and the same canonical checkout from which that
-worker was launched; workers provide this context automatically. Publication
-does not claim or start a task, and uncertain sends are not automatically
-retried. The source display-alias header and legacy manual-agent selection are
-not yet implemented. Source-contract coverage and validation evidence are
-tracked in [go-parity.json](go-parity.json).
+`list` needs a project but no worker identity. Mutations require the bound native
+worker identity; an explicit `--agent-id` must match the bound session. Project
+selection defaults to the worker's bound project or `AMUX_GATEWAY_PROJECT`.
+Message IDs are positive gateway-local integers. `list` returns thread summaries;
+use the native MCP `project_message_thread` tool to read the full thread. A lost
+send/reply/action response is uncertain; inspect the thread list before manually
+retrying. Other CLI subcommands include `reply`, `action`, `resolve`, and
+`whoami`; run `amux tools comms --help` for their exact arguments.
 
-Work submission runs on the agent's explicit checkout, after checking the active
-task's exact owner, project binding and selected goal. It commits only the listed
-changed files, preserves unrelated drafts, publishes the result, and posts an
-agent-authored task comment. It does not complete the task. The same engine is
-available through the native MCP `submit_work` tool and the top-level
-`amux-go submit-work` alias.
+Work submission runs on the bound agent's checkout. The MCP `submit_work` tool
+accepts `task_id`, `message`, and `paths` (an array of changed paths); optional
+`resume_commit` recovers publication of an existing task commit. The tool checks
+the task owner and project binding, commits only the listed changes, publishes
+according to work-submission settings, and posts an agent-authored comment. It
+does not complete the task. There is no public standalone submit-work CLI.
 
-```sh
-./bin/amux tasks --server https://gateway.example --project demo \
-  --session SESSION_UUID --instance INSTANCE_UUID --provider codex --os linux \
-  submit-work --directory /path/to/checkout TASK_UUID "Fix the parser" src/parser.go
-# For large selections, supply a JSON array instead of expanding command arguments:
-# submit-work --directory /path/to/checkout --paths-file /path/to/paths.json TASK_UUID "Move assets"
-./bin/amux work-submission show
-./bin/amux work-submission set --mode pull_request --branch-prefix review/
-```
-
-The default mode is `commit_and_push`; PR mode uses a branch with the full task
-UUID and a temporary index so the caller's checkout stays unchanged. It retains
-the Rust `commit-tree` path, which does not run commit hooks. Settings live in
+The default mode is `commit_and_push`. A managed task checkout commits and
+publishes its task branch; PR policy is applied at integration. For a checkout
+without a managed task binding, PR mode uses a branch with the full task UUID
+and a temporary index so the caller's checkout stays unchanged. That unbound
+`commit-tree` path does not run commit hooks. Settings live in
 `amux/work-preferences.json` under the OS configuration directory. Set
 `work_preferences` in `~/.amux/device.yaml` or use
 `AMUX_WORK_SUBMISSION_PREFERENCES` to choose another file. Updates preserve unrelated fields in a
@@ -234,22 +196,21 @@ credentials; Git and `gh` use the host's configured noninteractive authenticatio
 The Fyne browser's **Work submission settings** section edits this same file
 with explicit Save and Cancel.
 
-If publication fails after committing, the error retains the local task commit
-and recovery instructions. After resolving the checkout, use
-`--resume-commit SHA` with the same task and exact paths to publish without
-committing again. An unconfirmed result comment retains the published reference
-and is not automatically retried. Large result comments summarize omitted paths;
-the JSON receipt keeps the full file list. Local Git publication and the gateway
-comment are separate effects, guarded by an ownership preflight rather than a
-transaction spanning both systems.
+If publication fails after committing, follow the recovery instructions and
+verify the commit and exact paths before calling `submit_work` again with
+`resume_commit`. Work-submission preferences are edited in the desktop settings
+or configured with `work_preferences` in `~/.amux/device.yaml` or
+`AMUX_WORK_SUBMISSION_PREFERENCES`; there is no `amux work-submission` CLI.
+An unconfirmed result comment is not automatically retried. Git publication
+and the gateway comment are separate effects, not one transaction.
 
-`cancel TASK_ID --reason TEXT [--changeset JSON]` records cancellation and
-preserves the prior claimant, start time and history. New cancellation requires
-explicit changeset confirmation; an identical reporter/reason replay returns
-the original report. Read it with `cancellation TASK_ID` after an uncertain
-reply. The report always carries `executor_stop_confirmed:false`. Startup widens recognized legacy task status constraints after saving a
-protected SQLite snapshot beside the database. The rebuild preserves rows,
-comments and schema objects; migration 14 adds the cancellation report table.
+Task cancellation reports preserve the prior claimant, start time and history.
+The report carries `executor_stop_confirmed:false`; recording cancellation does
+not stop an executor. The server/API contract requires file-change confirmation
+for cancellation, but the current public CLI and task MCP tools do not expose a
+general cancellation command. The task-status migration preserves rows,
+comments and schema objects after saving a protected SQLite snapshot beside
+the database.
 
 Native project registration, repository mapping, archive/restore, ordinary task
 creation/listing/details/comments, claims/releases, task-event replay, and the
@@ -372,20 +333,33 @@ stream-json protocol with explicit permissions and exact session restart. Advanc
 question/form input and persistent policy edits report unsupported requests.
 Conversation API contracts are recorded in `docs/go-parity.json`.
 Cross-platform compilation does not establish process cleanup parity.
-This is not yet a replacement for the full gateway. Non-loopback listeners
-require `--tls-cert` and `--tls-key`; secure peer enrollment is still pending.
+Listener and TLS settings are loaded from the server YAML configuration; see
+the [deployment guide](../deploy/README.md) for enrolled server and client setup.
 The Go server does not require a display, desktop keychain, or interactive login.
-For a selected task, an Antigravity, Codex or Claude headless worker can run independently
-of the desktop. Install/configure the native agent on that host and supply
-the gateway credential through the environment:
+The desktop offers selected-task execution. For unattended automatic workers,
+install and configure the desired native providers, enroll this machine, and
+run the client without the desktop:
 
 ```sh
-./bin/amux worker run --state /path/to/worker.db --server https://gateway.example \
-  --project project-ident --task TASK_UUID --directory /path/to/checkout \
-  --prompt 'Inspect this task'
-# Restart using the printed run ID and saved provider configuration:
-./bin/amux worker run --state /path/to/worker.db --run-id RUN_UUID
+amux headless --state /path/to/workers.db
 ```
+
+Gateway connectivity comes from `~/.amux/config.yaml`. Provider selection,
+project checkout mappings, and the optional `worker_journal` default come from
+`~/.amux/device.yaml`. For example, an already enrolled client can select:
+
+```yaml
+providers: [codex, claude]
+projects:
+  project-ident: /path/to/checkout
+worker_journal: /path/to/workers.db
+```
+
+Use registered project identifiers and checkouts with matching Git remotes.
+Fleet policy and device limits determine which configured workers can run.
+Restart the same command with the same journal to retain saved pool and session
+state. The public CLI has no `worker run`, `worker pool`, `--run-id`, or
+`--pool-id` entry point.
 
 Selected CLI and desktop-hosted runs now register their actual checkout and
 advertise the current saved execution with a durable report sequence. They do
@@ -394,16 +368,77 @@ reporter. Source namespaces bind to the server-resolved API-key principal;
 caller-supplied source names and user headers cannot establish that identity.
 Older unbound rows remain observational until a fresh authenticated report.
 
-Antigravity is the default provider. Use `--provider codex` or `--provider claude` for a new run;
-restart preserves the saved provider. The native protocols are documented by
+Saved runs retain their provider. The native protocols are documented by
 [Antigravity](https://antigravity.google/docs/cli/acp/) and
 [Codex](https://developers.openai.com/codex/app-server).
 
-Further prompts, permission choices, and cancellation use the conversation
-command API. `--agent-command` accepts a JSON array to configure a native stdio
-executable directly. This explicit conversation mode does not yet implement
-full routing, project discovery, delegation,
-or the remaining MCP catalog. Headless worker capability parity is still incomplete.
+Further prompts, permission choices, and cancellation use the desktop or
+conversation command API. See [native-capabilities.md](native-capabilities.md)
+for the current tool inventory and remaining native replacement work.
+
+## Scheduled tasks
+
+A schedule saves a task for one project and starts a new copy of it at each
+occurrence of a cron expression. The server keeps the schedule and checks it on
+its one-second clock, so no host crontab or wrapper script is involved. Each
+started task is ordinary queued work: it is unowned and auto-routed, an
+enrolled worker pool for the project picks it up through normal assignment, and
+the worker runs it in its own task conversation with its own execution identity
+and session-scoped MCP tools (`task_get`, `task_comment`, `submit_work`,
+`task_done`, and the rest).
+
+Manage schedules from any machine with a configured client profile
+(`~/.amux/config.yaml`). Every command prints JSON.
+
+```sh
+~/amux/amux schedule add --project sre --name hourly-loop \
+  --cron "0 * * * *" --timezone America/New_York \
+  --title "SRE hourly loop" \
+  --specification-file /path/to/specification.md \
+  --label os:linux
+~/amux/amux schedule list --project sre
+~/amux/amux schedule runs --project sre --name hourly-loop --limit 24
+~/amux/amux schedule pause --project sre --name hourly-loop
+~/amux/amux schedule resume --project sre --name hourly-loop
+~/amux/amux schedule remove --project sre --name hourly-loop
+```
+
+`--cron` takes a five-field expression (minute, hour, day of month, month, day
+of week) or a descriptor such as `@hourly` or `@daily`. `--timezone` is an IANA
+name and defaults to `UTC`. Pass the task text with `--specification` or
+`--specification-file`; write it so that a worker with no other context can
+complete one run, for example by naming the checked-in instructions to follow.
+Each started task carries that text followed by `schedule:` and
+`scheduled_for:` lines. Labels apply to every started task, so `os:linux`
+restricts runs to Linux workers. A schedule cannot be edited in place: remove
+it and add it again. Names are unique within a project, and `add` refuses an
+existing name, so repeating a setup command never re-enables a paused schedule.
+
+At each occurrence the server records exactly one outcome:
+
+| Outcome | Meaning |
+| --- | --- |
+| `started` | A new task was created. `task_id` and the task's current `task_status` are listed. |
+| `skipped_overlap` | The task from the previous run is still `todo`, `in_progress`, or `stalled`, so no task was created. A run parked in user review does not block the next one. |
+| `missed` | The server first saw the occurrence more than five minutes late, usually after downtime. All occurrences missed in that gap are recorded as one entry and none is replayed. |
+| `failed` | The task could not be created, for example because the project is archived. `detail` gives the reason. |
+
+Completed tasks are never reopened; every run has its own task, comments, and
+conversation transcript. `pause` stops new runs until `resume`, which continues
+from the next occurrence without catching up and survives server restarts. A
+task that is already running is not affected by pausing. `remove` deletes the
+schedule and its run records and keeps the tasks it started. The newest 500 run
+records are kept per schedule.
+
+To follow a schedule, use `schedule runs` for outcomes and task IDs, the task
+board or `amux conversation export --project sre --id TASK_UUID` for what a run
+did, and the server log (`journalctl -u amux-server`) for one
+`task schedule occurrence settled` line per occurrence. If runs stay `todo`,
+check that an enrolled worker pool for the project is connected and matches
+the task's OS label.
+
+Schedules require a gateway and a client CLI from the first release after
+v0.13.5. Workers need no change beyond the enrolled pool they already run.
 
 ## Worker pools
 
@@ -416,19 +451,15 @@ principal, only the same enrolled client can replay the assignment. Legacy
 conversations without a recorded principal can still be replayed by the exact
 owner origin.
 
-```sh
-./bin/amux worker pool --state /path/to/pool.db --server https://gateway.example \
-  --project project-ident --directory /path/to/checkout --provider codex --slots 2
-# Restart with the printed pool ID and saved slot/native-session configuration:
-./bin/amux worker pool --state /path/to/pool.db --pool-id POOL_UUID
-```
+The desktop and `amux headless` manage these pools from the configured projects,
+providers, fleet policy, device limits, and saved worker journal.
 
 After a slot releases a task, prompts in its task conversation can queue until
 the original slot is idle. With a gateway that supports follow-up discovery,
 the slot uses its saved run to resume the original provider session in the same
 checkout for one turn. The reply leaves the task status as it was. If the pool
-is stopped, use the restart command above with its original `--state` journal
-and `--pool-id` so the slot can pick up the queued prompt. Follow-up discovery
+is stopped, restart `amux headless` with its original `--state` journal so the
+slot can pick up the queued prompt. Follow-up discovery
 only resumes task conversations created by the same enrolled client (the same
 authenticated principal). Task conversations created before the gateway recorded
 principals are not resumed automatically.
@@ -440,42 +471,30 @@ commands are retained for explicit recovery rather than repeated after restart.
 Project turns prefer a queued review after ordinary work. Reviewer preferences
 fall back when no better eligible peer is available; automatic fallback requires
 a reported fresh-context capability. Native pools satisfy that by starting a
-new conversation and provider session for each task. Use `--goal release` when
-creating a pool or selected-task run to select a goal. Pool/run scope is saved,
-advertised and retained on reconnect, including desktop-hosted saved runs;
-`--pool-id` and `--run-id` reject goal overrides. Goal-tagged work requires an
-exact match. Untagged tasks remain eligible for scoped pools. Native task MCP
-list/create/claim calls carry the saved selection; a missing selection lists
-the unscoped queue. Explicit session/delegated routing, project checkout discovery
-and the rest of the Rust MCP catalog remain unfinished. This is partial scheduling
-and headless capability parity. Presence and adoption API details are recorded
-in `docs/go-parity.json`.
+new conversation and provider session for each task. Goal selection is available
+in the desktop pool and selected-task controls. Pool/run scope is saved,
+advertised and retained on reconnect, including desktop-hosted saved runs.
+Goal-tagged work requires an exact match; untagged tasks remain eligible for
+scoped pools. Native task MCP list/create/claim calls carry the saved selection;
+a missing selection lists the unscoped queue. Project-agent routing uses
+`task_agents` and `task_reassign`; local `session --peers` discovery remains a
+separate unresolved replacement decision. Presence and adoption API details are
+recorded in `docs/go-parity.json`.
 
-CLI workers now register an `amux` MCP stdio server with their native provider.
-The standalone bundled catalog has 12 non-task tools. With a complete native
-configuration and the bundled executables available, those join the 21 native
-task and submission tools for 33 total. The native tools include the 17 server
-tools, local `submit_work`, `agent_identity`, and the `task_agents` and `task_reassign` handoff tools.
-`project_message_thread` reads the full original message and its replies after
-inbox acknowledgement. The bundled tools use the pinned `agent-tools` and
-`memory` executables. `AMUX_BUNDLED_DIR` is included in the runtime native
-MCP environment allowlist. This establishes environment forwarding, not live
-Codex provider acceptance.
-The local `submit_work` tool runs Git on the worker checkout rather than on the
-gateway server. Task tools also read/list/create, claim/comment, ask user questions
-(`task_ask`, MCP only), release/park/complete tasks and answer the existing
-file-change confirmation workflow. Tool mutations recheck
-the current conversation instance inside the SQLite transaction. Credentials
-remain in the inherited environment; the helper launch arguments contain the
-credential variable name. `--no-task-tools` disables registration for one launch.
+CLI workers register an `amux` MCP stdio server with their native provider. The
+available native and helper-backed tools depend on configuration and bundled
+helper availability; see [native-capabilities.md](native-capabilities.md) for
+the current inventory and remaining gaps. `project_message_thread` reads a
+message thread, and `submit_work` runs Git on the worker checkout. Tool
+mutations recheck the current conversation instance inside the SQLite
+transaction. Credentials remain in the inherited environment; helper launch
+arguments contain the credential variable name.
 
 Managed submissions record an exact published commit. Review approval, or a
 Done request when automatic review is disabled, queues integration for the
-last contributor when available. The integration assignment publishes with
-`amux submit-work --integrate TASK_UUID` or MCP `submit_work` with
-`integrate: true`. A stale target requires a new fetch and verification. A
-successful push followed by a gateway write failure can be reconciled by
-retrying the same command. Pull request mode uses GitHub for managed
+last contributor when available. The integration assignment invokes MCP
+`submit_work` with `task_id` and `integrate: true`. A stale target requires a
+new fetch and verification. Pull request mode uses GitHub for managed
 integration, and a remotely rejected direct push can fall back to a pull
 request. Large repositories always publish directly to the default branch.
 
@@ -492,8 +511,9 @@ native update-plan tool only when the caller has not supplied an explicit
 override for that key. Explicit user `-c` and `--config` values are preserved.
 This does not change Codex's overall approval policy or sandbox settings.
 Bundled catalog registration, MCP startup instructions and Codex launch
-guidance are implemented; memory tombstone recovery and gateway push behavior
-remain incomplete. See the
+guidance are implemented. Current native memory operations use revision-checked
+writes and physical deletion; complete legacy offline synchronization parity
+remains incomplete. See the
 official [MCP stdio specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
 
 MCP input frames are limited to 4 MiB. Ordinary trusted local tool results are
@@ -580,16 +600,12 @@ slots.
 
 The same-project handoff keeps the task UUID, branch, comments, and server
 transcript. Use `task_agents` to find an eligible recipient and call
-`task_reassign` to preview the branch, remote, and published commit.
-Confirm by returning the preview as `handoff` with `proof.confirmed` set to
-`true`. The CLI equivalent stores the preview outside the checkout before
-confirming it. Run confirmation from the sender’s task checkout on the
-machine that owns the active worker journal.
-
-```sh
-amux tasks [common options] reassign TASK_UUID --to AGENT_UUID > /tmp/mux-handoff.json
-amux tasks [common options] reassign TASK_UUID --confirm /tmp/mux-handoff.json
-```
+`task_reassign` with `id` and `recipient_session_id` to preview the branch,
+remote, and published commit. Confirm by passing the same `id` and the returned
+preview as `handoff`, with `proof.confirmed` set to `true`. Run confirmation
+from the sender's bound task conversation on the machine that owns the active
+worker journal. See [gateway-cli.md](gateway-cli.md#project-agents-and-os-routing)
+for the exact MCP input fields.
 
 The source checkout must be clean and its head must match the remote branch.
 If the task revision changes before confirmation, obtain a new preview.

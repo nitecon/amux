@@ -1,27 +1,28 @@
 package codex
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/nitecon/amux/bundledtools"
+	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/startupguidance"
 )
 
 // DeveloperInstructions supplies Amux guidance when the user has no existing instructions.
-func DeveloperInstructions(project string) string {
-	if _, present := os.LookupEnv("AMUX_DESKTOP_GUIDANCE"); present || codexConfigHasDeveloperInstructions(project) {
+func DeveloperInstructions(ctx context.Context, directory, project string, transport memory.RetrievalTransport, managed bool) string {
+	if _, present := os.LookupEnv("AMUX_DESKTOP_GUIDANCE"); present || codexConfigHasDeveloperInstructions(directory) {
 		return ""
 	}
-	query, ok := startupguidance.MemoryQuery(project)
-	if !ok {
-		return ""
+	memories := ""
+	if !managed {
+		memories = memory.StartupRecall(ctx, transport, project)
 	}
-	_, codeTools := bundledtools.Path("", os.Getenv("AMUX_BUNDLED_DIR"), "agent-tools")
 	_, memoryTools := bundledtools.Path("", os.Getenv("AMUX_BUNDLED_DIR"), "memory")
-	memories := bundledtools.DurableMemories(project, query)
-	return startupguidance.ContextForCheckout(project, codeTools, memoryTools, memories)
+	memoryTools = memoryTools || (transport != nil && project != "")
+	return startupguidance.ContextForCheckout(directory, startupguidance.Tools{Code: true, Search: true, Memory: memoryTools}, memories)
 }
 
 func codexConfigHasDeveloperInstructions(project string) bool {

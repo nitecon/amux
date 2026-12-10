@@ -73,7 +73,12 @@ func OpenWithNativeTools(config NativeToolsConfig) Open {
 		if err != nil {
 			return nil, err
 		}
-		identity, _ := json.Marshal(agent.Current(run.Owner))
+		host := agent.Current(run.Owner)
+		identity, _ := json.Marshal(struct {
+			agent.Origin
+			Hostname string `json:"hostname"`
+			Arch     string `json:"arch"`
+		}{Origin: run.Owner, Hostname: host.Hostname, Arch: host.Arch})
 		return &identitySession{Session: session, identity: string(identity)}, nil
 	}
 	return OpenWithToolApprovals(open, config.WorkPreferencesPath)
@@ -126,14 +131,11 @@ type identitySession struct {
 	identity string
 }
 
-// Attach current host facts to the first assignment or reminder handled by this provider process.
+// Attach current execution and host facts to this provider process's first prompt.
 func (s *identitySession) Prompt(ctx context.Context, text string) (string, error) {
-	if s.identity != "" && (strings.HasPrefix(text, storage.AssignmentMCPIntro) ||
-		strings.HasPrefix(text, "Please evaluate this task and perform it") ||
-		strings.HasPrefix(text, "[Amux delegated completion inspection]") ||
-		strings.HasPrefix(text, "[amux notification]")) {
+	if s.identity != "" && ctx.Err() == nil && strings.TrimSpace(text) != "" {
 		text = "[Current Amux worker identity]\n" + s.identity +
-			"\nUse these values when reporting your identity. The amux MCP agent_identity tool returns the same facts.\n\n" + text
+			"\nUse these execution values for task actions. Query the amux MCP agent_identity tool for registered agent details.\n\n" + text
 		s.identity = ""
 	}
 	return s.Session.Prompt(ctx, text)

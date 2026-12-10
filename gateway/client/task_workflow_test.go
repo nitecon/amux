@@ -108,6 +108,10 @@ func TestDesktopCloseGeneralAndSoftwareWithoutAgentConfirmation(t *testing.T) {
 	if err != nil || current.Task.Status != "in_progress" || current.Task.TaskType != "software" || current.Task.DoneAt != nil || len(current.Task.Changeset) != 0 {
 		t.Fatalf("mutation confirmation moved task or invented changeset: %+v %v", current, err)
 	}
+	binding := storage.TaskCheckoutBinding{Repository: "example.org/demo", Remote: "origin", Branch: "amux/" + software.ID, Prefix: "amux/", DefaultBranch: "main", Published: true}
+	if _, err := store.BindTaskCheckout(ctx, "demo", software.ID, binding, actor); err != nil {
+		t.Fatal(err)
+	}
 	closed, err = client.CloseTask(ctx, "demo", software.ID)
 	if err != nil || closed.Status != "done" || closed.DoneAt == nil || len(closed.Changeset) != 0 {
 		t.Fatalf("software human close: %+v %v", closed, err)

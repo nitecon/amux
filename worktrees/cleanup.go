@@ -44,8 +44,8 @@ type CleanupOptions struct {
 	RetireBranches bool
 }
 
-// Cleanup removes completed, remotely recoverable worktrees. At the local
-// pressure threshold, it also removes other inactive recoverable worktrees.
+// Cleanup removes completed, remotely recoverable worktrees. Open tasks and
+// parents with open descendants are retained even at the local pressure threshold.
 func (w *Worktrees) Cleanup(ctx context.Context, options CleanupOptions) error {
 	if w == nil || options.Client == nil || options.Root == "" || options.Project == "" || w.directory == "" {
 		return fmt.Errorf("worktree cleanup requires client, root, project and checkout")
@@ -94,7 +94,7 @@ func (w *Worktrees) Cleanup(ctx context.Context, options CleanupOptions) error {
 		if pathErr != nil || !New(path).IsManagedWorktree(ctx) {
 			continue
 		}
-		removed, note, removeErr := w.removeCandidate(ctx, options, entry.Name(), path, pressure)
+		removed, note, removeErr := w.removeCandidate(ctx, options, entry.Name(), path)
 		if removeErr != nil {
 			errs = append(errs, removeErr)
 		}
@@ -198,7 +198,7 @@ func (w *Worktrees) retireCompletedBranches(ctx context.Context, options Cleanup
 
 func pressureReached(worktrees, slots int) bool { return slots > 0 && worktrees >= 2*slots }
 
-func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions, taskID, path string, pressure bool) (bool, string, error) {
+func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions, taskID, path string) (bool, string, error) {
 	task, err := options.Client.Task(ctx, options.Project, taskID)
 	if err != nil || task == nil {
 		return false, "", err
@@ -210,7 +210,7 @@ func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions,
 			return false, "", err
 		}
 	}
-	if !completed && !pressure {
+	if !completed {
 		return false, "", nil
 	}
 	// The checkout lease protects active providers; the mutation lock serializes
@@ -218,12 +218,14 @@ func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions,
 	checkout := New(path)
 	lease, err := checkout.LockCheckout()
 	if err != nil {
-		return false, candidateNote(*task, path, "worktree is in use"), nil
+		log.Debug().Str("path", path).Msg("cleanup waiting for worktree execution to finish")
+		return false, "", nil
 	}
 	defer lease.Close()
 	mutation, err := checkout.LockCheckoutMutation()
 	if err != nil {
-		return false, candidateNote(*task, path, "Git operation is in progress"), nil
+		log.Debug().Str("path", path).Msg("cleanup waiting for worktree Git operation to finish")
+		return false, "", nil
 	}
 	defer mutation.Close()
 	if !checkout.IsManagedWorktree(ctx) {
@@ -249,7 +251,7 @@ func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions,
 			return false, "", err
 		}
 	}
-	if !completed && !pressure {
+	if !completed {
 		return false, "", nil
 	}
 	if !checkout.IsManagedWorktree(ctx) {

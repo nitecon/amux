@@ -6,9 +6,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/nitecon/amux/config"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -345,8 +347,7 @@ func TestWorkerCommandValidation(t *testing.T) {
 }
 
 func TestWorkerInvalidGoalFailsBeforeSavingRun(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -368,10 +369,21 @@ func TestWorkerInvalidGoalFailsBeforeSavingRun(t *testing.T) {
 	defer host.Close()
 	defer handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
 	state := filepath.Join(t.TempDir(), "worker.db")
+	// Schema creation is fixture setup, outside the worker validation deadline.
+	local, err := storage.Open(ctx, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := local.Close(); err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	var output bytes.Buffer
-	err = runWorker(ctx, []string{"--state", state, "--server", host.URL, "--project", "goal-worker", "--task", task.ID, "--directory", t.TempDir(), "--goal", "different"}, &output, &output, func(string) string { return "goal-secret" })
-	if err == nil {
-		t.Fatal("worker accepted a selected goal different from its task")
+	err = runWorker(runCtx, []string{"--state", state, "--server", host.URL, "--project", "goal-worker", "--task", task.ID, "--directory", t.TempDir(), "--goal", "different"}, &output, &output, func(string) string { return "goal-secret" })
+	var conflict *gatewayclient.HTTPError
+	if !errors.As(err, &conflict) || conflict.Status != http.StatusConflict {
+		t.Fatalf("expected task goal rejection, got %v", err)
 	}
 	db, err := sql.Open("sqlite", state)
 	if err != nil {

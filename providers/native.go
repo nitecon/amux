@@ -8,9 +8,12 @@ import (
 	"strconv"
 
 	"github.com/nitecon/amux/conversation"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
+	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers/acp"
 	"github.com/nitecon/amux/providers/claude"
 	"github.com/nitecon/amux/providers/codex"
+	"github.com/nitecon/amux/providers/process"
 )
 
 func antigravityCommand(prefs Preferences) ([]string, error) {
@@ -81,12 +84,21 @@ func startCodex(ctx context.Context, options StartOptions, sink conversation.Sin
 	config := codex.Config{
 		Command: options.Command, Directory: options.Directory, ResumeID: options.ResumeID, Env: options.Env, MCP: options.MCP,
 	}
-	if options.MCP != nil {
-		config.DeveloperInstructions = codex.DeveloperInstructions(options.Directory)
-	}
+	config.DeveloperInstructions = codexInstructions(ctx, options)
 	session, err := codex.Start(ctx, config, sink)
 	if err != nil {
 		return nil, err
 	}
 	return session, nil
+}
+
+func codexInstructions(ctx context.Context, options StartOptions) string {
+	if options.MCP == nil || options.MCP.Env[process.ManagedMCPEnv] != "1" {
+		return ""
+	}
+	var transport memory.RetrievalTransport
+	if client, err := gatewayclient.FromConfig(); err == nil {
+		transport = client
+	}
+	return codex.DeveloperInstructions(ctx, options.Directory, options.MCP.Env["AMUX_GATEWAY_PROJECT"], transport, true)
 }

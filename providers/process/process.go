@@ -3,11 +3,14 @@ package process
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
@@ -29,6 +32,75 @@ type Process struct {
 	shutdown time.Duration
 	cleanup  func()
 	kill     func() error
+	stderr   *stderrTail
+}
+
+const stderrTailLimit = 64 << 10
+
+// Executable resolves the user-local binary directory for desktop launches.
+func Executable(name string) string {
+	if name == "" || filepath.Base(name) != name {
+		return name
+	}
+	if _, err := exec.LookPath(name); err == nil {
+		return name
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		file := name
+		if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(file), ".exe") {
+			file += ".exe"
+		}
+		if path, err := exec.LookPath(filepath.Join(home, ".local", "bin", file)); err == nil {
+			return path
+		}
+	}
+	return name
+}
+
+type stderrTail struct {
+	mu   sync.Mutex
+	data []byte
+}
+
+func (t *stderrTail) Write(data []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	n := len(data)
+	if n >= stderrTailLimit {
+		t.data = append(t.data[:0], data[n-stderrTailLimit:]...)
+		return n, nil
+	}
+	if len(t.data)+n > stderrTailLimit {
+		t.data = append(t.data[:0], t.data[len(t.data)+n-stderrTailLimit:]...)
+	}
+	t.data = append(t.data, data...)
+	return n, nil
+}
+
+type diagnosticError struct {
+	cause  error
+	stderr string
+}
+
+func (e *diagnosticError) Error() string { return e.cause.Error() + "\nprovider stderr: " + e.stderr }
+func (e *diagnosticError) Unwrap() error { return e.cause }
+
+// Diagnostics attaches the bounded child stderr tail to an error when available.
+func (p *Process) Diagnostics(err error) error {
+	if err == nil {
+		return nil
+	}
+	var prior *diagnosticError
+	if errors.As(err, &prior) {
+		return err
+	}
+	p.stderr.mu.Lock()
+	tail := strings.TrimSpace(strings.ToValidUTF8(string(p.stderr.data), "\uFFFD"))
+	p.stderr.mu.Unlock()
+	if tail == "" {
+		return err
+	}
+	return &diagnosticError{cause: err, stderr: tail}
 }
 
 // ValidateDirectory returns the absolute path to an existing working directory.
@@ -54,13 +126,13 @@ func Start(ctx context.Context, options Options) (*Process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	command := exec.Command(options.Command[0], options.Command[1:]...)
+	command := exec.Command(Executable(options.Command[0]), options.Command[1:]...)
 	command.Dir = options.Directory
 	command.Env = options.Env
+	tail := &stderrTail{}
+	command.Stderr = tail
 	if options.Stderr != nil {
-		command.Stderr = options.Stderr
-	} else {
-		command.Stderr = io.Discard
+		command.Stderr = io.MultiWriter(tail, options.Stderr)
 	}
 	command.WaitDelay = 250 * time.Millisecond
 	configureProcess(command)
@@ -97,7 +169,7 @@ func Start(ctx context.Context, options Options) (*Process, error) {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	p := &Process{command: command, stdin: inWriter, stdout: outReader, done: make(chan struct{}), shutdown: timeout, cleanup: cleanup, kill: kill}
+	p := &Process{command: command, stdin: inWriter, stdout: outReader, done: make(chan struct{}), shutdown: timeout, cleanup: cleanup, kill: kill, stderr: tail}
 	// The pipe endpoints are ours, not StdoutPipe: Wait cannot close stdout before
 	// the RPC reader has consumed a final buffered response from an exiting agent.
 	go func() { p.err = command.Wait(); close(p.done) }()

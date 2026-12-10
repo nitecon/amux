@@ -3,34 +3,20 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"time"
 
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/hidewindow"
 	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/storage"
 )
 
 // ProviderExecutable checks the user-local binary directory used by desktop
 // launches that do not inherit an interactive shell's PATH.
 func ProviderExecutable(name string) string {
-	if _, err := exec.LookPath(name); err == nil {
-		return name
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		file := name
-		if runtime.GOOS == "windows" {
-			file += ".exe"
-		}
-		if path, err := exec.LookPath(filepath.Join(home, ".local", "bin", file)); err == nil {
-			return path
-		}
-	}
-	return name
+	return process.Executable(name)
 }
 
 func ProviderAvailable(parent context.Context, provider, directory string) bool {

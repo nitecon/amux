@@ -260,7 +260,7 @@ func validateSubmissionComment(raw []byte, taskID, content string, origin agent.
 		return nil, fmt.Errorf("gateway returned an invalid agent comment acknowledgement: %w", err)
 	}
 	id, err := uuid.Parse(comment.ID)
-	if err != nil || id == uuid.Nil || comment.TaskID != taskID || comment.Author != origin.SessionID || comment.AuthorType != "agent" || comment.Content != content || comment.Origin == nil || *comment.Origin != origin {
+	if err != nil || id == uuid.Nil || comment.TaskID != taskID || comment.AuthorType != "agent" || comment.Content != content || comment.Origin == nil || *comment.Origin != origin || !agent.MatchesAuthor(comment.Author, comment.Attribution, origin) {
 		return nil, fmt.Errorf("gateway agent comment acknowledgement did not match the task, content, or provenance")
 	}
 	return &comment, nil

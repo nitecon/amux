@@ -84,7 +84,7 @@ execution order below describes the upgrade gates for both releases.
 | Agent identity | [agent.go](https://github.com/nitecon/amux/blob/4e613afc616d57b3df0a76da15b50889877d99e4/identity/agent/agent.go) derives the display name on the client by hashing the worker session ID. `Origin` carries session, instance, provider, and OS. | The server issues the agent UUID and name per machine, project, provider, and slot. `Origin` stays as the execution fence. |
 | Fencing | [conversation_fence.go](https://github.com/nitecon/amux/blob/4e613afc616d57b3df0a76da15b50889877d99e4/storage/conversation_fence.go) binds task mutations to the current conversation owner. `task_revoked_conversations` blocks a revoked execution. | Reuse for the handoff. Fence by the owner execution on the single task conversation. |
 | Ownership transfer | `ReassignTask` in [task_reassignment.go](https://github.com/nitecon/amux/blob/4e613afc616d57b3df0a76da15b50889877d99e4/storage/task_reassignment.go) transfers an active task from its exact owner. [task_delegations.go](https://github.com/nitecon/amux/blob/4e613afc616d57b3df0a76da15b50889877d99e4/storage/task_delegations.go) implements cross-project delegation. | Add the published-commit check and conversation ownership to the same-project transfer. Cross-project delegation is unchanged. |
-| Inactivity | The reclaim controller ([reclaim.go](https://github.com/nitecon/amux/blob/4e613afc616d57b3df0a76da15b50889877d99e4/controllers/reclaim.go), [task_progress.go](https://github.com/nitecon/amux/blob/4e613afc616d57b3df0a76da15b50889877d99e4/storage/task_progress.go)) pings after 5 and 10 quiet minutes and requeues at 15. It counts events from the exact execution and pauses while the task waits on the user. | Add the third nudge and reassign at 20 minutes. Pause for checkout blocks. The reminder plugin in [router_reminder.go](https://github.com/nitecon/amux/blob/4e613afc616d57b3df0a76da15b50889877d99e4/storage/router_reminder.go) is separate and stays as it is. |
+| Inactivity | The reclaim controller ([reclaim.go](https://github.com/nitecon/amux/blob/4e613afc616d57b3df0a76da15b50889877d99e4/controllers/reclaim.go), [task_progress.go](https://github.com/nitecon/amux/blob/4e613afc616d57b3df0a76da15b50889877d99e4/storage/task_progress.go)) pings after 5 and 10 quiet minutes and requeues at 15. It counts events from the exact execution and pauses while the task waits on the user. | Preserve two pings and reassignment at 15 minutes. Pause for checkout blocks. The reminder plugin in [router_reminder.go](https://github.com/nitecon/amux/blob/4e613afc616d57b3df0a76da15b50889877d99e4/storage/router_reminder.go) is separate and stays as it is. |
 | Task branch and submission | `branchName` in [worksubmission.go](https://github.com/nitecon/amux/blob/4e613afc616d57b3df0a76da15b50889877d99e4/worksubmission/worksubmission.go) already produces `<prefix><task UUID>`. Commit-and-push mode pushes to the upstream of the current branch. | No naming change. In a task worktree the upstream is the task branch. |
 | Checkouts | [worktree.go](https://github.com/nitecon/amux/blob/4e613afc616d57b3df0a76da15b50889877d99e4/identity/project/worktree.go) only reads checkout status. Clone locking exists under [identity/project](https://github.com/nitecon/amux/tree/4e613afc616d57b3df0a76da15b50889877d99e4/identity/project). [machine_checkouts.go](https://github.com/nitecon/amux/blob/4e613afc616d57b3df0a76da15b50889877d99e4/storage/machine_checkouts.go) records each host's reported checkouts as display metadata. | Worktree creation, the checkout lock for launch, submission, and cleanup, and the size measurement are new. |
 | Review | [submission_review.go](https://github.com/nitecon/amux/blob/4e613afc616d57b3df0a76da15b50889877d99e4/storage/submission_review.go) applies a review verdict to the source task. A review is its own task. | Give the review its own worktree at the submitted commit. Start the merge on approval. |
@@ -357,11 +357,13 @@ backup locations remain unverified.
   its repository branch. Follow the delegation link to correlate outcomes
   across repositories.
 - **Forced delegation uses the same ownership transition.** While work is
-  runnable, nudge the current execution after 5, 10, and 15 minutes without an
-  accepted action. At 20 minutes, when a fourth nudge would be due, `fism`
+  runnable, nudge the current execution after 5 and 10 minutes without an
+  accepted action. At 15 minutes, when a third nudge would be due, `fism`
   rechecks the owner and activity and Amux assigns the work to another eligible
   agent. If none is eligible, fence the failed execution and leave the task
-  waiting for an eligible worker. An accepted action resets the count. Pause
+  waiting for an eligible worker. This preserves the two-ping policy required
+  by task `01a21cd5-5ee7-748d-a32a-af1e9985916e`.
+  An accepted action resets the count. Pause
   the countdown during a recorded human-input or checkout block. Forced
   handoff can proceed before sender confirmation or provider turn completion.
   Deduplicate each nudge for the same execution and inactivity window. A restart must not count unsent nudges or send a burst
@@ -388,7 +390,7 @@ backup locations remain unverified.
 - **A blocked checkout is a work prerequisite.** If the successor cannot fetch
   the recorded commit, surface the missing branch, access issue, or checkout
   conflict as a blocked handoff. Time spent waiting for the branch does not
-  count toward the 20-minute inactivity window. The assigned agent continues
+  count toward the 15-minute inactivity window. The assigned agent continues
   when it can and must ask a task question when missing work, access, or a
   checkout conflict blocks progress.
 
@@ -550,15 +552,15 @@ unified conversation, handoff, and the migration.
    credentials move with the handoff.
 7. **Reconcile inactivity and verify continuation.** Count accepted actions
    and send at most one nudge per five-minute interval of runnable inactivity.
-   Send three nudges and reassign at 20 minutes. Keep the observations needed
+   Send two nudges and reassign at 15 minutes. Keep the observations needed
    to re-evaluate the window after restart. Let `fism` start a fresh
    pass from that state. Keep the work eligible for recovery when no suitable
    successor is available.
    **Builds on** the reclaim controller, which today sends two pings and
-   requeues at 15 minutes. Add the third nudge, the checkout-block pause, and
+   requeues at 15 minutes. Preserve that timing and add the checkout-block pause and
    the shared handoff path from milestone 6.
-   **Done when** end-to-end tests cover a failure shorter than 20 minutes, a
-   third unanswered nudge followed by reassignment, an activity reset, restart
+   **Done when** end-to-end tests cover a failure shorter than 15 minutes, two
+   unanswered nudges followed by reassignment, an activity reset, restart
    during the window, an unavailable target, a stale old execution, an inactive
    merge owner, and a missing or inaccessible branch that does not trigger
    repeated failover. Verify that a successor starts from the last published
@@ -609,8 +611,8 @@ unified conversation, handoff, and the migration.
   files, the repository stays on its default branch. No agent creates a
   worktree, branch, or pull request. Keep tasks queued until an eligible agent
   has an available checkout on the default branch.
-- **Reassignment.** While a task is runnable, send a nudge after 5, 10, and 15
-  minutes without an accepted agent action. Reassign at 20 minutes, after an
+- **Reassignment.** While a task is runnable, send a nudge after 5 and 10
+  minutes without an accepted agent action. Reassign at 15 minutes, after an
   ownership and activity recheck. An accepted action resets the count. A
   checkout block or wait for human input pauses it. Reassignment discards the
   failed execution's unpublished work. Merge, evaluation, and review steps

@@ -580,7 +580,8 @@ offline resources. Connection loss never changes a client into the shared server
 | Claim/reassign/cancel shared work | Cannot establish global ownership offline. Record intent or local progress separately; revalidate current ownership/lease before server acceptance. |
 | Complete shared work | Record intent locally; revalidate the task and any pending confirmation snapshot on reconnect. Ordinary task completion does not require ownership. |
 | Execute work | Local-only work can continue. Work begun under a shared claim may continue locally, but reclaim elsewhere remains possible; do not report exclusive ownership or automatically dispatch more shared tasks. |
-| Delete or supersede memory | Persist a tombstone and base revision; never resurrect a remote deletion through snapshot refresh. |
+| Delete memory | Submit a revision-checked delete; remove the canonical row and derived data without retaining a per-memory marker. Reconcile a complete current scope snapshot on reconnect. |
+| Supersede memory | Update its current lifecycle state with a base revision. Supersession is distinct from deletion. |
 
 On reconnect: authenticate and check server/epoch/schema; catch up canonical changes;
 replay pending operations with revision preconditions; persist acknowledgments;

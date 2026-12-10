@@ -24,10 +24,11 @@ import (
 )
 
 var ErrUnavailable = errors.New("gateway is unavailable")
+var ErrResponseTooLarge = errors.New("gateway response exceeds wire limit")
 
 type HTTPError struct {
 	Status int
-	// Code is populated only for known task confirmation responses. Raw
+	// Code is populated only for known, allowlisted responses. Raw
 	// response messages are intentionally excluded from transport errors.
 	Code           string
 	checkoutDetail string
@@ -124,7 +125,19 @@ func (c *Client) do(ctx context.Context, method, path string, body any, origin *
 	return c.doTaskGoal(ctx, method, path, body, origin, nil, result)
 }
 
+func (c *Client) doWithHeaders(ctx context.Context, method, path string, body any, headers http.Header, result any) error {
+	return c.doTaskGoalLimitWithHeaders(ctx, method, path, body, nil, nil, result, 5<<20, headers)
+}
+
 func (c *Client) doTaskGoal(ctx context.Context, method, path string, body any, origin *agent.Origin, goal *string, result any) error {
+	return c.doTaskGoalLimit(ctx, method, path, body, origin, goal, result, 5<<20)
+}
+
+func (c *Client) doTaskGoalLimit(ctx context.Context, method, path string, body any, origin *agent.Origin, goal *string, result any, maxResponseBytes int64) error {
+	return c.doTaskGoalLimitWithHeaders(ctx, method, path, body, origin, goal, result, maxResponseBytes, nil)
+}
+
+func (c *Client) doTaskGoalLimitWithHeaders(ctx context.Context, method, path string, body any, origin *agent.Origin, goal *string, result any, maxResponseBytes int64, headers http.Header) error {
 	var selectedGoal string
 	if goal != nil {
 		normalized, err := storage.NormalizeTaskGoal(goal)
@@ -147,7 +160,21 @@ func (c *Client) doTaskGoal(ctx context.Context, method, path string, body any, 
 	if err != nil {
 		return fmt.Errorf("invalid gateway request")
 	}
+	// Idempotency-Key makes Go's HTTP transport consider a rewindable mutation
+	// replayable after a lost acknowledgment, even when the server committed it.
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
+	default:
+		if req.Body != nil && req.Body != http.NoBody {
+			req.GetBody = nil
+		}
+	}
 	req.Header = c.headers(origin)
+	for name, values := range headers {
+		for _, value := range values {
+			req.Header.Add(name, value)
+		}
+	}
 	if goal != nil {
 		req.Header.Set("X-Task-Goal", selectedGoal)
 	}
@@ -186,17 +213,32 @@ func (c *Client) doTaskGoal(ctx context.Context, method, path string, body any, 
 				}
 			}
 		}
+		parts := strings.Split(path, "/")
+		if method == http.MethodPost && len(parts) == 6 && parts[0] == "" && parts[1] == "v1" && parts[2] == "projects" && parts[3] != "" && parts[4] == "memories" && (parts[5] == "search" || parts[5] == "rebuild") && (response.StatusCode == http.StatusServiceUnavailable || response.StatusCode == http.StatusBadRequest) {
+			raw, err := io.ReadAll(io.LimitReader(response.Body, 4097))
+			var envelope struct {
+				Code string `json:"code"`
+			}
+			if err == nil && len(raw) <= 4096 && json.Unmarshal(raw, &envelope) == nil {
+				switch {
+				case response.StatusCode == http.StatusServiceUnavailable && (envelope.Code == "memory_search_index_incomplete" || envelope.Code == "memory_search_unavailable"):
+					failure.Code = envelope.Code
+				case response.StatusCode == http.StatusBadRequest && parts[5] == "search" && envelope.Code == "memory_search_response_too_large":
+					failure.Code = envelope.Code
+				}
+			}
+		}
 		return failure
 	}
 	if result == nil {
 		return nil
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, (5<<20)+1))
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil {
 		return ErrUnavailable
 	}
-	if len(raw) > 5<<20 {
-		return fmt.Errorf("gateway response exceeds wire limit")
+	if int64(len(raw)) > maxResponseBytes {
+		return ErrResponseTooLarge
 	}
 	if err = json.Unmarshal(raw, result); err != nil {
 		return fmt.Errorf("invalid gateway response")
@@ -237,6 +279,15 @@ func (c *Client) Resume(ctx context.Context, r storage.WorkerRun, origin agent.O
 func (c *Client) Publish(ctx context.Context, r storage.WorkerRun, e storage.WorkerOutboxEntry) (int64, error) {
 	path := conversationPath(r.Project, r.ConversationID)
 	switch e.Kind {
+	case "restart_missing":
+		var request struct {
+			NativeSessionID string `json:"native_session_id"`
+			Generation      int64  `json:"generation"`
+		}
+		if err := json.Unmarshal(e.Payload, &request); err != nil {
+			return 0, err
+		}
+		return 0, c.do(ctx, "POST", path+"/restart-missing-session", request, &r.Owner, nil)
 	case "bind":
 		var bind struct {
 			NativeSessionID string `json:"native_session_id"`
@@ -379,6 +430,12 @@ func (c *Client) Stream(ctx context.Context, project, id string, cursor Cursor, 
 // Watch binds the shared stream to one exact worker origin. Transcript output
 // is already journaled locally; only command snapshots need a callback here.
 func (c *Client) Watch(ctx context.Context, r storage.WorkerRun, observe func(storage.ConversationCommand) error) error {
+	return c.WatchWithReady(ctx, r, observe, nil)
+}
+
+// WatchWithReady reports a connection only after the gateway confirms the
+// expected conversation generation and execution owner.
+func (c *Client) WatchWithReady(ctx context.Context, r storage.WorkerRun, observe func(storage.ConversationCommand) error, ready func() error) error {
 	if observe == nil {
 		return fmt.Errorf("worker command observer is required")
 	}
@@ -387,6 +444,9 @@ func (c *Client) Watch(ctx context.Context, r storage.WorkerRun, observe func(st
 		case "ready", "owner":
 			if frame.Owner == nil || *frame.Owner != r.Owner {
 				return &HTTPError{Status: 409}
+			}
+			if frame.Type == "ready" && ready != nil {
+				return ready()
 			}
 		case "reset":
 			return &HTTPError{Status: 409}
