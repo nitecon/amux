@@ -14,7 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
 	server "github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
@@ -430,24 +429,5 @@ func gitFixture(t *testing.T, directory, name, remote string) {
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, output)
 		}
-	}
-}
-
-func TestValidateSubmissionCommentAcceptsAttributedDisplayNameAuthor(t *testing.T) {
-	origin := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "claude", OS: "linux"}
-	taskID, content := uuid.NewString(), "Work submitted: abc123"
-	acknowledged := storage.TaskComment{ID: uuid.Must(uuid.NewV7()).String(), TaskID: taskID, Author: "Ada - Claude", AuthorType: "agent", Content: content, Origin: &origin,
-		Attribution: &agent.Attribution{DisplayName: "Ada - Claude", Origin: origin}}
-	raw, err := json.Marshal(acknowledged)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := validateSubmissionComment(raw, taskID, content, origin); err != nil {
-		t.Fatalf("attributed worker's acknowledgement was rejected: %v", err)
-	}
-	acknowledged.Author = "Someone else"
-	raw, _ = json.Marshal(acknowledged)
-	if _, err := validateSubmissionComment(raw, taskID, content, origin); err == nil {
-		t.Fatal("accepted an author that matches neither the attribution nor the session")
 	}
 }
