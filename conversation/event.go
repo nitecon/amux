@@ -21,7 +21,7 @@ type Event struct {
 }
 
 // MissingThreadRecoveryEvent records that a task's unavailable provider thread
-// was replaced while retaining its server transcript.
+// is being restored while retaining its server transcript.
 func MissingThreadRecoveryEvent(nativeID, ownerSession string, generation int64) Event {
 	data, _ := json.Marshal(struct {
 		Phase         string `json:"phase"`
