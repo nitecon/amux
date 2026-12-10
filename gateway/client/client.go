@@ -279,6 +279,15 @@ func (c *Client) Resume(ctx context.Context, r storage.WorkerRun, origin agent.O
 func (c *Client) Publish(ctx context.Context, r storage.WorkerRun, e storage.WorkerOutboxEntry) (int64, error) {
 	path := conversationPath(r.Project, r.ConversationID)
 	switch e.Kind {
+	case "restart_missing":
+		var request struct {
+			NativeSessionID string `json:"native_session_id"`
+			Generation      int64  `json:"generation"`
+		}
+		if err := json.Unmarshal(e.Payload, &request); err != nil {
+			return 0, err
+		}
+		return 0, c.do(ctx, "POST", path+"/restart-missing-session", request, &r.Owner, nil)
 	case "bind":
 		var bind struct {
 			NativeSessionID string `json:"native_session_id"`

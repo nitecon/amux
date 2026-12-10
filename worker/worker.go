@@ -17,6 +17,7 @@ import (
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers"
+	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
 )
@@ -163,6 +164,15 @@ func Run(parent context.Context, config Config) (runErr error) {
 			return nil
 		}
 	}
+	// Complete any staged provider restart before appending lifecycle records.
+	if err := retry(parent, func() error { return flush(parent, config.Store, config.Client, config.RunID, config.Observe) }); err != nil {
+		return err
+	}
+	afterFlush, err := config.Store.WorkerRun(parent, config.RunID)
+	if err != nil {
+		return err
+	}
+	recoveredRestart := saved.NativeSessionID != "" && afterFlush.NativeSessionID == ""
 	phase := "connect"
 	backgroundFailure := false
 	handedOff := false
@@ -203,8 +213,15 @@ func Run(parent context.Context, config Config) (runErr error) {
 	if err != nil {
 		return err
 	}
-	if config.followUp && planned.NativeSessionID == "" {
-		return fmt.Errorf("follow-up requires the saved native session")
+	if config.followUp && planned.NativeSessionID == "" && !recoveredRestart {
+		allowed, err := missingThreadRestarted(parent, config.Client, planned)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return fmt.Errorf("follow-up requires the saved native session")
+		}
+		recoveredRestart = true
 	}
 	owner := planned.Owner
 	owner.InstanceID = planned.PendingInstanceID
@@ -289,24 +306,38 @@ func Run(parent context.Context, config Config) (runErr error) {
 			}
 		}()
 	}
-	launch(func() error {
-		for {
-			changed := config.Store.ConversationChanges()
-			if err := flushWithLifecycle(ctx, config); err != nil {
-				return err
+	var stopFlusher context.CancelFunc
+	var flusherDone <-chan struct{}
+	startFlusher := func() {
+		flusherCtx, cancel := context.WithCancel(ctx)
+		stopFlusher = cancel
+		done := make(chan struct{})
+		flusherDone = done
+		launch(func() error {
+			defer close(done)
+			for {
+				changed := config.Store.ConversationChanges()
+				if err := flushWithLifecycle(flusherCtx, config); err != nil {
+					if flusherCtx.Err() != nil {
+						return nil
+					}
+					return err
+				}
+				select {
+				case <-flusherCtx.Done():
+					return nil
+				case <-changed:
+				}
 			}
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-changed:
-			}
-		}
-	})
+		})
+	}
+	startFlusher()
+	defer func() { stopFlusher() }()
 	phase = "checkout"
 	if err := recordLifecycle(ctx, config, phase, "worker_starting", nil); err != nil {
 		return err
 	}
-	checkoutLease, err = taskCheckout(ctx, config.Client, r, config.checkoutReserved, config.followUp)
+	checkoutLease, err = taskCheckoutRecovered(ctx, config.Client, r, config.checkoutReserved, config.followUp, recoveredRestart)
 	if err != nil {
 		if parent.Err() != nil {
 			return nil
@@ -330,9 +361,10 @@ func Run(parent context.Context, config Config) (runErr error) {
 		return err
 	}
 	if config.AdvertisePresence && !config.followUp {
+		taskRun := *r
 		launch(func() error {
 			conv, err := retryValue(ctx, func() (*storage.Conversation, error) {
-				return config.Client.Conversation(ctx, r.Project, r.ConversationID)
+				return config.Client.Conversation(ctx, taskRun.Project, taskRun.ConversationID)
 			})
 			if err != nil {
 				return err
@@ -349,7 +381,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 					return nil
 				case <-ticker.C:
 				}
-				err := checkRunTask(ctx, config.Store, config.Client, r.ID, taskID)
+				err := checkRunTask(ctx, config.Store, config.Client, taskRun.ID, taskID)
 				if errors.Is(err, errPoolTaskFinished) {
 					cancelRun(errPoolTaskFinished)
 					return nil
@@ -396,6 +428,43 @@ func Run(parent context.Context, config Config) (runErr error) {
 		return err
 	}
 	opened, err := config.Open(ctx, *r, sink)
+	if err != nil && errors.Is(err, codex.ErrMissingThread) && r.Owner.Provider == "codex" && r.NativeSessionID != "" && !r.Standalone {
+		stopFlusher()
+		<-flusherDone
+		// Publish the failure and every earlier event before rotating the binding.
+		if saveErr := recordLifecycle(ctx, config, phase, "worker_failed", err); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
+		if saveErr := flushWithLifecycle(ctx, config); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
+		if saveErr := config.Store.StageMissingWorkerThreadRestart(ctx, *r); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
+		if saveErr := retry(ctx, func() error { return flush(ctx, config.Store, config.Client, config.RunID, config.Observe) }); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
+		loaded, loadErr := config.Store.WorkerRun(ctx, config.RunID)
+		if loadErr != nil {
+			return loadErr
+		}
+		if loaded.Owner != r.Owner || loaded.ThreadGeneration != r.ThreadGeneration || loaded.NativeSessionID != "" {
+			return storage.ErrConversationConflict
+		}
+		r.NativeSessionID = ""
+		promptState = &tools.PromptState{}
+		history, err = retryValue(ctx, func() (preload, error) {
+			instructions, watermark, err := preloadConversation(ctx, config.Client, r, promptState)
+			return preload{instructions, watermark}, err
+		})
+		if err != nil {
+			return err
+		}
+		opened, err = config.Open(ctx, *r, sink)
+		if err == nil {
+			startFlusher()
+		}
+	}
 	if err != nil {
 		return err
 	}

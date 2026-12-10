@@ -20,6 +20,18 @@ type Event struct {
 	Options    []PermissionOption `json:"options,omitempty"`
 }
 
+// MissingThreadRecoveryEvent records that a task's unavailable provider thread
+// was replaced while retaining its server transcript.
+func MissingThreadRecoveryEvent(nativeID, ownerSession string, generation int64) Event {
+	data, _ := json.Marshal(struct {
+		Phase         string `json:"phase"`
+		MissingNative bool   `json:"missing_native"`
+		OwnerSession  string `json:"owner_session"`
+		Generation    int64  `json:"generation"`
+	}{"provider_start", true, ownerSession, generation})
+	return Event{Kind: "local_error", SessionID: nativeID, Status: "worker_failed", Text: "Codex could not resume the saved thread; restoring the conversation in a new thread.", Data: data}
+}
+
 // IsWorkerLifecycle identifies host lifecycle events, which may precede a
 // provider session and do not imply task progress.
 func IsWorkerLifecycle(event Event) bool {

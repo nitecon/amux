@@ -539,10 +539,19 @@ func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.Wo
 		if err != nil {
 			return "", err
 		}
-		if run.NativeSessionID != "" && run.Owner.SessionID == slot.Owner.SessionID &&
-			run.Directory == pool.Directory && run.Owner.Provider == pool.Provider && run.Owner.OS == pool.OS {
-			return id, nil
+		if run.Owner.SessionID != slot.Owner.SessionID || run.Directory != pool.Directory || run.Owner.Provider != pool.Provider || run.Owner.OS != pool.OS {
+			continue
 		}
+		if run.NativeSessionID == "" {
+			recovered, err := missingThreadRestarted(ctx, config.Client, run)
+			if err != nil {
+				return "", err
+			}
+			if !recovered {
+				continue
+			}
+		}
+		return id, nil
 	}
 	return "", nil
 }

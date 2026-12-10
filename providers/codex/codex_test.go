@@ -76,8 +76,17 @@ func TestNativeCodexFixture(t *testing.T) {
 					os.Exit(14)
 				}
 				thread = params.ID
-				if os.Getenv("AMUX_CODEX_MISSING") == "1" {
-					send(map[string]any{"id": req.ID, "error": map[string]any{"code": -32600, "message": "thread missing"}})
+				if missing := os.Getenv("AMUX_CODEX_MISSING"); missing != "" {
+					code, message := -32600, "no rollout found for thread id "+params.ID
+					switch missing {
+					case "other-thread":
+						message = "no rollout found for thread id other-thread"
+					case "other-code":
+						code = -32603
+					case "auth":
+						message = "authentication failed: no rollout found for thread id " + params.ID
+					}
+					send(map[string]any{"id": req.ID, "error": map[string]any{"code": code, "message": message}})
 					continue
 				}
 			}
@@ -189,6 +198,23 @@ func TestNativeCodexFixture(t *testing.T) {
 		}
 	}
 	os.Exit(0)
+}
+
+func TestCodexResumeOtherErrorsAreNotMissingThread(t *testing.T) {
+	for _, fixture := range []string{"other-thread", "other-code", "auth"} {
+		t.Run(fixture, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			session, err := Start(ctx, Config{Directory: t.TempDir(), ResumeID: "saved-thread", Command: []string{os.Args[0], "-test.run=^TestNativeCodexFixture$"}, Env: append(os.Environ(), "AMUX_CODEX_FIXTURE=1", "AMUX_CODEX_MISSING="+fixture)}, func(context.Context, conversation.Event) error { return nil })
+			if session != nil {
+				session.Close()
+				t.Fatal("unexpected successful resume")
+			}
+			if err == nil || errors.Is(err, ErrMissingThread) {
+				t.Fatalf("incorrect missing thread classification: %v", err)
+			}
+		})
+	}
 }
 
 func TestCodexStartupFailureIncludesProcessStderr(t *testing.T) {
@@ -514,5 +540,8 @@ func TestCodexMissingResumeFailsWithoutFreshThread(t *testing.T) {
 	}
 	if ready {
 		t.Fatal("failed resume emitted a ready thread")
+	}
+	if !errors.Is(err, ErrMissingThread) {
+		t.Fatalf("missing thread was not classified: %v", err)
 	}
 }

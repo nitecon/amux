@@ -180,6 +180,13 @@ func (s *Store) QueueWorkerEvent(ctx context.Context, id string, event conversat
 	}
 	eventID := uuid.NewString()
 	err = s.mutateWorkerRun(ctx, id, func(tx *sql.Tx, r *WorkerRun) error {
+		var pending bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM amux_thread_worker_outbox WHERE run_id=? AND kind='restart_missing')", id).Scan(&pending); err != nil {
+			return err
+		}
+		if pending {
+			return ErrConversationConflict
+		}
 		if err := checkWorkerHandoffFence(ctx, tx, id, true); err != nil {
 			return err
 		}
@@ -206,6 +213,38 @@ func (s *Store) QueueWorkerEvent(ctx context.Context, id string, event conversat
 		return err
 	})
 	return eventID, err
+}
+
+type missingThreadRestart struct {
+	NativeSessionID string       `json:"native_session_id"`
+	Generation      int64        `json:"generation"`
+	Owner           agent.Origin `json:"owner"`
+}
+
+// StageMissingWorkerThreadRestart journals the expected binding before any
+// gateway mutation, and requires all earlier publications to have settled.
+func (s *Store) StageMissingWorkerThreadRestart(ctx context.Context, run WorkerRun) error {
+	return s.mutateWorkerRun(ctx, run.ID, func(tx *sql.Tx, current *WorkerRun) error {
+		if err := checkWorkerHandoffFence(ctx, tx, run.ID, true); err != nil {
+			return err
+		}
+		if current.Owner != run.Owner || current.ThreadGeneration != run.ThreadGeneration || current.NativeSessionID == "" || current.NativeSessionID != run.NativeSessionID || current.PendingInstanceID != "" {
+			return ErrConversationConflict
+		}
+		var pending bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM amux_thread_worker_outbox WHERE run_id=?)", run.ID).Scan(&pending); err != nil {
+			return err
+		}
+		if pending {
+			return ErrConversationConflict
+		}
+		payload, err := json.Marshal(missingThreadRestart{run.NativeSessionID, run.ThreadGeneration, run.Owner})
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO amux_thread_worker_outbox(run_id,kind,id,payload) VALUES(?,'restart_missing',?,?)", run.ID, uuid.NewString(), string(payload))
+		return err
+	})
 }
 func (s *Store) WorkerOutbox(ctx context.Context, id string, limit int) ([]WorkerOutboxEntry, error) {
 	if limit < 1 || limit > 1000 {
@@ -244,6 +283,22 @@ func (s *Store) AckWorkerOutbox(ctx context.Context, id string, sequence, remote
 		}
 		if first != sequence {
 			return ErrConversationConflict
+		}
+		var kind, payload string
+		if err := tx.QueryRowContext(ctx, "SELECT kind,payload FROM amux_thread_worker_outbox WHERE run_id=? AND sequence=?", id, sequence).Scan(&kind, &payload); err != nil {
+			return err
+		}
+		if kind == "restart_missing" {
+			var expect missingThreadRestart
+			if err := json.Unmarshal([]byte(payload), &expect); err != nil {
+				return err
+			}
+			if r.Owner != expect.Owner || r.ThreadGeneration != expect.Generation || r.NativeSessionID != expect.NativeSessionID || r.PendingInstanceID != "" {
+				return ErrConversationConflict
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE amux_thread_worker_runs SET native_session_id='' WHERE id=?", id); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM amux_thread_worker_outbox WHERE run_id=? AND sequence=?", id, sequence); err != nil {
 			return err
