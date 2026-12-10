@@ -21,7 +21,7 @@ binaries:
 cli: | bin
 	CGO_ENABLED=1 $(GO) build -trimpath -o bin/amux$(EXE) ./cmd
 
-desktop: $(if $(TOOL_TARGET),tools) | bin
+desktop: | bin
 	CGO_ENABLED=1 $(GO) build -trimpath -tags desktop -o bin/amux$(EXE) ./cmd
 	cp bin/amux$(EXE) bin/amux-desktop$(EXE)
 

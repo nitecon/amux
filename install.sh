@@ -34,6 +34,14 @@ tar -xzf "$tmp/$archive" -C "$tmp/bundle"
 # Other files in $dir are untouched.
 installed=""
 replace() {
+  # Remove only unchanged helper files recorded by the existing bundle. Keep
+  # user-modified files, and stage removals so a failed install restores them.
+  for name in agent-tools memory; do
+    if [ ! -e "$tmp/bundle/$name" ] && [ -f "$dir/$name" ] && [ ! -L "$dir/$name" ] && [ -f "$dir/SHA256SUMS" ] &&
+       (cd "$dir" && grep " $name\$" SHA256SUMS | sha256sum -c --status); then
+      mv "$dir/$name" "$tmp/old/" || return 1
+    fi
+  done
   for file in "$tmp/bundle"/*; do
     name=${file##*/}
     if [ -e "$dir/$name" ]; then mv -f "$dir/$name" "$tmp/old/" || return 1; fi

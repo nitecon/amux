@@ -49,6 +49,19 @@ try {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     $installed = @()
     try {
+        # Only retire unchanged executables recorded by the existing bundle.
+        $oldSums = Join-Path $dir 'SHA256SUMS'
+        foreach ($name in @('agent-tools.exe', 'memory.exe')) {
+            $existing = Join-Path $dir $name
+            $incoming = Join-Path $bundle $name
+            if ((-not (Test-Path $incoming)) -and (Test-Path $existing -PathType Leaf) -and (Test-Path $oldSums -PathType Leaf)) {
+                $entry = @(Get-Content $oldSums | Where-Object { $_ -match " $([regex]::Escape($name))$" })
+                $item = Get-Item $existing
+                if ($entry.Count -eq 1 -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and (($entry[0] -split '\s+')[0] -eq (Get-FileHash $existing -Algorithm SHA256).Hash)) {
+                    Move-Item $existing $old
+                }
+            }
+        }
         foreach ($file in Get-ChildItem $bundle) {
             $target = Join-Path $dir $file.Name
             if (Test-Path $target) { Move-Item $target $old }

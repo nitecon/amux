@@ -73,26 +73,29 @@ pattern APIs, and injects per-session MCP configuration into Claude and Codex
 without installing a personal skill. `startupguidance` builds physical session
 instructions; Codex preserves configured developer instructions, while other
 MCP startup instructions are suppressed if desktop
-provided guidance. `memory.StartupRecall` owns startup query construction and
-recall; the adapters render its result. It still runs bundled `memory search` with
-a project-basename query, five results, a five-second deadline, and a 10,000
-byte read limit; errors produce no recalled text. This is neither the pinned
-per-turn prompt retrieval nor WorkingContext.
+provided guidance. `memory.StartupRecall` and `memory.TurnRecall` use the same
+authenticated native retrieval path as explicit memory search. Startup uses
+the bound project and decisions/conventions query; per-turn recall uses the
+accepted prompt. Recall allows five results, a five-second deadline and a
+10,000-byte rendered limit; errors produce no recalled text. Results label
+bound-project, global and authorized prior-art scopes. No memory helper is
+executed. Working context belongs to tasks and is not imported into memory.
 
 Startup guidance now derives checkout and search hints from the assembled MCP
 catalog. Managed Codex sessions receive native checkout/search hints only when
 their Amux MCP binding is configured; unrelated MCP configurations do not gain
-Amux guidance. Memory hints remain conditional on helper availability.
+Amux guidance. Memory hints require a configured native gateway binding.
+The shipped `skills/amux/SKILL.md` documents native CLI and MCP entry points.
 
-The native worker candidate now adds selected checkout knowledge and active,
+The native worker adds selected task-checkout knowledge and active,
 latest gateway patterns to automatic bound prompts, using only a current
 authenticated cached checkout index for knowledge. This prompt context is
 separate from native memory recall in `memory.TurnRecall`. That recall ranks
 the bound project, global memory, and authorized prior art. The current task
-holds working context; no separate WorkingContext store is needed. It is a candidate, not a
-v0.13.2 release claim; see [native capabilities](native-capabilities.md).
-A full helper replacement still needs acceptance of the native prompt context
-behavior across providers and completion of the remaining source imports.
-Existing personal skills,
-hooks, settings and legacy data are separate migration concerns; do not remove
-or rewrite them as an incidental consequence of startup.
+holds working context; see [native capabilities](native-capabilities.md).
+Helper retirement still requires completion of the remaining source imports,
+configuration cleanup and packaged acceptance. Existing personal skills,
+hooks, settings and legacy data are separate cutover concerns; do not remove
+or rewrite them as an incidental consequence of startup. Legacy hook and skill
+registrations must be retired through their owning configuration workflow
+before the old commands disappear from that machine.

@@ -379,7 +379,7 @@ func CheckInstallable(executable string) error {
 }
 
 func installFileNames(triple, localCLI, localGUI string) []string {
-	files := append([]string{localCLI, localGUI}, bundledToolNames(triple)...)
+	files := []string{localCLI, localGUI}
 	return append(files, "models.json", "LICENSE", "BUILD.json", "SHA256SUMS")
 }
 

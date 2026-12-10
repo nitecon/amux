@@ -125,7 +125,6 @@ jobs:
           set -euo pipefail
           mkdir -p dist/install
           cp "bin/amux${{ matrix.ext }}" "bin/amux-desktop${{ matrix.ext }}" dist/install/
-          cp "target/bundled/agent-tools${{ matrix.ext }}" "target/bundled/memory${{ matrix.ext }}" dist/install/
           cat LICENSE packaging/third-party-licenses.txt > dist/install/LICENSE
           cp assets/models.json dist/install/models.json
           version_args=(--version "$RELEASE_TAG")
