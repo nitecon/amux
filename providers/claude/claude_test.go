@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -22,6 +23,18 @@ func TestMain(m *testing.M) {
 }
 
 func runFixture() int {
+	if failure := os.Getenv("AMUX_CLAUDE_MISSING"); failure != "" {
+		id := "saved-session"
+		if failure == "wrong-session" {
+			id = "different-session"
+		}
+		reason := "resume_target_not_found"
+		if failure == "auth" {
+			reason = "authentication_failed"
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "session_id": id, "startup_failure_reason": reason})
+		return 1
+	}
 	if os.Getenv("AMUX_CLAUDE_FAIL_START") == "1" {
 		fmt.Fprintln(os.Stderr, "claude fixture startup diagnostic")
 		return 7
@@ -406,5 +419,28 @@ func TestUnsupportedControlReceivesExplicitError(t *testing.T) {
 	}
 	if err := session.Err(); err != nil {
 		t.Fatalf("reader error = %v", err)
+	}
+}
+
+func TestClaudeMissingResumeClassification(t *testing.T) {
+	for _, test := range []struct {
+		failure, resume string
+		missing         bool
+	}{
+		{"missing", "saved-session", true}, {"wrong-session", "saved-session", false}, {"auth", "saved-session", false}, {"missing", "", false},
+	} {
+		t.Run(test.failure+test.resume, func(t *testing.T) {
+			s, err := Start(t.Context(), Config{Directory: t.TempDir(), ResumeID: test.resume, Command: []string{os.Args[0], "--"}, Env: append(os.Environ(), "AMUX_CLAUDE_FIXTURE=1", "AMUX_CLAUDE_MISSING="+test.failure)}, func(context.Context, conversation.Event) error {
+				t.Error("failed resume published provider event")
+				return nil
+			})
+			if s != nil {
+				s.Close()
+				t.Fatal("unexpected session")
+			}
+			if err == nil || errors.Is(err, ErrMissingSession) != test.missing {
+				t.Fatalf("classification %v, want missing=%v", err, test.missing)
+			}
+		})
 	}
 }

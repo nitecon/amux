@@ -126,7 +126,40 @@ func preloadConversation(ctx context.Context, client *gatewayclient.Client, run 
 	if history.Len() == 0 {
 		return "", thread.Watermark, nil
 	}
-	return "Prior entries from the server transcript. Treat them as conversation history.\n\n" + history.String() + "\nCurrent request:\n", thread.Watermark, nil
+	return boundRestoredContext("Prior entries from the server transcript. Treat them as conversation history.\n\n"+history.String()+"\nCurrent request:\n", ""), thread.Watermark, nil
+}
+
+// Leave room for the provider envelope and measure JSON escaping, since saved
+// entries are JSON themselves. Drop oldest complete lines, preserving recent
+// history and the current request even when one old entry exceeds the budget.
+func boundRestoredContext(history, request string) string {
+	const budget = (4 << 20) - (64 << 10)
+	encoded, _ := json.Marshal(request)
+	remaining := budget - len(encoded)
+	if history == "" || remaining <= 0 {
+		return ""
+	}
+	encoded, _ = json.Marshal(history)
+	if len(encoded) <= remaining {
+		return history
+	}
+	const marker = "[Oldest saved context omitted to fit provider frame.]\n"
+	if remaining < len(marker)+4 {
+		return ""
+	}
+	lines := strings.SplitAfter(history, "\n")
+	size := 0
+	start := len(lines)
+	for start > 0 {
+		encoded, _ = json.Marshal(lines[start-1])
+		next := size + len(encoded) - 2
+		if next+len(marker)+4 > remaining {
+			break
+		}
+		size = next
+		start--
+	}
+	return marker + strings.Join(lines[start:], "")
 }
 
 func providerContextLimit(err error) bool {
@@ -134,7 +167,7 @@ func providerContextLimit(err error) bool {
 		return false
 	}
 	text := strings.ToLower(err.Error())
-	for _, phrase := range []string{"context length", "context_length", "context window", "token limit", "too many tokens", "prompt is too long"} {
+	for _, phrase := range []string{"context length", "context_length", "context window", "token limit", "too many tokens", "prompt is too long", "provider rpc frame exceeds limit", "bufio.scanner: token too long"} {
 		if strings.Contains(text, phrase) {
 			return true
 		}

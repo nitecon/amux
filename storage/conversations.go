@@ -393,7 +393,7 @@ func handoffConversationCommands(ctx context.Context, tx *sql.Tx, id, instance s
 // appendOwnerHandoff records an owner change in the transcript of a
 // conversation that already has a provider thread.
 func appendOwnerHandoff(ctx context.Context, tx *sql.Tx, id, nativeSessionID string, previous, current agent.Origin, status, text string, now int64) error {
-	if nativeSessionID == "" {
+	if nativeSessionID == "" || previous == current {
 		return nil
 	}
 	data, err := json.Marshal(struct {

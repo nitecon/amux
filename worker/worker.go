@@ -17,6 +17,7 @@ import (
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers"
+	"github.com/nitecon/amux/providers/claude"
 	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
@@ -436,7 +437,9 @@ func Run(parent context.Context, config Config) (runErr error) {
 		return err
 	}
 	opened, err := config.Open(ctx, *r, sink)
-	if err != nil && errors.Is(err, codex.ErrMissingThread) && r.Owner.Provider == "codex" && r.NativeSessionID != "" && !r.Standalone {
+	missingNative := (r.Owner.Provider == "codex" && errors.Is(err, codex.ErrMissingThread)) ||
+		(r.Owner.Provider == "claude" && errors.Is(err, claude.ErrMissingSession))
+	if err != nil && missingNative && r.NativeSessionID != "" && !r.Standalone {
 		stopFlusher()
 		<-flusherDone
 		// Publish the failure and every earlier event before rotating the binding.
@@ -649,13 +652,14 @@ func Run(parent context.Context, config Config) (runErr error) {
 						mu.Lock()
 						replayingPrompt = prior != ""
 						mu.Unlock()
-						prompt := prior + text
+						prompt := text
 						if promptContext.Text != "" {
 							prompt += "\n\n" + promptContext.Text
 						}
 						if recall := memory.TurnRecall(turnCtx, config.Client, r.Project, text); recall != "" {
 							prompt += "\n\n[Relevant memory]\n" + recall
 						}
+						prompt = boundRestoredContext(prior, prompt) + prompt
 						if err = turnCtx.Err(); err == nil {
 							_, err = session.Prompt(turnCtx, prompt)
 						}

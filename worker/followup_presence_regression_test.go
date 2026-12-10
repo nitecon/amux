@@ -391,6 +391,7 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 			}
 		}
 		poolCtx, stop = context.WithCancel(ctx)
+		defer stop()
 		done = make(chan error, 1)
 		poolStopped = false
 		go func() {

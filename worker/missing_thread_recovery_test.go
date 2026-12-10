@@ -15,13 +15,20 @@ import (
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers"
+	"github.com/nitecon/amux/providers/claude"
 	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/storage"
 )
 
 func TestMissingThreadRecoveryRetainsTaskHistoryAfterLostAcknowledgement(t *testing.T) {
+	for _, provider := range []string{"codex", "claude"} {
+		t.Run(provider, func(t *testing.T) { testMissingThreadRecovery(t, provider) })
+	}
+}
+
+func testMissingThreadRecovery(t *testing.T, provider string) {
 	var attempts atomic.Int32
-	remote, local, client, run, thread := lifecycleGatewayFixture(t, func(next http.Handler) http.Handler {
+	remote, local, client, run, thread := lifecycleGatewayProviderFixture(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasSuffix(r.URL.Path, "/restart-missing-session") && attempts.Add(1) == 1 {
 				result := httptest.NewRecorder()
@@ -34,7 +41,7 @@ func TestMissingThreadRecoveryRetainsTaskHistoryAfterLostAcknowledgement(t *test
 			}
 			next.ServeHTTP(w, r)
 		})
-	})
+	}, provider)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	if _, err := local.QueueWorkerEvent(ctx, run.ID, conversation.Event{Kind: "session_ready", SessionID: "missing-native"}); err != nil {
@@ -60,6 +67,9 @@ func TestMissingThreadRecoveryRetainsTaskHistoryAfterLostAcknowledgement(t *test
 			case 1:
 				if current.NativeSessionID != "missing-native" {
 					return nil, errors.New("wrong original binding")
+				}
+				if provider == "claude" {
+					return nil, claude.ErrMissingSession
 				}
 				return nil, codex.ErrMissingThread
 			case 2:

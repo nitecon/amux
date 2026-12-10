@@ -2,6 +2,7 @@ package worker
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -171,5 +172,70 @@ func TestProviderReplayOmitsHandoffNoiseButPreservesGatewayTranscript(t *testing
 				t.Fatal("gateway transcript changed")
 			}
 		})
+	}
+}
+
+func TestRestoredHistoryFitsProviderFrame(t *testing.T) {
+	id := uuid.NewString()
+	owner := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}
+	thread := storage.Conversation{ID: id, ProjectIdent: "tasks", Owner: owner, Generation: 1, Watermark: 3}
+	entries := []storage.ConversationEvent{
+		{ConversationID: id, Sequence: 1, Event: conversation.Event{Kind: "text_delta", Text: strings.Repeat("old \"\\\n", 300000)}},
+		{ConversationID: id, Sequence: 2, Event: conversation.Event{Kind: "text_delta", Text: strings.Repeat("recent \"\\\n", 100000)}},
+		{ConversationID: id, Sequence: 3, Event: conversation.Event{Kind: "user_message", Text: "newest instruction"}},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/events") {
+			after, _ := strconv.Atoi(r.URL.Query().Get("after"))
+			_ = json.NewEncoder(w).Encode(entries[after:min(after+1, len(entries))])
+			return
+		}
+		_ = json.NewEncoder(w).Encode(thread)
+	}))
+	defer server.Close()
+	client, err := gatewayclient.New(server.URL, "fixture", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, at, err := preloadConversation(t.Context(), client, &storage.WorkerRun{Project: "tasks", ConversationID: id, Owner: owner, ThreadGeneration: 1}, nil)
+	if err != nil || at != 3 {
+		t.Fatalf("preload %d %v", at, err)
+	}
+	frame, _ := json.Marshal(map[string]any{"text": text})
+	if len(frame) >= 4<<20 {
+		t.Fatalf("restored frame is unbounded: %d bytes", len(frame))
+	}
+	if strings.Contains(text, "old ") || !strings.Contains(text, "newest instruction") {
+		t.Fatal("did not retain newest history")
+	}
+}
+
+func TestRestoredContextAllowsCurrentRequestAndEscaping(t *testing.T) {
+	prior := strings.Repeat("old history\n", 400000) + "newest history\nCurrent request:\n"
+	request := strings.Repeat("\"\\\n", 400000)
+	bounded := boundRestoredContext(prior, request)
+	frame, _ := json.Marshal(map[string]any{"text": bounded + request})
+	if len(frame) >= 4<<20 {
+		t.Fatalf("frame too large: %d", len(frame))
+	}
+	if !strings.HasSuffix(bounded, "newest history\nCurrent request:\n") {
+		t.Fatal("recent history lost")
+	}
+	if !strings.Contains(bounded, "omitted") {
+		t.Fatal("missing truncation notice")
+	}
+	if got := boundRestoredContext(prior, strings.Repeat("x", 4<<20)); got != "" {
+		t.Fatal("history competes with oversized current request")
+	}
+}
+
+func TestProviderContextLimitRecognizesFrameLimit(t *testing.T) {
+	for _, text := range []string{"outbound provider RPC frame exceeds limit", "provider RPC frame exceeds limit or contains invalid UTF-8", "read Claude stream frame (maximum 4194304 bytes): bufio.Scanner: token too long"} {
+		if !providerContextLimit(fmt.Errorf("wrapped: %s", text)) {
+			t.Fatalf("unrecognized frame limit: %s", text)
+		}
+	}
+	if providerContextLimit(nil) || providerContextLimit(fmt.Errorf("authentication failed")) {
+		t.Fatal("unrelated failure classified as context limit")
 	}
 }
