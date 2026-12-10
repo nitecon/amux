@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
@@ -24,41 +25,72 @@ type currentSnapshot struct {
 	SemanticRevision int64  `json:"semantic_revision"`
 }
 
-func updateStructuredCurrent(ctx context.Context, gateway RecordTransport, project string, record storage.GatewayMemory, content, memoryType *string, tags *[]string) (PushResult, bool, error) {
-	var root map[string]json.RawMessage
-	if json.Unmarshal(gatewayMemoryProvenance(record.Provenance), &root) != nil || root == nil {
-		return PushResult{}, false, nil
+// updateStructuredCurrent edits a document-backed record through its current
+// source snapshot. A record whose snapshot is missing or no longer matches its
+// stored fields gets a fresh snapshot built from those fields, so an update
+// always leaves the content and its OKF document in agreement.
+func updateStructuredCurrent(ctx context.Context, gateway RecordTransport, project string, record storage.GatewayMemory, content, memoryType *string, tags *[]string) (PushResult, error) {
+	// Preserve current tag order when tags were omitted; snapshots sort tags.
+	actualTags := record.Tags
+	if tags != nil {
+		actualTags = cleanGatewayMemoryTags(*tags)
+		tags = &actualTags
 	}
-	state, snapshot, handled, err := currentSnapshotFromProvenance(record, project, root)
-	if err != nil {
-		return PushResult{}, true, fmt.Errorf("%w: %v", ErrDocumentUpdateNeedsOKF, err)
-	}
-	if !handled {
-		return PushResult{}, false, nil
-	}
-	if snapshot == nil {
-		return PushResult{}, true, ErrDocumentUpdateNeedsOKF
-	}
-	if memoryType != nil {
-		_, err := normalizedGatewayMemoryType(*memoryType, project == GlobalScopeIdent)
-		if err != nil {
-			return PushResult{}, true, err
+	var (
+		root     map[string]json.RawMessage
+		state    currentSnapshot
+		snapshot *LegacySnapshot
+	)
+	stored := gatewayMemoryProvenance(record.Provenance)
+	if json.Unmarshal(stored, &root) == nil && root != nil {
+		if found, verified, handled, err := currentSnapshotFromProvenance(record, project, root); err == nil && handled {
+			state, snapshot = found, verified
 		}
 	}
-	if tags != nil {
-		value := cleanGatewayMemoryTags(*tags)
-		tags = &value
+	rebuilt := snapshot == nil
+	if rebuilt {
+		typeChanged := false
+		if memoryType != nil {
+			normalized, _ := normalizedGatewayMemoryType(*memoryType, project == GlobalScopeIdent)
+			typeChanged = normalized != record.MemoryType
+		}
+		if (content == nil || *content == record.Content) && !typeChanged && (tags == nil || slices.Equal(*tags, record.Tags)) {
+			id, revision, hash := record.ID, record.ServerRevision, record.ContentHash
+			return PushResult{Action: "unchanged", GatewayMemoryID: &id, ServerRevision: &revision, ContentHash: &hash}, nil
+		}
+		var err error
+		state, snapshot, err = rebuiltCurrentSnapshot(ctx, gateway, project, record)
+		if err != nil {
+			return PushResult{}, err
+		}
+		if root == nil {
+			root = map[string]json.RawMessage{}
+			if len(stored) != 0 {
+				root["_amux_prior_provenance"] = stored
+			}
+		}
+		// The stored fields are what callers read and search, so they win over
+		// a stored document that disagrees with them.
+		if content == nil {
+			content = &record.Content
+		}
+		if memoryType == nil {
+			memoryType = &record.MemoryType
+		}
+		if tags == nil {
+			tags = &record.Tags
+		}
 	}
 	updated, changed, err := UpdateLegacySnapshot(snapshot, content, memoryType, tags)
 	if err != nil {
-		return PushResult{}, true, err
+		return PushResult{}, err
 	}
-	if !changed {
+	if !changed && !rebuilt {
 		id, revision, hash := record.ID, record.ServerRevision, record.ContentHash
-		return PushResult{Action: "unchanged", GatewayMemoryID: &id, ServerRevision: &revision, ContentHash: &hash}, true, nil
+		return PushResult{Action: "unchanged", GatewayMemoryID: &id, ServerRevision: &revision, ContentHash: &hash}, nil
 	}
 	if state.SemanticRevision == math.MaxInt64 {
-		return PushResult{}, true, fmt.Errorf("semantic revision overflow")
+		return PushResult{}, fmt.Errorf("semantic revision overflow")
 	}
 	state.SemanticRevision++
 	state.SnapshotJSON = string(updated.Raw)
@@ -66,41 +98,68 @@ func updateStructuredCurrent(ctx context.Context, gateway RecordTransport, proje
 	state.SemanticHash = fmt.Sprintf("%x", sum)
 	envelope, err := LegacySnapshotEnvelope(updated, state.SemanticRevision)
 	if err != nil {
-		return PushResult{}, true, err
+		return PushResult{}, err
 	}
 	envelope, err = ProjectLegacyOKFEnvelope(envelope, project)
 	if err != nil {
-		return PushResult{}, true, err
+		return PushResult{}, err
 	}
 	if err := validateGatewayMemoryOKF(PushItem{OKF: envelope, ConceptHash: &state.SemanticHash}); err != nil {
-		return PushResult{}, true, err
+		return PushResult{}, err
 	}
 	currentRaw, err := json.Marshal(state)
 	if err != nil {
-		return PushResult{}, true, err
+		return PushResult{}, err
 	}
 	root[currentSnapshotKey] = currentRaw
 	provenance, err := json.Marshal(root)
 	if err != nil {
-		return PushResult{}, true, err
+		return PushResult{}, err
 	}
 	if len(provenance) > OKFMaxEnvelopeBytes {
-		return PushResult{}, true, fmt.Errorf("structured memory provenance exceeds byte limit")
+		return PushResult{}, fmt.Errorf("structured memory provenance exceeds byte limit")
 	}
 	var body, typ string
 	var snapshotTags []string
 	if json.Unmarshal(updated.Fields["body"], &body) != nil || json.Unmarshal(updated.Fields["memory_type"], &typ) != nil || json.Unmarshal(updated.Fields["tags"], &snapshotTags) != nil {
-		return PushResult{}, true, fmt.Errorf("updated snapshot fields are invalid")
-	}
-	// Preserve current tag order when tags were omitted; snapshots sort tags.
-	actualTags := record.Tags
-	if tags != nil {
-		actualTags = *tags
+		return PushResult{}, fmt.Errorf("updated snapshot fields are invalid")
 	}
 	base := record.ServerRevision
 	item := PushItem{GatewayMemoryID: &record.ID, BaseRevision: &base, ProjectIdent: &project, Content: &body, MemoryType: &typ, Tags: &actualTags, ConceptHash: &state.SemanticHash, OKF: envelope, Provenance: provenance, ClientCreatedAt: record.ClientCreatedAt, ClientUpdatedAt: record.ClientUpdatedAt}
-	result, err := pushCurrent(ctx, gateway, project, recordPushSource(record), item)
-	return result, true, err
+	return pushCurrent(ctx, gateway, project, recordPushSource(record), item)
+}
+
+// rebuiltCurrentSnapshot starts a current source snapshot for a document-backed
+// record that has none it can trust. It keeps the descriptive metadata and
+// relationships of the stored document when that document still parses.
+func rebuiltCurrentSnapshot(ctx context.Context, gateway RecordTransport, project string, record storage.GatewayMemory) (currentSnapshot, *LegacySnapshot, error) {
+	snapshot, err := initialOKFSnapshot(record, project, nil, false)
+	if err != nil {
+		return currentSnapshot{}, nil, err
+	}
+	state := currentSnapshot{Kind: "legacy-snapshot-v1", GatewayID: record.ID, Project: project, SourceID: record.ID}
+	var envelope struct {
+		Document string `json:"document"`
+		Revision int64  `json:"revision"`
+	}
+	if json.Unmarshal(record.OKF, &envelope) != nil {
+		return state, snapshot, nil
+	}
+	if envelope.Revision > 0 {
+		state.SemanticRevision = envelope.Revision
+	}
+	concept, err := semanticParseConcept(envelope.Document)
+	if err != nil {
+		return state, snapshot, nil
+	}
+	records, err := CurrentRecords(ctx, gateway, project)
+	if err != nil {
+		return currentSnapshot{}, nil, err
+	}
+	if described, err := projectOKFPut(snapshot, concept, records, project); err == nil {
+		snapshot = described
+	}
+	return state, snapshot, nil
 }
 
 func verifiedCurrentSnapshot(record storage.GatewayMemory, project string, state currentSnapshot) (*LegacySnapshot, error) {

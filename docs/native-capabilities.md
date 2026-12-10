@@ -681,13 +681,13 @@ retirement. The MCP memory tools still launch the pinned helper. The project
 store defaults to `user`; global store requires explicit gateway type
 (`global`, `preference`, or `user_preference`). The legacy mapping from global
 user/reference memories to gateway global type is not yet implemented. Updating
-document-backed content, type, or tags is rejected until the OKF document can
-be edited coherently; no-op updates are allowed. Project IDs select the
+document-backed content, type, or tags rewrites the stored OKF document in the
+same revision-checked write; no-op updates write nothing. Project IDs select the
 gateway route; a valid gateway credential may explicitly select another
 existing project. Real gateway/SQLite tests cover pagination beyond 500
 records, interleaved revisions and tombstones across pages, concurrent revision
 conflicts, metadata retention, bad credentials, missing projects, and
-document-backed edit guards.
+document-backed edits.
 
 `amux memory okf validate FILE|-` validates standalone memory OKF documents
 without gateway configuration or models. It applies the pinned input and typed

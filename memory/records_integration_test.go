@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -214,17 +215,18 @@ func TestCurrentRecordsCoalescesMutationsBetweenPages(t *testing.T) {
 	}
 }
 
-func TestCurrentMemoryUpdateRequiresOKFWhenDocumentChanges(t *testing.T) {
+func TestCurrentMemoryUpdateRewritesSyncedDocument(t *testing.T) {
 	ctx := t.Context()
 	store, client, _ := currentMemoryGateway(t, "documents")
 	if err := store.InsertProject(ctx, storage.Project{Ident: "documents", ChannelName: "documents", RoomID: "documents", Kind: "adhoc"}); err != nil {
 		t.Fatal(err)
 	}
+	// A sync client stored this document; it has no native source snapshot.
 	content, memoryType := "current concise content", "reference"
 	conceptHash := strings.Repeat("a", 64)
 	okf, err := json.Marshal(map[string]any{
-		"version": 1, "format": "okf-markdown", "revision": 1,
-		"semantic_hash": conceptHash, "document": "---\ntitle: Route\n---\nOriginal document.\n",
+		"version": 1, "format": "okf-markdown", "revision": 3,
+		"semantic_hash": conceptHash, "document": "---\ntype: Runbook\ntitle: Route\n---\nOriginal document.\n",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -236,32 +238,57 @@ func TestCurrentMemoryUpdateRequiresOKFWhenDocumentChanges(t *testing.T) {
 		t.Fatalf("create document-backed memory=%+v err=%v", created, err)
 	}
 	id := *created.Results[0].GatewayMemoryID
+	before, err := memory.CurrentRecord(ctx, client, "documents", id)
+	if err != nil {
+		t.Fatal(err)
+	}
 	noOp, err := memory.UpdateCurrent(ctx, client, "documents", id, &content, &memoryType, nil)
-	if err != nil || noOp.Action != "unchanged" || noOp.ServerRevision == nil || *noOp.ServerRevision != *created.Results[0].ServerRevision {
+	if err != nil || noOp.Action != "unchanged" || noOp.ServerRevision == nil || *noOp.ServerRevision != before.ServerRevision {
 		t.Fatalf("document-backed no-op=%+v err=%v", noOp, err)
 	}
-	newContent := "updated concise content"
-	if _, err := memory.UpdateCurrent(ctx, &incompleteDocumentTransport{RecordTransport: client}, "documents", id, &newContent, nil, nil); !errors.Is(err, memory.ErrDocumentUpdateNeedsOKF) {
-		t.Fatalf("hash-backed memory without document update err=%v, want coordinated OKF error", err)
+	newContent, newType, newTags := "updated concise content", "project", []string{"replacement"}
+	steps := []struct {
+		name    string
+		gateway memory.RecordTransport
+		content *string
+		typ     *string
+		tags    *[]string
+	}{
+		{"tags", client, nil, nil, &newTags},
+		{"type", client, nil, &newType, nil},
+		{"content", client, &newContent, nil, nil},
 	}
-	if _, err := memory.UpdateCurrent(ctx, client, "documents", id, &newContent, nil, nil); !errors.Is(err, memory.ErrDocumentUpdateNeedsOKF) {
-		t.Fatalf("document-backed content update err=%v, want coordinated OKF error", err)
-	}
-	newType := "project"
-	if _, err := memory.UpdateCurrent(ctx, client, "documents", id, &content, &newType, nil); !errors.Is(err, memory.ErrDocumentUpdateNeedsOKF) {
-		t.Fatalf("document-backed type update err=%v, want coordinated OKF error", err)
-	}
-	newTags := []string{"replacement"}
-	if _, err := memory.UpdateCurrent(ctx, client, "documents", id, &content, nil, &newTags); !errors.Is(err, memory.ErrDocumentUpdateNeedsOKF) {
-		t.Fatalf("document-backed tag update err=%v, want coordinated OKF error", err)
+	for i, step := range steps {
+		result, err := memory.UpdateCurrent(ctx, step.gateway, "documents", id, step.content, step.typ, step.tags)
+		if err != nil || result.Action != "updated" || result.ServerRevision == nil || *result.ServerRevision != before.ServerRevision+int64(i)+1 {
+			t.Fatalf("%s update=%+v err=%v", step.name, result, err)
+		}
 	}
 	current, err := memory.CurrentRecord(ctx, client, "documents", id)
-	if err != nil || current.Content != content || len(current.OKF) == 0 || current.ConceptHash == nil || *current.ConceptHash != conceptHash {
-		t.Fatalf("document-backed record changed on rejected update: record=%+v err=%v", current, err)
+	if err != nil || current.Content != newContent || current.MemoryType != newType || !slices.Equal(current.Tags, newTags) {
+		t.Fatalf("updated record=%+v err=%v", current, err)
+	}
+	if current.ID != before.ID || current.ProjectIdent != before.ProjectIdent || current.CreatedAt != before.CreatedAt || current.ConceptHash == nil || *current.ConceptHash == conceptHash {
+		t.Fatalf("identity or document hash wrong: before=%+v after=%+v", before, current)
+	}
+	document, err := memory.CurrentOKFDocument(ctx, client, "documents", id)
+	if err != nil || !strings.Contains(document, "title: Route") || !strings.Contains(document, "type: Agent Memory/project") || !strings.Contains(document, "- replacement") || !strings.HasSuffix(document, newContent) {
+		t.Fatalf("stored document=%q err=%v", document, err)
+	}
+	if !strings.Contains(document, "revision: 6") {
+		t.Fatalf("semantic revision did not advance once per update: %q", document)
 	}
 	malformed := &invalidEnvelopeTransport{RecordTransport: client}
 	if document, err := memory.CurrentOKFDocument(ctx, malformed, "documents", id); err == nil || document != "" {
 		t.Fatalf("invalid stored envelope returned document=%q err=%v", document, err)
+	}
+	// A record read without its document is still updated consistently.
+	finalContent := "content written without a readable document"
+	if result, err := memory.UpdateCurrent(ctx, &incompleteDocumentTransport{RecordTransport: client}, "documents", id, &finalContent, nil, nil); err != nil || result.Action != "updated" {
+		t.Fatalf("update without document=%+v err=%v", result, err)
+	}
+	if document, err := memory.CurrentOKFDocument(ctx, client, "documents", id); err != nil || !strings.HasSuffix(document, finalContent) {
+		t.Fatalf("document after update without document=%q err=%v", document, err)
 	}
 }
 

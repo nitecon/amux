@@ -109,7 +109,8 @@ func memoryRecordCommands() []*cli.Command {
 		},
 		{
 			Name: "update", Usage: "Update a memory by ID or unique prefix (at least 4 characters)", ArgsUsage: "MEMORY_ID",
-			Flags: append(memoryScopeFlags(), &cli.StringFlag{Name: "content", Required: true, Usage: "Replacement memory content"}, &cli.StringFlag{Name: "memory-type", Aliases: []string{"m"}, Usage: "Replacement gateway memory type"}, &cli.StringFlag{Name: "tags", Aliases: []string{"t"}, Usage: "Replacement comma-separated tags"}),
+			Description: "Give at least one of --content, --memory-type or --tags; omitted fields stay unchanged.",
+			Flags:       append(memoryScopeFlags(), &cli.StringFlag{Name: "content", Usage: "Replacement memory content"}, &cli.StringFlag{Name: "memory-type", Aliases: []string{"m"}, Usage: "Replacement gateway memory type"}, &cli.StringFlag{Name: "tags", Aliases: []string{"t"}, Usage: "Replacement comma-separated tags"}),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if err := exactArguments(cmd, 1); err != nil {
 					return err
@@ -122,8 +123,11 @@ func memoryRecordCommands() []*cli.Command {
 				if err != nil {
 					return err
 				}
-				content := cmd.String("content")
-				var memoryType *string
+				var content, memoryType *string
+				if cmd.IsSet("content") {
+					value := cmd.String("content")
+					content = &value
+				}
 				if cmd.IsSet("memory-type") {
 					value := cmd.String("memory-type")
 					memoryType = &value
@@ -140,7 +144,7 @@ func memoryRecordCommands() []*cli.Command {
 				if err != nil {
 					return err
 				}
-				result, err := memory.UpdateCurrent(ctx, gateway, project, id, &content, memoryType, tags)
+				result, err := memory.UpdateCurrent(ctx, gateway, project, id, content, memoryType, tags)
 				if writeErr := writeMemoryMutationJSON(cmd, result); writeErr != nil {
 					return writeErr
 				}
