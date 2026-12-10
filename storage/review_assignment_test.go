@@ -94,8 +94,9 @@ func TestReviewAssignmentNeverOffersExcludedOrReleasingSession(t *testing.T) {
 	}
 
 	authorAgent := reviewAssignmentAgent("tasks", author.SessionID, author.InstanceID, "claude", "linux", now, true, false)
-	reportAssignmentPresence(t, s, now, "workers", 1, authorAgent)
-	requireQueued("only the excluded author is idle")
+	reportAssignmentPresence(t, s, now, "workers", 1, authorAgent,
+		reviewAssignmentAgent("tasks", reviewer.SessionID, reviewer.InstanceID, "claude", "linux", now, true, true))
+	requireQueued("the reviewer is busy and only the excluded author is idle")
 
 	reportAssignmentPresence(t, s, now, "workers", 2, authorAgent,
 		reviewAssignmentAgent("tasks", reviewer.SessionID, reviewer.InstanceID, "claude", "linux", now, true, false))

@@ -332,11 +332,43 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	if !taskplatform.Matches(task.Labels, candidate.origin.OS) {
 		return false, nil
 	}
-	// Automatic assignment never offers a review to an excluded session or to
-	// the wrong provider; the review stays queued until an eligible reviewer is idle.
+	// Automatic assignment waits for a preferred reviewer that is online. An
+	// excluded session reviews only when it is the project's sole session, and a
+	// wrong-provider session only when no preferred reviewer is online.
 	rank, err := reviewRank(ctx, q, &task, candidate.origin)
-	if err != nil || rank != (reviewPreference{}) {
+	if err != nil {
 		return false, err
+	}
+	if rank != (reviewPreference{}) {
+		if !candidate.presence.ReviewContextClear {
+			return false, nil
+		}
+		rows, err := q.QueryContext(ctx, `SELECT DISTINCT session_id,provider FROM amux_presence_agents
+			WHERE project_ident=? AND state!='gone' AND session_id!=?`, candidate.presence.ProjectIdent, candidate.origin.SessionID)
+		if err != nil {
+			return false, err
+		}
+		var others []agent.Origin
+		for rows.Next() {
+			var other agent.Origin
+			if err := rows.Scan(&other.SessionID, &other.Provider); err != nil {
+				rows.Close()
+				return false, err
+			}
+			others = append(others, other)
+		}
+		if err := rows.Close(); err != nil {
+			return false, err
+		}
+		if rank.Contributor && len(others) > 0 {
+			return false, nil
+		}
+		for _, other := range others {
+			peer, err := reviewRank(ctx, q, &task, other)
+			if err != nil || peer == (reviewPreference{}) {
+				return false, err
+			}
+		}
 	}
 	if task.OwnerOrigin != nil && (task.OwnerOrigin.SessionID != candidate.origin.SessionID || task.OwnerOrigin.InstanceID != candidate.origin.InstanceID) {
 		return false, nil
