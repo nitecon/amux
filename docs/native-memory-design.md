@@ -105,7 +105,9 @@ preserve verification. Semantic changes clear verification and supersession,
 while source metadata, citations and relationships remain intact. A stale write
 returns a conflict without a blind retry. An update to a structured record lacking a matching
 current snapshot rebuilds the snapshot from the stored content, type and tags,
-keeping the descriptive metadata of the stored document when it parses. The CLI
+carrying over the stored document's type, descriptive metadata, sources and
+relationships. If that document cannot be converted in full, the update fails
+before writing and names the calls to use instead. The CLI
 and MCP `memory_update` share this path and accept any of content, type and
 tags.
 

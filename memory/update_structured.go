@@ -70,12 +70,10 @@ func updateStructuredCurrent(ctx context.Context, gateway RecordTransport, proje
 			}
 		}
 		// The stored fields are what callers read and search, so they win over
-		// a stored document that disagrees with them.
+		// a stored document that disagrees with them. The rebuilt snapshot
+		// already carries the stored type.
 		if content == nil {
 			content = &record.Content
-		}
-		if memoryType == nil {
-			memoryType = &record.MemoryType
 		}
 		if tags == nil {
 			tags = &record.Tags
@@ -130,8 +128,9 @@ func updateStructuredCurrent(ctx context.Context, gateway RecordTransport, proje
 }
 
 // rebuiltCurrentSnapshot starts a current source snapshot for a document-backed
-// record that has none it can trust. It keeps the descriptive metadata and
-// relationships of the stored document when that document still parses.
+// record that has none it can trust. A stored document is carried over whole:
+// its type, descriptive metadata, sources and relationships. When it cannot
+// be, the update stops before writing instead of dropping part of it.
 func rebuiltCurrentSnapshot(ctx context.Context, gateway RecordTransport, project string, record storage.GatewayMemory) (currentSnapshot, *LegacySnapshot, error) {
 	snapshot, err := initialOKFSnapshot(record, project, nil, false)
 	if err != nil {
@@ -150,16 +149,28 @@ func rebuiltCurrentSnapshot(ctx context.Context, gateway RecordTransport, projec
 	}
 	concept, err := semanticParseConcept(envelope.Document)
 	if err != nil {
-		return state, snapshot, nil
+		return currentSnapshot{}, nil, unconvertibleDocumentError(err)
 	}
+	// The stored type is what callers read, so it wins over the document's.
+	metadata, _ := concept.fields["x-agent-memory"].(map[string]any)
+	if metadata == nil {
+		metadata = map[string]any{}
+		concept.fields["x-agent-memory"] = metadata
+	}
+	metadata["memory_type"] = record.MemoryType
 	records, err := CurrentRecords(ctx, gateway, project)
 	if err != nil {
 		return currentSnapshot{}, nil, err
 	}
-	if described, err := projectOKFPut(snapshot, concept, records, project); err == nil {
-		snapshot = described
+	snapshot, err = projectOKFPut(snapshot, concept, records, project)
+	if err != nil {
+		return currentSnapshot{}, nil, unconvertibleDocumentError(err)
 	}
 	return state, snapshot, nil
+}
+
+func unconvertibleDocumentError(err error) error {
+	return fmt.Errorf("the stored OKF document of this memory cannot be carried into an update (%v); read it with memory okf get, then replace the record using memory forget and memory okf put", err)
 }
 
 func verifiedCurrentSnapshot(record storage.GatewayMemory, project string, state currentSnapshot) (*LegacySnapshot, error) {

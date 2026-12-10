@@ -420,3 +420,67 @@ func (t *racingMemoryTransport) PullMemories(ctx context.Context, project string
 	}
 	return page, nil
 }
+
+// A document stored without a native snapshot keeps its type, sources and
+// links when an update rebuilds the snapshot. A document that cannot be carried
+// over whole stops the update before anything is written.
+func TestCurrentMemoryUpdateKeepsSyncedDocumentSourcesAndLinks(t *testing.T) {
+	ctx := t.Context()
+	store, client, _ := currentMemoryGateway(t, "documents")
+	if err := store.InsertProject(ctx, storage.Project{Ident: "documents", ChannelName: "documents", RoomID: "documents", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	push := func(content, hash, document string) storage.GatewayMemory {
+		t.Helper()
+		memoryType, item := "reference", memory.PushItem{Content: &content}
+		item.MemoryType = &memoryType
+		if document != "" {
+			okf, err := json.Marshal(map[string]any{"version": 1, "format": "okf-markdown", "revision": 1, "semantic_hash": hash, "document": document})
+			if err != nil {
+				t.Fatal(err)
+			}
+			item.ConceptHash, item.OKF = &hash, okf
+		}
+		created, err := client.PushMemories(ctx, "documents", []memory.PushItem{item})
+		if err != nil || created == nil || len(created.Results) != 1 || created.Results[0].Action != "created" {
+			t.Fatalf("create memory=%+v err=%v", created, err)
+		}
+		record, err := memory.CurrentRecord(ctx, client, "documents", *created.Results[0].GatewayMemoryID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	target := push("link target", "", "")
+	link := "memory://project/documents/" + target.ID
+	// The first source has no ID; the second claims the ID a generated key would take.
+	before := push("document with sources", strings.Repeat("a", 64), "---\ntype: Runbook\ntitle: Route\nsources:\n- resource: https://a.example/guide\n- id: source-0\n  resource: https://b.example/guide\nx-agent-memory:\n  edges:\n  - target: "+link+"\n    relation: related\n---\ndocument with sources")
+	tags := []string{"replacement"}
+	result, err := memory.UpdateCurrent(ctx, client, "documents", before.ID, nil, nil, &tags)
+	if err != nil || result.Action != "updated" {
+		t.Fatalf("tags-only update=%+v err=%v", result, err)
+	}
+	after, err := memory.CurrentRecord(ctx, client, "documents", before.ID)
+	if err != nil || after.Content != before.Content || after.MemoryType != before.MemoryType || !slices.Equal(after.Tags, tags) || after.ServerRevision != before.ServerRevision+1 || after.CreatedAt != before.CreatedAt {
+		t.Fatalf("after=%+v err=%v", after, err)
+	}
+	document, err := memory.CurrentOKFDocument(ctx, client, "documents", before.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kept := range []string{"type: Runbook\n", "title: Route\n", "https://a.example/guide", "https://b.example/guide", "id: source-0\n", link, "relation: related", "- replacement\n", "memory_type: reference\n"} {
+		if !strings.Contains(document, kept) {
+			t.Fatalf("stored document lost %q:\n%s", kept, document)
+		}
+	}
+
+	// Two sources claiming one ID cannot be represented, so nothing is written.
+	rejected := push("document that cannot convert", strings.Repeat("b", 64), "---\ntype: Runbook\ntitle: Broken\nsources:\n- id: source-7\n  resource: https://a.example/guide\n- id: source-7\n  resource: https://b.example/guide\n---\ndocument that cannot convert")
+	if result, err := memory.UpdateCurrent(ctx, client, "documents", rejected.ID, nil, nil, &tags); err == nil || !strings.Contains(err.Error(), "memory okf get") || !strings.Contains(err.Error(), "invalid source ID") {
+		t.Fatalf("unconvertible update=%+v err=%v", result, err)
+	}
+	unchanged, err := memory.CurrentRecord(ctx, client, "documents", rejected.ID)
+	if err != nil || unchanged.ServerRevision != rejected.ServerRevision || unchanged.Content != rejected.Content || len(unchanged.Tags) != 0 || string(unchanged.OKF) != string(rejected.OKF) || *unchanged.ConceptHash != *rejected.ConceptHash {
+		t.Fatalf("rejected update changed the record: before=%+v after=%+v err=%v", rejected, unchanged, err)
+	}
+}
