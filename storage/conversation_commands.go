@@ -211,8 +211,15 @@ const pendingTaskConversationsQuery = `SELECT c.id
 		FROM (SELECT DISTINCT conversation_id FROM amux_thread_commands
 			WHERE kind='prompt' AND state IN ('queued','claimed')) q
 		CROSS JOIN amux_threads c
-		WHERE c.project_ident=? AND c.task_id IS NOT NULL AND c.native_session_id!=''
+		WHERE c.project_ident=? AND c.task_id IS NOT NULL
 		  AND c.id=q.conversation_id
+		  AND (c.native_session_id!='' OR EXISTS(SELECT 1 FROM amux_thread_events e
+		    WHERE e.conversation_id=c.id AND json_extract(e.event_json,'$.kind')='local_error'
+		      AND json_extract(e.event_json,'$.status')='worker_failed'
+		      AND json_extract(e.event_json,'$.data.missing_native')=1
+		      AND json_extract(e.event_json,'$.data.owner_session')=json_extract(c.owner_json,'$.session_id')
+		      AND json_extract(e.event_json,'$.data.generation')=c.generation
+		      AND json_extract(e.event_json,'$.session_id')!=''))
  AND NOT EXISTS(SELECT 1 FROM thread_revoked r WHERE r.conversation_id=c.id)
 		  AND json_extract(c.owner_json,'$.session_id')=?
 		  AND c.provider=? AND json_extract(c.owner_json,'$.os')=? AND c.principal=?

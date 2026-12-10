@@ -16,6 +16,7 @@ import (
 	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers"
+	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
 	"github.com/nitecon/amux/worktrees"
@@ -38,6 +39,14 @@ func (s *contextPromptSession) Prompt(ctx context.Context, text string) (string,
 }
 
 func TestWorkerPromptContextUsesTaskWorktree(t *testing.T) {
+	testWorkerPromptContextUsesTaskWorktree(t, false)
+}
+
+func TestMissingThreadRecoveryUsesTaskWorktree(t *testing.T) {
+	testWorkerPromptContextUsesTaskWorktree(t, true)
+}
+
+func testWorkerPromptContextUsesTaskWorktree(t *testing.T, recoverMissing bool) {
 	setup := t.Context()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -80,6 +89,14 @@ func TestWorkerPromptContextUsesTaskWorktree(t *testing.T) {
 	if err := local.SaveWorkerRun(setup, run); err != nil {
 		t.Fatal(err)
 	}
+	if recoverMissing {
+		if _, err := local.QueueWorkerEvent(setup, run.ID, conversation.Event{Kind: "session_ready", SessionID: "old-native"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := Flush(setup, local, client, run.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ctx, cancel := context.WithTimeout(setup, 30*time.Second)
 	defer cancel()
 	workerCtx, stop := context.WithCancel(ctx)
@@ -91,6 +108,9 @@ func TestWorkerPromptContextUsesTaskWorktree(t *testing.T) {
 		done <- Run(workerCtx, Config{Store: local, Client: client, RunID: run.ID, Open: func(openCtx context.Context, actual storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
 			if actual.Directory == pool.Directory || !worktrees.New(actual.Directory).IsManagedWorktree(openCtx) {
 				return nil, fmt.Errorf("provider did not open task worktree: %s", actual.Directory)
+			}
+			if recoverMissing && actual.NativeSessionID == "old-native" {
+				return nil, codex.ErrMissingThread
 			}
 			dir := filepath.Join(actual.Directory, ".agents", "knowledge")
 			if err := os.MkdirAll(dir, 0700); err != nil {

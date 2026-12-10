@@ -22,13 +22,17 @@ import (
 
 // taskCheckout opens the checkout shared by all native worker entry points.
 func taskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, reserved *os.File, followUp bool) (*os.File, error) {
+	return taskCheckoutRecovered(ctx, client, run, reserved, followUp, false)
+}
+
+func taskCheckoutRecovered(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, reserved *os.File, followUp, recovered bool) (*os.File, error) {
 	conversation, err := retryValue(ctx, func() (*storage.Conversation, error) {
 		return client.Conversation(ctx, run.Project, run.ConversationID)
 	})
 	if err != nil || conversation == nil || conversation.TaskID == "" {
 		return nil, err
 	}
-	ownedFollowUp := matchesSavedFollowUp(run, conversation)
+	ownedFollowUp := matchesRecoveredFollowUp(run, conversation, recovered)
 	if followUp {
 		if !ownedFollowUp {
 			return nil, storage.ErrTaskOwnership
@@ -47,12 +51,16 @@ func taskCheckout(ctx context.Context, client *gatewayclient.Client, run *storag
 			return provisionTaskCheckout(ctx, client, run, project, task, reserved, true)
 		}
 	}
-	return waitForTaskCheckout(ctx, client, run, conversation.TaskID, reserved, ownedFollowUp)
+	return waitForRecoveredTaskCheckout(ctx, client, run, conversation.TaskID, reserved, ownedFollowUp, recovered)
 }
 
 func matchesSavedFollowUp(run *storage.WorkerRun, conversation *storage.Conversation) bool {
+	return matchesRecoveredFollowUp(run, conversation, false)
+}
+
+func matchesRecoveredFollowUp(run *storage.WorkerRun, conversation *storage.Conversation, recovered bool) bool {
 	return conversation != nil && conversation.Owner == run.Owner &&
-		conversation.Generation == run.ThreadGeneration && run.NativeSessionID != "" &&
+		conversation.Generation == run.ThreadGeneration && (run.NativeSessionID != "" || recovered) &&
 		conversation.NativeSessionID == run.NativeSessionID
 }
 
@@ -132,6 +140,10 @@ func observeCheckoutSize(ctx context.Context, client *gatewayclient.Client, proj
 }
 
 func waitForTaskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, taskID string, reserved *os.File, ownedFollowUp bool) (*os.File, error) {
+	return waitForRecoveredTaskCheckout(ctx, client, run, taskID, reserved, ownedFollowUp, false)
+}
+
+func waitForRecoveredTaskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, taskID string, reserved *os.File, ownedFollowUp, recovered bool) (*os.File, error) {
 	lastQuestion := ""
 	lastBlock := ""
 	for {
@@ -142,7 +154,7 @@ func waitForTaskCheckout(ctx context.Context, client *gatewayclient.Client, run 
 			if err != nil {
 				return nil, err
 			}
-			if !matchesSavedFollowUp(run, conversation) || conversation.TaskID != taskID {
+			if !matchesRecoveredFollowUp(run, conversation, recovered) || conversation.TaskID != taskID {
 				return nil, storage.ErrTaskOwnership
 			}
 		}

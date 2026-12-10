@@ -5,6 +5,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -15,6 +16,9 @@ import (
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/providers/rpc"
 )
+
+// ErrMissingThread identifies a Codex resume response for the exact missing thread.
+var ErrMissingThread = errors.New("Codex native thread is missing")
 
 type Config struct {
 	Command                    []string
@@ -104,6 +108,10 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 	}
 	raw, err := s.peer.Call(openCtx, method, params)
 	if err != nil {
+		var rpcErr *rpc.Error
+		if config.ResumeID != "" && errors.As(err, &rpcErr) && rpcErr.Code == -32600 && rpcErr.Message == "no rollout found for thread id "+config.ResumeID {
+			err = errors.Join(ErrMissingThread, err)
+		}
 		return fail(err)
 	}
 	var response struct {

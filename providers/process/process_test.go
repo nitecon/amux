@@ -6,11 +6,54 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nitecon/amux/testfixture"
 )
+
+func TestStartFindsUserLocalExecutableWithMinimalPath(t *testing.T) {
+	home := t.TempDir()
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "amux-provider-fixture"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	testfixture.CopyExecutable(t, executable, filepath.Join(bin, name))
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PATH", t.TempDir())
+	p, err := Start(t.Context(), Options{Command: []string{name, "-test.run=^TestProcessFixture$"}, Directory: t.TempDir(), Env: append(os.Environ(), "AMUX_PROCESS_FIXTURE=1", "AMUX_PROCESS_MODE=final")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Close() })
+	data, err := io.ReadAll(p)
+	if err != nil || string(data) != "final response\n" {
+		t.Fatalf("provider output = %q, %v", data, err)
+	}
+	explicit := filepath.Join(home, "missing", name)
+	if got := Executable(explicit); got != explicit {
+		t.Fatalf("explicit path changed to %q", got)
+	}
+	pathBin := t.TempDir()
+	testfixture.CopyExecutable(t, executable, filepath.Join(pathBin, name))
+	t.Setenv("PATH", pathBin)
+	if got := Executable(name); got != name {
+		t.Fatalf("PATH executable lost precedence: %q", got)
+	}
+}
 
 func TestProcessFixture(t *testing.T) {
 	if os.Getenv("AMUX_PROCESS_FIXTURE") != "1" {
