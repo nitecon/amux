@@ -68,7 +68,6 @@ type Session struct {
 	readerErr     error
 	readerDone    chan struct{}
 	messageID     string
-	toolByBlock   map[int]string
 	openTimeout   time.Duration
 	cancelTimeout time.Duration
 	requestSeq    uint64
@@ -109,7 +108,7 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 	}
 	writeGate := make(chan struct{}, 1)
 	writeGate <- struct{}{}
-	s := &Session{ctx: sessionCtx, cancel: sessionCancel, process: child, sink: sink, id: config.ResumeID, pending: map[string]controlRequest{}, readerDone: make(chan struct{}), writeGate: writeGate, toolByBlock: map[int]string{}, openTimeout: config.OpenTimeout, cancelTimeout: config.CancelTimeout}
+	s := &Session{ctx: sessionCtx, cancel: sessionCancel, process: child, sink: sink, id: config.ResumeID, pending: map[string]controlRequest{}, readerDone: make(chan struct{}), writeGate: writeGate, openTimeout: config.OpenTimeout, cancelTimeout: config.CancelTimeout}
 	if s.openTimeout <= 0 {
 		s.openTimeout = 15 * time.Second
 	}
@@ -612,9 +611,8 @@ func (s *Session) handleStreamEvent(sessionID, uuid string, raw json.RawMessage)
 			Text string `json:"text"`
 		} `json:"content_block"`
 		Delta struct {
-			Type        string `json:"type"`
-			Text        string `json:"text"`
-			PartialJSON string `json:"partial_json"`
+			Type string `json:"type"`
+			Text string `json:"text"`
 		} `json:"delta"`
 	}
 	if json.Unmarshal(raw, &stream) != nil || stream.Type == "" {
@@ -628,7 +626,6 @@ func (s *Session) handleStreamEvent(sessionID, uuid string, raw json.RawMessage)
 	}
 	if stream.Type == "message_start" && stream.Message.ID != "" {
 		s.messageID = stream.Message.ID
-		s.toolByBlock = map[int]string{}
 	}
 	data, err := json.Marshal(struct {
 		UUID  string          `json:"uuid"`
@@ -644,18 +641,13 @@ func (s *Session) handleStreamEvent(sessionID, uuid string, raw json.RawMessage)
 			event.Kind = "tool_call"
 			event.ToolCallID = stream.ContentBlock.ID
 			event.Title = stream.ContentBlock.Name
-			s.toolByBlock[stream.Index] = stream.ContentBlock.ID
 		}
 	case "content_block_delta":
+		// Tool input fragments (input_json_delta) are not journaled: the
+		// assistant message that follows carries the complete input once.
 		if stream.Delta.Type == "text_delta" {
 			event.Kind = "text_delta"
 			event.Text = stream.Delta.Text
-		} else if stream.Delta.Type == "input_json_delta" {
-			event.Kind = "tool_update"
-			event.ToolCallID = s.toolByBlock[stream.Index]
-			if event.ToolCallID == "" {
-				return fmt.Errorf("Claude tool input delta has no matching tool block")
-			}
 		}
 	case "content_block_stop":
 		return nil
@@ -664,7 +656,6 @@ func (s *Session) handleStreamEvent(sessionID, uuid string, raw json.RawMessage)
 		event.Status = stream.Type
 		if stream.Type == "message_stop" {
 			s.messageID = ""
-			s.toolByBlock = map[int]string{}
 		}
 	default:
 		event.Kind = "state"
