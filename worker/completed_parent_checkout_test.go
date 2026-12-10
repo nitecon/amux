@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -44,6 +45,25 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	if _, err := store.TransitionTask(ctx, pool.Project, parent.ID, "in_progress", &slot.Owner); err != nil {
 		t.Fatal(err)
 	}
+	child, err := store.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "Follow up", Reporter: "fixture", ParentID: &parent.ID}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err = store.TransitionTask(ctx, pool.Project, child.ID, "in_progress", &slot.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := storage.WorkerRun{Project: pool.Project, Directory: root, Owner: slot.Owner}
+	project, err := checkoutProject(ctx, client, pool.Project)
+	if err != nil || project == nil {
+		t.Fatalf("read checkout project: %+v %v", project, err)
+	}
+	if lease, err := provisionTaskCheckout(ctx, client, &run, project, child, nil); !errors.Is(err, storage.ErrTaskCheckoutPrerequisite) {
+		if lease != nil {
+			_ = lease.Close()
+		}
+		t.Fatalf("unpublished parent must reach the worker as a checkout prerequisite: %v", err)
+	}
 	parentBranch := "amux/" + parent.ID
 	runGit(t, root, "checkout", "-b", parentBranch)
 	runGit(t, root, "commit", "--allow-empty", "-m", "Parent work")
@@ -75,14 +95,6 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	if err := os.WriteFile(dirty, []byte("unpublished"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	child, err := store.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "Follow up", Reporter: "fixture", ParentID: &parent.ID}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	child, err = store.TransitionTask(ctx, pool.Project, child.ID, "in_progress", &slot.Owner)
-	if err != nil {
-		t.Fatal(err)
-	}
 	reason := "parent task " + parent.ID + " has no published checkout branch"
 	if err := client.SetTaskCheckoutBlock(ctx, pool.Project, child.ID, slot.Owner, reason); err != nil {
 		t.Fatal(err)
@@ -90,7 +102,6 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	if _, err := client.AskTaskQuestion(ctx, pool.Project, child.ID, storage.CheckoutBlockQuestion(reason), nil, &slot.Owner); err != nil {
 		t.Fatal(err)
 	}
-	run := storage.WorkerRun{Project: pool.Project, Directory: root, Owner: slot.Owner}
 	lease, err := waitForTaskCheckout(ctx, client, &run, child.ID, nil)
 	if err != nil {
 		t.Fatal(err)

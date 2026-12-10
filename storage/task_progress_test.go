@@ -273,6 +273,24 @@ func TestTaskProgressOwnerCommentResumesBeforeSubmission(t *testing.T) {
 	if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{Status: "user_review", ExpectedStatus: &status, ReviewAction: &action, Changeset: json.RawMessage(`null`)}, &owner); err != nil {
 		t.Fatalf("submission from recovered stalled work failed: %v", err)
 	}
+	other := assignmentOrigin(uuid.NewString(), uuid.NewString(), "claude", "linux")
+	for i := 1; i <= 4; i++ {
+		at := now.Add(time.Duration(i) * 5 * time.Minute)
+		reportAssignmentPresence(t, s, at, "review", int64(i), idleAssignmentAgent("tasks", other, at))
+		if err := s.ReconcileRouterProgress(ctx, reminderTestRegistry(t), reminderClock(at)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ReconcileAssignments(ctx, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	detail, err := s.Task(ctx, "tasks", task.ID)
+	if err != nil || detail.Task.Status != "user_review" || detail.Task.OwnerOrigin != nil {
+		t.Fatalf("recovery resumed a task paused for user review: %+v %v", detail, err)
+	}
+	if count := reminderNoticeCount(t, s); count != 1 {
+		t.Fatalf("recovery sent %d notices, want only the notice before review", count)
+	}
 }
 
 func TestTaskProgressProviderToolActivityResumesAndResetsPings(t *testing.T) {
