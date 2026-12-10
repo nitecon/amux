@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -373,5 +374,47 @@ func TestPoolDiscoversRecoveredEmptyFollowUp(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("pool did not stop")
+	}
+}
+
+func TestOfflineStartupRecordsConnectBeforeDrainingOrdinaryOutbox(t *testing.T) {
+	_, local, client, run, _ := lifecycleGatewayFixture(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/append") {
+				http.Error(w, "gateway unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := local.QueueWorkerEvent(ctx, run.ID, conversation.Event{Kind: "state", Status: "worker_stopped", Text: "earlier event"}); err != nil {
+		t.Fatal(err)
+	}
+	workerCtx, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- Run(workerCtx, Config{Store: local, Client: client, RunID: run.ID}) }()
+	waitLifecycle(t, ctx, func() bool {
+		entries, err := local.WorkerOutbox(ctx, run.ID, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if entry.Kind != "event" {
+				continue
+			}
+			var event conversation.Event
+			if json.Unmarshal(entry.Payload, &event) == nil && event.Status == "worker_starting" && strings.Contains(string(event.Data), `"phase":"connect"`) {
+				return true
+			}
+		}
+		return false
+	})
+	stop()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("worker did not stop")
 	}
 }

@@ -164,15 +164,23 @@ func Run(parent context.Context, config Config) (runErr error) {
 			return nil
 		}
 	}
-	// Complete any staged provider restart before appending lifecycle records.
-	if err := retry(parent, func() error { return flush(parent, config.Store, config.Client, config.RunID, config.Observe) }); err != nil {
-		return err
-	}
-	afterFlush, err := config.Store.WorkerRun(parent, config.RunID)
+	// A staged restart must settle before a lifecycle event can use its binding.
+	// Ordinary pending events retain the normal startup/outage journaling path.
+	entries, err := config.Store.WorkerOutbox(parent, config.RunID, 1)
 	if err != nil {
 		return err
 	}
-	recoveredRestart := saved.NativeSessionID != "" && afterFlush.NativeSessionID == ""
+	recoveredRestart := false
+	if len(entries) > 0 && entries[0].Kind == "restart_missing" {
+		if err := retry(parent, func() error { return flush(parent, config.Store, config.Client, config.RunID, config.Observe) }); err != nil {
+			return err
+		}
+		afterFlush, err := config.Store.WorkerRun(parent, config.RunID)
+		if err != nil {
+			return err
+		}
+		recoveredRestart = saved.NativeSessionID != "" && afterFlush.NativeSessionID == ""
+	}
 	phase := "connect"
 	backgroundFailure := false
 	handedOff := false
