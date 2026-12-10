@@ -129,11 +129,13 @@ func preloadConversation(ctx context.Context, client *gatewayclient.Client, run 
 	return boundRestoredContext("Prior entries from the server transcript. Treat them as conversation history.\n\n"+history.String()+"\nCurrent request:\n", ""), thread.Watermark, nil
 }
 
+// Codex rejects turn input over 1,048,576 characters, well under the 4 MiB
+// provider frame, so the restored history and request together stay below it.
 // Leave room for the provider envelope and measure JSON escaping, since saved
 // entries are JSON themselves. Drop oldest complete lines, preserving recent
 // history and the current request even when one old entry exceeds the budget.
 func boundRestoredContext(history, request string) string {
-	const budget = (4 << 20) - (64 << 10)
+	const budget = (1 << 20) - (64 << 10)
 	encoded, _ := json.Marshal(request)
 	remaining := budget - len(encoded)
 	if history == "" || remaining <= 0 {
@@ -167,7 +169,7 @@ func providerContextLimit(err error) bool {
 		return false
 	}
 	text := strings.ToLower(err.Error())
-	for _, phrase := range []string{"context length", "context_length", "context window", "token limit", "too many tokens", "prompt is too long", "provider rpc frame exceeds limit", "bufio.scanner: token too long"} {
+	for _, phrase := range []string{"context length", "context_length", "context window", "token limit", "too many tokens", "prompt is too long", "exceeds the maximum length", "provider rpc frame exceeds limit", "bufio.scanner: token too long"} {
 		if strings.Contains(text, phrase) {
 			return true
 		}

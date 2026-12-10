@@ -202,7 +202,7 @@ func TestRestoredHistoryFitsProviderFrame(t *testing.T) {
 		t.Fatalf("preload %d %v", at, err)
 	}
 	frame, _ := json.Marshal(map[string]any{"text": text})
-	if len(frame) >= 4<<20 {
+	if len(frame) >= 1<<20 {
 		t.Fatalf("restored frame is unbounded: %d bytes", len(frame))
 	}
 	if strings.Contains(text, "old ") || !strings.Contains(text, "newest instruction") {
@@ -212,10 +212,10 @@ func TestRestoredHistoryFitsProviderFrame(t *testing.T) {
 
 func TestRestoredContextAllowsCurrentRequestAndEscaping(t *testing.T) {
 	prior := strings.Repeat("old history\n", 400000) + "newest history\nCurrent request:\n"
-	request := strings.Repeat("\"\\\n", 400000)
+	request := strings.Repeat("\"\\\n", 100000)
 	bounded := boundRestoredContext(prior, request)
 	frame, _ := json.Marshal(map[string]any{"text": bounded + request})
-	if len(frame) >= 4<<20 {
+	if len(frame) >= 1<<20 {
 		t.Fatalf("frame too large: %d", len(frame))
 	}
 	if !strings.HasSuffix(bounded, "newest history\nCurrent request:\n") {
@@ -230,7 +230,7 @@ func TestRestoredContextAllowsCurrentRequestAndEscaping(t *testing.T) {
 }
 
 func TestProviderContextLimitRecognizesFrameLimit(t *testing.T) {
-	for _, text := range []string{"outbound provider RPC frame exceeds limit", "provider RPC frame exceeds limit or contains invalid UTF-8", "read Claude stream frame (maximum 4194304 bytes): bufio.Scanner: token too long"} {
+	for _, text := range []string{"provider RPC error -32602: Input exceeds the maximum length of 1048576 characters.", "outbound provider RPC frame exceeds limit", "provider RPC frame exceeds limit or contains invalid UTF-8", "read Claude stream frame (maximum 4194304 bytes): bufio.Scanner: token too long"} {
 		if !providerContextLimit(fmt.Errorf("wrapped: %s", text)) {
 			t.Fatalf("unrecognized frame limit: %s", text)
 		}
