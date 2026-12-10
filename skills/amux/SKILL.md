@@ -22,7 +22,9 @@ knowledge lookup can use a local snapshot of the selected checkout.
 
 The `amux tools` CLI accepts `--directory PATH`. Its `index`, `search`, and
 `knowledge` commands work from a fresh local snapshot when `--project` is
-omitted; pass a gateway project ID to use the gateway index. File and document
+omitted; pass a gateway project ID to use the gateway index. `knowledge` is the
+exception: it resolves the project like memory does and uses a local snapshot
+only when no project can be resolved. File and document
 commands can operate on the selected checkout without gateway access. For
 standalone pattern catalog operations, `amux tools patterns publish`, `check`,
 and `use` use the configured gateway and selected checkout without claiming
@@ -44,9 +46,16 @@ outcome was not confirmed; a design-review create is not deduplicated, and a
 reused state-transition key can still apply a new state.
 
 Memory commands use current gateway records. `amux memory projects` lists
-available project IDs. Select a project with `--project ID`, or use
-`--scope global` for global memory; global operations do not need a Git
-checkout. Do not infer a gateway project ID from a directory name. Search and
+available project IDs. Memory and gateway-backed `amux tools` commands select
+the project themselves: an explicit `--project ID` wins, then the bound worker,
+then the Amux-owned project checkout or task worktree containing the working
+directory. Do not pass `--project` from an Amux-owned checkout. Use
+`--scope global` for global memory; it rejects `--project` and does not need a
+checkout. `amux memory get ID` finds a full ID or unique prefix in
+any scope you may read; `--project` or `--scope` only decides which scope is
+searched first. Project resolution never replaces
+the worker identity that artifact, review, spec, pattern and message writes
+require. Search and
 context support `--only`, `--no-project-boost`, `--graph-depth`,
 `--concept-type`, and `--tag`. Graph depth defaults to 1, 0 disables neighbors,
 and effective depth is capped at 2. CLI search and MCP `memory_search` default

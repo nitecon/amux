@@ -410,9 +410,14 @@ func nullInt64(value *int64) any {
 	return *value
 }
 
+// readPresence returns the current executions of a project: every row that is
+// not gone, plus the latest row of each session. Older gone instances of a
+// session are history that pruneSupersededPresence removes.
 func readPresence(ctx context.Context, q queryer, project string) ([]AgentPresence, error) {
 	rows, err := q.QueryContext(ctx, `SELECT project_ident,instance_id,session_id,provider,os,source,seen_at,last_activity_at,busy,draft,auto_assign,review_context_clear,state,hostname,goal,generation,agent_id
- FROM amux_presence_agents WHERE project_ident=? ORDER BY COALESCE(last_activity_at,seen_at),session_id,instance_id`, projectid.NormalizeIdent(project))
+ FROM (SELECT *,ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY seen_at DESC,state='gone',instance_id DESC) AS recency
+  FROM amux_presence_agents WHERE project_ident=?)
+ WHERE state!='gone' OR recency=1 ORDER BY COALESCE(last_activity_at,seen_at),session_id,instance_id`, projectid.NormalizeIdent(project))
 	if err != nil {
 		return nil, err
 	}
@@ -573,5 +578,15 @@ func reconcilePresenceIn(ctx context.Context, tx *sql.Tx, observed int64, correl
 		}
 		changed = true
 	}
-	return changed, nil
+	return changed, pruneSupersededPresence(ctx, tx)
+}
+
+// pruneSupersededPresence deletes gone rows that a later instance of the same
+// project session has replaced. Each restart of a session reports a new
+// instance, so without this the table grows by one row per restart.
+func pruneSupersededPresence(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM amux_presence_agents WHERE state='gone' AND rowid IN (
+		SELECT rowid FROM (SELECT rowid,ROW_NUMBER() OVER (PARTITION BY project_ident,session_id ORDER BY seen_at DESC,state='gone',instance_id DESC) AS recency
+			FROM amux_presence_agents) WHERE recency>1)`)
+	return err
 }

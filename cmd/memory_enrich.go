@@ -13,7 +13,7 @@ func memoryEnrichCommand() *cli.Command {
 	return &cli.Command{Name: "enrich", Usage: "Fill missing structural memory descriptors", ArgsUsage: "[MEMORY_ID ...]", Flags: flags,
 		Description: "Preview is the default. Omit IDs to inspect the selected scope. Records without a verified current snapshot are reported as skipped.",
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			project, err := commandMemoryProject(cmd)
+			project, err := commandMemoryProject(ctx, cmd)
 			if err != nil {
 				return err
 			}

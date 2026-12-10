@@ -162,9 +162,11 @@ func TestMemoryGetScopedBatchAndAccessCounts(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	// IDs missing from the selected scope are looked up in other scopes, but
+	// a record that was never requested is never read.
 	for _, path := range requests {
-		if strings.Contains(path, "/beta/") || path == "/v1/memories/projects" {
-			t.Fatalf("unexpected cross-scope request %q", path)
+		if strings.HasSuffix(path, "/"+foreign) {
+			t.Fatalf("unexpected foreign read %q", path)
 		}
 	}
 }

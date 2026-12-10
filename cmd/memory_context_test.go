@@ -14,6 +14,7 @@ import (
 )
 
 func TestMemoryContextUsesSharedRetrievalAndPropagatesErrors(t *testing.T) {
+	t.Setenv("AMUX_GATEWAY_PROJECT", "")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)

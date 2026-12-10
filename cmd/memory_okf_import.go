@@ -16,7 +16,7 @@ func memoryOKFImportCommand() *cli.Command {
 		if err := requiredOperand(cmd, "SOURCE"); err != nil {
 			return err
 		}
-		project, err := commandMemoryProject(cmd)
+		project, err := commandMemoryProject(ctx, cmd)
 		if err != nil {
 			return err
 		}

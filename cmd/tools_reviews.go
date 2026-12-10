@@ -19,7 +19,7 @@ func reviewSetFlags() []cli.Flag {
 	return []cli.Flag{&cli.StringFlag{Name: "read-set"}, &cli.StringFlag{Name: "read-set-file"}}
 }
 func reviewMutationFlags(workflow bool) []cli.Flag {
-	flags := []cli.Flag{&cli.StringFlag{Name: "project"}, &cli.StringFlag{Name: "agent-id"}, &cli.StringFlag{Name: "actor-display-name"}, &cli.StringFlag{Name: "idempotency-key"}}
+	flags := []cli.Flag{&cli.StringFlag{Name: "project", Usage: "Gateway project (defaults to the bound worker or Amux-owned checkout)"}, &cli.StringFlag{Name: "agent-id"}, &cli.StringFlag{Name: "actor-display-name"}, &cli.StringFlag{Name: "idempotency-key"}}
 	if workflow {
 		flags = append(flags, &cli.StringFlag{Name: "workflow-run-id"})
 	}
@@ -65,7 +65,7 @@ func toolsReviewsCommand() *cli.Command {
 			if err := exactArguments(cmd, entry.count); err != nil {
 				return err
 			}
-			project, origin, err := tools.NativeSessionContext(cmd.String("project"), cmd.String("agent-id"), true)
+			project, origin, err := tools.NativeSessionContext(ctx, cmd.String("project"), cmd.String("agent-id"), true)
 			if err != nil {
 				return err
 			}

@@ -71,7 +71,7 @@ func toolsArtifactsCommand() *cli.Command {
 					}
 				}
 			}
-			project, origin, err := tools.NativeSessionContext(cmd.String("project"), cmd.String("agent-id"), true)
+			project, origin, err := tools.NativeSessionContext(ctx, cmd.String("project"), cmd.String("agent-id"), true)
 			if err != nil {
 				return err
 			}
