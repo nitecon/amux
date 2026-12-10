@@ -23,6 +23,9 @@ type workSubmissionSettingsPanel struct {
 	cancel    *widget.Button
 	rules     *fyne.Container
 	reload    *widget.Button
+	// ruleDrafts holds unsaved pattern edits by {directory, rule}, so that
+	// rebuilding the list after another row changes does not discard them.
+	ruleDrafts map[[2]string]string
 
 	confirmed worksubmission.Preferences
 	draft     worksubmission.Preferences
@@ -221,6 +224,8 @@ func (p *workSubmissionSettingsPanel) reloadRules() bool {
 		p.setStatus("Could not load Always-allow rules: " + err.Error())
 		return false
 	}
+	drafts := p.ruleDrafts
+	p.ruleDrafts = map[[2]string]string{}
 	if len(saved) == 0 {
 		p.rules.Add(widget.NewLabel("No saved rules."))
 	}
@@ -233,6 +238,10 @@ func (p *workSubmissionSettingsPanel) reloadRules() bool {
 		heading.Wrapping = fyne.TextWrapBreak
 		p.rules.Add(heading)
 		for _, rule := range scope.Rules {
+			key := [2]string{scope.Directory, rule}
+			if draft, edited := drafts[key]; edited {
+				p.ruleDrafts[key] = draft
+			}
 			p.rules.Add(p.ruleRow(scope.Directory, rule))
 		}
 	}
@@ -252,12 +261,18 @@ func (p *workSubmissionSettingsPanel) ruleRow(directory, rule string) fyne.Canva
 		p.replaceRule(directory, rule, entry.Text, "updated")
 	})
 	update.Disable()
+	key := [2]string{directory, rule}
 	entry.OnChanged = func(value string) {
 		if value == rule {
+			delete(p.ruleDrafts, key)
 			update.Disable()
 		} else {
+			p.ruleDrafts[key] = value
 			update.Enable()
 		}
+	}
+	if draft, edited := p.ruleDrafts[key]; edited {
+		entry.SetText(draft)
 	}
 	remove := widget.NewButton("Remove", func() { p.replaceRule(directory, rule, "", "removed") })
 	return container.NewBorder(nil, nil, nil, container.NewHBox(update, remove), entry)
@@ -273,6 +288,7 @@ func (p *workSubmissionSettingsPanel) replaceRule(directory, rule, replacement, 
 		p.setStatus("Could not save Always-allow rule: " + err.Error())
 		return
 	}
+	delete(p.ruleDrafts, [2]string{directory, rule})
 	if p.reloadRules() {
 		p.setStatus("Always-allow rule " + done + ".")
 	}

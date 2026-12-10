@@ -208,3 +208,58 @@ func TestWorkSubmissionSettingsListsEditsAndRemovesAlwaysAllowRules(t *testing.T
 		t.Fatalf("closed panel removed a rule: %v", rules)
 	}
 }
+
+func TestWorkSubmissionSettingsKeepsRuleDraftWhenAnotherRuleChanges(t *testing.T) {
+	app := fynetest.NewApp()
+	defer app.Quit()
+	path := filepath.Join(t.TempDir(), "work-preferences.json")
+	for _, rule := range []string{"bash *", "git status", "go test *"} {
+		if err := worksubmission.AddToolApproval(path, rule); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := newWorkSubmissionSettingsPanel(path, nil)
+	window := fynetest.NewWindow(p.accordion)
+	defer window.Close()
+	window.Show()
+	p.accordion.Open(0)
+	// Rows follow the "All directories" heading at index 0.
+	row := func(index int) (*widget.Entry, []*widget.Button) {
+		t.Helper()
+		var entry *widget.Entry
+		var buttons []*widget.Button
+		for _, object := range p.rules.Objects[index].(*fyne.Container).Objects {
+			switch value := object.(type) {
+			case *widget.Entry:
+				entry = value
+			case *fyne.Container:
+				for _, button := range value.Objects {
+					buttons = append(buttons, button.(*widget.Button))
+				}
+			}
+		}
+		return entry, buttons
+	}
+	first, _ := row(1)
+	first.SetText("bash -n *")
+	_, buttons := row(3)
+	buttons[1].OnTapped() // Remove "go test *"
+	first, buttons = row(1)
+	if first.Text != "bash -n *" || buttons[0].Disabled() {
+		t.Fatalf("removing another rule discarded the draft: %q, update disabled = %v", first.Text, buttons[0].Disabled())
+	}
+	second, buttons := row(2)
+	second.SetText("git status -s")
+	buttons[0].OnTapped() // Update "git status"
+	first, buttons = row(1)
+	if first.Text != "bash -n *" || buttons[0].Disabled() {
+		t.Fatalf("updating another rule discarded the draft: %q", first.Text)
+	}
+	if second, buttons := row(2); second.Text != "git status -s" || !buttons[0].Disabled() {
+		t.Fatalf("saved row kept a stale draft: %q", second.Text)
+	}
+	buttons[0].OnTapped() // Update the drafted first rule
+	if rules, _ := worksubmission.LoadToolApprovals(path); len(rules) != 2 || rules[0] != "bash -n *" || rules[1] != "git status -s" || len(p.ruleDrafts) != 0 {
+		t.Fatalf("rules = %v, drafts = %v", rules, p.ruleDrafts)
+	}
+}
