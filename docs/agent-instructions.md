@@ -52,11 +52,12 @@ cannot accompany a parent. Otherwise, ask the user to create the root. Review
 findings and cross-project handoffs still require fitting parents.
 
 Available MCP tools determine tool hints. Memory supports the `memory_search`,
-`memory_get`, `memory_store` and `memory_update` MCP tools; they currently use the
-bundled memory helper. Code exploration uses the `code_search`, `code_symbols`,
-`code_symbol`, `code_read`, `doc_outline` and `doc_section` MCP tools. Sessions
-without amux MCP receive CLI hints only for present bundled executables. Templates
-are visible in Settings.
+`memory_get`, `memory_store` and `memory_update` MCP tools; they run natively
+against gateway records and need a gateway project binding. Code exploration uses
+the `code_search`, `code_symbols`, `code_symbol`, `code_read`, `doc_outline` and
+`doc_section` MCP tools, which run natively against the checkout. No helper
+executable is bundled or launched, and a session receives hints only for the
+tools registered for it. Templates are visible in Settings.
 
 Task creation no longer asks agents to select General or Software. On completion,
 release, User review or cancellation, the tool workflow asks whether files were

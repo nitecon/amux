@@ -211,6 +211,10 @@ jobs:
           done <<< "$published"
           previous="$(git describe --tags --abbrev=0 "${published_tags[@]}")"
           {
+            # The first release without helper hashes cannot be installed by the previous updater.
+            if git grep -q BundledSHA256 "$previous" -- update/release.go && ! git grep -q BundledSHA256 "$TAG" -- update/release.go; then
+              printf '## Upgrade with the installer\n\nThis is the first release without the legacy `agent-tools` and `memory` helper executables. The in-app updater in %s and earlier rejects this package, so stop amux and rerun the [official installer](%s/%s#get-started) for your platform. Later releases update in-app as usual. See [App updates](%s/%s/blob/%s/docs/updates.md).\n\n' "$previous" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$TAG"
+            fi
             printf '## Changes since %s\n\n' "$previous"
             git log --no-merges --format='- %s (%h)' "$previous..$TAG"
             printf '\n[Full changelog](%s/%s/compare/%s...%s)\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$previous" "$TAG"

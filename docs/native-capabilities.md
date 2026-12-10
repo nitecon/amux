@@ -676,8 +676,8 @@ the client wire limit. It searches only the selected gateway scope and does not
 combine local-project stores or automatically include global records.
 
 This slice does not implement offline memory state, local-database migration
-or history, graph expansion, supersession/access-count history, or helper/MCP
-retirement. The MCP memory tools still launch the pinned helper. The project
+or history, graph expansion, or supersession/access-count history. The MCP
+memory tools use the same native gateway records and launch no helper. The project
 store defaults to `user`; global store requires explicit gateway type
 (`global`, `preference`, or `user_preference`). The legacy mapping from global
 user/reference memories to gateway global type is not yet implemented. Updating

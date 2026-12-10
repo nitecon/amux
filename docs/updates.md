@@ -22,7 +22,9 @@ for your platform. The helper-retaining updater requires those executables in th
 package and cannot install the helper-free release. Subsequent helper-free
 releases support the normal updater. Linux and Windows installers remove only
 unchanged helper files verified against the previous bundle's checksums;
-modified files and unrelated files remain in place.
+modified files and unrelated files remain in place. The macOS installer
+replaces the whole `amux.app`, so the helper executables inside the old bundle
+go with it.
 
 The installation directory must be writable by your user and hold the bundle's
 own files. If it is not, for example a root-owned copy in `/usr/local/bin` or

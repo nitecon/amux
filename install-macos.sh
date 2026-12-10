@@ -31,6 +31,7 @@ ditto -x -k "$tmp/$archive" "$tmp/bundle"
 codesign --verify --strict "$tmp/bundle/amux.app"
 
 # Swap the whole sealed app bundle; put the old one back if the swap fails.
+# Retired helper executables lived inside the old bundle and leave with it.
 if [ -e "$apps/amux.app" ]; then
   mv "$apps/amux.app" "$tmp/amux.app.old"
 fi
