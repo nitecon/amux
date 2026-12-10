@@ -15,6 +15,7 @@ import (
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/providers/rpc"
+	"github.com/rs/zerolog/log"
 )
 
 // ErrMissingThread identifies a Codex resume response for the exact missing thread.
@@ -109,8 +110,12 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 	raw, err := s.peer.Call(openCtx, method, params)
 	if err != nil {
 		var rpcErr *rpc.Error
-		if config.ResumeID != "" && errors.As(err, &rpcErr) && rpcErr.Code == -32600 && rpcErr.Message == "no rollout found for thread id "+config.ResumeID {
-			err = errors.Join(ErrMissingThread, err)
+		if config.ResumeID != "" && errors.As(err, &rpcErr) && rpcErr.Code == -32600 {
+			if rpcErr.Message == "no rollout found for thread id "+config.ResumeID {
+				err = errors.Join(ErrMissingThread, err)
+			} else {
+				log.Warn().Str("resume_id", config.ResumeID).Int("code", rpcErr.Code).Str("rpc_message", rpcErr.Message).Msg("Codex resume rejected with unrecognized wording")
+			}
 		}
 		return fail(err)
 	}
