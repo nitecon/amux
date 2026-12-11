@@ -91,11 +91,24 @@ func readAgentAttribution(ctx context.Context, q queryer, project string, origin
 	return checkedAttribution(ctx, identity, origin, err)
 }
 
+// AgentForAction validates a mutation by a native execution outside the task
+// routes with the check task mutations use, in the project which registered
+// the session. A conversation, when the execution names one, must be owned by
+// it, as task tools require. It returns nil for an
+// unregistered session on an unenrolled connection.
+func (s *Store) AgentForAction(ctx context.Context, origin agent.Origin, conversation string) (*agent.Attribution, error) {
+	return validateActionOwner(ctx, s.db, origin, conversation)
+}
+
+func readSessionAgent(ctx context.Context, q queryer, origin agent.Origin) (*agent.Registered, error) {
+	return scanRegisteredAgent(q.QueryRowContext(ctx, `SELECT `+agentIdentityColumns+` FROM amux_agents a
+ JOIN amux_agent_sessions s ON s.agent_id=a.id WHERE s.session_id=? AND a.provider=?
+ AND (?='' OR a.active_session_id=s.session_id)`, origin.SessionID, origin.Provider, auth.EnrolledMachineID(ctx)))
+}
+
 func readActionAttribution(ctx context.Context, q queryer, origin agent.Origin) (*agent.Attribution, error) {
 	machine := auth.EnrolledMachineID(ctx)
-	identity, err := scanRegisteredAgent(q.QueryRowContext(ctx, `SELECT `+agentIdentityColumns+` FROM amux_agents a
- JOIN amux_agent_sessions s ON s.agent_id=a.id WHERE s.session_id=? AND a.provider=?
- AND (?='' OR a.active_session_id=s.session_id)`, origin.SessionID, origin.Provider, machine))
+	identity, err := readSessionAgent(ctx, q, origin)
 	attribution, err := checkedAttribution(ctx, identity, origin, err)
 	if err != nil || machine == "" {
 		return attribution, err

@@ -161,13 +161,22 @@ func callNativeMemory(ctx context.Context, client *gatewayclient.Client, project
 			}
 			id, project = items[0].Memory.ID, items[0].Memory.ProjectIdent
 		}
-		content := args["content"]
+		// Read the optional fields from the request itself: a supplied empty
+		// string is a value here, as it is for the CLI flags.
+		var fields struct {
+			Content    *string `json:"content"`
+			MemoryType *string `json:"memory_type"`
+			Tags       *string `json:"tags"`
+		}
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return bundledToolError(err.Error())
+		}
 		var tags *[]string
-		if value, ok := args["tags"]; ok {
-			parsed := memoryTags(value)
+		if fields.Tags != nil {
+			parsed := memoryTags(*fields.Tags)
 			tags = &parsed
 		}
-		output, err = memory.UpdateCurrent(ctx, client, project, id, &content, nil, tags)
+		output, err = memory.UpdateCurrent(ctx, client, project, id, fields.Content, fields.MemoryType, tags)
 	}
 	if err != nil {
 		return memoryToolError(output, err)

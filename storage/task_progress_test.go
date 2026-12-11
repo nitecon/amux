@@ -268,6 +268,24 @@ func TestTaskProgressOwnerCommentResumesBeforeSubmission(t *testing.T) {
 	if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{Status: "user_review", ExpectedStatus: &status, ReviewAction: &action, Changeset: json.RawMessage(`null`)}, &owner); err != nil {
 		t.Fatalf("submission from recovered stalled work failed: %v", err)
 	}
+	other := assignmentOrigin(uuid.NewString(), uuid.NewString(), "claude", "linux")
+	for i := 1; i <= 4; i++ {
+		at := now.Add(time.Duration(i) * 5 * time.Minute)
+		reportAssignmentPresence(t, s, at, "review", int64(i), idleAssignmentAgent("tasks", other, at))
+		if err := s.ReconcileRouterProgress(ctx, reminderTestRegistry(t), reminderClock(at)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ReconcileAssignments(ctx, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	detail, err := s.Task(ctx, "tasks", task.ID)
+	if err != nil || detail.Task.Status != "user_review" || detail.Task.OwnerOrigin != nil {
+		t.Fatalf("recovery resumed a task paused for user review: %+v %v", detail, err)
+	}
+	if count := reminderNoticeCount(t, s); count != 1 {
+		t.Fatalf("recovery sent %d notices, want only the notice before review", count)
+	}
 }
 
 func TestTaskProgressProviderToolActivityResumesAndResetsPings(t *testing.T) {
@@ -405,5 +423,51 @@ func TestTaskProgressOpenQuestionKeepsOwnerUntilAnsweredThenStartsFreshWindow(t 
 	tick(answeredAt.Add(6*time.Minute), 7)
 	if count := reminderNoticeCount(t, s); count != 1 {
 		t.Fatalf("answered task is exempt from recovery: %d pings", count)
+	}
+	tick(answeredAt.Add(15*time.Minute), 8)
+	assertReclaimValue(t, s, "SELECT owner_origin_json FROM tasks WHERE id=?", nil, task.ID)
+	assertReclaimValue(t, s, "SELECT status FROM tasks WHERE id=?", "todo", task.ID)
+}
+
+func TestProgressParksPreviouslyBlockedReviewWithoutWorker(t *testing.T) {
+	ctx := t.Context()
+	s := taskStore(t)
+	parent := makeTask(t, s, nil)
+	if _, err := s.UpdateTaskWorkflow(ctx, "tasks", parent.ID, TaskWorkflowUpdate{Status: "done", Policy: TaskTransitionPolicy{HumanRequest: true}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	review, err := s.InsertTask(ctx, TaskInsert{Project: "tasks", Title: "Review", Reporter: "fixture", ParentID: &parent.ID, Labels: []string{"task-review"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := taskActor()
+	if _, err := s.TransitionTask(ctx, "tasks", review.ID, "in_progress", owner); err != nil {
+		t.Fatal(err)
+	}
+	reason := "cannot verify task checkout evidence: parent task " + parent.ID + " has no submitted commit"
+	if err := s.SetTaskCheckoutBlock(ctx, "tasks", review.ID, *owner, reason); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AskTaskQuestion(ctx, "tasks", review.ID, CheckoutBlockQuestion(reason), nil, owner); err != nil {
+		t.Fatal(err)
+	}
+	registry := reminderTestRegistry(t)
+	var rev int64
+	for i := range 2 {
+		if err := s.ReconcileRouterProgress(ctx, registry, reminderClock(time.Now())); err != nil {
+			t.Fatal(err)
+		}
+		detail, err := s.Task(ctx, "tasks", review.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		task := detail.Task
+		if task.Status != "user_review" || task.OwnerOrigin != nil || task.WaitingOnUser || task.ReviewAction == nil {
+			t.Fatalf("parked review: %+v", task)
+		}
+		if i == 1 && task.Revision != rev {
+			t.Fatalf("review parked twice: revisions %d and %d", rev, task.Revision)
+		}
+		rev = task.Revision
 	}
 }

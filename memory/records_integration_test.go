@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,7 +84,7 @@ func TestCurrentMemoryCRUDPagesConflictsAndDeletes(t *testing.T) {
 	}
 	updatedRecord, err := memory.CurrentRecord(ctx, client, "records", id)
 	provenanceAfter, provenanceErr := json.Marshal(updatedRecord.Provenance)
-	if err != nil || provenanceErr != nil || updatedRecord.Content != updatedContent || updatedRecord.MemoryType != memoryType || fmt.Sprint(updatedRecord.Tags) != fmt.Sprint(tags) || updatedRecord.SourceAgentID == nil || *updatedRecord.SourceAgentID != *source.AgentID || updatedRecord.SourceClient == nil || *updatedRecord.SourceClient != *source.ClientID || string(provenanceAfter) != string(provenance) {
+	if err != nil || provenanceErr != nil || updatedRecord.Content != updatedContent || updatedRecord.MemoryType != memoryType || fmt.Sprint(updatedRecord.Tags) != fmt.Sprint(tags) || updatedRecord.SourceAgentID == nil || *updatedRecord.SourceAgentID != "user" || updatedRecord.SourceClient == nil || *updatedRecord.SourceClient != *source.ClientID || string(provenanceAfter) != string(provenance) {
 		t.Fatalf("update failed to preserve omitted metadata: record=%+v err=%v", updatedRecord, err)
 	}
 
@@ -214,17 +215,18 @@ func TestCurrentRecordsCoalescesMutationsBetweenPages(t *testing.T) {
 	}
 }
 
-func TestCurrentMemoryUpdateRequiresOKFWhenDocumentChanges(t *testing.T) {
+func TestCurrentMemoryUpdateRewritesSyncedDocument(t *testing.T) {
 	ctx := t.Context()
 	store, client, _ := currentMemoryGateway(t, "documents")
 	if err := store.InsertProject(ctx, storage.Project{Ident: "documents", ChannelName: "documents", RoomID: "documents", Kind: "adhoc"}); err != nil {
 		t.Fatal(err)
 	}
+	// A sync client stored this document; it has no native source snapshot.
 	content, memoryType := "current concise content", "reference"
 	conceptHash := strings.Repeat("a", 64)
 	okf, err := json.Marshal(map[string]any{
-		"version": 1, "format": "okf-markdown", "revision": 1,
-		"semantic_hash": conceptHash, "document": "---\ntitle: Route\n---\nOriginal document.\n",
+		"version": 1, "format": "okf-markdown", "revision": 3,
+		"semantic_hash": conceptHash, "document": "---\ntype: Runbook\ntitle: Route\n---\nOriginal document.\n",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -236,32 +238,57 @@ func TestCurrentMemoryUpdateRequiresOKFWhenDocumentChanges(t *testing.T) {
 		t.Fatalf("create document-backed memory=%+v err=%v", created, err)
 	}
 	id := *created.Results[0].GatewayMemoryID
+	before, err := memory.CurrentRecord(ctx, client, "documents", id)
+	if err != nil {
+		t.Fatal(err)
+	}
 	noOp, err := memory.UpdateCurrent(ctx, client, "documents", id, &content, &memoryType, nil)
-	if err != nil || noOp.Action != "unchanged" || noOp.ServerRevision == nil || *noOp.ServerRevision != *created.Results[0].ServerRevision {
+	if err != nil || noOp.Action != "unchanged" || noOp.ServerRevision == nil || *noOp.ServerRevision != before.ServerRevision {
 		t.Fatalf("document-backed no-op=%+v err=%v", noOp, err)
 	}
-	newContent := "updated concise content"
-	if _, err := memory.UpdateCurrent(ctx, &incompleteDocumentTransport{RecordTransport: client}, "documents", id, &newContent, nil, nil); !errors.Is(err, memory.ErrDocumentUpdateNeedsOKF) {
-		t.Fatalf("hash-backed memory without document update err=%v, want coordinated OKF error", err)
+	newContent, newType, newTags := "updated concise content", "project", []string{"replacement"}
+	steps := []struct {
+		name    string
+		gateway memory.RecordTransport
+		content *string
+		typ     *string
+		tags    *[]string
+	}{
+		{"tags", client, nil, nil, &newTags},
+		{"type", client, nil, &newType, nil},
+		{"content", client, &newContent, nil, nil},
 	}
-	if _, err := memory.UpdateCurrent(ctx, client, "documents", id, &newContent, nil, nil); !errors.Is(err, memory.ErrDocumentUpdateNeedsOKF) {
-		t.Fatalf("document-backed content update err=%v, want coordinated OKF error", err)
-	}
-	newType := "project"
-	if _, err := memory.UpdateCurrent(ctx, client, "documents", id, &content, &newType, nil); !errors.Is(err, memory.ErrDocumentUpdateNeedsOKF) {
-		t.Fatalf("document-backed type update err=%v, want coordinated OKF error", err)
-	}
-	newTags := []string{"replacement"}
-	if _, err := memory.UpdateCurrent(ctx, client, "documents", id, &content, nil, &newTags); !errors.Is(err, memory.ErrDocumentUpdateNeedsOKF) {
-		t.Fatalf("document-backed tag update err=%v, want coordinated OKF error", err)
+	for i, step := range steps {
+		result, err := memory.UpdateCurrent(ctx, step.gateway, "documents", id, step.content, step.typ, step.tags)
+		if err != nil || result.Action != "updated" || result.ServerRevision == nil || *result.ServerRevision != before.ServerRevision+int64(i)+1 {
+			t.Fatalf("%s update=%+v err=%v", step.name, result, err)
+		}
 	}
 	current, err := memory.CurrentRecord(ctx, client, "documents", id)
-	if err != nil || current.Content != content || len(current.OKF) == 0 || current.ConceptHash == nil || *current.ConceptHash != conceptHash {
-		t.Fatalf("document-backed record changed on rejected update: record=%+v err=%v", current, err)
+	if err != nil || current.Content != newContent || current.MemoryType != newType || !slices.Equal(current.Tags, newTags) {
+		t.Fatalf("updated record=%+v err=%v", current, err)
+	}
+	if current.ID != before.ID || current.ProjectIdent != before.ProjectIdent || current.CreatedAt != before.CreatedAt || current.ConceptHash == nil || *current.ConceptHash == conceptHash {
+		t.Fatalf("identity or document hash wrong: before=%+v after=%+v", before, current)
+	}
+	document, err := memory.CurrentOKFDocument(ctx, client, "documents", id)
+	if err != nil || !strings.Contains(document, "title: Route") || !strings.Contains(document, "type: Agent Memory/project") || !strings.Contains(document, "- replacement") || !strings.HasSuffix(document, newContent) {
+		t.Fatalf("stored document=%q err=%v", document, err)
+	}
+	if !strings.Contains(document, "revision: 6") {
+		t.Fatalf("semantic revision did not advance once per update: %q", document)
 	}
 	malformed := &invalidEnvelopeTransport{RecordTransport: client}
 	if document, err := memory.CurrentOKFDocument(ctx, malformed, "documents", id); err == nil || document != "" {
 		t.Fatalf("invalid stored envelope returned document=%q err=%v", document, err)
+	}
+	// A record read without its document is still updated consistently.
+	finalContent := "content written without a readable document"
+	if result, err := memory.UpdateCurrent(ctx, &incompleteDocumentTransport{RecordTransport: client}, "documents", id, &finalContent, nil, nil); err != nil || result.Action != "updated" {
+		t.Fatalf("update without document=%+v err=%v", result, err)
+	}
+	if document, err := memory.CurrentOKFDocument(ctx, client, "documents", id); err != nil || !strings.HasSuffix(document, finalContent) {
+		t.Fatalf("document after update without document=%q err=%v", document, err)
 	}
 }
 
@@ -392,4 +419,86 @@ func (t *racingMemoryTransport) PullMemories(ctx context.Context, project string
 		break
 	}
 	return page, nil
+}
+
+// A document stored without a native snapshot keeps its type, sources and
+// links when an update rebuilds the snapshot. A document that cannot be carried
+// over whole stops the update before anything is written.
+func TestCurrentMemoryUpdateKeepsSyncedDocumentSourcesAndLinks(t *testing.T) {
+	ctx := t.Context()
+	store, client, _ := currentMemoryGateway(t, "documents")
+	if err := store.InsertProject(ctx, storage.Project{Ident: "documents", ChannelName: "documents", RoomID: "documents", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	pushRevision := func(content, hash, document, revision string) storage.GatewayMemory {
+		t.Helper()
+		memoryType, item := "reference", memory.PushItem{Content: &content}
+		item.MemoryType = &memoryType
+		if document != "" {
+			encoded, err := json.Marshal(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			okf := json.RawMessage(`{"version":1,"format":"okf-markdown","revision":` + revision + `,"semantic_hash":"` + hash + `","document":` + string(encoded) + `}`)
+			item.ConceptHash, item.OKF = &hash, okf
+		}
+		created, err := client.PushMemories(ctx, "documents", []memory.PushItem{item})
+		if err != nil || created == nil || len(created.Results) != 1 || created.Results[0].Action != "created" {
+			t.Fatalf("create memory=%+v err=%v", created, err)
+		}
+		record, err := memory.CurrentRecord(ctx, client, "documents", *created.Results[0].GatewayMemoryID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	push := func(content, hash, document string) storage.GatewayMemory {
+		t.Helper()
+		return pushRevision(content, hash, document, "1")
+	}
+	target := push("link target", "", "")
+	link := "memory://project/documents/" + target.ID
+	// The first source has no ID; the second claims the ID a generated key would take.
+	before := push("document with sources", strings.Repeat("a", 64), "---\ntype: Runbook\ntitle: Route\nsources:\n- resource: https://a.example/guide\n- id: source-0\n  resource: https://b.example/guide\nx-agent-memory:\n  edges:\n  - target: "+link+"\n    relation: related\n  - target: memory://project/other\n    relation: derived_from\n    confidence: inferred\n    x-agent-memory-producer: curated\n    x-edge:\n      value: 7\n---\ndocument with sources")
+	tags := []string{"replacement"}
+	result, err := memory.UpdateCurrent(ctx, client, "documents", before.ID, nil, nil, &tags)
+	if err != nil || result.Action != "updated" {
+		t.Fatalf("tags-only update=%+v err=%v", result, err)
+	}
+	after, err := memory.CurrentRecord(ctx, client, "documents", before.ID)
+	if err != nil || after.Content != before.Content || after.MemoryType != before.MemoryType || !slices.Equal(after.Tags, tags) || after.ServerRevision != before.ServerRevision+1 || after.CreatedAt != before.CreatedAt {
+		t.Fatalf("after=%+v err=%v", after, err)
+	}
+	document, err := memory.CurrentOKFDocument(ctx, client, "documents", before.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kept := range []string{"type: Runbook\n", "title: Route\n", "https://a.example/guide", "https://b.example/guide", "id: source-0\n", link, "relation: related", "- replacement\n", "memory_type: reference\n",
+		"target: memory://project/other\n    relation: derived_from\n    confidence: inferred\n", "x-agent-memory-producer: curated\n", "x-edge:\n      value: 7\n"} {
+		if !strings.Contains(document, kept) {
+			t.Fatalf("stored document lost %q:\n%s", kept, document)
+		}
+	}
+
+	// A stored document that cannot be carried over, or whose revision cannot
+	// be read or advanced, stops the update with nothing written.
+	valid := "---\ntype: Runbook\ntitle: Kept\n---\n"
+	for _, rejection := range []struct {
+		name, hash, document, revision, reason string
+	}{
+		{"two sources claim one ID", strings.Repeat("b", 64), "---\ntype: Runbook\ntitle: Broken\nsources:\n- id: source-7\n  resource: https://a.example/guide\n- id: source-7\n  resource: https://b.example/guide\n---\n", "1", "memory okf get"},
+		{"revision beyond the signed range", strings.Repeat("c", 64), valid, "9223372036854775808", "memory okf get"},
+		{"revision that cannot advance", strings.Repeat("d", 64), valid, "9223372036854775807", "semantic revision overflow"},
+	} {
+		t.Run(rejection.name, func(t *testing.T) {
+			rejected := pushRevision(rejection.name, rejection.hash, rejection.document+rejection.name, rejection.revision)
+			if result, err := memory.UpdateCurrent(ctx, client, "documents", rejected.ID, nil, nil, &tags); err == nil || !strings.Contains(err.Error(), rejection.reason) {
+				t.Fatalf("update=%+v err=%v", result, err)
+			}
+			unchanged, err := memory.CurrentRecord(ctx, client, "documents", rejected.ID)
+			if err != nil || unchanged.ServerRevision != rejected.ServerRevision || unchanged.Content != rejected.Content || len(unchanged.Tags) != 0 || string(unchanged.OKF) != string(rejected.OKF) || *unchanged.ConceptHash != *rejected.ConceptHash {
+				t.Fatalf("rejected update changed the record: before=%+v after=%+v err=%v", rejected, unchanged, err)
+			}
+		})
+	}
 }

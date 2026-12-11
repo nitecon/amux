@@ -209,6 +209,7 @@ func assignmentReadyCandidates(ctx context.Context, q queryer, observed int64) (
 	busy := make(map[string]bool)
 	rows, err := q.QueryContext(ctx, `SELECT DISTINCT json_extract(owner_origin_json,'$.session_id') FROM tasks
  WHERE (status IN ('in_progress','stalled') OR (status='todo' AND EXISTS(SELECT 1 FROM assignment_offers o WHERE o.task_id=tasks.id))) AND owner_origin_json IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=tasks.id AND q.answered_at IS NULL)
  UNION SELECT session_id FROM amux_fleet_threads`)
 	if err != nil {
 		return nil, err
@@ -299,6 +300,9 @@ func queuedAssignmentTasks(ctx context.Context, q queryer, project, session stri
 }
 
 func assignmentEligible(ctx context.Context, q queryer, task Task, candidate assignmentCandidate) (bool, error) {
+	if hasLabel(task.Labels, "review-declined:"+candidate.origin.SessionID) {
+		return false, nil
+	}
 	if task.Status != "todo" ||
 		(task.OwnerAgentID != nil && task.OwnerOrigin == nil) ||
 		task.Routing == nil || !json.Valid(task.Routing) {
@@ -332,43 +336,11 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	if !taskplatform.Matches(task.Labels, candidate.origin.OS) {
 		return false, nil
 	}
-	// Automatic assignment waits for a preferred reviewer that is online. An
-	// excluded session reviews only when it is the project's sole session, and a
-	// wrong-provider session only when no preferred reviewer is online.
-	rank, err := reviewRank(ctx, q, &task, candidate.origin)
-	if err != nil {
+	if err := ensureReviewer(ctx, q, &task, &candidate.origin); err != nil {
+		if errors.Is(err, ErrTaskConflict) {
+			return false, nil
+		}
 		return false, err
-	}
-	if rank != (reviewPreference{}) {
-		if !candidate.presence.ReviewContextClear {
-			return false, nil
-		}
-		rows, err := q.QueryContext(ctx, `SELECT DISTINCT session_id,provider FROM amux_presence_agents
-			WHERE project_ident=? AND state!='gone' AND session_id!=?`, candidate.presence.ProjectIdent, candidate.origin.SessionID)
-		if err != nil {
-			return false, err
-		}
-		var others []agent.Origin
-		for rows.Next() {
-			var other agent.Origin
-			if err := rows.Scan(&other.SessionID, &other.Provider); err != nil {
-				rows.Close()
-				return false, err
-			}
-			others = append(others, other)
-		}
-		if err := rows.Close(); err != nil {
-			return false, err
-		}
-		if rank.Contributor && len(others) > 0 {
-			return false, nil
-		}
-		for _, other := range others {
-			peer, err := reviewRank(ctx, q, &task, other)
-			if err != nil || peer == (reviewPreference{}) {
-				return false, err
-			}
-		}
 	}
 	if task.OwnerOrigin != nil && (task.OwnerOrigin.SessionID != candidate.origin.SessionID || task.OwnerOrigin.InstanceID != candidate.origin.InstanceID) {
 		return false, nil
@@ -382,7 +354,7 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 		}
 	}
 	var reworkSession sql.NullString
-	err = q.QueryRowContext(ctx, `SELECT session_id FROM amux_review_rework WHERE source_task_id=?`, task.ID).Scan(&reworkSession)
+	err := q.QueryRowContext(ctx, `SELECT session_id FROM amux_review_rework WHERE source_task_id=?`, task.ID).Scan(&reworkSession)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
@@ -404,7 +376,7 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 		}
 	}
 	var released bool
-	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM assignment_releases WHERE task_id=? AND session_id=? AND instance_id=?) OR EXISTS(SELECT 1 FROM task_recovery_sessions WHERE task_id=? AND session_id=?)", task.ID, candidate.origin.SessionID, candidate.origin.InstanceID, task.ID, candidate.origin.SessionID).Scan(&released); err != nil {
+	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM assignment_releases WHERE task_id=? AND session_id=?) OR EXISTS(SELECT 1 FROM task_recovery_sessions WHERE task_id=? AND session_id=?)", task.ID, candidate.origin.SessionID, task.ID, candidate.origin.SessionID).Scan(&released); err != nil {
 		return false, err
 	}
 	return !released, nil
