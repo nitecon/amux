@@ -88,6 +88,9 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 	if err != nil || !enabled {
 		return err
 	}
+	if err := releaseIneligibleReviewOffers(ctx, tx, nowMS); err != nil {
+		return err
+	}
 	candidates, err := assignmentReadyCandidates(ctx, tx, nowMS)
 	if err != nil {
 		return err
@@ -170,6 +173,46 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 				}
 			}
 			break
+		}
+	}
+	return nil
+}
+
+// Recheck reservations before computing busy sessions. Review policy can change
+// after an offer, but reviews that have already started retain their owner.
+func releaseIneligibleReviewOffers(ctx context.Context, tx *sql.Tx, nowMS int64) error {
+	rows, err := tx.QueryContext(ctx, "SELECT "+taskSelect+` FROM tasks t
+		WHERE t.status='todo' AND t.owner_origin_json IS NOT NULL
+		AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(t.labels) THEN t.labels ELSE '[]' END) WHERE value='task-review')`)
+	if err != nil {
+		return err
+	}
+	var tasks []*Task
+	for rows.Next() {
+		task, err := scanTask(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		tasks = append(tasks, task)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		if err := ensureReviewer(ctx, tx, task, task.OwnerOrigin); err != nil {
+			if !errors.Is(err, ErrTaskConflict) {
+				return err
+			}
+			// The task update also removes its stale assignment offer.
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET owner_agent_id=NULL,owner_origin_json=NULL,started_at=NULL,updated_at=?
+				WHERE id=? AND status='todo'`, nowMS, task.ID); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

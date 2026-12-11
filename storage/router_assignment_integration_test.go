@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
@@ -9,6 +10,95 @@ import (
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/fism"
 )
+
+func TestAssignmentReconcileReleasesIneligibleTodoReviewOwner(t *testing.T) {
+	for _, addExclusion := range []bool{false, true} {
+		name := "peer comes online after fallback offer"
+		if addExclusion {
+			name = "exclusion added after offer"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := taskStore(t)
+			ctx := context.Background()
+			now := time.Now()
+			owner := reviewAssignmentAgent("tasks", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "codex", "linux", now, true, false)
+			peer := reviewAssignmentAgent("tasks", "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "claude", "linux", now, true, true)
+			labels := []string{"task-review"}
+			if !addExclusion {
+				labels = append(labels, "review-exclude:"+owner.Origin.SessionID)
+			}
+			task := reviewTask(t, s, labels)
+			reportAssignmentPresence(t, s, now, "workers", 1, owner)
+			if err := s.ReconcilePresence(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			definitions := append(nativePresenceDefinitions(), controllers.NotificationEventDefinitions()...)
+			runtime, err := fism.NewRuntime(s, s.EventBus(), definitions, []fism.Controller{assignmentNotifyObserver()}, fism.RunConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			event := fism.Event{ID: "clock.tick", Version: 1, UID: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", EmittedAt: now.UnixMilli()}
+			reconcile := func() {
+				t.Helper()
+				if err := s.ReconcileRouterAssignmentsWithRegistry(ctx, runtime.Registry(), event); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reconcile()
+			reconcile() // A valid sole-session fallback must survive later ticks.
+			got, err := s.Task(ctx, "tasks", task.ID)
+			if err != nil || got.Task.Status != "todo" || got.Task.OwnerOrigin == nil || *got.Task.OwnerOrigin != owner.Origin {
+				t.Fatalf("initial offer = %+v, %v", got, err)
+			}
+			assertEqual(t, s.db, "SELECT COUNT(*) FROM assignment_offers", int64(1))
+			if addExclusion {
+				labels = append(labels, "review-exclude:"+owner.Origin.SessionID)
+				encoded, err := json.Marshal(labels)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET labels=? WHERE id=?", string(encoded), task.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reportAssignmentPresence(t, s, now, "workers", 2, owner, peer)
+			if err := s.ReconcilePresence(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			reconcile()
+			got, err = s.Task(ctx, "tasks", task.ID)
+			if err != nil || got.Task.Status != "todo" || got.Task.OwnerOrigin != nil || got.Task.OwnerAgentID != nil {
+				t.Fatalf("excluded review owner was not released: %+v, %v", got, err)
+			}
+			assertEqual(t, s.db, "SELECT COUNT(*) FROM assignment_offers", int64(0))
+			peer.Busy = false
+			reportAssignmentPresence(t, s, now, "workers", 3, owner, peer)
+			if err := s.ReconcilePresence(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			reconcile()
+			got, err = s.Task(ctx, "tasks", task.ID)
+			if err != nil || got.Task.OwnerOrigin == nil || *got.Task.OwnerOrigin != peer.Origin {
+				t.Fatalf("released review was not offered to eligible peer: %+v, %v", got, err)
+			}
+			if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", &peer.Origin); err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := json.Marshal(append(labels, "review-exclude:"+peer.Origin.SessionID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET labels=? WHERE id=?", string(encoded), task.ID); err != nil {
+				t.Fatal(err)
+			}
+			reconcile()
+			got, err = s.Task(ctx, "tasks", task.ID)
+			if err != nil || got.Task.Status != "in_progress" || got.Task.OwnerOrigin == nil || *got.Task.OwnerOrigin != peer.Origin {
+				t.Fatalf("started review lost its owner: %+v, %v", got, err)
+			}
+		})
+	}
+}
 
 func assignmentNotifyObserver() fism.Controller {
 	return fism.Controller{
