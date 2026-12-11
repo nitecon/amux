@@ -245,7 +245,7 @@ func TestGatewayMemoryPushRejectsMalformedOKFBatchWithoutWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	hash := strings.Repeat("a", 64)
-	base := map[string]any{"version": 1, "format": "okf-markdown", "revision": uint64(1), "semantic_hash": hash, "document": "# Fixture"}
+	base := map[string]any{"version": 1, "format": "okf-markdown", "revision": uint64(1), "semantic_hash": hash, "document": "---\ntype: Example\n---\n# Fixture"}
 	bad := make([]map[string]any, 0)
 	add := func(mutate func(map[string]any)) {
 		item := make(map[string]any, len(base)+1)
@@ -261,6 +261,7 @@ func TestGatewayMemoryPushRejectsMalformedOKFBatchWithoutWrites(t *testing.T) {
 	add(func(v map[string]any) { v["revision"] = 0 })
 	add(func(v map[string]any) { v["revision"] = 1.5 })
 	add(func(v map[string]any) { v["semantic_hash"] = "invalid" })
+	add(func(v map[string]any) { v["document"] = "---\ntitle: Missing type\n---\nbody" })
 	add(func(v map[string]any) { v["document"] = []string{} })
 	add(func(v map[string]any) { v["document"] = "nul\x00text" })
 	add(func(v map[string]any) { v["document"] = strings.Repeat("x", (512<<10)+1) })
@@ -361,7 +362,7 @@ func TestGatewayMemoryOKFRequiresExactUnsignedIntegers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			envelope := `{"version":` + tc.version + `,"revision":` + tc.revision +
-				`,"format":"okf-markdown","semantic_hash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","document":"# Fixture"}`
+				`,"format":"okf-markdown","semantic_hash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","document":"---\ntype: Example\n---\n# Fixture"}`
 			err := validateGatewayMemoryOKF(PushItem{OKF: []byte(envelope)})
 			if (err == nil) != tc.valid {
 				t.Fatalf("valid=%t, got %v", tc.valid, err)

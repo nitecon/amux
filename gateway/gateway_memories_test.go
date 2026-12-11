@@ -282,7 +282,7 @@ func TestGatewayMemoryOKFRoundTripAndValidation(t *testing.T) {
 	hash := strings.Repeat("a", 64)
 	envelope := map[string]any{
 		"version": 1, "format": "okf-markdown", "revision": 1,
-		"semantic_hash": hash, "document": "# Synthetic memory\n",
+		"semantic_hash": hash, "document": "---\ntype: Example\n---\n# Synthetic memory\n",
 		"future_extension": map[string]any{"large": json.Number("123456789012345678901234567890")},
 	}
 	item := map[string]any{

@@ -251,8 +251,14 @@ func pushGatewayMemoryItem(ctx context.Context, tx *storage.GatewayMemoryTx, pro
 	if itemProject := cleanMemoryString(item.ProjectIdent); itemProject != nil && projectid.NormalizeIdent(*itemProject) != project {
 		return reject(fmt.Sprintf("memory project_ident '%s' does not match route project '%s'", projectid.NormalizeIdent(*itemProject), project))
 	}
-	if err := validateGatewayMemoryOKF(item); err != nil {
+	document, err := validatedOKFDocument(item)
+	if err != nil {
 		return reject(err.Error())
+	}
+	if item.okfPresent() {
+		if _, err := semanticParseConcept(document); err != nil {
+			return reject(fmt.Sprintf("invalid okf document: %v", err))
+		}
 	}
 	var record storage.GatewayMemory
 	exists := false
@@ -384,21 +390,26 @@ func pushGatewayMemoryItem(ctx context.Context, tx *storage.GatewayMemoryTx, pro
 }
 
 func validateGatewayMemoryOKF(item PushItem) error {
+	_, err := validatedOKFDocument(item)
+	return err
+}
+
+func validatedOKFDocument(item PushItem) (string, error) {
 	if item.ConceptHash != nil && !validMemoryHash(*item.ConceptHash) {
-		return fmt.Errorf("concept_hash must be a lowercase SHA-256 hex digest")
+		return "", fmt.Errorf("concept_hash must be a lowercase SHA-256 hex digest")
 	}
 	if !item.okfPresent() {
-		return nil
+		return "", nil
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(item.OKF)))
 	decoder.UseNumber()
 	var value any
 	if err := decoder.Decode(&value); err != nil {
-		return fmt.Errorf("invalid OKF memory envelope")
+		return "", fmt.Errorf("invalid OKF memory envelope")
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
-		return fmt.Errorf("invalid OKF memory envelope")
+		return "", fmt.Errorf("invalid OKF memory envelope")
 	}
 	nodes := 0
 	var visit func(any, int) error
@@ -431,44 +442,44 @@ func validateGatewayMemoryOKF(item PushItem) error {
 		return nil
 	}
 	if err := visit(value, 1); err != nil {
-		return err
+		return "", err
 	}
 	if len(item.OKF) > OKFMaxEnvelopeBytes {
-		return fmt.Errorf("okf exceeds envelope byte limit")
+		return "", fmt.Errorf("okf exceeds envelope byte limit")
 	}
 	object, ok := value.(map[string]any)
 	if !ok {
-		return fmt.Errorf("okf must be an object")
+		return "", fmt.Errorf("okf must be an object")
 	}
 	version, ok := object["version"].(json.Number)
 	versionValue, versionErr := strconv.ParseUint(string(version), 10, 64)
 	if !ok || versionErr != nil || versionValue != 1 {
-		return fmt.Errorf("unsupported okf version; expected 1")
+		return "", fmt.Errorf("unsupported okf version; expected 1")
 	}
 	format, _ := object["format"].(string)
 	if format != "okf-markdown" {
-		return fmt.Errorf("unsupported okf format; expected okf-markdown")
+		return "", fmt.Errorf("unsupported okf format; expected okf-markdown")
 	}
 	revision, ok := object["revision"].(json.Number)
 	revisionValue, revisionErr := strconv.ParseUint(string(revision), 10, 64)
 	if !ok || revisionErr != nil || revisionValue == 0 {
-		return fmt.Errorf("okf revision must be a positive integer")
+		return "", fmt.Errorf("okf revision must be a positive integer")
 	}
 	semanticHash, _ := object["semantic_hash"].(string)
 	if !validMemoryHash(semanticHash) {
-		return fmt.Errorf("okf semantic_hash must be a lowercase SHA-256 hex digest")
+		return "", fmt.Errorf("okf semantic_hash must be a lowercase SHA-256 hex digest")
 	}
 	if item.ConceptHash != nil && *item.ConceptHash != semanticHash {
-		return fmt.Errorf("concept_hash does not match okf.semantic_hash")
+		return "", fmt.Errorf("concept_hash does not match okf.semantic_hash")
 	}
 	document, ok := object["document"].(string)
 	if !ok {
-		return fmt.Errorf("okf document must be a string")
+		return "", fmt.Errorf("okf document must be a string")
 	}
 	if len(document) > OKFMaxDocumentBytes {
-		return fmt.Errorf("okf document exceeds byte limit")
+		return "", fmt.Errorf("okf document exceeds byte limit")
 	}
-	return nil
+	return document, nil
 }
 
 func validMemoryHash(value string) bool {

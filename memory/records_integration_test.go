@@ -491,7 +491,25 @@ func TestCurrentMemoryUpdateKeepsSyncedDocumentSourcesAndLinks(t *testing.T) {
 		{"revision that cannot advance", strings.Repeat("d", 64), valid, "9223372036854775807", "semantic revision overflow"},
 	} {
 		t.Run(rejection.name, func(t *testing.T) {
-			rejected := pushRevision(rejection.name, rejection.hash, rejection.document+rejection.name, rejection.revision)
+			rejected := pushRevision(rejection.name, rejection.hash, valid+rejection.name, rejection.revision)
+			// Seed the stored snapshot directly so legacy document errors bypass push validation.
+			var envelope map[string]json.RawMessage
+			if err := json.Unmarshal(rejected.OKF, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			envelope["document"], err = json.Marshal(rejection.document + rejection.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rejected.OKF, err = json.Marshal(envelope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+				return tx.UpdateMemory(ctx, rejected)
+			}); err != nil {
+				t.Fatal(err)
+			}
 			if result, err := memory.UpdateCurrent(ctx, client, "documents", rejected.ID, nil, nil, &tags); err == nil || !strings.Contains(err.Error(), rejection.reason) {
 				t.Fatalf("update=%+v err=%v", result, err)
 			}

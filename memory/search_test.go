@@ -205,7 +205,13 @@ func TestNativeHybridSearchRanksProjectGlobalAndPriorArt(t *testing.T) {
 	// exercises scope ranking rather than relying on SQL/ID order.
 	insertSearchFixture(t, store, "z-project", "alpha", "dog conventions", 1)
 	insertSearchFixture(t, store, "m-global", GlobalScopeIdent, "dog conventions", 1)
-	insertSearchFixture(t, store, "a-prior", "private", "dog conventions", 1)
+	prior := insertSearchFixture(t, store, "a-prior", "private", "dog conventions", 1)
+	prior.OKF = json.RawMessage(`{"document":"---\ntitle: Missing type\n---\ndog conventions"}`)
+	if err := store.WithGatewayMemoryTx(t.Context(), func(tx *storage.GatewayMemoryTx) error {
+		return tx.UpdateMemory(t.Context(), prior)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	model := &searchFixtureModel{}
 	for _, scope := range []string{"alpha", GlobalScopeIdent, "private"} {
 		if _, err := rebuildSearchWithModel(t.Context(), store, scope, model); err != nil {

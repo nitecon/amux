@@ -77,16 +77,11 @@ func currentRecordOKFDocument(record storage.GatewayMemory) (string, error) {
 	if !item.okfPresent() {
 		return "", ErrRecordNoOKF
 	}
-	if err := validateGatewayMemoryOKF(item); err != nil {
+	document, err := validatedOKFDocument(item)
+	if err != nil {
 		return "", fmt.Errorf("invalid stored OKF envelope: %w", err)
 	}
-	var envelope struct {
-		Document string `json:"document"`
-	}
-	if err := json.Unmarshal(record.OKF, &envelope); err != nil {
-		return "", fmt.Errorf("invalid stored OKF envelope: %w", err)
-	}
-	return envelope.Document, nil
+	return document, nil
 }
 
 // CurrentRecords returns all active current records using revision pages.

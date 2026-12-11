@@ -503,7 +503,8 @@ func projectSearchState(record storage.GatewayMemory) (SearchDocument, ScopedRes
 	}
 	concept, err := semanticParseConcept(envelope.Document)
 	if err != nil {
-		return document, state, "", fmt.Errorf("invalid memory search OKF document: %w", err)
+		// Older pushes could store an unreadable document. Index the canonical fields.
+		return document, state, "", nil
 	}
 	text := func(key string) string { value, _ := concept.fields[key].(string); return value }
 	document.Title, document.Description, document.ConceptType = text("title"), text("description"), text("type")
