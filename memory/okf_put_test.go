@@ -281,3 +281,28 @@ func TestPutCurrentOKFOversizedPreviewDoesNotWrite(t *testing.T) {
 		t.Fatalf("invalid document caused %d writes", gateway.writes)
 	}
 }
+
+func TestPutOKFSnapshotlessRecovery(t *testing.T) {
+	ctx := t.Context()
+	base, _, record := structuredFixture(t)
+	record.Provenance = nil
+	if err := base.store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+		return tx.UpdateMemory(ctx, record)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	gateway := &okfImportFixtureTransport{structuredFixtureTransport: base}
+	document := "---\ntype: Decision\n---\nedited body\n"
+	_, err := PutOKF(ctx, gateway, "alpha", record.ID, nil, strings.NewReader(document), false)
+	if err == nil || !strings.Contains(err.Error(), "amux memory okf put --file FILE new") {
+		t.Fatalf("missing recovery command: %v", err)
+	}
+	result, err := PutOKF(ctx, gateway, "alpha", "new", nil, strings.NewReader(document), false)
+	if err != nil || !result.Created || result.GatewayMemoryID == record.ID {
+		t.Fatalf("recovery result %+v, error %v", result, err)
+	}
+	original, err := CurrentRecord(ctx, gateway, "alpha", record.ID)
+	if err != nil || original.ServerRevision != record.ServerRevision || original.Content != record.Content {
+		t.Fatalf("original record %+v, error %v", original, err)
+	}
+}

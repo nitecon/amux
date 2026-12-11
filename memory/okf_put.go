@@ -54,11 +54,14 @@ func putCurrentOKF(ctx context.Context, gateway RecordTransport, project, id str
 		return nil, ErrRecordConflict
 	}
 	var root map[string]json.RawMessage
-	if json.Unmarshal(gatewayMemoryProvenance(record.Provenance), &root) != nil || root == nil {
-		return nil, ErrDocumentUpdateNeedsOKF
+	if err := json.Unmarshal(gatewayMemoryProvenance(record.Provenance), &root); err != nil {
+		root = nil
 	}
 	state, snapshot, handled, err := currentSnapshotFromProvenance(record, project, root)
-	if err != nil || !handled || snapshot == nil {
+	if !handled {
+		return nil, fmt.Errorf("document has no current source snapshot for an in-place edit. To save the edit under a new ID, remove x-agent-memory.id from the Markdown front matter and run amux memory okf put --file FILE new with the same scope and project settings")
+	}
+	if err != nil || snapshot == nil {
 		return nil, ErrDocumentUpdateNeedsOKF
 	}
 	if expectedSemanticRevision != nil && *expectedSemanticRevision != state.SemanticRevision {
