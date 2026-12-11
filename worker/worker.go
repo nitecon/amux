@@ -656,8 +656,13 @@ func Run(parent context.Context, config Config) (runErr error) {
 						if promptContext.Text != "" {
 							prompt += "\n\n" + promptContext.Text
 						}
-						if recall := memory.TurnRecall(turnCtx, config.Client, r.Project, text); recall != "" {
+						recall, recallErr := memory.TurnRecall(turnCtx, config.Client, r.Project, text)
+						if recall != "" {
 							prompt += "\n\n[Relevant memory]\n" + recall
+						}
+						if recallErr != nil {
+							// Make the missing memory visible without blocking the turn.
+							_ = sink(turnCtx, conversation.Event{Kind: "state", SessionID: current.NativeSessionID, Status: "memory_recall_failed", Text: "This turn ran without memory: " + recallErr.Error()})
 						}
 						prompt = boundRestoredContext(prior, prompt) + prompt
 						if err = turnCtx.Err(); err == nil {

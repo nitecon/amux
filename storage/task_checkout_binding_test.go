@@ -1,10 +1,40 @@
 package storage
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 )
+
+func TestTaskCheckoutBindingUsesDefaultAfterParentCompletesWithoutChanges(t *testing.T) {
+	ctx := t.Context()
+	s, parent, owner, _ := reassignmentFixture(t, nil, time.Now())
+	child, err := s.CreateTaskSubtask(ctx, TaskSubtaskInsert{
+		ParentProject: parent.ProjectIdent, ParentID: parent.ID, Title: "Follow up", Reporter: "test",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TransitionTask(ctx, child.ProjectIdent, child.ID, "in_progress", &owner); err != nil {
+		t.Fatal(err)
+	}
+	binding := TaskCheckoutBinding{
+		Repository: "example.org/project", Remote: "origin", Prefix: "amux/", Branch: "amux/" + child.ID, DefaultBranch: "main",
+	}
+	if _, err := s.BindTaskCheckout(ctx, child.ProjectIdent, child.ID, binding, &owner); !errors.Is(err, ErrTaskCheckoutPrerequisite) {
+		t.Fatalf("unpublished active parent: %v", err)
+	}
+	if _, err := s.UpdateTaskWorkflow(ctx, parent.ProjectIdent, parent.ID, TaskWorkflowUpdate{
+		Status: "done", Changeset: json.RawMessage("null"), Policy: TaskTransitionPolicy{HumanRequest: true},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := s.BindTaskCheckout(ctx, child.ProjectIdent, child.ID, binding, &owner)
+	if err != nil || actual.BaseBranch != "main" || actual.IntegrationTarget != "main" || actual.RequiredCommit != "" {
+		t.Fatalf("follow-up after no-change completion: %+v, %v", actual, err)
+	}
+}
 
 func TestTaskCheckoutBindingFencesOwnerAndPreservesPublication(t *testing.T) {
 	ctx := t.Context()

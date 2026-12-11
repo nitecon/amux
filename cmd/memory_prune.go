@@ -12,7 +12,7 @@ func memoryPruneCommand() *cli.Command {
 		if err := noArguments(cmd); err != nil {
 			return err
 		}
-		project, err := commandMemoryProject(cmd)
+		project, err := commandMemoryProject(ctx, cmd)
 		if err != nil {
 			return err
 		}

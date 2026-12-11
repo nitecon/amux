@@ -17,9 +17,11 @@ described below; legacy import and Git-backed knowledge remain incomplete.
   work chronology, code versions and changes. Do not import legacy memory
   revisions into searchable memory or Git. Internal CAS revisions and import
   retry stamps are bookkeeping, not a memory history feature.
-- Rank the bound project first, global memory second, then other projects only
-  when the authenticated caller is authorized to read them. Enrolled sessions
-  across machines share the same project corpus.
+- Boost bound-project results by 1.5 and global memory by 1.25 over other
+  projects, which are searched only when the authenticated caller is authorized
+  to read them. The boost multiplies scores, so a stronger match from another
+  project can rank above a bound-project result. Enrolled sessions across
+  machines share the same project corpus.
 - Aggregate access counts across enrolled devices. Import and new retrieval
   activity must preserve/update that aggregate without changing record content
   revisions.
@@ -75,6 +77,12 @@ Managed worker dispatch retrieves bounded memory context using the original
 accepted prompt and bound project. It appends at most five results and 10,000
 UTF-8 bytes to the provider input, with a five-second retrieval deadline.
 Retrieval failures do not block the task; cancellation prevents provider dispatch.
+A failed or timed-out retrieval is recorded in the conversation as a `state`
+event with status `memory_recall_failed`, so a turn that ran without memory is
+visible. A warm gateway search is expected to finish within half of the
+deadline: the gateway keeps each unchanged record's derived search state and the
+corpus graph edges in process, and derives them again only for records whose
+stored fields changed.
 The durable user message stays unchanged. Managed startup skips its duplicate
 fixed-query recall while retaining tool guidance; standalone startup can still
 retrieve its initial project context. Recovery can perform recall again for a
@@ -249,8 +257,9 @@ Smallest implementation path in amux:
    when canonical content or OKF metadata changes. `storage/` should expose
    CRUD and guarded atomic writes for these derived rows; it should not choose
    rank policy or construct embeddings.
-3. Search the authorized corpus and rank the bound project first, global
-   memory second, then other explicitly authorized projects. Do not infer
+3. Search the authorized corpus with boosted scores for the bound project
+   (1.5) and global memory (1.25) over other explicitly authorized projects.
+   Results from different scopes can interleave. Do not infer
    authorization from a local legacy project identifier.
 4. Preserve failure semantics: lexical candidates can remain usable if FTS
    query syntax is bad, cross-encoder failure falls back to RRF scores, and

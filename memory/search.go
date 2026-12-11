@@ -10,7 +10,9 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -323,6 +325,7 @@ func hybridSearchWithModel(ctx context.Context, store *storage.Store, project st
 	documents := make(map[string]SearchDocument, len(rows))
 	metadata := make(map[string]ScopedResult, len(rows))
 	now := time.Now()
+	corpusKey := sha256.New() // rows arrive in ID order
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -330,12 +333,18 @@ func hybridSearchWithModel(ctx context.Context, store *storage.Store, project st
 		vector, _ := decodeSearchVector(row.Document, row.Record, identity)
 		embeddings = append(embeddings, Embedding{ID: row.Record.ID, Vector: vector})
 		records[row.Record.ID] = row.Record
-		document, state, err := projectSearchRecord(row.Record, now)
+		document, state, key, err := cachedSearchRecord(row.Record, now)
 		if err != nil {
 			return nil, err
 		}
+		corpusKey.Write(key[:])
 		metadata[row.Record.ID] = state
 		documents[row.Record.ID] = document
+	}
+	if project != GlobalScopeIdent {
+		// A project search reads every gateway scope, so anything it did not
+		// read no longer exists.
+		pruneSearchProjections(records)
 	}
 	fused := ReciprocalRankFusion(collapseLexicalHits(hits, candidateLimit), VectorSearch(queryVector, embeddings, candidateLimit), candidateLimit)
 	filter := SearchFilter{OnlyProject: request.OnlyProject, ConceptType: request.ConceptType, Tag: request.Tag}
@@ -378,7 +387,16 @@ func hybridSearchWithModel(ctx context.Context, store *storage.Store, project st
 		for _, record := range records {
 			currentRecords = append(currentRecords, record)
 		}
-		if edges, graphErr := projectCurrentGraphEdges(ctx, currentRecords); graphErr == nil {
+		// A global search reads only global records; projecting them directly
+		// leaves the all-scope edges of project searches in place.
+		var edges []GraphEdge
+		var graphErr error
+		if project == GlobalScopeIdent {
+			edges, graphErr = projectCurrentGraphEdges(ctx, currentRecords)
+		} else {
+			edges, graphErr = cachedGraphEdges(ctx, [sha256.Size]byte(corpusKey.Sum(nil)), currentRecords)
+		}
+		if graphErr == nil {
 			if expanded, expandErr := ExpandGraphNeighbors(ctx, scoped, metadata, edges, GraphOptions{Depth: graphDepth, Limit: limit, Filter: filter}); expandErr == nil {
 				scoped = expanded
 			}
@@ -459,25 +477,33 @@ func searchRerankEnabled(request RetrievalRequest) bool {
 }
 
 func projectSearchRecord(record storage.GatewayMemory, now time.Time) (SearchDocument, ScopedResult, error) {
+	document, state, staleAfter, err := projectSearchState(record)
+	state.Stale = err == nil && IsStale(staleAfter, now)
+	return document, state, err
+}
+
+// projectSearchState derives everything about a record that does not depend
+// on the time of the search. Verifying the stored snapshot dominates its cost.
+func projectSearchState(record storage.GatewayMemory) (SearchDocument, ScopedResult, string, error) {
 	document := SearchDocument{Body: record.Content, Tags: record.Tags, ConceptType: record.MemoryType}
 	state := ScopedResult{ProjectIdent: record.ProjectIdent, ConceptType: record.MemoryType, Tags: record.Tags}
 	var err error
 	state.Superseded, err = importedSuperseded(record)
 	if err != nil {
-		return document, state, fmt.Errorf("invalid imported memory lifecycle: %w", err)
+		return document, state, "", fmt.Errorf("invalid imported memory lifecycle: %w", err)
 	}
 	if len(record.OKF) == 0 {
-		return document, state, nil
+		return document, state, "", nil
 	}
 	var envelope struct {
 		Document string `json:"document"`
 	}
 	if err := json.Unmarshal(record.OKF, &envelope); err != nil {
-		return document, state, fmt.Errorf("invalid memory search OKF envelope: %w", err)
+		return document, state, "", fmt.Errorf("invalid memory search OKF envelope: %w", err)
 	}
 	concept, err := semanticParseConcept(envelope.Document)
 	if err != nil {
-		return document, state, fmt.Errorf("invalid memory search OKF document: %w", err)
+		return document, state, "", fmt.Errorf("invalid memory search OKF document: %w", err)
 	}
 	text := func(key string) string { value, _ := concept.fields[key].(string); return value }
 	document.Title, document.Description, document.ConceptType = text("title"), text("description"), text("type")
@@ -486,8 +512,102 @@ func projectSearchRecord(record storage.GatewayMemory, now time.Time) (SearchDoc
 	// concept metadata, never an older body/tag projection.
 	state.ConceptType = document.ConceptType
 	state.Deprecated = text("status") == "deprecated"
-	state.Stale = IsStale(text("stale_after"), now)
-	return document, state, nil
+	return document, state, text("stale_after"), nil
+}
+
+// searchProjections keeps the derived state of unchanged records between
+// searches. Deriving it verifies and renders each stored snapshot, which
+// otherwise costs every search a pass over the whole authorized corpus. An
+// entry is reused only while every stored field it was derived from is equal.
+var searchProjections struct {
+	sync.Mutex
+	records  map[string]searchProjection
+	edgesKey [sha256.Size]byte
+	edges    []GraphEdge
+}
+
+type searchProjection struct {
+	key        [sha256.Size]byte
+	document   SearchDocument
+	state      ScopedResult
+	staleAfter string
+}
+
+func searchRecordKey(record storage.GatewayMemory) [sha256.Size]byte {
+	hash := sha256.New()
+	put := func(field []byte) {
+		_ = binary.Write(hash, binary.LittleEndian, uint64(len(field)))
+		hash.Write(field)
+	}
+	concept := []byte(nil)
+	if record.ConceptHash != nil {
+		concept = []byte("=" + *record.ConceptHash)
+	}
+	for _, field := range [][]byte{
+		[]byte(record.ID), []byte(record.ProjectIdent), []byte(strconv.FormatInt(record.ServerRevision, 10)),
+		[]byte(record.Content), []byte(record.ContentHash), []byte(record.MemoryType), concept,
+		record.OKF, gatewayMemoryProvenance(record.Provenance), []byte(strconv.Itoa(len(record.Tags))),
+	} {
+		put(field)
+	}
+	for _, tag := range record.Tags {
+		put([]byte(tag))
+	}
+	return [sha256.Size]byte(hash.Sum(nil))
+}
+
+func cachedSearchRecord(record storage.GatewayMemory, now time.Time) (SearchDocument, ScopedResult, [sha256.Size]byte, error) {
+	key := searchRecordKey(record)
+	searchProjections.Lock()
+	cached, found := searchProjections.records[record.ID]
+	searchProjections.Unlock()
+	if !found || cached.key != key {
+		document, state, staleAfter, err := projectSearchState(record)
+		if err != nil {
+			return document, state, key, err
+		}
+		cached = searchProjection{key: key, document: document, state: state, staleAfter: staleAfter}
+		searchProjections.Lock()
+		if searchProjections.records == nil {
+			searchProjections.records = make(map[string]searchProjection)
+		}
+		searchProjections.records[record.ID] = cached
+		searchProjections.Unlock()
+	}
+	cached.state.Stale = IsStale(cached.staleAfter, now)
+	return cached.document, cached.state, key, nil
+}
+
+func pruneSearchProjections(current map[string]storage.GatewayMemory) {
+	searchProjections.Lock()
+	defer searchProjections.Unlock()
+	for id := range searchProjections.records {
+		if _, exists := current[id]; !exists {
+			delete(searchProjections.records, id)
+		}
+	}
+}
+
+// cachedGraphEdges reuses the edge projection of an unchanged corpus. Callers
+// treat the returned edges as read-only.
+func cachedGraphEdges(ctx context.Context, corpusKey [sha256.Size]byte, records []storage.GatewayMemory) ([]GraphEdge, error) {
+	searchProjections.Lock()
+	edges, found := searchProjections.edges, searchProjections.edges != nil && searchProjections.edgesKey == corpusKey
+	searchProjections.Unlock()
+	if found {
+		return edges, nil
+	}
+	edges, err := projectCurrentGraphEdges(ctx, records)
+	if err != nil {
+		return nil, err
+	}
+	if edges == nil {
+		edges = []GraphEdge{}
+	}
+	searchProjections.Lock()
+	searchProjections.edgesKey, searchProjections.edges = corpusKey, edges
+	searchProjections.Unlock()
+	return edges, nil
 }
 
 func retrievalProject(ctx context.Context, store *storage.Store, project string) (string, error) {
@@ -518,4 +638,17 @@ func retrievalScopes(ctx context.Context, tx *storage.GatewayMemoryTx, project s
 		}
 	}
 	return scopes, nil
+}
+
+// currentSuperseded reports whether listing hides a record, reusing the search
+// projection of an unchanged record when one exists.
+func currentSuperseded(record storage.GatewayMemory) (bool, error) {
+	key := searchRecordKey(record)
+	searchProjections.Lock()
+	cached, found := searchProjections.records[record.ID]
+	searchProjections.Unlock()
+	if found && cached.key == key {
+		return cached.state.Superseded, nil
+	}
+	return importedSuperseded(record)
 }

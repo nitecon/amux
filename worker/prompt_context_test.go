@@ -368,3 +368,64 @@ func TestWorkerPromptContextSurvivesJournalReopen(t *testing.T) {
 		t.Fatalf("user messages=%d context receipts=%d", users, receipts)
 	}
 }
+
+func TestWorkerPromptRecordsFailedMemoryRecall(t *testing.T) {
+	_, local, client, run, thread := lifecycleGatewayFixture(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/memories/search") {
+				http.Error(w, `{"error":"inference unavailable"}`, http.StatusServiceUnavailable)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	prompts := make(chan string, 1)
+	workerCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(workerCtx, Config{Store: local, Client: client, RunID: run.ID, Open: func(openCtx context.Context, _ storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
+			if err := sink(openCtx, conversation.Event{Kind: "session_ready", SessionID: "context-native"}); err != nil {
+				return nil, err
+			}
+			return &contextPromptSession{waitingPresenceSession: waitingPresenceSession{done: make(chan struct{})}, prompts: prompts, sink: sink}, nil
+		}})
+	}()
+	if err := client.Enqueue(ctx, run.Project, run.ConversationID, uuid.NewString(), conversation.Command{Kind: "prompt", Text: "checkout"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case text := <-prompts:
+		if text != "checkout" {
+			t.Fatalf("failed recall changed user input: %q", text)
+		}
+	case <-ctx.Done():
+		t.Fatal("failed recall prevented prompt delivery")
+	}
+	waitLifecycle(t, ctx, func() bool {
+		events, err := client.ConversationEvents(ctx, run.Project, thread.ID, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range events {
+			if e.Event.Kind == "state" && e.Event.Status == "memory_recall_failed" {
+				if !strings.HasPrefix(e.Event.Text, "This turn ran without memory: memory recall failed") {
+					t.Fatalf("recall failure text = %q", e.Event.Text)
+				}
+				return true
+			}
+		}
+		return false
+	})
+	stop()
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("worker did not stop")
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 )
 
 func TestToolsKnowledgeImportedAndAuthoredCLI(t *testing.T) {
+	t.Setenv("AMUX_GATEWAY_PROJECT", "")
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	if err := os.MkdirAll(repo, 0700); err != nil {
@@ -126,5 +128,29 @@ func TestToolsKnowledgeImportedAndAuthoredCLI(t *testing.T) {
 	}
 	if out, err = run("--project", "target", "get", "absent resource"); err == nil {
 		t.Fatalf("unknown authored resource accepted: %q", out)
+	}
+	// Without --project the bound worker and the registered checkout reach the
+	// same gateway project as the explicit flag.
+	// Each gateway read raises the access count, so compare without it.
+	card := func(out string) string { return regexp.MustCompile(`accesses: \d+`).ReplaceAllString(out, "") }
+	explicit, err := run("--project", "target", "get", "Alpha service")
+	if err != nil || !strings.Contains(explicit, "accesses: ") {
+		t.Fatalf("explicit get=%q %v", explicit, err)
+	}
+	t.Setenv("AMUX_GATEWAY_PROJECT", "target")
+	if out, err = run("get", "Alpha service"); err != nil || out == explicit || card(out) != card(explicit) {
+		t.Fatalf("bound worker get=%q %v", out, err)
+	}
+	t.Setenv("AMUX_GATEWAY_PROJECT", "unregistered")
+	if out, err = run("get", "Alpha service"); err == nil {
+		t.Fatalf("bound worker used a local snapshot: %q", out)
+	}
+	t.Setenv("AMUX_GATEWAY_PROJECT", "")
+	if err = config.SaveClient(filepath.Join(root, "home/.amux/config.yaml"), config.Client{GatewayEndpoint: host.URL, APIKeyEnv: "AMUX_KNOWLEDGE_TEST_KEY", Projects: map[string]string{"target": repo}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	if out, err = run("get", "Alpha service"); err != nil || out == explicit || card(out) != card(explicit) {
+		t.Fatalf("registered checkout get=%q %v", out, err)
 	}
 }

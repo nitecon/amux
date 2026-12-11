@@ -28,7 +28,18 @@ they do not claim implementation or acceptance is complete.
 
 ## Current native retrieval and peers
 
-`amux memory search --project ID` and bound MCP `memory_search` use the same
+Memory commands and gateway-backed `amux tools` commands (`comms`, `session`,
+`artifacts`, `reviews`, `specs`) resolve the gateway project in one order: an
+explicit `--project ID`; the bound worker (`AMUX_GATEWAY_PROJECT`); the
+Amux-owned checkout containing the working directory. A checkout is a managed
+task worktree under the worktree root, a checkout listed under `projects` in
+the device settings, or a checkout bound by the running client. The directory
+name and the Git remote are never read for this. From any other directory the
+command fails and names these three ways to select a project. Resolution
+selects the project only; commands that require a worker identity still
+require it.
+
+`amux memory search` and bound MCP `memory_search` use the same
 gateway hybrid retrieval path as provider startup recall. Search retains the
 existing 1.5 bound-project and 1.25 global score multipliers; other authorized
 projects provide prior art without a scope multiplier. Explicit `--scope global`
@@ -143,14 +154,14 @@ metadata is retained. For plain imports edited since import, current content,
 type and tags are authoritative; unverified old agent, source-file and condenser
 metadata is left unset. Copy creates no history tables or deletion markers.
 
-`amux memory okf get --project ID MEMORY_ID_OR_PREFIX` reads the current stored
+`amux memory okf get MEMORY_ID_OR_PREFIX` reads the current stored
 document. Native `okf read`, `list`, and `index` accept an explicit bundle URI:
 `okf+memory://project/ENCODED_PROJECT/` or `okf+memory://global/`. Read paths
 include `/index.md`, `/memories/ID.md`, and the listed type/tag indexes. Plain
 records remain listable without an invented OKF document. Reads are
 non-counting and expose current data only.
 
-`amux memory okf graph --project ID MEMORY_ID_OR_PREFIX` traverses current
+`amux memory okf graph MEMORY_ID_OR_PREFIX` traverses current
 relationships with direction, relation, depth and limit options. Resolved IDs
 come from verified current snapshots and remain within the selected scope.
 Unverified envelope references and missing targets remain unresolved. Canonical
@@ -158,7 +169,7 @@ gateway IDs and verified legacy aliases cannot silently override each other.
 Memory URIs must name the selected project or global scope. History/log/diff
 are excluded; Git and tasks retain their separate responsibilities.
 
-`amux memory okf put --project ID --file DOCUMENT MEMORY_ID` replaces a verified
+`amux memory okf put --file DOCUMENT MEMORY_ID` replaces a verified
 current structured document. `--expect-revision N` checks its semantic revision;
 the write also checks the fetched gateway revision. `--dry-run` validates the
 same projection and size limits without writing. Sources and verifications
@@ -169,7 +180,7 @@ atomically, preserving its gateway ID and access count. Use `new` as the operand
 to create a document with a gateway-assigned ID; a supplied document ID is
 rejected on this path. Preview assigns no new ID or scope clock. New and plain
 records have no prior semantic revision, so `--expect-revision` is rejected.
-`amux memory okf export --project ID --root ROOT DIRECTORY` writes current
+`amux memory okf export --root ROOT DIRECTORY` writes current
 documents and an index beneath an existing root, with no log or history file.
 `--dry-run` checks the same existing-path collisions without writing; `--id`
 selects records explicitly. Plain records receive an export-only projection
@@ -179,7 +190,7 @@ each gateway filename ID to its embedded document ID. Default export excludes
 superseded records; explicit selection can include them. Existing files and
 escaping symlinks are rejected. Receipts also capture each gateway revision.
 
-`amux memory okf import --project ID --root ROOT SOURCE` previews a single
+`amux memory okf import --root ROOT SOURCE` previews a single
 document or an exported bundle. `--apply` writes only after all documents pass
 preflight. Existing records require exact gateway UUID filenames; structured
 documents must retain their verified source IDs and semantic revisions. Plain
@@ -191,7 +202,7 @@ writes are not retried automatically. A partial failure returns receipts for
 completed items and identifies the failed or uncertain item. Import reads
 captured source bytes and never modifies or deletes the source bundle.
 
-`amux memory prune --project ID` previews physical deletion of memories last
+`amux memory prune` previews physical deletion of memories last
 updated on the gateway more than 90 days ago, with a known aggregate access
 count of zero. `--days` and `--access-count` change those thresholds; `--apply`
 deletes. Unknown baselines and superseded records are excluded. Importing or
@@ -199,7 +210,7 @@ updating a memory starts a fresh age window. Eligibility and access counts are
 checked in the same transaction as deletion; a prior preview does not freeze
 access counts. No deleted bodies, IDs or per-memory markers are retained.
 
-`amux memory enrich --project ID [MEMORY_ID...]` previews filling absent
+`amux memory enrich [MEMORY_ID...]` previews filling absent
 titles, descriptions and structurally derived sources in verified current
 snapshots. `--apply` checks each captured gateway revision before writing.
 Authored values, verifications, relationships and opaque metadata survive;
@@ -210,7 +221,9 @@ item receipts, with no automatic retry. Global scope uses `--scope global`.
 Memory `list` and `recall` accept `--agent` to match the descriptive agent in
 a verified current snapshot or current plain-import metadata. Stale source
 metadata is ignored; conflicting current sources produce an error. An
-authenticated execution ID is separate from this descriptive field.
+authenticated execution ID is separate from this descriptive field. MCP
+`memory_store` records the session's provider, such as `claude` or `codex`, as
+the descriptive agent when the call names none.
 
 Native `memory store` creates a fresh structured record and a known zero
 access baseline in one transaction, including deterministic title, description
@@ -229,7 +242,7 @@ do not carry previous raw bodies forward. Unedited imports retain their exact
 source representation for hash and retry verification until an edit invalidates
 that receipt. No new memory body history is created.
 
-`amux memory context --project ID QUERY` uses the same ranked retrieval and
+`amux memory context QUERY` uses the same ranked retrieval and
 filters as `memory search`, rendering scope-labeled text bounded to 10,000 UTF-8
 bytes. Gateway errors are returned to the caller. Startup and per-turn recall
 share this formatter, retain their five-result limit, and remain fail-soft.
@@ -445,7 +458,10 @@ read a verified tracked import's recorded destination scope as local data;
 inconsistent import scopes are rejected and never become gateway authority.
 CLI index, search, name-only symbol, knowledge and graph commands also use a
 fresh local snapshot when `--project` is omitted. Supplying a project selects
-the authenticated gateway path; an explicitly empty project is rejected. The
+the authenticated gateway path; an explicitly empty project is rejected.
+`knowledge get` and `knowledge graph` instead resolve the project as described
+under "Current native retrieval and peers" and use a local snapshot only when
+no project can be resolved. The
 explicit `knowledge --import-directory` view reads only that local import and
 uses a supplied project solely to check its recorded scope.
 
@@ -622,10 +638,16 @@ The current behavior described above supersedes these initial limitations.
 The current CLI now has `amux memory projects`, `list`, `get`, `store`, `update`,
 and `forget`, plus the separate `memory models install/check` commands. Record
 commands use the normal authenticated client configuration and gateway
-project IDs; callers must select `--project ID` or explicitly choose
-`--scope global`. They emit JSON. IDs are exact canonical gateway UUIDs, not
-legacy local IDs. `get` also accepts scoped prefixes of at least four characters
-and batches of up to 100 inputs, with explicit misses and ambiguities. Listing
+project IDs; the project is resolved as described above unless the caller
+chooses `--scope global`, which rejects `--project`. They emit JSON. IDs are
+exact canonical gateway UUIDs, not legacy local IDs. `get` also accepts prefixes
+of at least four characters and batches of up to 100 inputs, with explicit
+misses and ambiguities; without `--project` or `--scope` it looks in every scope
+the caller may read. With either flag that scope is searched first and decides
+a prefix shared across scopes, and an ID or prefix missing there is then looked
+up in the other readable scopes. `move` and `copy`
+default an omitted `--source-project` or `--target-project` to the resolved
+project. Listing
 and prefix lookup follow revision pages; writes
 use the existing push route and a fetched base revision. A stale update returns
 a conflict result and nonzero status. `forget` physically deletes the current
@@ -642,13 +664,15 @@ carried forward; forwarded source metadata still identifies the stored origin,
 not the CLI user as a new editor.
 
 `amux memory projects` lists gateway project IDs, live memory counts, and latest
-server revisions from the scope counters. A previously used scope can remain
+server revisions from the scope counters. A live count uses the same
+definition of current as `list`: it leaves out tombstones and imported records
+that a later memory superseded. A previously used scope can remain
 with zero live records, without retaining deleted IDs or bodies. It omits
 scopes that have never had memories. Unlike the legacy local command, it
 does not include unsynced local or unscoped records, infer a project from the
 current checkout, or mark a current project.
 
-`amux memory okf get --project ID MEMORY_ID` (or `--scope global`) returns the
+`amux memory okf get MEMORY_ID` (or `--scope global`) returns the
 stored gateway OKF document snapshot verbatim for an exact gateway UUID. Its
 embedded source ID, scope, and relationship references describe the producer's
 snapshot and are not rewritten to gateway IDs. The envelope's semantic hash is
@@ -656,7 +680,7 @@ the producer's revision-snapshot hash, not the OKF codec hash or proof of the
 document's origin. This does not provide the legacy getter's live local graph,
 local IDs or paths, unsynced records, or offline access.
 
-`amux memory rebuild-search --project ID` builds revision-checked FTS segments
+`amux memory rebuild-search` builds revision-checked FTS segments
 and model-identified vectors for existing gateway records. Use `--scope global`
 to select global records instead. Models must already be installed on the
 gateway with `amux memory models install`; a rebuild never downloads them.
@@ -665,7 +689,7 @@ projections independently, so retrying after interruption preserves progress.
 Its JSON receipt distinguishes indexed, already-current, and concurrently
 changed records; conflicts require another rebuild before search can be ready.
 
-`amux memory search --project ID QUERY` uses BM25 and semantic vector search,
+`amux memory search QUERY` uses BM25 and semantic vector search,
 RRF, optional reranking (default on), parsed OKF lifecycle metadata and scope
 boosts. `--limit`, `--concept-type`, `--tag`, and `--rerank=false` select search
 behavior. Missing/stale projections fail explicitly and require a rebuild;
@@ -878,13 +902,13 @@ context and formatting policy stay in `tools/`, with no new storage or
 registration state.
 
 `amux tools comms` exposes `send`, `recv`, `confirm`, `reply`, `action`,
-`list`, `resolve`, and `whoami` through the configured gateway. Select a
-project with `comms --project ID` or use the bound worker's
-`AMUX_GATEWAY_PROJECT`; the checkout directory does not determine the project.
+`list`, `resolve`, and `whoami` through the configured gateway. The project is
+resolved as for memory: `comms --project ID`, the bound worker, then the
+Amux-owned checkout.
 Delivery and writes require the worker's native session and instance binding,
 and an explicit `--agent-id` must match it. A bound worker cannot use another
-project for those operations. Read-only `list` accepts an explicit project
-outside a worker. `whoami` reports a missing binding without creating one.
+project for those operations. Read-only `list` runs outside a worker with an explicit or checkout-resolved
+project. `whoami` reports a missing binding without creating one.
 The existing gateway project room replaces the legacy first-registration
 `--channel` option; arbitrary legacy agent identity and channel overrides are
 not supported. Metadata supports a local hostname default, explicit empty

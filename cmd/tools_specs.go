@@ -10,7 +10,7 @@ import (
 )
 
 func specIdentityFlags() []cli.Flag {
-	return []cli.Flag{&cli.StringFlag{Name: "project"}, &cli.StringFlag{Name: "agent-id"}}
+	return []cli.Flag{&cli.StringFlag{Name: "project", Usage: "Gateway project (defaults to the bound worker or Amux-owned checkout)"}, &cli.StringFlag{Name: "agent-id"}}
 }
 func specMutationFlags() []cli.Flag {
 	return append(specIdentityFlags(), &cli.StringFlag{Name: "actor-display-name"}, &cli.StringFlag{Name: "idempotency-key"}, &cli.StringFlag{Name: "workflow-run-id"})
@@ -42,7 +42,7 @@ func toolsSpecsCommand() *cli.Command {
 			if err := exactArguments(cmd, entry.count); err != nil {
 				return err
 			}
-			project, origin, err := tools.NativeSessionContext(cmd.String("project"), cmd.String("agent-id"), true)
+			project, origin, err := tools.NativeSessionContext(ctx, cmd.String("project"), cmd.String("agent-id"), true)
 			if err != nil {
 				return err
 			}
@@ -94,7 +94,7 @@ func toolsSpecsCommand() *cli.Command {
 		if err := exactArguments(cmd, 2); err != nil {
 			return err
 		}
-		project, origin, err := tools.NativeSessionContext(cmd.String("project"), cmd.String("agent-id"), true)
+		project, origin, err := tools.NativeSessionContext(ctx, cmd.String("project"), cmd.String("agent-id"), true)
 		if err != nil {
 			return err
 		}
@@ -124,7 +124,7 @@ func toolsSpecsCommand() *cli.Command {
 			if err := exactArguments(cmd, entry.count); err != nil {
 				return err
 			}
-			project, origin, err := tools.NativeSessionContext(cmd.String("project"), cmd.String("agent-id"), true)
+			project, origin, err := tools.NativeSessionContext(ctx, cmd.String("project"), cmd.String("agent-id"), true)
 			if err != nil {
 				return err
 			}

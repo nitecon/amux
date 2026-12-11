@@ -12,7 +12,7 @@ func toolsSessionCommand() *cli.Command {
 	return &cli.Command{Name: "session", Usage: "Inspect live enrolled sessions for a gateway project", Flags: []cli.Flag{
 		&cli.BoolFlag{Name: "peers", Usage: "List current enrolled sessions across machines"},
 		&cli.BoolFlag{Name: "json", Usage: "Output JSON"},
-		&cli.StringFlag{Name: "project", Usage: "Gateway project (defaults to bound worker project)"},
+		&cli.StringFlag{Name: "project", Usage: "Gateway project (defaults to the bound worker or Amux-owned checkout)"},
 	}, Action: func(ctx context.Context, cmd *cli.Command) error {
 		if err := noArguments(cmd); err != nil {
 			return err
@@ -20,7 +20,7 @@ func toolsSessionCommand() *cli.Command {
 		if !cmd.Bool("peers") {
 			return fmt.Errorf("use --peers to list live enrolled sessions")
 		}
-		project, _, err := tools.NativeSessionContext(cmd.String("project"), "", false)
+		project, _, err := tools.NativeSessionContext(ctx, cmd.String("project"), "", false)
 		if err != nil {
 			return err
 		}

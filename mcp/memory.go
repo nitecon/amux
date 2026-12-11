@@ -64,7 +64,9 @@ func memoryRetrievalRequest(args map[string]string, queryName string, defaultLim
 	return request, nil
 }
 
-func callNativeMemory(ctx context.Context, client *gatewayclient.Client, project, name string, raw json.RawMessage) storage.ToolResult {
+// callNativeMemory serves the gateway memory tools. A store that names no
+// descriptive agent records the session's provider, so recall can filter by it.
+func callNativeMemory(ctx context.Context, client *gatewayclient.Client, project, provider, name string, raw json.RawMessage) storage.ToolResult {
 	var spec bundledToolSpec
 	for _, candidate := range bundledToolCatalog {
 		if candidate.Name == name {
@@ -136,6 +138,9 @@ func callNativeMemory(ctx context.Context, client *gatewayclient.Client, project
 		}
 		if err := json.Unmarshal(raw, &source); err != nil {
 			return bundledToolError(err.Error())
+		}
+		if source.Agent == nil && provider != "" {
+			source.Agent = &provider
 		}
 		output, err = memory.StoreCurrent(ctx, client, project, memory.StoreRequest{Content: args["content"], MemoryType: args["memory_type"], Tags: tags, Agent: source.Agent, SourceFile: source.SourceFile})
 	case "memory_update":
