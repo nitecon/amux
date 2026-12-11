@@ -130,9 +130,26 @@ amux tools --directory /path/to/checkout knowledge --project PROJECT \
   --import-directory knowledge/imported graph RESOURCE_URI
 ```
 
+These examples pass `--project` deliberately: `/path/to/checkout` is an
+arbitrary directory, and `--directory` selects the checkout to read without
+selecting a project. Project selection follows explicit `--project`, the bound
+worker (`AMUX_GATEWAY_PROJECT`), then the Amux-owned checkout containing the
+current working directory. Run from a registered project checkout or managed
+task worktree, the flag can be omitted:
+
+```sh
+amux tools knowledge get RESOURCE_URI
+amux tools knowledge graph RESOURCE_URI
+```
+
+When a project resolves, `knowledge get` and `knowledge graph` read through the
+gateway; when none resolves they read a fresh local snapshot of the selected
+checkout.
+
 Without `--import-directory`, these commands compose the selected checkout's
 authored `.agents/knowledge` bundle, tracked imports, Markdown, synthesized
-concepts, and indexed code resources using the gateway checkout binding.
+concepts, and indexed code resources, using the gateway checkout binding when a
+project resolves.
 Explicit imported mode remains available without gateway access and preserves
 original URI/title/alias/external-ID lookup, body and metadata. Null-current
 rows remain available for lookup and graph references; they have no readable

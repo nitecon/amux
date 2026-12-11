@@ -39,6 +39,13 @@ command fails and names these three ways to select a project. Resolution
 selects the project only; commands that require a worker identity still
 require it.
 
+`amux tools knowledge get` and `knowledge graph` use the same order but treat a
+failed resolution as local mode: they read through the gateway whenever a
+project resolves and from a fresh local snapshot when none does. The other
+checkout commands (`index`, `search`, name-only `symbol`, standalone
+`tools graph`) do not use the resolver; they reach the gateway only when
+`--project ID` is passed.
+
 `amux memory search` and bound MCP `memory_search` use the same
 gateway hybrid retrieval path as provider startup recall. Search retains the
 existing 1.5 bound-project and 1.25 global score multipliers; other authorized
@@ -493,12 +500,19 @@ until that platform runs it. Bound and unbound knowledge and all searches use
 the composed native current corpus described below. An unbound checkout may
 read a verified tracked import's recorded destination scope as local data;
 inconsistent import scopes are rejected and never become gateway authority.
-CLI index, search, name-only symbol, knowledge and graph commands also use a
-fresh local snapshot when `--project` is omitted. Supplying a project selects
-the authenticated gateway path; an explicitly empty project is rejected.
-`knowledge get` and `knowledge graph` instead resolve the project as described
-under "Current native retrieval and peers" and use a local snapshot only when
-no project can be resolved. The
+CLI `index`, `search`, name-only `symbol` and standalone `tools graph` commands
+use a fresh local snapshot when `--project` is omitted. Supplying a project
+selects the authenticated gateway path; an explicitly empty project is rejected.
+`knowledge get` and `knowledge graph` are selected differently: they resolve
+the project as described under "Current native retrieval and peers" (explicit
+`knowledge --project ID`, the bound worker, then the Amux-owned checkout) and
+use the gateway whenever that succeeds, including with no flag inside a worker
+or an Amux-owned checkout. They use a local snapshot only when no project
+resolves; an explicitly empty `--project` is still rejected. The checkout
+fallback reads the current working directory, while `tools --directory PATH`
+only selects the checkout whose knowledge is read, so running from an owned
+checkout with `--directory` elsewhere still selects the owned checkout's
+project. The
 explicit `knowledge --import-directory` view reads only that local import and
 uses a supplied project solely to check its recorded scope.
 
