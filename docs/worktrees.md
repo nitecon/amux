@@ -120,10 +120,9 @@ uses a worktree. Large repositories use the assigned existing checkout.
    has uncommitted changes or has diverged from the remote branch, stop and
    report on the task. Preserve unpublished work, including after forced
    reassignment; never reset or discard it. One case still starts: an owned
-   follow-up whose uncommitted work sits behind a published branch that only
-   moved ahead, for example after a subtask merged into it. The agent starts on
-   the untouched checkout, fast-forwards it while keeping its changes, and
-   submits.
+   follow-up with uncommitted work whose checkout is only ahead of or behind
+   its published branch. The agent starts on the untouched checkout. When the
+   branch is ahead it fast-forwards while keeping its changes, then submits.
 2. **The folder is missing and the branch is on the remote.** Fetch the branch
    and add the worktree from it.
 3. **Neither exists on first checkout.** Create the branch, add the worktree,
@@ -193,6 +192,9 @@ prevents a direct push, ask a task question and keep the task blocked.
    target into the worktree and reports back for verification, and it commits a
    merge whose conflicts the agent resolved and staged. The agent does not
    commit.
+   When a pull request is required, a verified merge is pushed to
+   `<task branch>-integration` and becomes the pull request head. The task
+   branch stays at the approved submission.
 3. Record the merged commit SHA. Assign a separate evaluation of the merged
    result to an independent agent. That agent checks that the combined result
    serves both sets of work and fixes, commits, and pushes any failure under

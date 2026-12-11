@@ -134,8 +134,23 @@ func TestOwnedFollowUpPreservesWorkAndRequiresPublishedHead(t *testing.T) {
 	}
 	lease.Close()
 	check()
-	// Divergent local history with pending work is still refused.
-	fixtureGit(t, path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "local divergence")
+	// A checkout that only moved ahead of its published branch starts too.
+	fixtureGit(t, path, "stash", "push", "--include-untracked")
+	fixtureGit(t, path, "merge", "--ff-only", "origin/"+request.Branch)
+	fixtureGit(t, path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "local advance")
+	fixtureGit(t, path, "stash", "pop", "--index")
+	if head, err = gitValue(ctx, path, "rev-parse", "HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	lease, err = New(directory).EnsureTaskCheckout(ctx, request)
+	if err != nil {
+		t.Fatalf("dirty checkout ahead of its published branch was stranded: %v", err)
+	}
+	lease.Close()
+	check()
+	// Divergent history with pending work is still refused.
+	fixtureGit(t, peer, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "second remote advance")
+	fixtureGit(t, peer, "push", "origin", request.Branch)
 	if _, err = New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "pending changes") {
 		t.Fatalf("dirty divergent checkout accepted: %v", err)
 	}

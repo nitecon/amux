@@ -1,13 +1,17 @@
 package worksubmission
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 )
 
 func TestSubmitWorkPublishesTargetFastForwardAndRejectsOtherHistory(t *testing.T) {
@@ -139,5 +143,99 @@ func TestIntegrationMergesCleanlyMovedTargetBeforePublishing(t *testing.T) {
 	commit, err := repository.publishIntegration(ctx, "example.invalid/team/project", submission, false)
 	if err != nil || commit != head || f.remoteHead(t) != head {
 		t.Fatalf("verified merge was not published: %s %v", commit, err)
+	}
+}
+
+func TestPullRequestIntegrationPublishesTheVerifiedMerge(t *testing.T) {
+	for _, route := range []string{"pull request mode", "protected target fallback"} {
+		t.Run(route, func(t *testing.T) {
+			isolateIntegrationGit(t)
+			f, repository, submission := integrationFixture(t)
+			ctx := t.Context()
+			preferPR := route == "pull request mode"
+			f.git(t, f.root, "config", "core.hooksPath", t.TempDir())
+			f.git(t, f.root, "checkout", "main")
+			write(t, filepath.Join(f.root, "task.txt"), "upstream\n")
+			f.git(t, f.root, "add", "task.txt")
+			f.git(t, f.root, "commit", "-m", "Conflicting upstream work")
+			target := f.head(t)
+			f.git(t, f.root, "push")
+			f.git(t, f.root, "checkout", submission.Branch)
+			f.git(t, f.remote, "config", "core.hooksPath", filepath.Join(f.remote, "hooks"))
+			hook := filepath.Join(f.remote, "hooks", "update")
+			write(t, hook, "#!/bin/sh\n[ \"$1\" != refs/heads/main ]\n")
+			if err := os.Chmod(hook, 0755); err != nil {
+				t.Fatal(err)
+			}
+			callsPath := testfixture.InstallGH(t, "example.invalid/team/project", "[]", "")
+			t.Setenv("AMUX_TEST_GH_PR_URL", "https://example.invalid/team/project/pull/43")
+			publish := func() (string, error) {
+				return repository.publishIntegration(ctx, "example.invalid/team/project", submission, preferPR)
+			}
+			if _, err := publish(); !errors.Is(err, errIntegrationTargetMoved) {
+				t.Fatalf("expected conflicts from the moved target: %v", err)
+			}
+			write(t, filepath.Join(f.root, "task.txt"), "resolved\n")
+			f.git(t, f.root, "add", "task.txt")
+			if _, err := publish(); err == nil || !strings.Contains(err.Error(), "pull/43 is waiting") {
+				t.Fatalf("expected a pending pull request: %v", err)
+			}
+			merge := f.head(t)
+			head := submission.Branch + "-integration"
+			if f.git(t, f.remote, "rev-parse", "refs/heads/"+head) != merge || f.git(t, f.root, "rev-parse", merge+"^2") != target {
+				t.Fatal("the verified merge was not published as the pull request head")
+			}
+			if f.git(t, f.remote, "rev-parse", "refs/heads/"+submission.Branch) != submission.Commit || f.remoteHead(t) != target {
+				t.Fatal("the approved submission or the protected target moved")
+			}
+			calls, err := os.ReadFile(callsPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed, created := false, false
+			for _, line := range strings.Split(string(calls), "\n") {
+				usesMerge := slices.Contains(strings.Fields(line), "--head="+head)
+				listed = listed || strings.HasPrefix(line, "pr list ") && usesMerge
+				if strings.HasPrefix(line, "pr create ") {
+					if !usesMerge || !strings.Contains(line, submission.Commit) {
+						t.Fatalf("pull request does not carry the verified merge and approved submission: %s", line)
+					}
+					created = true
+				}
+			}
+			if !listed || !created {
+				t.Fatalf("the verified merge was not inspected and opened as a pull request: %s", calls)
+			}
+			// Retries wait for the open request, then settle on its squash.
+			page := func(state, squash string) {
+				t.Helper()
+				request := map[string]any{"url": "https://example.invalid/team/project/pull/43", "state": state, "headRefOid": merge}
+				if squash != "" {
+					request["mergeCommit"] = map[string]string{"oid": squash}
+				}
+				raw, err := json.Marshal([]map[string]any{request})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("AMUX_TEST_GH_PAGES", string(raw))
+			}
+			page("OPEN", "")
+			if _, err := publish(); err == nil || !strings.Contains(err.Error(), "pull/43 is waiting") {
+				t.Fatalf("retry did not wait for the open pull request: %v", err)
+			}
+			if err := os.Remove(hook); err != nil {
+				t.Fatal(err)
+			}
+			f.git(t, f.root, "checkout", "main")
+			f.git(t, f.root, "merge", "--squash", merge)
+			f.git(t, f.root, "commit", "-m", "Squash PR 43")
+			squashed := f.head(t)
+			f.git(t, f.root, "push")
+			f.git(t, f.root, "checkout", submission.Branch)
+			page("MERGED", squashed)
+			if result, err := publish(); err != nil || result != squashed || f.head(t) != merge {
+				t.Fatalf("verified result = %q, expected squash %q: %v", result, squashed, err)
+			}
+		})
 	}
 }

@@ -228,15 +228,15 @@ func (r *repo) publishIntegration(ctx context.Context, repository string, submis
 		}
 		return target, nil
 	}
-	if err := r.verifyPublished(ctx, submission.Remote, submission.Branch, submission.Commit, true); err != nil {
-		// Hosting can delete the source branch when a pull request merges.
-		if merged, inspectErr := r.integratePullRequest(ctx, repository, submission, false); inspectErr == nil && merged != "" {
-			return merged, nil
-		}
-		return "", err
-	}
 	head, err := r.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
+		return "", err
+	}
+	if err := r.verifyPublished(ctx, submission.Remote, submission.Branch, submission.Commit, true); err != nil {
+		// Hosting can delete the source branch when a pull request merges.
+		if merged, inspectErr := r.integratePullRequest(ctx, repository, submission, head, false); inspectErr == nil && merged != "" {
+			return merged, nil
+		}
 		return "", err
 	}
 	checkout := worktrees.New(r.root)
@@ -253,13 +253,13 @@ func (r *repo) publishIntegration(ctx context.Context, repository string, submis
 	}
 	if !r.isAncestor(ctx, target, head) {
 		// A pull request may have landed via squash since the previous attempt.
-		if merged, err := r.integratePullRequest(ctx, repository, submission, false); err == nil && merged != "" {
+		if merged, err := r.integratePullRequest(ctx, repository, submission, head, false); err == nil && merged != "" {
 			return merged, nil
 		}
 		return "", r.mergeTarget(ctx, submission.Target, target)
 	}
 	if preferPR {
-		return r.integratePullRequest(ctx, repository, submission, true)
+		return r.integratePullRequest(ctx, repository, submission, head, true)
 	}
 	output, err := r.pushIntegrationRef(ctx, submission, head)
 	if err != nil {
@@ -267,7 +267,7 @@ func (r *repo) publishIntegration(ctx context.Context, repository string, submis
 			return "", fmt.Errorf("%w: merge the latest target and verify again", errIntegrationTargetMoved)
 		}
 		if strings.Contains(output, "[remote rejected]") {
-			return r.integratePullRequest(ctx, repository, submission, true)
+			return r.integratePullRequest(ctx, repository, submission, head, true)
 		}
 		return "", err
 	}
