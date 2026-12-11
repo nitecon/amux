@@ -38,7 +38,8 @@ func main() {
 		}
 		return
 	}
-	if err := newCommand().Run(ctx, os.Args); err != nil {
+	root := newCommand()
+	if err := root.Run(ctx, splitToolsShortValues(root, os.Args)); err != nil {
 		log.Error().Err(err).Msg("amux")
 		os.Exit(1)
 	}
@@ -84,7 +85,7 @@ func newCommand() *cli.Command {
 			}
 			return startDesktop(ctx, cmd)
 		},
-		Commands: []*cli.Command{updateCommand(), fleetCommand(), conversationCommand(), scheduleCommand(),
+		Commands: []*cli.Command{updateCommand(), fleetCommand(), conversationCommand(), scheduleCommand(), tasksCommand(),
 			toolsCommand(),
 			memoryCommand(),
 			{

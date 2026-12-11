@@ -111,8 +111,13 @@ The existing snapshot hash protocol is retained, including exact serialization;
 unknown unsupported typed fields are rejected instead of dropped. No-op edits
 preserve verification. Semantic changes clear verification and supersession,
 while source metadata, citations and relationships remain intact. A stale write
-returns a conflict without a blind retry. A structured record lacking the full
-current snapshot still requires a coordinated OKF update.
+returns a conflict without a blind retry. An update to a structured record lacking a matching
+current snapshot rebuilds the snapshot from the stored content, type and tags,
+carrying over the stored document's type, descriptive metadata, sources and
+relationships. If that document cannot be converted in full, the update fails
+before writing and names the calls to use instead. The CLI
+and MCP `memory_update` share this path and accept any of content, type and
+tags.
 
 This keeps a single current semantic state, with original import receipts for
 reconciliation; there is no memory history API or Git storage. Agent-facing

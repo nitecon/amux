@@ -20,6 +20,15 @@ func (catalog *CheckoutAuthoredKnowledge) AuthoredKnowledgeCard(query string) (s
 
 // Card returns a compact card while retaining the imported source URI.
 func (catalog *ImportedKnowledge) Card(ctx context.Context, query string) (string, error) {
+	return catalog.card(ctx, query, false)
+}
+
+// CardJSON returns the full imported resource and its direct edges.
+func (catalog *ImportedKnowledge) CardJSON(ctx context.Context, query string) (string, error) {
+	return catalog.card(ctx, query, true)
+}
+
+func (catalog *ImportedKnowledge) card(ctx context.Context, query string, asJSON bool) (string, error) {
 	item, err := catalog.Resolve(query)
 	if err != nil {
 		return "", err
@@ -43,7 +52,7 @@ func (catalog *ImportedKnowledge) Card(ctx context.Context, query string) (strin
 	if err != nil {
 		return "", err
 	}
-	return snapshot.renderCard(ctx, &resource, nil)
+	return snapshot.renderCard(ctx, &resource, nil, asJSON)
 }
 
 func renderKnowledgeCard(uri, title, kind, status, authority, origin, originID string, description *string, body string) string {

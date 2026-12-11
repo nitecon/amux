@@ -202,7 +202,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 			return
 		}
 		status := "worker_stopped"
-		if runErr != nil && (parent.Err() == nil || backgroundFailure || (!errors.Is(runErr, context.Canceled) && !errors.Is(runErr, context.DeadlineExceeded))) {
+		if runErr != nil && !errors.Is(runErr, errPoolWaiting) && (parent.Err() == nil || backgroundFailure || (!errors.Is(runErr, context.Canceled) && !errors.Is(runErr, context.DeadlineExceeded))) {
 			status = "worker_failed"
 		}
 		if err := recordLifecycle(finishCtx, config, phase, status, runErr); err != nil {
@@ -780,6 +780,15 @@ func Run(parent context.Context, config Config) (runErr error) {
 				if done {
 					handedOff = true
 					return nil
+				}
+			}
+			if config.takeover != nil && !config.followUp {
+				task, err := config.Client.Task(ctx, r.Project, r.ConversationID)
+				if err != nil {
+					return err
+				}
+				if task.WaitingOnUser {
+					return errPoolWaiting
 				}
 			}
 			if config.followUp {

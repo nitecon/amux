@@ -2,6 +2,7 @@
 package testfixture
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -74,6 +75,13 @@ func RunGH() {
 		os.Exit(1)
 	}
 	repository := os.Getenv("AMUX_TEST_GH_REPO")
+	var responses map[string]string
+	if json.Unmarshal([]byte(os.Getenv("AMUX_TEST_GH_RESPONSES")), &responses) == nil {
+		if page, ok := responses[args]; ok {
+			fmt.Println(page)
+			os.Exit(0)
+		}
+	}
 	if repository != "" && args == "repo view --json nameWithOwner" {
 		fmt.Printf("{\"nameWithOwner\":%q}\n", repository)
 		os.Exit(0)
