@@ -79,10 +79,14 @@ UTF-8 bytes to the provider input, with a five-second retrieval deadline.
 Retrieval failures do not block the task; cancellation prevents provider dispatch.
 A failed or timed-out retrieval is recorded in the conversation as a `state`
 event with status `memory_recall_failed`, so a turn that ran without memory is
-visible. A warm gateway search is expected to finish within half of the
-deadline: the gateway keeps each unchanged record's derived search state and the
-corpus graph edges in process, and derives them again only for records whose
-stored fields changed.
+visible. The warm gateway search target is 2.5 seconds, half of the five-second
+deadline; production measurement is tracked separately in task
+`01a26248-ce63-7940-a564-c3cdc762074f`. The gateway caches derived search state
+in process per record, reusing it while that record's stored fields are unchanged.
+Project searches also cache graph edges for the full current corpus: an unchanged
+corpus key reuses those edges, while a cache miss rebuilds them from the whole
+current corpus. Global graph expansion bypasses this graph cache and derives
+edges from the current global corpus.
 The durable user message stays unchanged. Recovery can perform recall again for
 a new dispatch attempt; this is not an exactly-once access-count guarantee.
 
