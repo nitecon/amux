@@ -190,3 +190,87 @@ func TestAssignmentPluginReservesFromTaskEventBeforeTick(t *testing.T) {
 	}
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM assignment_offers", int64(1))
 }
+
+func assignmentOfferRuntime(t *testing.T, s *Store) *fism.Runtime {
+	t.Helper()
+	definitions := append(append(nativePresenceDefinitions(), RouterTaskEventDefinitions()...), controllers.NotificationEventDefinitions()...)
+	runtime, err := fism.NewRuntime(s, s.EventBus(), definitions, []fism.Controller{
+		controllers.PresenceController(s), controllers.AssignmentController(s), assignmentNotifyObserver(),
+	}, fism.RunConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runtime
+}
+
+func TestAssignmentOfferForReplacedInstanceIsWithdrawn(t *testing.T) {
+	s, worker, first, _ := assignmentPluginFixture(t)
+	ctx := context.Background()
+	now := time.Now()
+	if err := s.ReconcilePresence(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	registry := assignmentOfferRuntime(t, s).Registry()
+	if err := s.ReconcileRouterAssignmentsWithRegistry(ctx, registry, assignmentClock(now.UnixMilli())); err != nil {
+		t.Fatal(err)
+	}
+	offered, err := readTask(ctx, s.db, "presence", first.ID)
+	if err != nil || offered.OwnerOrigin == nil || *offered.OwnerOrigin != worker.Origin {
+		t.Fatalf("fixture did not reserve the first task: %+v %v", offered, err)
+	}
+	// The session restarts under a new instance before it claims the offer.
+	restarted := worker
+	restarted.Origin.InstanceID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	if ok, err := s.ReportPresence(ctx, PresenceReport{Source: "worker:assignment", Sequence: 2, Agents: []PresenceAgent{restarted}}, now); err != nil || !ok {
+		t.Fatalf("report %v %v", ok, err)
+	}
+	later := now.Add(time.Second)
+	if err := s.ReconcilePresence(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReconcileRouterAssignmentsWithRegistry(ctx, registry, assignmentClock(later.UnixMilli())); err != nil {
+		t.Fatal(err)
+	}
+	current, err := readTask(ctx, s.db, "presence", first.ID)
+	if err != nil || current.OwnerOrigin == nil || *current.OwnerOrigin != restarted.Origin {
+		t.Fatalf("the offer stayed bound to the replaced instance: %+v %v", current, err)
+	}
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM assignment_offers", int64(1))
+}
+
+func TestUnclaimedAssignmentOfferExpires(t *testing.T) {
+	s, worker, first, _ := assignmentPluginFixture(t)
+	ctx := context.Background()
+	now := time.Now()
+	if err := s.ReconcilePresence(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	registry := assignmentOfferRuntime(t, s).Registry()
+	if err := s.ReconcileRouterAssignmentsWithRegistry(ctx, registry, assignmentClock(now.UnixMilli())); err != nil {
+		t.Fatal(err)
+	}
+	var offer string
+	if err := s.db.QueryRowContext(ctx, "SELECT notify_uid FROM assignment_offers WHERE task_id=?", first.ID).Scan(&offer); err != nil {
+		t.Fatal(err)
+	}
+	// Presence goes stale after 90 seconds, so keep the worker reported.
+	later := time.Now().Add(time.Duration(assignmentOfferDeadline) * time.Millisecond)
+	if ok, err := s.ReportPresence(ctx, PresenceReport{Source: "worker:assignment", Sequence: 2, Agents: []PresenceAgent{worker}}, later); err != nil || !ok {
+		t.Fatalf("report %v %v", ok, err)
+	}
+	if err := s.ReconcilePresence(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReconcileRouterAssignmentsWithRegistry(ctx, registry, assignmentClock(later.UnixMilli())); err != nil {
+		t.Fatal(err)
+	}
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM assignment_offers WHERE notify_uid='"+offer+"'", int64(0))
+	// The task is back in the queue, and the silent session is skipped until it
+	// reports new output.
+	current, err := readTask(ctx, s.db, "presence", first.ID)
+	if err != nil || current.Status != "todo" || current.OwnerOrigin != nil {
+		t.Fatalf("expired offer kept its reservation: %+v %v", current, err)
+	}
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM assignment_offers", int64(0))
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM assignment_refusals WHERE session_id='"+worker.Origin.SessionID+"'", int64(1))
+}

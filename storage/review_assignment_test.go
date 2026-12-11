@@ -115,49 +115,6 @@ func TestReviewAssignmentNeverOffersExcludedOrReleasingSession(t *testing.T) {
 	requireQueued("the reviewer released and only excluded sessions are idle")
 }
 
-func TestEachOrdinaryAssignmentIsFollowedByAQueuedReview(t *testing.T) {
-	s := taskStore(t)
-	ctx := context.Background()
-	now := time.UnixMilli(1_800_000_000_000)
-	first := makeTask(t, s, nil)
-	second, err := s.InsertTask(ctx, TaskInsert{Project: "tasks", Title: "Second ordinary", Reporter: "fixture"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	review := reviewAssignmentTask(t, s)
-	setTaskCreatedAt(t, s, first, 10)
-	setTaskCreatedAt(t, s, second, 20)
-	setTaskCreatedAt(t, s, review, 30)
-	const (
-		codexSession = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-		claudeOne    = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-		claudeTwo    = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
-	)
-	reportAssignmentPresence(t, s, now, "workers", 1,
-		reviewAssignmentAgent("tasks", codexSession, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "codex", "linux", now, true, false),
-		reviewAssignmentAgent("tasks", claudeOne, "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "claude", "linux", now, true, false),
-		reviewAssignmentAgent("tasks", claudeTwo, "ffffffff-ffff-4fff-8fff-ffffffffffff", "claude", "linux", now, true, false),
-	)
-	if err := s.ReconcileAssignments(ctx, now); err != nil {
-		t.Fatal(err)
-	}
-	owners := map[string]bool{}
-	for _, task := range []*Task{first, review, second} {
-		got, err := s.Task(ctx, "tasks", task.ID)
-		if err != nil || got == nil || got.Task.Status != "in_progress" || got.Task.OwnerOrigin == nil {
-			t.Fatalf("task %s assignment = %+v, %v", task.ID, got, err)
-		}
-		if owners[got.Task.OwnerOrigin.SessionID] {
-			t.Fatal("one session received more than one task")
-		}
-		owners[got.Task.OwnerOrigin.SessionID] = true
-	}
-	var reviewNext bool
-	if err := s.db.QueryRowContext(ctx, "SELECT review_next FROM assignment_turns WHERE project='tasks'").Scan(&reviewNext); err != nil || !reviewNext {
-		t.Fatalf("ordinary/review/ordinary turns should queue the next review: review_next=%v err=%v", reviewNext, err)
-	}
-}
-
 func TestOrdinaryAssignmentUsesAnAvailableAgent(t *testing.T) {
 	s := taskStore(t)
 	ctx := context.Background()

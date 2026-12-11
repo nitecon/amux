@@ -56,8 +56,12 @@ seconds after startup. On each tick, `presence` evaluates agents before the
 queued work without another activity or task event.
 
 The server's `assignment` plugin gives each idle agent (no terminal output for 30
-seconds, no draft, no owned in-progress task) the oldest eligible queued task in
-its project. Creation time defines FIFO. Eligibility respects the task's OS label,
+seconds, no draft, no owned in-progress task) the first eligible queued task in
+its project. Work that is already started comes first: a task assigned directly
+to the agent's session, then integration of approved work and evaluation of a
+merged result, then review, then rework returned by review, then new work. The
+board order of the To do column decides the order inside each class.
+Eligibility respects the task's OS label,
 review exclusion, explicit User review, goal, delegation, owner and exact session
 routing. The server claims the task as that agent through the normal task store,
 comments why, and sends a `Queued task review` (or `Queued independent review`)
@@ -270,9 +274,8 @@ when busy. A contributor may take a fallback review only as the sole online
 project session. Fallbacks require the receiving client to advertise
 `review_context_clear`. Integration evaluations always require independence.
 These checks also apply to claims, reassignment, handoffs, and owner recovery.
-Reviews use the same FIFO assignment
-as other work, except that each ordinary assignment in a project is followed by
-the oldest eligible queued review, if there is one. The server creates at most one
+A queued review is assigned before rework and new work, as described under
+[queued work assignment](#queued-work-assignment). The server creates at most one
 review of each stage per source completion. The documentation review checks
 affected user and agent docs against the implementation. Generated
 review/documentation tasks and their descendants never start another review

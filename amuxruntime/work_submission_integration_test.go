@@ -474,11 +474,6 @@ func TestReviewCorrectionsTargetImplementerAndQueueSeparateFinding(t *testing.T)
 		t.Fatalf("separate finding did not reach the available reviewer: %+v %v", adopted, err)
 	}
 	report.Sequence++
-	if _, err := f.store.InsertTask(ctx, storage.TaskInsert{
-		Project: "demo", Title: "Another queued review", Reporter: "fixture", Labels: []string{"task-review"},
-	}, nil); err != nil {
-		t.Fatal(err)
-	}
 	report.Agents = append(report.Agents, storage.PresenceAgent{ProjectIdent: "demo", Origin: implementer, AutoAssign: true, LastActivityAt: &activity})
 	if _, err := f.store.ReportPresence(ctx, report, now); err != nil {
 		t.Fatal(err)

@@ -330,10 +330,13 @@ Rules carried over from the desktop:
   a delayed heartbeat may restore a session only while that report is fresh.
 - **Assignment:** every 30-second tick runs Presence first, then sweeps all
   reported sessions across every workspace/project. Each currently idle agent
-  that owns no in-progress or stalled task gets the oldest eligible queued task in its
+  that owns no in-progress or stalled task gets the first eligible queued task in its
   project (OS label, goal, delegation, owner and session
-  routing). After each ordinary assignment, the project's next assignment
-  goes to the oldest eligible queued `task-review`, if any. Queued
+  routing). Queued work is taken in this order: a task assigned directly to the
+  session; integration of approved work and evaluation of a merged result;
+  `task-review`; rework returned by review; then new work. Board rank, then
+  creation time, orders each class. An agent that is not eligible for a class
+  takes from the next one. Queued
   `autoreview-finding` tasks remain ordinary work; **User review**
   is the explicit parked state. It claims the
   task as that agent through the normal task store, comments why, and sends
@@ -341,18 +344,19 @@ Rules carried over from the desktop:
   the claim; the next tick revalidates idle sessions and offers queued work.
   The refusing session is skipped until its terminal reports new output, so
   other idle sessions receive the task instead of the same refusal repeating.
+  A reservation is withdrawn when its session reports under a new execution
+  instance, and after 60 seconds when the session has not started the task; the
+  expired session is skipped like a refusing one. A task routed to a session
+  is re-bound to that session's current instance.
   An explicit agent release instead skips that unchanged task for the releasing
-  session and instance, durably across server restarts and terminal output.
+  session, durably across server restarts, new instances and terminal output.
   Other executions and explicit claims remain eligible. Task content/routing/
   rank edits, Done/Cancelled/User review or another execution's/user's comment reset this guard;
   own comments and automatic assignment comments do not. Existing dependency
   result subscriptions remain active, and callers reclaim released work once
   readiness is established (see [caller workflow](gateway-delivery.md#queued-work-assignment)).
-  Ordinary queued work prefers Codex when an available Codex report matches
-  the project, OS, goal and routing requirements. Busy, occupied, drafting and
-  refusing Codex agents do not block an available Claude agent. Explicit
-  ownership and session routing retain precedence. Within each provider,
-  sessions are considered oldest terminal output first, then session ID. The
+  Explicit ownership and session routing retain precedence. Idle sessions are
+  considered in session ID order. The
   sweep fills every eligible free session while work remains; empty or blocked
   projects do not stop other workspaces. Fresh Presence state is authoritative,
   including sessions that stayed idle since the previous tick. Task creation, unclaim and agent-idle events also trigger assignment against

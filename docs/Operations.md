@@ -468,7 +468,18 @@ Pools share the same native engine as selected conversations. Turn completion
 does not complete a task: its slot remains busy until the task workflow moves it
 out of progress. Running native work survives transient gateway outages; uncertain
 commands are retained for explicit recovery rather than repeated after restart.
-Project turns prefer a queued review after ordinary work. Reviewer preferences
+Automatic assignment finishes started work before it starts new work. Each idle
+agent takes the first queued task it is eligible for in this order: a task
+assigned directly to its session; integration of approved work and evaluation of
+a merged result; review of submitted work; rework returned by review, which
+stays with its previous author; then new work. The board order of the To do
+column decides the order inside each class, and idle agents are served in a
+fixed order. An agent that is not eligible for a class moves on to the next one.
+A direct assignment follows its session to a new execution instance. An offer is
+withdrawn when its session returns under a new instance or does not start the
+task within 60 seconds; a session that let an offer expire is offered nothing
+until it reports new output. A task is not offered again to the session that
+released it until the task changes. Reviewer preferences
 fall back when no better eligible peer is available; automatic fallback requires
 a reported fresh-context capability. Native pools satisfy that by starting a
 new conversation and provider session for each task. Goal selection is available

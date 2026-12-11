@@ -288,3 +288,73 @@ func reconcileRouterAssignmentRefusals(ctx context.Context, q queryer, presence 
 	}
 	return blocked, nil
 }
+
+// assignmentOfferDeadline is how long a reserved task waits for its session to
+// start it before the reservation is withdrawn.
+const assignmentOfferDeadline = int64(60_000)
+
+// withdrawStaleAssignmentOffers returns reserved tasks to the queue when the
+// offered instance is no longer the session's current one or the offer passed
+// its deadline. An expired session is skipped until it reports new output.
+func withdrawStaleAssignmentOffers(ctx context.Context, tx *sql.Tx, nowMS int64) error {
+	presence, observed, err := livePresenceSnapshot(ctx, tx, nowMS)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT o.task_id,c.origin_json,c.claim_updated_at
+	 FROM assignment_offers o JOIN amux_assignment_offer_claims c ON c.notify_uid=o.notify_uid
+	 JOIN tasks t ON t.id=o.task_id
+	 WHERE t.status='todo' AND t.owner_origin_json=c.origin_json
+	  AND NOT EXISTS(SELECT 1 FROM amux_thread_runs r WHERE r.task_id=t.id)
+	  AND NOT EXISTS(SELECT 1 FROM amux_threads th WHERE th.task_id=t.id)`)
+	if err != nil {
+		return err
+	}
+	type offer struct {
+		taskID, originJSON string
+		reservedAt         int64
+	}
+	var offers []offer
+	for rows.Next() {
+		var o offer
+		if err := rows.Scan(&o.taskID, &o.originJSON, &o.reservedAt); err != nil {
+			rows.Close()
+			return err
+		}
+		offers = append(offers, o)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, o := range offers {
+		var owner agent.Origin
+		if err := json.Unmarshal([]byte(o.originJSON), &owner); err != nil {
+			return err
+		}
+		var current *AgentPresence
+		for i := range presence {
+			if presence[i].Origin.SessionID == owner.SessionID && (current == nil || presence[i].SeenAt > current.SeenAt) {
+				current = &presence[i]
+			}
+		}
+		replaced := current == nil || current.Origin.InstanceID != owner.InstanceID
+		if !replaced && observed-o.reservedAt < assignmentOfferDeadline {
+			continue
+		}
+		// The offer triggers remove the offer row with the reservation.
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET owner_agent_id=NULL,owner_origin_json=NULL,updated_at=MAX(updated_at+1,?)
+		 WHERE id=? AND status='todo' AND owner_origin_json=?`, observed, o.taskID, o.originJSON); err != nil {
+			return err
+		}
+		if !replaced && current.LastActivityAt != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO assignment_refusals(session_id,output_at) VALUES(?,?)", owner.SessionID, *current.LastActivityAt); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

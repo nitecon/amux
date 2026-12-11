@@ -3,6 +3,8 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -295,5 +297,141 @@ func TestReconcileAssignmentsUsesPresenceClockAtExactBoundaries(t *testing.T) {
 	got, err = s.Task(ctx, "tasks", second.ID)
 	if err != nil || got.Task.Status != "in_progress" {
 		t.Fatalf("backwards clock lost eligible assignment: %+v, %v", got, err)
+	}
+}
+
+func TestReconcileAssignmentsFollowsBoardRankBeforeCreationTime(t *testing.T) {
+	s := taskStore(t)
+	ctx := context.Background()
+	now := time.UnixMilli(1_800_000_000_000)
+	older := makeTask(t, s, nil)
+	urgent, err := s.InsertTask(ctx, TaskInsert{Project: "tasks", Title: "Urgent", Reporter: "fixture"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setTaskCreatedAt(t, s, older, 10)
+	setTaskCreatedAt(t, s, urgent, 20)
+	if _, err := s.ReorderTasks(ctx, "tasks", "todo", urgent.ID, []string{urgent.ID, older.ID}, nil, TaskTransitionPolicy{}); err != nil {
+		t.Fatal(err)
+	}
+	reportAssignmentPresence(t, s, now, "workers", 1, idleAssignmentAgent("tasks", *taskActor(), now))
+	if err := s.ReconcileAssignments(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Task(ctx, "tasks", urgent.ID)
+	if err != nil || got.Task.Status != "in_progress" {
+		t.Fatalf("the task moved to the top of the board was not assigned first: %+v %v", got, err)
+	}
+	got, err = s.Task(ctx, "tasks", older.ID)
+	if err != nil || got.Task.Status != "todo" || got.Task.OwnerOrigin != nil {
+		t.Fatalf("the older lower-placed task was assigned: %+v %v", got, err)
+	}
+}
+func TestQueuedReviewIsAssignedBeforeOlderOrdinaryWork(t *testing.T) {
+	s := taskStore(t)
+	ctx := context.Background()
+	now := time.UnixMilli(1_800_000_000_000)
+	ordinary := makeTask(t, s, nil)
+	review := reviewAssignmentTask(t, s)
+	setTaskCreatedAt(t, s, ordinary, 10)
+	setTaskCreatedAt(t, s, review, 30)
+	reportAssignmentPresence(t, s, now, "workers", 1,
+		reviewAssignmentAgent("tasks", "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "claude", "linux", now, true, false),
+	)
+	if err := s.ReconcileAssignments(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Task(ctx, "tasks", review.ID)
+	if err != nil || got.Task.Status != "in_progress" {
+		t.Fatalf("queued review was not taken first: %+v, %v", got, err)
+	}
+	got, err = s.Task(ctx, "tasks", ordinary.ID)
+	if err != nil || got.Task.Status != "todo" {
+		t.Fatalf("new work started while a review was queued: %+v, %v", got, err)
+	}
+}
+
+func TestQueueOrderFinishesStartedWorkBeforeNewWork(t *testing.T) {
+	s := taskStore(t)
+	ctx := context.Background()
+	const session = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	insert := func(title string, labels ...string) *Task {
+		t.Helper()
+		task, err := s.InsertTask(ctx, TaskInsert{Project: "tasks", Title: title, Reporter: "fixture", Labels: labels}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	// Created, and so ranked, in the reverse of the order they must be taken.
+	newLow := insert("new, lower on the board")
+	newTop := insert("new, moved to the top of the board")
+	rework := insert("rework")
+	review := insert("review", "task-review")
+	evaluation := insert("merged result evaluation", "task-review")
+	integration := insert("integration")
+	direct := insert("assigned to this session")
+	other := insert("assigned to another session")
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := s.db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO amux_review_rework(source_task_id,session_id) VALUES(?,?)", rework.ID, session)
+	exec("INSERT INTO task_integrations(task_id,submission_json,pending) VALUES(?,'{}',1)", integration.ID)
+	exec("INSERT INTO task_integrations(task_id,submission_json,pending,evaluation_id) VALUES(?,'{}',0,?)", newLow.ID, evaluation.ID)
+	routing := `{"mode":"session","target":{"origin":{"session_id":"%s"}}}`
+	exec("UPDATE tasks SET routing_json=? WHERE id=?", fmt.Sprintf(routing, session), direct.ID)
+	exec("UPDATE tasks SET routing_json=? WHERE id=?", fmt.Sprintf(routing, "cccccccc-cccc-4ccc-8ccc-cccccccccccc"), other.ID)
+	exec("UPDATE tasks SET rank=rank+100 WHERE id=?", newLow.ID)
+	queued, err := queuedAssignmentTasks(ctx, s.db, "tasks", session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, task := range queued {
+		got = append(got, task.Title)
+	}
+	want := []string{direct.Title, evaluation.Title, integration.Title, review.Title, rework.Title, newTop.Title, other.Title, newLow.Title}
+	if !slices.Equal(got, want) {
+		t.Fatalf("queue order\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestDirectAssignmentFollowsItsSessionToANewInstance(t *testing.T) {
+	s := taskStore(t)
+	ctx := context.Background()
+	now := time.UnixMilli(1_800_000_000_000)
+	older := makeTask(t, s, nil)
+	assigned, err := s.InsertTask(ctx, TaskInsert{Project: "tasks", Title: "Assigned by a person", Reporter: "fixture"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := *taskActor()
+	owner, err := json.Marshal(previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routing, err := json.Marshal(TaskRouting{Mode: "session", Target: &RegisteredTargetIdentity{Origin: previous, Generation: "11111111-1111-4111-8111-111111111111"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET routing_json=?,owner_agent_id=?,owner_origin_json=? WHERE id=?", string(routing), previous.SessionID, string(owner), assigned.ID); err != nil {
+		t.Fatal(err)
+	}
+	restarted := previous
+	restarted.InstanceID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	reportAssignmentPresence(t, s, now, "workers", 1, idleAssignmentAgent("tasks", restarted, now))
+	if err := s.ReconcileAssignments(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Task(ctx, "tasks", assigned.ID)
+	if err != nil || got.Task.Status != "in_progress" || got.Task.OwnerOrigin == nil || *got.Task.OwnerOrigin != restarted {
+		t.Fatalf("direct assignment did not follow the session: %+v, %v", got, err)
+	}
+	got, err = s.Task(ctx, "tasks", older.ID)
+	if err != nil || got.Task.Status != "todo" {
+		t.Fatalf("older unassigned work was taken first: %+v, %v", got, err)
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/rand/v2"
+	"sort"
 	"time"
 
 	"github.com/nitecon/amux/fism"
@@ -69,7 +69,7 @@ type assignmentCandidate struct {
 }
 
 // ReconcileAssignments refreshes presence first, then allocates at most one
-// FIFO todo task to each explicitly opted-in idle session in one transaction.
+// todo task, in queue order, to each explicitly opted-in idle session in one transaction.
 func (s *Store) ReconcileAssignments(ctx context.Context, now time.Time) error {
 	if err := s.ReconcilePresence(ctx, now); err != nil {
 		return err
@@ -88,12 +88,20 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 	if err != nil || !enabled {
 		return err
 	}
+	if err := withdrawStaleAssignmentOffers(ctx, tx, nowMS); err != nil {
+		return err
+	}
+	if err := rebindDirectAssignments(ctx, tx, nowMS); err != nil {
+		return err
+	}
 	candidates, err := assignmentReadyCandidates(ctx, tx, nowMS)
 	if err != nil {
 		return err
 	}
-	rand.Shuffle(len(candidates), func(i, j int) {
-		candidates[i], candidates[j] = candidates[j], candidates[i]
+	// A fixed agent order makes the same queue and the same idle agents always
+	// produce the same assignments.
+	sort.Slice(candidates, func(i, j int) bool {
+		return candidates[i].origin.SessionID < candidates[j].origin.SessionID
 	})
 
 	ready := make(map[string]bool, len(candidates))
@@ -105,11 +113,7 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 		if !ready[origin.SessionID] {
 			continue
 		}
-		var reviewNext bool
-		if err := tx.QueryRowContext(ctx, "SELECT review_next FROM assignment_turns WHERE project=?", candidate.presence.ProjectIdent).Scan(&reviewNext); err != nil && err != sql.ErrNoRows {
-			return err
-		}
-		queued, err := queuedAssignmentTasks(ctx, tx, candidate.presence.ProjectIdent, origin.SessionID, reviewNext)
+		queued, err := queuedAssignmentTasks(ctx, tx, candidate.presence.ProjectIdent, origin.SessionID)
 		if err != nil {
 			return err
 		}
@@ -121,7 +125,6 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 			if !eligible {
 				continue
 			}
-			isReview := isReviewAssignment(task)
 			newTask := false
 			if registry != nil {
 				encodedTask, err := json.Marshal(task)
@@ -153,9 +156,6 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 				return fmt.Errorf("assign task %s: %w", task.ID, err)
 			}
 			ready[origin.SessionID] = false
-			if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO assignment_turns(project,review_next) VALUES(?,?)", candidate.presence.ProjectIdent, !isReview); err != nil {
-				return err
-			}
 			if registry != nil {
 				const comment = "Automatically assigned by amux to an idle agent. Evaluate whether this task is still required. If a user decision is needed, claim it and ask with task_ask. Close obsolete work with a reason; otherwise start execution. Respect platform requirements."
 				if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", comment, nil, nil); err != nil {
@@ -275,15 +275,21 @@ func readProjectIdents(ctx context.Context, q queryer) ([]string, error) {
 	return result, rows.Err()
 }
 
-func queuedAssignmentTasks(ctx context.Context, q queryer, project, session string, reviewNext bool) ([]Task, error) {
+// queuedAssignmentTasks lists the project's todo tasks in the order a session
+// takes them: work assigned directly to that session, then integration of
+// approved work and evaluation of a merged result, then review, then rework,
+// then new work. The board rank orders each class.
+func queuedAssignmentTasks(ctx context.Context, q queryer, project, session string) ([]Task, error) {
 	rows, err := q.QueryContext(ctx, "SELECT "+taskSelect+` FROM tasks t
-		LEFT JOIN amux_review_rework r ON r.source_task_id=t.id
 		WHERE t.project_ident=? AND t.status='todo'
 		ORDER BY CASE
-			WHEN r.session_id=? THEN 0
-			WHEN ? AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(t.labels) THEN t.labels ELSE '[]' END) WHERE value='task-review') THEN 1
-			ELSE 2
-		END,t.created_at,t.id`, project, session, reviewNext)
+			WHEN json_valid(t.routing_json) AND json_extract(t.routing_json,'$.mode')='session'
+				AND json_extract(t.routing_json,'$.target.origin.session_id')=? THEN 0
+			WHEN EXISTS(SELECT 1 FROM task_integrations i WHERE (i.task_id=t.id AND i.pending=1) OR i.evaluation_id=t.id) THEN 1
+			WHEN EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(t.labels) THEN t.labels ELSE '[]' END) WHERE value='task-review') THEN 2
+			WHEN EXISTS(SELECT 1 FROM amux_review_rework r WHERE r.source_task_id=t.id) THEN 3
+			ELSE 4
+		END,t.rank,t.created_at,t.id`, project, session)
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +384,75 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	}
 	return !released, nil
 }
-
 func isReviewAssignment(task Task) bool {
 	return hasLabel(task.Labels, "task-review")
+}
+
+// rebindDirectAssignments keeps a task assigned directly to a session with
+// that session when it returns under a new execution instance.
+func rebindDirectAssignments(ctx context.Context, tx *sql.Tx, nowMS int64) error {
+	presence, observed, err := livePresenceSnapshot(ctx, tx, nowMS)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,project_ident,routing_json,owner_origin_json FROM tasks
+	 WHERE status='todo' AND json_valid(routing_json) AND json_extract(routing_json,'$.mode')='session'`)
+	if err != nil {
+		return err
+	}
+	type direct struct {
+		id, project, routing string
+		owner                sql.NullString
+	}
+	var tasks []direct
+	for rows.Next() {
+		var d direct
+		if err := rows.Scan(&d.id, &d.project, &d.routing, &d.owner); err != nil {
+			rows.Close()
+			return err
+		}
+		tasks = append(tasks, d)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, d := range tasks {
+		var routing TaskRouting
+		if err := json.Unmarshal([]byte(d.routing), &routing); err != nil || routing.Target == nil {
+			continue
+		}
+		var current *AgentPresence
+		for i := range presence {
+			if presence[i].ProjectIdent == d.project && presence[i].Origin.SessionID == routing.Target.Origin.SessionID &&
+				(current == nil || presence[i].SeenAt > current.SeenAt) {
+				current = &presence[i]
+			}
+		}
+		if current == nil || current.Origin == routing.Target.Origin {
+			continue
+		}
+		var owner agent.Origin
+		ownedByTarget := d.owner.Valid && json.Unmarshal([]byte(d.owner.String), &owner) == nil && owner.SessionID == current.Origin.SessionID
+		routing.Target.Origin = current.Origin
+		if current.Generation != nil {
+			routing.Target.Generation = *current.Generation
+		}
+		routingJSON, err := json.Marshal(routing)
+		if err != nil {
+			return err
+		}
+		ownerJSON, err := json.Marshal(current.Origin)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET routing_json=?,owner_origin_json=CASE WHEN ? THEN ? ELSE owner_origin_json END,
+		 updated_at=MAX(updated_at+1,?) WHERE id=? AND status='todo'`, string(routingJSON), ownedByTarget, string(ownerJSON), observed, d.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
