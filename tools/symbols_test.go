@@ -111,6 +111,15 @@ func TestReferenceSymbolParity(t *testing.T) {
 	for name := range symbolFixtures {
 		t.Run("symbols/"+name, func(t *testing.T) {
 			got, err := Symbols(ctx, dir, name, "")
+			if name == "sample.go" && err == nil {
+				// Native Go type extraction intentionally fixes the pinned
+				// parser's omission; compare the remaining symbols exactly.
+				var found bool
+				got, found = strings.CutPrefix(got, "struct     Widget                         sample.go:2-2\n")
+				if !found {
+					t.Fatalf("missing native Go type: %q", got)
+				}
+			}
 			compare(t, []string{"symbols", name}, got, err)
 		})
 	}
