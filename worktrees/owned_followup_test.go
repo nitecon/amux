@@ -121,18 +121,26 @@ func TestOwnedFollowUpPreservesWorkAndRequiresPublishedHead(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(path, "tracked"), []byte("unstaged\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Remote advancement requires a fast-forward and cannot touch dirty work.
+	// A published branch that only moved ahead starts the session on the
+	// untouched dirty checkout, so the agent can reconcile it.
 	peer := t.TempDir()
 	fixtureGit(t, peer, "clone", origin, ".")
 	fixtureGit(t, peer, "checkout", request.Branch)
 	fixtureGit(t, peer, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "remote advance")
 	fixtureGit(t, peer, "push", "origin", request.Branch)
+	lease, err = New(directory).EnsureTaskCheckout(ctx, request)
+	if err != nil {
+		t.Fatalf("dirty checkout behind its published branch was stranded: %v", err)
+	}
+	lease.Close()
+	check()
+	// Divergent local history with pending work is still refused.
+	fixtureGit(t, path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "local divergence")
 	if _, err = New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "pending changes") {
-		t.Fatalf("dirty fast-forward accepted: %v", err)
+		t.Fatalf("dirty divergent checkout accepted: %v", err)
 	}
 	working, err := os.ReadFile(filepath.Join(path, "tracked"))
 	if err != nil || string(working) != "unstaged\n" {
-		t.Fatalf("remote advance modified work: %q %v", working, err)
+		t.Fatalf("divergence check modified work: %q %v", working, err)
 	}
-	check()
 }

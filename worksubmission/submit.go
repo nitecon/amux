@@ -165,7 +165,7 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 			if err != nil {
 				return receipt, err
 			}
-			if err := repository.verifyPublished(ctx, binding.Remote, binding.Branch, head, true); err != nil {
+			if err := repository.verifySubmissionBase(ctx, binding, head); err != nil {
 				return receipt, err
 			}
 		}

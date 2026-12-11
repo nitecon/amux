@@ -480,8 +480,15 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 		return errors.New("checkout creation intent does not match the current base")
 	}
 	if dirty {
-		if head != base || head != tip {
+		// Pending work is never stranded behind a published branch that only
+		// moved ahead: the session starts on its commit and reconciles there.
+		if base != tip {
 			return fmt.Errorf("checkout at %s has pending changes and requires a different published commit", path)
+		}
+		if head != tip {
+			if _, err := gitValue(ctx, path, "merge-base", "--is-ancestor", head, tip); err != nil {
+				return fmt.Errorf("checkout at %s has pending changes and requires a different published commit", path)
+			}
 		}
 		return nil
 	}

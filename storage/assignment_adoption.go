@@ -215,7 +215,7 @@ func AssignmentPrompt(task *Task) string {
 	var prompt strings.Builder
 	prompt.WriteString(AssignmentMCPIntro + " Start with task_get to read this task and its comments. Use agent_identity for your current name, hostname, and provider. For a handoff, use task_agents to find the recipient and task_reassign to transfer this task. If amux MCP is unavailable, report that in this conversation.\n\n")
 	if task.MergePending && task.Submission != nil {
-		fmt.Fprintf(&prompt, "Integrate approved commit %s for task %s into the latest %s/%s. Fetch the target. If the target has diverged, merge it into the submitted commit in this worktree, resolve conflicts and verify the combined changes. Run submit_work with task_id and integrate=true to verify and publish the result. For a large repository, verify the published default branch directly. If you are blocked, raise a task question.\n", task.Submission.Commit, task.ID, task.Submission.Remote, task.Submission.Target)
+		fmt.Fprintf(&prompt, "Integrate approved commit %s for task %s into the latest %s/%s. Run submit_work with task_id and integrate=true to verify and publish the result. Do not commit yourself: when the target has moved, the tool merges it into this worktree and reports back. Resolve any conflicts and stage them with git add, verify the combined changes, then run it again to conclude the merge and publish. For a large repository, verify the published default branch directly. If you are blocked, raise a task question.\n", task.Submission.Commit, task.ID, task.Submission.Remote, task.Submission.Target)
 		return prompt.String()
 	}
 	if task.Kind == "delegated" && task.DelegationReady {

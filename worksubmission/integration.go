@@ -136,6 +136,31 @@ func (r *repo) verifyPublished(ctx context.Context, remote, branch, commit strin
 	return nil
 }
 
+// verifySubmissionBase accepts a checkout at the published task branch tip, or
+// one that advanced it only with history of the integration target: a
+// fast-forward onto the target or merges of it. Remote updates the checkout
+// does not contain, and other unpublished commits, are refused.
+func (r *repo) verifySubmissionBase(ctx context.Context, binding *storage.TaskCheckoutBinding, head string) error {
+	tip, err := r.fetchBranch(ctx, binding.Remote, binding.Branch)
+	if err != nil || tip == head {
+		return err
+	}
+	if r.isAncestor(ctx, head, tip) {
+		return fmt.Errorf("published branch %s advanced to %s; fast-forward this checkout to it, keeping your changes, and submit again", binding.Branch, tip)
+	}
+	if !r.isAncestor(ctx, tip, head) {
+		return fmt.Errorf("published branch %s no longer matches commit %s", binding.Branch, head)
+	}
+	target, err := r.fetchBranch(ctx, binding.Remote, binding.IntegrationTarget)
+	if err != nil {
+		return err
+	}
+	if r.isAncestor(ctx, head, target) || worktrees.New(r.root).VerifyIntegrationHead(ctx, tip, target, head) == nil {
+		return nil
+	}
+	return fmt.Errorf("checkout has unpublished commits that are not %s history; published branch %s is at %s", binding.IntegrationTarget, binding.Branch, tip)
+}
+
 func integrateTask(ctx context.Context, client *gatewayclient.Client, input Input, task storage.Task, binding *storage.TaskCheckoutBinding, repository *repo, preferPR bool) (Receipt, error) {
 	var receipt Receipt
 	submission := task.Submission
@@ -181,16 +206,21 @@ func (r *repo) publishBoundIntegration(ctx context.Context, binding *storage.Tas
 var errIntegrationTargetMoved = errors.New("integration target moved")
 
 func (r *repo) publishIntegration(ctx context.Context, repository string, submission storage.TaskSubmission, preferPR bool) (string, error) {
+	target, err := r.fetchBranch(ctx, submission.Remote, submission.Target)
+	if err != nil {
+		return "", err
+	}
+	if !submission.Large {
+		if err := r.concludeTargetMerge(ctx, target); err != nil {
+			return "", err
+		}
+	}
 	status, err := r.git(ctx, "status", "--porcelain=v1", "--untracked-files=all")
 	if err != nil {
 		return "", err
 	}
 	if status != "" {
 		return "", errors.New("integration checkout has uncommitted changes")
-	}
-	target, err := r.fetchBranch(ctx, submission.Remote, submission.Target)
-	if err != nil {
-		return "", err
 	}
 	if submission.Large {
 		if !r.isAncestor(ctx, submission.Commit, target) {
@@ -226,7 +256,7 @@ func (r *repo) publishIntegration(ctx context.Context, repository string, submis
 		if merged, err := r.integratePullRequest(ctx, repository, submission, false); err == nil && merged != "" {
 			return merged, nil
 		}
-		return "", fmt.Errorf("%w: merge the current %s tip %s into the approved submission and verify again", errIntegrationTargetMoved, submission.Target, target)
+		return "", r.mergeTarget(ctx, submission.Target, target)
 	}
 	if preferPR {
 		return r.integratePullRequest(ctx, repository, submission, true)
@@ -245,6 +275,35 @@ func (r *repo) publishIntegration(ctx context.Context, repository string, submis
 		return "", err
 	}
 	return head, nil
+}
+
+// concludeTargetMerge commits a staged merge of the target, so an agent that
+// resolved conflicts never has to commit outside submit_work.
+func (r *repo) concludeTargetMerge(ctx context.Context, target string) error {
+	merging, err := r.git(ctx, "rev-parse", "--verify", "--quiet", "MERGE_HEAD^{commit}")
+	if err != nil {
+		return nil
+	}
+	if !r.isAncestor(ctx, merging, target) {
+		return errors.New("integration checkout has an unfinished merge that is not from the integration target")
+	}
+	if unmerged, err := r.git(ctx, "ls-files", "--unmerged"); err != nil || unmerged != "" {
+		return fmt.Errorf("%w: resolve the remaining merge conflicts, stage them with git add, verify and run integration again", errIntegrationTargetMoved)
+	}
+	_, err = r.git(ctx, "commit", "--no-edit")
+	return err
+}
+
+// mergeTarget merges the moved target into the checkout and always returns an
+// error, because the combined result must be verified before publication.
+func (r *repo) mergeTarget(ctx context.Context, name, target string) error {
+	if _, err := r.git(ctx, "merge", "--no-edit", target); err != nil {
+		if unmerged, _ := r.git(ctx, "ls-files", "--unmerged"); unmerged == "" {
+			return fmt.Errorf("merge the current %s tip %s: %w", name, target, err)
+		}
+		return fmt.Errorf("%w: merging the current %s tip %s left conflicts; resolve them, stage them with git add, verify and run integration again", errIntegrationTargetMoved, name, target)
+	}
+	return fmt.Errorf("%w: the current %s tip %s was merged into this checkout; verify the combined result and run integration again", errIntegrationTargetMoved, name, target)
 }
 
 func (r *repo) pushIntegrationRef(ctx context.Context, submission storage.TaskSubmission, head string) (string, error) {
