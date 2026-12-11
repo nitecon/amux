@@ -70,6 +70,15 @@ func TestPatternRoutesUseRegisteredProductionHandlerAndAuthenticatedAttribution(
 	if created.ID == "" || created.Title != "Release Guide" || created.Author != "pattern-agent" || created.Version != "latest" || len(created.Labels) != 2 || created.Labels[0] != "deploy" {
 		t.Fatalf("create response: %+v", created)
 	}
+	for _, payload := range []string{
+		`{"title":"Release Guide","body":"duplicate","version":"latest","state":"active"}`,
+		`{"title":"Other title","slug":"release-guide","body":"duplicate","version":"latest","state":"active"}`,
+	} {
+		status, body = request(http.MethodPost, "/v1/patterns", payload, "pattern-agent")
+		if status != http.StatusConflict || !strings.Contains(string(body), "pattern slug already exists") || !strings.Contains(string(body), "release-guide") {
+			t.Fatalf("duplicate slug status=%d body=%s", status, body)
+		}
+	}
 	status, body = request(http.MethodPost, "/v1/patterns/"+created.ID+"/comments", `{"content":"review note"}`, "pattern-agent")
 	var comment storage.PatternComment
 	if status != http.StatusOK || json.Unmarshal(body, &comment) != nil || comment.Author != "pattern-agent" || comment.AuthorType != "agent" || comment.PatternID != created.ID {

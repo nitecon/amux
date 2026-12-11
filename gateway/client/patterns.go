@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -125,6 +126,10 @@ func (c *Client) createPreparedPattern(ctx context.Context, origin *agent.Origin
 	}{input, author}
 	err = c.patternRequestOptional(ctx, http.MethodPost, "/v1/patterns", wire, actor, &out)
 	if err != nil {
+		var response *HTTPError
+		if errors.As(err, &response) && response.Status == http.StatusConflict {
+			return nil, fmt.Errorf("pattern slug already exists; use an explicit slug to update the existing pattern: %w", err)
+		}
 		return nil, fmt.Errorf("pattern creation not confirmed; inspect patterns before retrying: %w", err)
 	}
 	expectedAuthor := "user"

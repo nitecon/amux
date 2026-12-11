@@ -79,6 +79,31 @@ func TestStandalonePatternCommandsRealGateway(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(output), &checks) != nil || len(checks) != 1 || checks[0].Usage.ID != usage.ID || checks[0].Status != "active" {
 		t.Fatalf("check=%q %v", output, err)
 	}
+	if _, err = store.DeletePattern(t.Context(), usage.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = run("use", "default"); err != nil {
+		t.Fatal(err)
+	}
+	output, err = run("check")
+	if err != nil || json.Unmarshal([]byte(output), &checks) != nil || len(checks) != 2 || checks[0].Usage.ID != usage.ID || checks[0].Status != "missing" || len(checks[0].Usage.Paths) != 1 || checks[1].Status != "active" {
+		t.Fatalf("stale check=%q %v", output, err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "derived.json"), []byte(`{"title":"Derived Slug","body":"original body"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	output, err = run("publish", "--file", "derived.json")
+	if err != nil || json.Unmarshal([]byte(output), &result) != nil || result.Created != 1 || result.Items[0].Pattern.Slug != "derived-slug" {
+		t.Fatalf("derived publish=%q %v", output, err)
+	}
+	output, err = run("publish", "--file", "derived.json")
+	if err == nil || !strings.Contains(err.Error(), "409") || !strings.Contains(err.Error(), "already exists") || !strings.Contains(err.Error(), "explicit slug") {
+		t.Fatalf("repeat derived publish=%q %v", output, err)
+	}
+	saved, err := store.GetPattern(t.Context(), "derived-slug")
+	if err != nil || saved == nil || saved.Body != "original body" {
+		t.Fatalf("conflict changed original: %+v %v", saved, err)
+	}
 	if _, err = run("use"); err == nil {
 		t.Fatal("missing pattern id accepted")
 	}

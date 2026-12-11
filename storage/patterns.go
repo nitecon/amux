@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,6 +13,8 @@ import (
 )
 
 const patternRepositoryMigration = 43
+
+var ErrPatternSlugConflict = errors.New("pattern slug already exists")
 
 type Pattern struct {
 	ID           string   `json:"id"`
@@ -179,10 +182,17 @@ func (s *Store) InsertPattern(ctx context.Context, input PatternInsert) (*Patter
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO patterns(id,title,slug,summary,body,labels,version,state,superseded_by,author,created_at,updated_at)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, id.String(), input.Title, slug, input.Summary, input.Body, labels, input.Version, input.State, input.SupersededBy, input.Author, now, now)
+	result, err := s.db.ExecContext(ctx, `INSERT INTO patterns(id,title,slug,summary,body,labels,version,state,superseded_by,author,created_at,updated_at)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(slug) DO NOTHING`, id.String(), input.Title, slug, input.Summary, input.Body, labels, input.Version, input.State, input.SupersededBy, input.Author, now, now)
 	if err != nil {
 		return nil, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if count == 0 {
+		return nil, fmt.Errorf("%w: %q", ErrPatternSlugConflict, slug)
 	}
 	return s.GetPattern(ctx, id.String())
 }

@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -357,6 +358,10 @@ func validatePatternStateField(value string) error {
 }
 
 func patternError(w http.ResponseWriter, err error) {
+	if errors.Is(err, storage.ErrPatternSlugConflict) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	message := err.Error()
 	if strings.Contains(message, "invalid pattern") || strings.Contains(message, "superseded_by") || strings.Contains(message, "invalid author_type") {
 		writeError(w, http.StatusBadRequest, message)

@@ -140,7 +140,6 @@ func RenderArtifact(kind, project, id string, raw json.RawMessage) (string, erro
 		if err := json.Unmarshal(e.Data, &d); err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&b, "[%s] %s\n", artifactField(d.Artifact, "artifact_id"), artifactField(d.Artifact, "title"))
 		artifactSummary(&b, d.Artifact, "")
 		if err := artifactChunkText(&b, e.Chunk); err != nil {
 			return "", err

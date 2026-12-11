@@ -93,6 +93,9 @@ func TestToolsArtifactsRealGateway(t *testing.T) {
 	if err != nil || !strings.Contains(out, "9007199254740993") {
 		t.Fatalf("artifact numeric metadata %q: %v", out, err)
 	}
+	if strings.Count(out, "["+id+"] Design\n") != 1 {
+		t.Fatalf("artifact title should appear once: %q", out)
+	}
 	out, err = run("artifacts", "comments", id, "add", "--body-file", "body.md", "--idempotency-key", "comment-key")
 	if err != nil {
 		t.Fatalf("add %q: %v", out, err)

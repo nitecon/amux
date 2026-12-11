@@ -187,7 +187,8 @@ func CheckPatterns(ctx context.Context, c PatternGateway, directory string) ([]P
 			return nil, fmt.Errorf("fetch pattern %q: %w", u.ID, err)
 		}
 		if p == nil {
-			return nil, fmt.Errorf("pattern %q not found", u.ID)
+			checks = append(checks, PatternCheck{Usage: u, Status: "missing"})
+			continue
 		}
 		status := "review"
 		var replacement *string
