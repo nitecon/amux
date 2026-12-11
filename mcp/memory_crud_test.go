@@ -93,6 +93,14 @@ func TestNativeMemoryCRUDUsesOneGatewayAcrossScopes(t *testing.T) {
 	if err := json.Unmarshal([]byte(globalOutput), &global); err != nil || global.GatewayMemoryID == nil {
 		t.Fatalf("global=%s err=%v", globalOutput, err)
 	}
+	// A store that names no agent records the session's provider; an explicit
+	// agent, even an empty one, is kept.
+	if recalled := call("memory_recall", map[string]any{"scope": "global", "agent": "codex"}, false); !strings.Contains(recalled, *global.GatewayMemoryID) {
+		t.Fatalf("recall by default agent=%s", recalled)
+	}
+	if recalled := call("memory_recall", map[string]any{"agent": "codex"}, false); strings.Contains(recalled, id) {
+		t.Fatalf("explicit agent was replaced: %s", recalled)
+	}
 	prior, err := memory.StoreCurrent(ctx, api, "prior", memory.StoreRequest{Content: "prior lesson", MemoryType: "user"})
 	if err != nil || prior.GatewayMemoryID == nil {
 		t.Fatalf("prior=%+v err=%v", prior, err)

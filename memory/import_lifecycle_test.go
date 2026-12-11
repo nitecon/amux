@@ -52,6 +52,24 @@ func TestImportedLifecycleSearchProjection(t *testing.T) {
 			if err != nil || state.Superseded != tc.superseded || state.Deprecated != tc.deprecated || state.Stale != tc.stale {
 				t.Fatalf("projection %+v %v", state, err)
 			}
+			projects, err := Projects(t.Context(), store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed, err := Search(t.Context(), store, "alpha", SearchFilters{})
+			if err != nil || len(listed.Memories) != 1 {
+				t.Fatalf("stored records %+v %v", listed, err)
+			}
+			for _, project := range projects.Projects {
+				if want := int64(1); project.ProjectIdent == "alpha" {
+					if tc.superseded {
+						want = 0
+					}
+					if project.MemoryCount != want {
+						t.Fatalf("project count %d, want %d", project.MemoryCount, want)
+					}
+				}
+			}
 			if tc.superseded {
 				if _, err := rebuildSearchWithModel(t.Context(), store, "alpha", &searchFixtureModel{}); err != nil {
 					t.Fatal(err)

@@ -13,7 +13,7 @@ func memoryOKFExportCommand() *cli.Command {
 		if err := requiredOperand(cmd, "DIRECTORY"); err != nil {
 			return err
 		}
-		project, err := commandMemoryProject(cmd)
+		project, err := commandMemoryProject(ctx, cmd)
 		if err != nil {
 			return err
 		}

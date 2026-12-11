@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -22,6 +23,18 @@ func TestMain(m *testing.M) {
 }
 
 func runFixture() int {
+	if failure := os.Getenv("AMUX_CLAUDE_MISSING"); failure != "" {
+		id := "saved-session"
+		if failure == "wrong-session" {
+			id = "different-session"
+		}
+		reason := "resume_target_not_found"
+		if failure == "auth" {
+			reason = "authentication_failed"
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "session_id": id, "startup_failure_reason": reason})
+		return 1
+	}
 	if os.Getenv("AMUX_CLAUDE_FAIL_START") == "1" {
 		fmt.Fprintln(os.Stderr, "claude fixture startup diagnostic")
 		return 7
@@ -170,8 +183,11 @@ func runFixture() int {
 			if !stream("event-6", map[string]any{"type": "content_block_start", "index": 1, "content_block": map[string]any{"type": "tool_use", "id": "toolu-native-3", "name": "Write", "input": map[string]any{}}}) {
 				return 36
 			}
-			if !stream("event-7", map[string]any{"type": "content_block_delta", "index": 1, "delta": map[string]any{"type": "input_json_delta", "partial_json": `{"file_path":`}}) {
-				return 37
+			// A real tool input arrives as hundreds of fragments.
+			for range 500 {
+				if !stream("event-7", map[string]any{"type": "content_block_delta", "index": 1, "delta": map[string]any{"type": "input_json_delta", "partial_json": `{"file_path":`}}) {
+					return 37
+				}
 			}
 			if !send(map[string]any{"type": "assistant", "session_id": sessionID, "message": map[string]any{"id": "assistant-message-9", "content": []any{map[string]any{"type": "tool_use", "id": "toolu-native-3", "name": "Write", "input": map[string]any{"file_path": "fixture.txt"}}}}}) {
 				return 38
@@ -248,7 +264,8 @@ func TestNativeStreamJSONAndExactResume(t *testing.T) {
 	deltaTexts := map[string]bool{}
 	messageIDs := map[string]bool{}
 	toolIDs := map[string]bool{}
-	toolUpdate, snapshot, seenResult, seenInit := false, false, false, false
+	toolInput, snapshot, seenResult, seenInit := false, false, false, false
+	toolEvents := 0
 	blankContent := false
 	for !seenResult {
 		select {
@@ -261,9 +278,11 @@ func TestNativeStreamJSONAndExactResume(t *testing.T) {
 				snapshot = event.MessageID == "assistant-message-9" && event.Text == "hello world"
 				messageIDs[event.MessageID] = true
 			case "tool_call":
+				toolEvents++
 				toolIDs[event.ToolCallID] = true
+				toolInput = toolInput || strings.Contains(string(event.Data), `"input":{"file_path":"fixture.txt"}`)
 			case "tool_update":
-				toolUpdate = event.ToolCallID == "toolu-native-3" && len(event.Data) != 0
+				toolEvents++
 			case "content":
 				blankContent = true
 			case "turn_completed":
@@ -275,8 +294,8 @@ func TestNativeStreamJSONAndExactResume(t *testing.T) {
 			t.Fatal("terminal result was not delivered")
 		}
 	}
-	if !deltaTexts["hello "] || !deltaTexts["world"] || !seenInit || !snapshot || len(messageIDs) != 1 || !toolUpdate || !toolIDs["toolu-native-3"] || blankContent {
-		t.Fatalf("stream mapping deltas=%v messages=%v toolIDs=%v update=%v snapshot=%v init=%v blankContent=%v", deltaTexts, messageIDs, toolIDs, toolUpdate, snapshot, seenInit, blankContent)
+	if !deltaTexts["hello "] || !deltaTexts["world"] || !seenInit || !snapshot || len(messageIDs) != 1 || !toolInput || toolEvents != 2 || !toolIDs["toolu-native-3"] || blankContent {
+		t.Fatalf("stream mapping deltas=%v messages=%v toolIDs=%v toolInput=%v toolEvents=%d snapshot=%v init=%v blankContent=%v", deltaTexts, messageIDs, toolIDs, toolInput, toolEvents, snapshot, seenInit, blankContent)
 	}
 	select {
 	case <-session.Done():
@@ -406,5 +425,28 @@ func TestUnsupportedControlReceivesExplicitError(t *testing.T) {
 	}
 	if err := session.Err(); err != nil {
 		t.Fatalf("reader error = %v", err)
+	}
+}
+
+func TestClaudeMissingResumeClassification(t *testing.T) {
+	for _, test := range []struct {
+		failure, resume string
+		missing         bool
+	}{
+		{"missing", "saved-session", true}, {"wrong-session", "saved-session", false}, {"auth", "saved-session", false}, {"missing", "", false},
+	} {
+		t.Run(test.failure+test.resume, func(t *testing.T) {
+			s, err := Start(t.Context(), Config{Directory: t.TempDir(), ResumeID: test.resume, Command: []string{os.Args[0], "--"}, Env: append(os.Environ(), "AMUX_CLAUDE_FIXTURE=1", "AMUX_CLAUDE_MISSING="+test.failure)}, func(context.Context, conversation.Event) error {
+				t.Error("failed resume published provider event")
+				return nil
+			})
+			if s != nil {
+				s.Close()
+				t.Fatal("unexpected session")
+			}
+			if err == nil || errors.Is(err, ErrMissingSession) != test.missing {
+				t.Fatalf("classification %v, want missing=%v", err, test.missing)
+			}
+		})
 	}
 }

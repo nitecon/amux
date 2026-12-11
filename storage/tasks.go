@@ -499,6 +499,13 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 			return nil, err
 		}
 	}
+	// A reviewer that releases a review is not offered that review again.
+	if exclude := "review-exclude:"; status == "todo" && actor != nil && t.OwnerOrigin != nil && hasLabel(t.Labels, "task-review") && !hasLabel(t.Labels, exclude+actor.SessionID) {
+		labels, _ := json.Marshal(append(t.Labels, exclude+actor.SessionID))
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET labels=? WHERE id=?", string(labels), t.ID); err != nil {
+			return nil, err
+		}
+	}
 	updated, err := readTask(ctx, tx, project, id)
 	if err != nil {
 		return nil, err

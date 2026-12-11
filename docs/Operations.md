@@ -727,8 +727,14 @@ unescaped `*` matches any text, `\*` and `\\` match a literal `*` and `\`, and
 every other character is literal. The prefill escapes any `*` or `\` from the
 request, so an unedited rule approves only that exact command. Requests
 containing `; & | < > $` backticks or line breaks never match, so a rule cannot
-approve a chained or redirected command. To revoke a rule, remove it from its
-directory's `rules` list (or the legacy `tool_approvals` list) in the file.
+approve a chained or redirected command.
+
+To review saved rules, open **Settings**, then **Automation**, then **Work
+submission settings**. Global rules are listed under **All directories** and
+the others under their directory. Edit a pattern and choose **Update** to
+change it, or choose **Remove** to revoke it. Both apply immediately, without
+**Save**. Choose **Reload rules** to show rules saved since the panel opened.
+Rules can also be edited in the file by hand.
 
 Pending requests send an OS notification and remain visible in the browser's
 approval banner and Events approval count until resolved. With one pending

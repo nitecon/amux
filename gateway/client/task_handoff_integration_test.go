@@ -43,15 +43,30 @@ func TestPublishedTaskHandoffRoundTrip(t *testing.T) {
 	}
 	linux := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}
 	windows := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "claude", OS: "windows"}
+	// The recipient restarted many times before its current instance; that
+	// history must not reach the preview or make the recipient ambiguous.
+	const restarts = 50
+	for sequence := int64(1); sequence <= restarts; sequence++ {
+		earlier := windows
+		earlier.InstanceID = uuid.NewString()
+		if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: windows.SessionID, Sequence: sequence, Agents: []storage.PresenceAgent{
+			{ProjectIdent: "portable", Origin: earlier, AutoAssign: true, ExecutionIdle: true, ReviewContextClear: true, Generation: &earlier.InstanceID},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, owner := range []agent.Origin{linux, windows} {
 		if _, err := client.RegisterTarget(ctx, "portable", storage.TargetRegistration{Origin: owner, Generation: owner.InstanceID, CanonicalRemote: &repository}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: owner.SessionID, Sequence: 1, Agents: []storage.PresenceAgent{
+		if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: owner.SessionID, Sequence: restarts + 1, Agents: []storage.PresenceAgent{
 			{ProjectIdent: "portable", Origin: owner, AutoAssign: true, ExecutionIdle: true, ReviewContextClear: true, Generation: &owner.InstanceID},
 		}}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if current, err := client.Presence(ctx, "portable"); err != nil || len(current) != 2 {
+		t.Fatalf("presence with restart history = %d rows, %v", len(current), err)
 	}
 	task, err := store.InsertTask(ctx, storage.TaskInsert{Project: "portable", Title: "Portable task", Reporter: "test"}, nil)
 	if err != nil {
@@ -153,7 +168,7 @@ func TestPublishedTaskHandoffRoundTrip(t *testing.T) {
 	if _, err := client.RegisterTarget(ctx, "portable", storage.TargetRegistration{Origin: linuxReturn, Generation: linuxReturn.InstanceID, CanonicalRemote: &repository}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: linux.SessionID, Sequence: 2, Agents: []storage.PresenceAgent{
+	if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: linux.SessionID, Sequence: restarts + 2, Agents: []storage.PresenceAgent{
 		{ProjectIdent: "portable", Origin: linuxReturn, AutoAssign: true, ExecutionIdle: true, Generation: &linuxReturn.InstanceID},
 	}}); err != nil {
 		t.Fatal(err)

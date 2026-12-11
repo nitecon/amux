@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worktrees"
 )
 
 const recordPageSize uint64 = 500
@@ -40,20 +41,17 @@ type RecordTransport interface {
 	PushMemoriesWithSource(context.Context, string, PushSource, []PushItem) (*PushResponse, error)
 }
 
-// RecordProject resolves an explicitly selected project or global scope to the
-// gateway route identifier. Project identifiers are gateway IDs, not checkout
-// IDs; callers must not infer a gateway project from the working directory.
-func RecordProject(project string, scope RecordScope) (string, error) {
+// RecordProject resolves the selected project or global scope to the gateway
+// route identifier. Project scope uses the shared resolver: an explicit
+// project, the bound worker, then the Amux-owned checkout.
+func RecordProject(ctx context.Context, project string, scope RecordScope) (string, error) {
 	project = projectid.NormalizeIdent(project)
 	switch scope {
 	case ProjectScope:
-		if project == "" {
-			return "", errors.New("select a gateway project with --project")
-		}
 		if project == GlobalScopeIdent {
 			return "", errors.New("the global memory scope requires --scope global")
 		}
-		return project, nil
+		return worktrees.ResolveProject(ctx, project)
 	case GlobalScope:
 		if project != "" {
 			return "", errors.New("--project cannot be combined with --scope global")

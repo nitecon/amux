@@ -121,15 +121,43 @@ func Search(ctx context.Context, store *storage.Store, project string, filters S
 	return response, nil
 }
 
-// Projects returns memory counts and revisions for each project with records.
+// Projects returns current memory counts and revisions for each project with
+// records. Current matches listing: tombstones and imported records that a
+// later memory superseded are not counted.
 func Projects(ctx context.Context, store *storage.Store) (*ProjectsResponse, error) {
-	rows, err := store.GatewayMemoryProjectRows(ctx)
+	response := &ProjectsResponse{Projects: []Project{}}
+	err := store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+		rows, err := tx.ProjectRows(ctx)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			project := Project{ProjectIdent: row.ProjectIdent, ServerRevision: row.ServerRevision}
+			for after := ""; row.MemoryCount > 0; {
+				page, err := tx.SearchCorpus(ctx, []string{row.ProjectIdent}, after, 100)
+				if err != nil {
+					return err
+				}
+				if len(page) == 0 {
+					break
+				}
+				for _, item := range page {
+					hidden, err := currentSuperseded(item.Record)
+					if err != nil {
+						return err
+					}
+					if !hidden {
+						project.MemoryCount++
+					}
+				}
+				after = page[len(page)-1].Record.ID
+			}
+			response.Projects = append(response.Projects, project)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	response := &ProjectsResponse{Projects: make([]Project, 0, len(rows))}
-	for _, row := range rows {
-		response.Projects = append(response.Projects, Project{ProjectIdent: row.ProjectIdent, MemoryCount: row.MemoryCount, ServerRevision: row.ServerRevision})
 	}
 	return response, nil
 }

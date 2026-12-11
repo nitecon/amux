@@ -1,13 +1,48 @@
 # Gateway and task workflows
 
-Amux exposes gateway task operations through the desktop task interface and
-native MCP tools. The current public CLI does not register `amux tasks`,
-`amux messages`, `amux submit-work`, or task identity overrides. Use the
-interfaces below rather than those retired command names.
+Amux exposes gateway task operations through the desktop task interface, the
+`amux tasks` commands for the person at an enrolled device, and native MCP
+tools for agents. The CLI does not register `amux messages`, `amux submit-work`,
+or task identity overrides; use the interfaces below instead.
 
 Desktop, headless clients, and stdio MCP read gateway settings from
 `~/.amux/config.yaml`. Machine-specific settings come from
 `~/.amux/device.yaml`. The server starts with `amux server --config PATH`.
+
+## Tasks from the command line
+
+`amux tasks` gives the person at an enrolled device the same task operations
+as the desktop. It uses the gateway connection in `~/.amux/config.yaml` and
+acts as the authenticated human caller, so it carries no agent identity. Every
+subcommand prints JSON.
+
+```sh
+amux tasks create --project demo --specification 'Describe the work' 'Title'
+amux tasks list --project demo --status todo --status in_progress
+amux tasks get --project demo <task-id>
+amux tasks comment --project demo <task-id> 'Comment text'
+amux tasks park --project demo <task-id> 'Decision the user must make'
+amux tasks resume --project demo <task-id>
+amux tasks close --project demo <task-id>
+amux tasks agents --project demo
+amux tasks questions
+amux tasks answer <question-id> 'Answer text'
+```
+
+`create` also accepts `--specification-file`, `--parent`, `--goal`, and a
+repeatable `--label`. `park` moves a queued or in-progress task to user review
+with the decision you give it, and `resume` returns a task in user review to
+the queue. `agents` lists agent presence for the project. `questions` lists the
+unanswered agent questions in every project; `answer` takes a question `id`
+from that list and needs no project.
+
+Without `--project`, the project is the Amux-owned project checkout or task
+worktree that contains the working directory.
+
+These commands are refused inside a bound Amux worker (when
+`AMUX_AGENT_SESSION_ID` or `AMUX_AGENT_INSTANCE_ID` is set). An agent uses the
+task tools below, which record its identity and apply the agent workflow
+checks.
 
 ## Tasks and routing
 

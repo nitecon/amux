@@ -48,7 +48,10 @@ func ParseOKFBundle(uri string) (string, error) {
 	if err != nil || !utf8.ValidString(project) {
 		return "", fmt.Errorf("invalid memory bundle %q", uri)
 	}
-	return RecordProject(project, ProjectScope)
+	if strings.TrimSpace(project) == "" {
+		return "", fmt.Errorf("invalid memory bundle %q", uri)
+	}
+	return RecordProject(context.Background(), project, ProjectScope)
 }
 func (b *OKFCurrentBundle) uri() string {
 	if b.project == GlobalScopeIdent {

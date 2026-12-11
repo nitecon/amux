@@ -14,7 +14,7 @@ import (
 	"github.com/nitecon/amux/identity/agent"
 )
 
-func TestTimedHandoffSettlesTheFourthQuietInterval(t *testing.T) {
+func TestTimedHandoffSettlesTheThirdQuietInterval(t *testing.T) {
 	for _, hasTarget := range []bool{false, true} {
 		name := "waits for an eligible worker"
 		if hasTarget {
@@ -76,20 +76,19 @@ func TestTimedHandoffSettlesTheFourthQuietInterval(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			tick(baseline.Add(15 * time.Minute))
-			tick(baseline.Add(20*time.Minute - time.Millisecond))
+			tick(baseline.Add(15*time.Minute - time.Millisecond))
 			var nudges int
-			if err := s.db.QueryRow("SELECT COUNT(*) FROM router_events WHERE id='agent.notify'").Scan(&nudges); err != nil || nudges != 3 {
-				t.Fatalf("expected three durable nudges: %d %v", nudges, err)
+			if err := s.db.QueryRow("SELECT COUNT(*) FROM router_events WHERE id='agent.notify'").Scan(&nudges); err != nil || nudges != 2 {
+				t.Fatalf("expected two durable nudges: %d %v", nudges, err)
 			}
 			detail, err := s.Task(ctx, "demo", task.ID)
 			if err != nil || detail.Task.Handoff != nil || detail.Task.OwnerOrigin == nil || *detail.Task.OwnerOrigin != origin {
-				t.Fatalf("ownership moved before 20 minutes: %+v %v", detail, err)
+				t.Fatalf("ownership moved before 15 minutes: %+v %v", detail, err)
 			}
 			if err := s.SetTaskCheckoutBlock(ctx, "demo", task.ID, origin, "published branch unavailable"); err != nil {
 				t.Fatal(err)
 			}
-			tick(baseline.Add(20*time.Minute - time.Millisecond))
+			tick(baseline.Add(15*time.Minute - time.Millisecond))
 			tick(baseline.Add(time.Hour))
 			detail, err = s.Task(ctx, "demo", task.ID)
 			if err != nil || detail.Task.Handoff != nil || detail.Task.OwnerOrigin == nil || *detail.Task.OwnerOrigin != origin {

@@ -466,7 +466,7 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 				return nil, err
 			}
 			if source != nil && source.Status == "user_review" && source.CompletionOwner != nil {
-				return nil, fmt.Errorf("%w: finish this code review using task_finish_review", ErrTaskConflict)
+				return nil, fmt.Errorf("%w: finish this code review using task_finish_review, or release it with task_release if you cannot review it", ErrTaskConflict)
 			}
 			// Preserve the obsolete review without letting a later source completion
 			// reuse its ordinary closure as a code-review verdict.

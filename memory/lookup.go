@@ -223,3 +223,34 @@ func fetchCurrentIDs(ctx context.Context, gateway ScopedLookupTransport, results
 	}
 	return results, readErr, nil
 }
+
+// GetPreferredCurrentIDs resolves IDs in the selected scope first, then looks
+// for the ones missing there in every other scope the caller may read. The
+// selected scope still decides a prefix that matches records in several scopes.
+func GetPreferredCurrentIDs(ctx context.Context, gateway LookupTransport, project string, ids []string) ([]LookupResult, error) {
+	results, readErr := GetScopedCurrentIDs(ctx, gateway, project, ids)
+	if results == nil {
+		return nil, readErr
+	}
+	var missing []string
+	for _, result := range results {
+		if result.Error == lookupMissing {
+			missing = append(missing, result.Input)
+		}
+	}
+	if len(missing) == 0 {
+		return results, readErr
+	}
+	found, err := GetCurrentIDs(ctx, gateway, missing)
+	if err != nil {
+		return results, errors.Join(readErr, err)
+	}
+	next := 0
+	for i := range results {
+		if results[i].Error == lookupMissing {
+			results[i] = found[next]
+			next++
+		}
+	}
+	return results, readErr
+}

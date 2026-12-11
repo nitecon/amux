@@ -568,3 +568,33 @@ func TestTaskConversationsCarryOwnerReportedHostname(t *testing.T) {
 		t.Fatalf("reported host %+v %v", items, err)
 	}
 }
+
+func TestOwnerHandoffOnlyOnChange(t *testing.T) {
+	ctx := t.Context()
+	s := taskStore(t)
+	task := makeTask(t, s, nil)
+	owner := taskActor()
+	c, err := s.CreateConversation(ctx, "tasks", task.ID, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	changed := *owner
+	changed.InstanceID = uuid.NewString()
+	for _, next := range []agent.Origin{*owner, *owner, changed} {
+		if err := appendOwnerHandoff(ctx, tx, c.ID, "native", *owner, next, "owner_changed", "", time.Now().UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_events WHERE conversation_id=?", c.ID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("got %d handoffs for one ownership change", count)
+	}
+}

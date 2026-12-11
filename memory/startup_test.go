@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -86,16 +87,16 @@ func TestTurnRecallUsesOriginalPromptAndBounds(t *testing.T) {
 		}
 		return &RetrievalResponse{Results: []RetrievalResult{{Memory: storage.GatewayMemory{ProjectIdent: project, Content: strings.Repeat("界", 8000)}}}}, nil
 	})
-	got := TurnRecall(t.Context(), transport, "project", "  original prompt\n")
-	if calls != 1 || len(got) > 10000 || !utf8.ValidString(got) || got == "" {
+	got, err := TurnRecall(t.Context(), transport, "project", "  original prompt\n")
+	if err != nil || calls != 1 || len(got) > 10000 || !utf8.ValidString(got) || got == "" {
 		t.Fatalf("calls=%d bytes=%d valid=%v", calls, len(got), utf8.ValidString(got))
 	}
-	if TurnRecall(t.Context(), transport, "project", " \n") != "" || calls != 1 {
+	if got, err := TurnRecall(t.Context(), transport, "project", " \n"); got != "" || err != nil || calls != 1 {
 		t.Fatal("empty prompt queried retrieval")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if TurnRecall(ctx, transport, "project", "query") != "" || calls != 1 {
+	if got, err := TurnRecall(ctx, transport, "project", "query"); got != "" || err != nil || calls != 1 {
 		t.Fatal("canceled turn queried retrieval")
 	}
 }
@@ -125,7 +126,13 @@ func TestTurnRecallCancellationAndResultLimit(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan string, 1)
-	go func() { done <- TurnRecall(ctx, blocking, "project", "prompt") }()
+	go func() {
+		got, err := TurnRecall(ctx, blocking, "project", "prompt")
+		if err != nil {
+			got = "canceled turn reported: " + err.Error()
+		}
+		done <- got
+	}()
 	<-started
 	cancel()
 	if got := <-done; got != "" {
@@ -138,7 +145,7 @@ func TestTurnRecallCancellationAndResultLimit(t *testing.T) {
 		}
 		return &RetrievalResponse{Results: results}, nil
 	})
-	got := TurnRecall(t.Context(), many, "project", "prompt")
+	got, _ := TurnRecall(t.Context(), many, "project", "prompt")
 	if !strings.Contains(got, "result-4") || strings.Contains(got, "result-5") {
 		t.Fatalf("result limit: %q", got)
 	}
@@ -180,4 +187,34 @@ func TestFormatRecallIncludesNativeGraphDistance(t *testing.T) {
 	if got != "[bound project: demo] [neighbor=supports@2] related current record\n" {
 		t.Fatalf("graph recall=%q", got)
 	}
+}
+
+func TestTurnRecallReportsFailureAndExceededBudget(t *testing.T) {
+	failed := recallTransport(func(context.Context, string, RetrievalRequest) (*RetrievalResponse, error) {
+		return nil, errors.New("offline")
+	})
+	if got, err := TurnRecall(t.Context(), failed, "project", "prompt"); got != "" || err == nil || !strings.Contains(err.Error(), "offline") {
+		t.Fatalf("failed recall = %q, %v", got, err)
+	}
+	empty := recallTransport(func(context.Context, string, RetrievalRequest) (*RetrievalResponse, error) { return nil, nil })
+	if got, err := TurnRecall(t.Context(), empty, "project", "prompt"); got != "" || err == nil {
+		t.Fatalf("missing response = %q, %v", got, err)
+	}
+	none := recallTransport(func(context.Context, string, RetrievalRequest) (*RetrievalResponse, error) {
+		return &RetrievalResponse{}, nil
+	})
+	if got, err := TurnRecall(t.Context(), none, "project", "prompt"); got != "" || err != nil {
+		t.Fatalf("no matching memories must not be a failure: %q, %v", got, err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		slow := recallTransport(func(ctx context.Context, _ string, _ RetrievalRequest) (*RetrievalResponse, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		start := time.Now()
+		got, err := TurnRecall(t.Context(), slow, "project", "prompt")
+		if got != "" || err == nil || !strings.Contains(err.Error(), "budget") || time.Since(start) != recallBudget {
+			t.Fatalf("slow recall = %q, %v after %s", got, err, time.Since(start))
+		}
+	})
 }

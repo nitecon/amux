@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"math"
@@ -9,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nitecon/amux/storage"
 )
@@ -425,5 +427,73 @@ func TestNativeSearchVectorRejectsIncompatibleAndNonfiniteData(t *testing.T) {
 	vector[0] = float32(math.NaN())
 	if _, err := encodeSearchVector(vector); err == nil {
 		t.Fatal("accepted nonfinite embedding")
+	}
+}
+
+func TestSearchProjectionIsReusedOnlyWhileTheRecordIsUnchanged(t *testing.T) {
+	record := storage.GatewayMemory{ID: "projection-reuse", ProjectIdent: "alpha", ServerRevision: 1, Content: "body", MemoryType: "user", Tags: []string{"one"}}
+	now := time.Now()
+	_, state, key, err := cachedSearchRecord(record, now)
+	if err != nil || state.ConceptType != "user" || state.Superseded || state.Stale {
+		t.Fatalf("first projection %+v %v", state, err)
+	}
+	// Mark the stored entry so reuse is observable.
+	searchProjections.Lock()
+	entry := searchProjections.records[record.ID]
+	entry.state.Superseded, entry.staleAfter = true, now.Add(time.Hour).Format(time.RFC3339)
+	searchProjections.records[record.ID] = entry
+	searchProjections.Unlock()
+	_, state, again, err := cachedSearchRecord(record, now)
+	if err != nil || again != key || !state.Superseded || state.Stale {
+		t.Fatalf("unchanged record was projected again: %+v %v", state, err)
+	}
+	if hidden, err := currentSuperseded(record); err != nil || !hidden {
+		t.Fatalf("listing did not reuse the projection: %v %v", hidden, err)
+	}
+	if _, state, _, _ = cachedSearchRecord(record, now.Add(2*time.Hour)); !state.Stale {
+		t.Fatal("staleness must follow the search time, not the cached projection")
+	}
+	changes := map[string]func(*storage.GatewayMemory){
+		"type":       func(r *storage.GatewayMemory) { r.MemoryType = "project" },
+		"content":    func(r *storage.GatewayMemory) { r.Content = "other" },
+		"tags":       func(r *storage.GatewayMemory) { r.Tags = []string{"on", "e"} },
+		"revision":   func(r *storage.GatewayMemory) { r.ServerRevision = 2 },
+		"project":    func(r *storage.GatewayMemory) { r.ProjectIdent = "beta" },
+		"provenance": func(r *storage.GatewayMemory) { r.Provenance = map[string]any{"note": "changed"} },
+	}
+	for name, change := range changes {
+		changed := record
+		change(&changed)
+		if hidden, err := currentSuperseded(changed); err != nil || hidden {
+			t.Fatalf("%s change reused a stale projection: %v %v", name, hidden, err)
+		}
+	}
+	changed := record
+	changed.MemoryType = "project"
+	if _, state, other, err := cachedSearchRecord(changed, now); err != nil || other == key || state.Superseded || state.ConceptType != "project" {
+		t.Fatalf("changed record reused the projection: %+v %v", state, err)
+	}
+	pruneSearchProjections(map[string]storage.GatewayMemory{})
+	searchProjections.Lock()
+	_, kept := searchProjections.records[record.ID]
+	searchProjections.Unlock()
+	if kept {
+		t.Fatal("projection of a removed record was kept")
+	}
+}
+
+func TestCachedGraphEdgesFollowTheCorpus(t *testing.T) {
+	first, err := cachedGraphEdges(t.Context(), [sha256.Size]byte{1}, nil)
+	if err != nil || first == nil {
+		t.Fatalf("edges %v %v", first, err)
+	}
+	searchProjections.Lock()
+	searchProjections.edges = []GraphEdge{{ID: "marker"}}
+	searchProjections.Unlock()
+	if same, _ := cachedGraphEdges(t.Context(), [sha256.Size]byte{1}, nil); len(same) != 1 || same[0].ID != "marker" {
+		t.Fatalf("unchanged corpus projected its edges again: %+v", same)
+	}
+	if other, _ := cachedGraphEdges(t.Context(), [sha256.Size]byte{2}, nil); len(other) != 0 {
+		t.Fatalf("changed corpus reused edges: %+v", other)
 	}
 }

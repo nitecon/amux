@@ -148,6 +148,7 @@ To run the server itself without a desktop, see the
 | Choose how agents publish work | Direct commit and push, or a pull request per task, under **Work submission settings**. |
 | Turn automatic reviews on or off | **Server plugin settings** in the desktop app. |
 | Run a saved task on a cron schedule | `amux schedule add`. See [scheduled tasks](docs/Operations.md#scheduled-tasks). |
+| Create, list, answer, park, or close tasks from a shell | `amux tasks`. See [tasks from the command line](docs/gateway-cli.md#tasks-from-the-command-line). |
 | Host a server for a team | [Deployment guide](deploy/README.md): systemd, Docker, and mTLS enrollment. |
 
 ## How it fits together

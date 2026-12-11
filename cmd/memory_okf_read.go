@@ -91,7 +91,7 @@ func memoryOKFReadCommands() []*cli.Command {
 			if direction == "" {
 				return fmt.Errorf("invalid graph direction %q", cmd.String("direction"))
 			}
-			project, err := commandMemoryProject(cmd)
+			project, err := commandMemoryProject(ctx, cmd)
 			if err != nil {
 				return err
 			}
