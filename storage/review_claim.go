@@ -99,7 +99,7 @@ func ensureReviewer(ctx context.Context, tx *sql.Tx, task *Task, origin *agent.O
 		if candidate.presence.ProjectIdent != task.ProjectIdent {
 			continue
 		}
-		eligible, err := assignmentEligible(ctx, tx, *task, candidate)
+		eligible, err := candidateEligible(ctx, tx, *task, candidate, true)
 		if err != nil {
 			return err
 		}

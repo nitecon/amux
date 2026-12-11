@@ -299,6 +299,10 @@ func queuedAssignmentTasks(ctx context.Context, q queryer, project, session stri
 }
 
 func assignmentEligible(ctx context.Context, q queryer, task Task, candidate assignmentCandidate) (bool, error) {
+	return candidateEligible(ctx, q, task, candidate, false)
+}
+
+func candidateEligible(ctx context.Context, q queryer, task Task, candidate assignmentCandidate, allowReviewFallback bool) (bool, error) {
 	if task.Status != "todo" ||
 		(task.OwnerAgentID != nil && task.OwnerOrigin == nil) ||
 		task.Routing == nil || !json.Valid(task.Routing) {
@@ -332,15 +336,12 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	if !taskplatform.Matches(task.Labels, candidate.origin.OS) {
 		return false, nil
 	}
-	// Automatic assignment waits for a preferred reviewer that is online. An
-	// excluded session reviews only when it is the project's sole session, and a
-	// wrong-provider session only when no preferred reviewer is online.
 	rank, err := reviewRank(ctx, q, &task, candidate.origin)
 	if err != nil {
 		return false, err
 	}
 	if rank != (reviewPreference{}) {
-		if !candidate.presence.ReviewContextClear {
+		if !allowReviewFallback || !candidate.presence.ReviewContextClear {
 			return false, nil
 		}
 		rows, err := q.QueryContext(ctx, `SELECT DISTINCT session_id,provider FROM amux_presence_agents

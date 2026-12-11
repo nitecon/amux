@@ -254,3 +254,28 @@ func TestReviewAssignmentMultiProjectBusyAndConcurrentTicksDoNotDuplicate(t *tes
 		t.Fatalf("concurrent ticks left duplicate/missing review claims: count=%d err=%v", duplicateClaims, err)
 	}
 }
+
+func TestAutomaticReviewAssignmentRejectsIneligibleSoleSession(t *testing.T) {
+	actor := taskActor()
+	for _, tc := range []struct{ name, label string }{
+		{"excluded session", "review-exclude:" + actor.SessionID},
+		{"provider mismatch", "review-provider:claude"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := taskStore(t)
+			ctx := context.Background()
+			now := time.UnixMilli(1_800_000_000_000)
+			task := reviewAssignmentTask(t, s, tc.label)
+			idle := idleAssignmentAgent("tasks", *actor, now)
+			idle.ReviewContextClear = true
+			reportAssignmentPresence(t, s, now, "workers", 1, idle)
+			if err := s.ReconcileRouterAssignmentsWithRegistry(ctx, nativeDeliveryRegistry(t), assignmentClock(now.UnixMilli())); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Task(ctx, "tasks", task.ID)
+			if err != nil || got == nil || got.Task.Status != "todo" || got.Task.OwnerOrigin != nil || got.Task.OwnerAgentID != nil {
+				t.Fatalf("review with only an ineligible session must stay unowned: %+v, %v", got, err)
+			}
+		})
+	}
+}

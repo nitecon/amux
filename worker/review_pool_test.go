@@ -47,7 +47,7 @@ func (s *reviewPoolSession) Close() error {
 	return nil
 }
 
-func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
+func TestRunPoolLeavesOwnReviewQueuedWithFreshContext(t *testing.T) {
 	setupStarted := time.Now()
 	ctx := t.Context()
 
@@ -132,7 +132,7 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 	var reviewStarted time.Time
 	defer func() {
 		if !reviewStarted.IsZero() {
-			t.Logf("fallback review phase: %s", time.Since(reviewStarted))
+			t.Logf("review assignment phase: %s", time.Since(reviewStarted))
 		} else {
 			t.Logf("source phase: %s", time.Since(sourceStarted))
 		}
@@ -216,57 +216,12 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 		return hasOneLiveFreshReviewPresence(presence), err
 	})
 
-	// One eligible Codex slot is the source contributor and misses the preferred
-	// Claude provider. Its fresh-context capability allows it to take fallback.
 	if err = remote.ReconcileAssignments(ctx, time.Now().Add(31*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor("one fallback review claimed", func() (bool, error) {
-		for i := range reviews {
-			current, err := remote.Task(ctx, pool.Project, reviews[i].ID)
-			if err != nil {
-				return false, err
-			}
-			reviews[i] = current.Task
-		}
-		claimed := 0
-		for _, review := range reviews {
-			if review.Status == "in_progress" && review.OwnerOrigin != nil && review.OwnerOrigin.SessionID == sourceDetail.Task.OwnerOrigin.SessionID {
-				claimed++
-			}
-		}
-		return claimed == 1, nil
-	})
-	claimed := 0
-	var reviewTask storage.Task
-	for _, review := range reviews {
-		if review.Status == "in_progress" {
-			claimed++
-			reviewTask = review
-		}
-	}
-	if claimed != 1 {
-		t.Fatalf("reviews after one scheduler tick = %+v; want exactly one claimed", reviews)
-	}
-	reviewRun := receiveReviewPoolRun(t, ctx, opened, poolDone, &poolErr, "fallback review provider prompt")
-	waitReviewPoolPrompt(t, ctx, reviewRun.prompt, poolDone, &poolErr, "fallback review")
-	if sourceRun.run.ID == reviewRun.run.ID || sourceRun.run.ConversationID == reviewRun.run.ConversationID {
-		t.Fatalf("review reused source run/conversation: source=%+v review=%+v", sourceRun.run, reviewRun.run)
-	}
-	currentReview, err := remote.Task(ctx, pool.Project, reviewTask.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = remote.FinishSubmissionReview(ctx, pool.Project, reviewTask.ID, "approved", "Verified the fixture commit.", nil, currentReview.Task.OwnerOrigin); err != nil {
-		t.Fatal(err)
-	}
-	parent, err := remote.Task(ctx, pool.Project, source.ID)
-	if err != nil || parent.Task.Status != "done" {
-		t.Fatalf("fallback review did not close the software task: %+v %v", parent, err)
-	}
-	children, err := remote.TaskReviewChildren(ctx, pool.Project, reviewTask.ID)
-	if err != nil || len(children) != 0 {
-		t.Fatalf("completed review task has recursive review children %+v, err = %v", children, err)
+	queued, err := remote.Task(ctx, pool.Project, reviews[0].ID)
+	if err != nil || queued == nil || queued.Task.Status != "todo" || queued.Task.OwnerOrigin != nil || queued.Task.OwnerAgentID != nil {
+		t.Fatalf("automatic assignment to contributor: review=%+v err=%v", queued, err)
 	}
 }
 
