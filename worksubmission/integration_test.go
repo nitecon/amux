@@ -508,6 +508,10 @@ func TestExternalIntegrationEvaluatedOnce(t *testing.T) {
 				}
 				return result
 			}
+			// A contributor may take the review only as the sole live session with a fresh context.
+			if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: author.SessionID, Sequence: 1, Agents: []storage.PresenceAgent{{ProjectIdent: "demo", Origin: author, ReviewContextClear: true}}}); err != nil {
+				t.Fatal(err)
+			}
 			if result := invoke("task_claim", map[string]any{}); result.IsError {
 				t.Fatal(result)
 			}

@@ -492,13 +492,7 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status=?,owner_agent_id=?,owner_origin_json=?,started_at=?,updated_at=? WHERE id=? AND project_ident=?", status, ownerID, ownerJSON, started, time.Now().UnixMilli(), id, t.ProjectIdent); err != nil {
 		return nil, err
 	}
-	// Imported release triggers predate stalled. Preserve those triggers while
-	// applying the same exact-execution guard to this new active state.
-	if status == "todo" && t.Status == "stalled" && actor != nil {
-		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO assignment_releases(task_id,session_id,instance_id) VALUES(?,?,?)", t.ID, actor.SessionID, actor.InstanceID); err != nil {
-			return nil, err
-		}
-	}
+
 	// A reviewer that releases a review is not offered that review again.
 	if exclude := "review-exclude:"; status == "todo" && actor != nil && t.OwnerOrigin != nil && hasLabel(t.Labels, "task-review") {
 		labels := t.Labels
@@ -509,6 +503,13 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 		}
 		raw, _ := json.Marshal(labels)
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET labels=? WHERE id=?", string(raw), t.ID); err != nil {
+			return nil, err
+		}
+	}
+	// Updating review labels clears older release records. Record this release
+	// after all task edits, including releases from the stalled state.
+	if status == "todo" && actor != nil && t.OwnerOrigin != nil && *t.OwnerOrigin == *actor {
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO assignment_releases(task_id,session_id,instance_id) VALUES(?,?,?)", t.ID, actor.SessionID, actor.InstanceID); err != nil {
 			return nil, err
 		}
 	}
@@ -715,6 +716,9 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 			if err := answerTaskQuestion(ctx, tx, id, questionID, result.ID, result.CreatedAt); err != nil {
 				return err
 			}
+			if err := queueAnsweredTask(ctx, tx, t, result); err != nil {
+				return err
+			}
 		}
 		if delegation, err := delegationBySource(ctx, tx, project, id); err != nil {
 			return err
@@ -734,5 +738,8 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 		}
 		return nil
 	})
+	if err == nil && questionID != "" {
+		s.wakeConversations()
+	}
 	return result, err
 }
