@@ -135,10 +135,12 @@ func TestOwnedFollowUpPreservesWorkAndRequiresPublishedHead(t *testing.T) {
 	lease.Close()
 	check()
 	// A checkout that only moved ahead of its published branch starts too.
-	fixtureGit(t, path, "stash", "push", "--include-untracked")
+	// Windows runners default to core.autocrlf=true, which would rewrite the
+	// restored files; the fixture must hand back the exact pending bytes.
+	fixtureGit(t, path, "-c", "core.autocrlf=false", "stash", "push", "--include-untracked")
 	fixtureGit(t, path, "merge", "--ff-only", "origin/"+request.Branch)
 	fixtureGit(t, path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "local advance")
-	fixtureGit(t, path, "stash", "pop", "--index")
+	fixtureGit(t, path, "-c", "core.autocrlf=false", "stash", "pop", "--index")
 	if head, err = gitValue(ctx, path, "rev-parse", "HEAD"); err != nil {
 		t.Fatal(err)
 	}
