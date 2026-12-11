@@ -5,18 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 
 	"github.com/nitecon/amux/config"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 )
-
-func taskScheduleClient() (*gatewayclient.Client, error) {
-	settings := config.Get()
-	client, _, err := gatewayclient.NewForProfile(settings.GatewayEndpoint, settings.EnrolledProfile, os.Getenv(settings.APIKeyEnv))
-	return client, err
-}
 
 // taskScheduleError names the cause of the statuses the schedule routes
 // return, since transport errors carry no response text.
@@ -35,7 +28,7 @@ func taskScheduleError(err error) error {
 }
 
 func TaskSchedules(ctx context.Context, project string) ([]storage.TaskSchedule, error) {
-	client, err := taskScheduleClient()
+	client, err := configuredGatewayClient(config.Get())
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +43,7 @@ func CreateTaskSchedule(ctx context.Context, project string, input storage.TaskS
 	if err != nil {
 		return nil, err
 	}
-	client, err := taskScheduleClient()
+	client, err := configuredGatewayClient(config.Get())
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +52,7 @@ func CreateTaskSchedule(ctx context.Context, project string, input storage.TaskS
 }
 
 func SetTaskScheduleEnabled(ctx context.Context, project, name string, enabled bool) (*storage.TaskSchedule, error) {
-	client, err := taskScheduleClient()
+	client, err := configuredGatewayClient(config.Get())
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +61,7 @@ func SetTaskScheduleEnabled(ctx context.Context, project, name string, enabled b
 }
 
 func DeleteTaskSchedule(ctx context.Context, project, name string) error {
-	client, err := taskScheduleClient()
+	client, err := configuredGatewayClient(config.Get())
 	if err != nil {
 		return err
 	}
@@ -76,7 +69,7 @@ func DeleteTaskSchedule(ctx context.Context, project, name string) error {
 }
 
 func TaskScheduleRuns(ctx context.Context, project, name string, limit int) ([]storage.TaskScheduleRun, error) {
-	client, err := taskScheduleClient()
+	client, err := configuredGatewayClient(config.Get())
 	if err != nil {
 		return nil, err
 	}

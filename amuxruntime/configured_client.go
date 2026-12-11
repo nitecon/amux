@@ -40,6 +40,11 @@ type configuredPoolExit struct {
 	err error
 }
 
+func configuredGatewayClient(settings config.Client) (*gatewayclient.Client, error) {
+	client, _, err := gatewayclient.NewForProfile(settings.GatewayEndpoint, settings.EnrolledProfile, os.Getenv(settings.APIKeyEnv))
+	return client, err
+}
+
 func runConfiguredClient(parent context.Context, path, state string, stdout, stderr io.Writer) error {
 	owner, err := gateway.LockProfile(path)
 	if err != nil {
@@ -82,7 +87,7 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 		}
 		defer stopGateway()
 	}
-	client, _, err := gatewayclient.NewForProfile(settings.GatewayEndpoint, settings.EnrolledProfile, os.Getenv(settings.APIKeyEnv))
+	client, err := configuredGatewayClient(settings)
 	if err != nil {
 		return err
 	}
