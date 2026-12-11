@@ -30,12 +30,7 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 	defer host.Close()
 	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
 
-	origin := t.TempDir()
-	runGit(t, origin, "init", "--bare", "--initial-branch=main")
-	runGit(t, pool.Directory, "symbolic-ref", "HEAD", "refs/heads/main")
-	runGit(t, pool.Directory, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
-	runGit(t, pool.Directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "initial commit")
-	runGit(t, pool.Directory, "push", "origin", "main")
+	setupCheckoutOrigin(t, pool.Directory)
 	task, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "use a worktree", Reporter: "test"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -264,5 +259,80 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	priorBinding.BaseBranch, priorBinding.IntegrationTarget = "main", "main"
 	if err != nil || recorded == nil || *recorded != priorBinding {
 		t.Fatalf("large repository policy changed an existing branch binding: %+v, %v", recorded, err)
+	}
+}
+
+func setupCheckoutOrigin(t *testing.T, directory string) {
+	t.Helper()
+	origin := t.TempDir()
+	runGit(t, origin, "init", "--bare", "--initial-branch=main")
+	runGit(t, directory, "symbolic-ref", "HEAD", "refs/heads/main")
+	runGit(t, directory, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
+	runGit(t, directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "initial commit")
+	runGit(t, directory, "push", "origin", "main")
+}
+
+type checkoutTestTransport func(*http.Request) (*http.Response, error)
+
+func (f checkoutTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestMissingCheckoutEvidenceRecordsBlockWithoutQuestion(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	attempt, stop := context.WithCancel(ctx)
+	defer stop()
+	bindingStatus := 0
+	transport := checkoutTestTransport(func(r *http.Request) (*http.Response, error) {
+		// The next task read starts the retry, after the worker's question decision.
+		if bindingStatus != 0 && r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/tasks/") {
+			stop()
+			return nil, context.Canceled
+		}
+		resp, err := http.DefaultTransport.RoundTrip(r)
+		if err == nil && r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/checkout-binding") {
+			bindingStatus = resp.StatusCode
+		}
+		return resp, err
+	})
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", true, transport)
+	defer remote.Close()
+	defer local.Close()
+	defer host.Close()
+	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	setupCheckoutOrigin(t, pool.Directory)
+	parent, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "Completed software work", Reporter: "test"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.UpdateTaskWorkflow(ctx, pool.Project, parent.ID, storage.TaskWorkflowUpdate{
+		Status: "done", Changeset: json.RawMessage(`["main.go"]`), Policy: storage.TaskTransitionPolicy{HumanRequest: true},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	child, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "Follow up", ParentID: &parent.ID, Reporter: "test"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.TransitionTask(ctx, pool.Project, child.ID, "in_progress", &slot.Owner); err != nil {
+		t.Fatal(err)
+	}
+	run := storage.WorkerRun{Project: pool.Project, Owner: slot.Owner, Directory: pool.Directory}
+	if _, err := waitForTaskCheckout(attempt, client, &run, child.ID, nil); !errors.Is(err, context.Canceled) || bindingStatus != http.StatusUnprocessableEntity {
+		t.Fatalf("expected retry after missing checkout evidence, got binding status %d and error %v", bindingStatus, err)
+	}
+	detail, err := remote.Task(ctx, pool.Project, child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := storage.ErrTaskCheckoutEvidence.Error() + ": completed software parent task " + parent.ID + " has no verifiable published submission"
+	if block := detail.Task.CheckoutBlock; block == nil || *block != want {
+		t.Fatalf("expected missing evidence block %q, got task %+v", want, detail.Task)
+	}
+	questions, err := remote.OpenTaskQuestions(ctx, pool.Project)
+	if err != nil || len(questions) != 0 || detail.Task.WaitingOnUser {
+		t.Fatalf("missing evidence prompted the user: waiting=%v questions=%+v err=%v", detail.Task.WaitingOnUser, questions, err)
 	}
 }
