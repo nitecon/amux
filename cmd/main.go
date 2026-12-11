@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -13,6 +15,7 @@ import (
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/providers/process"
+	"github.com/nitecon/amux/tools"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/urfave/cli/v3"
@@ -40,9 +43,19 @@ func main() {
 	}
 	root := newCommand()
 	if err := root.Run(ctx, splitToolsShortValues(root, os.Args)); err != nil {
-		log.Error().Err(err).Msg("amux")
+		reportCommandError(root.ErrWriter, err)
 		os.Exit(1)
 	}
+}
+
+func reportCommandError(writer io.Writer, err error) {
+	var ambiguous *tools.AmbiguousResourceError
+	if errors.As(err, &ambiguous) {
+		// Candidate URIs must remain verbatim so Windows paths can be copied back.
+		fmt.Fprintln(writer, err)
+		return
+	}
+	log.Error().Err(err).Msg("amux")
 }
 
 func newCommand() *cli.Command {
