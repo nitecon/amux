@@ -43,3 +43,15 @@ func parseOperation(ctx context.Context, cmd *cli.Command, args []string) ([]str
 	}
 	return cmd.Args().Slice(), nil
 }
+
+func hasCommandHelp(args []string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			return false
+		}
+		if arg == "--help" || arg == "-h" {
+			return true
+		}
+	}
+	return false
+}

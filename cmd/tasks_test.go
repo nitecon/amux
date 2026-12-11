@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nitecon/amux/config"
@@ -63,8 +65,8 @@ func TestTasksCommandsRealGateway(t *testing.T) {
 		t.Fatalf("listed=%+v", listed)
 	}
 	var comment storage.TaskComment
-	run(&comment, "comment", "--project", "alpha", created.ID, "Looks right")
-	if comment.Content != "Looks right" || comment.AuthorType != "user" {
+	run(&comment, "comment", "--project", "alpha", created.ID, "--", "--literal")
+	if comment.Content != "--literal" || comment.AuthorType != "user" {
 		t.Fatalf("comment=%+v", comment)
 	}
 	var parked, resumed, closed storage.Task
@@ -133,6 +135,48 @@ func TestTasksCommandsRealGateway(t *testing.T) {
 	}
 	if _, _, err = runTextCommand(t, []string{"tasks", "list"}, ""); err == nil {
 		t.Fatal("list without a resolvable project succeeded")
+	}
+}
+
+func TestTasksHelpWithoutGateway(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	out, _, err := runTextCommand(t, []string{"tasks", "list", "--help"}, "")
+	if err != nil || !strings.Contains(out, "--status") || !strings.Contains(out, "--project") {
+		t.Fatalf("help=%q err=%v", out, err)
+	}
+}
+
+func TestTasksCommentRejectsUnknownFlagsAndDoesNotReplayFailures(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AMUX_AGENT_SESSION_ID", "")
+	t.Setenv("AMUX_AGENT_INSTANCE_ID", "")
+	t.Setenv("AMUX_TASKS_TEST_KEY", "private-key")
+	var calls atomic.Int32
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/comments") {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+		}
+		http.Error(w, "credential=server-secret", http.StatusInternalServerError)
+	}))
+	defer host.Close()
+	if err := config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: host.URL, APIKeyEnv: "AMUX_TASKS_TEST_KEY"}); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"tasks", "comment", "--project", "alpha", "cccccccc-cccc-4ccc-8ccc-cccccccccccc"}
+	if _, _, err := runTextCommand(t, append(args, "--unknown"), ""); err == nil || calls.Load() != 0 {
+		t.Fatalf("unknown flag: err=%v requests=%d", err, calls.Load())
+	}
+	out, diag, err := runTextCommand(t, append(args, "hello"), "")
+	if err == nil || !strings.Contains(err.Error(), "HTTP 500") || calls.Load() != 1 {
+		t.Fatalf("failed comment: err=%v requests=%d", err, calls.Load())
+	}
+	if out != "" || strings.Contains(err.Error()+diag, "server-secret") {
+		t.Fatalf("failed comment exposed response: stdout=%q stderr=%q err=%v", out, diag, err)
 	}
 }
 

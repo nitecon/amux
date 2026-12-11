@@ -18,7 +18,7 @@ import (
 
 func runMessages(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	usage := "usage: amux messages [--gateway-url URL|--server URL] [--enrolled-profile PATH] [--project IDENT] [--api-key-env NAME] list [--limit N] [--offset N] | get ID | send [--subject TEXT] [--] BODY"
-	if hasTaskHelp(args) {
+	if hasCommandHelp(args) {
 		_, _ = fmt.Fprintln(stderr, usage)
 		return nil
 	}
