@@ -211,17 +211,18 @@ func (s *Store) OpenTaskQuestions(ctx context.Context, project string) ([]TaskQu
 	return result, rows.Err()
 }
 
-// repeatedTaskQuestion finds an earlier identical question that makes asking
-// again unnecessary: one that is still open, or one the user already answered
-// for a previous owner, returned with that answer.
+// repeatedTaskQuestion finds the latest identical question on the task when it
+// makes a new one unnecessary: it is still open, the state machine closed it
+// unanswered (it reopens for the current owner), or the user decided it for a
+// previous owner or after it was closed (returned with that answer).
 func repeatedTaskQuestion(ctx context.Context, q queryer, t *Task, question, options string, actor *agent.Origin) (*TaskQuestion, error) {
 	prior := TaskQuestion{TaskID: t.ID, ProjectIdent: t.ProjectIdent, TaskTitle: t.Title, Question: question}
 	var origin, closer, answer string
-	var open bool
-	err := q.QueryRowContext(ctx, `SELECT q.id,q.comment_id,COALESCE(q.origin_json,''),q.created_at,q.answered_at IS NULL,COALESCE(c.author_type,''),COALESCE(c.content,'')
+	var open, late bool
+	err := q.QueryRowContext(ctx, `SELECT q.id,q.comment_id,COALESCE(q.origin_json,''),q.created_at,q.answered_at IS NULL,COALESCE(c.author_type,''),COALESCE(c.content,''),COALESCE(c.created_at>q.answered_at,0)
  FROM task_questions q LEFT JOIN task_comments c ON c.id=q.answer_comment_id
  WHERE q.task_id=? AND q.question=? AND q.options_json=? ORDER BY q.created_at DESC,q.id DESC LIMIT 1`, t.ID, question, options).
-		Scan(&prior.ID, &prior.CommentID, &origin, &prior.CreatedAt, &open, &closer, &answer)
+		Scan(&prior.ID, &prior.CommentID, &origin, &prior.CreatedAt, &open, &closer, &answer, &late)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -230,11 +231,29 @@ func repeatedTaskQuestion(ctx context.Context, q queryer, t *Task, question, opt
 	}
 	_ = json.Unmarshal([]byte(origin), &prior.Origin)
 	_ = json.Unmarshal([]byte(options), &prior.Options)
-	if !open {
-		if closer != "user" || prior.Origin == nil || prior.Origin.SessionID == actor.SessionID {
-			return nil, nil
+	switch {
+	case open:
+	case closer == "system":
+		// The state machine closed this question unanswered and the cause still
+		// stands, so the same question reopens for the current owner. The close
+		// comment stays in the thread; the user is not prompted a second time.
+		owner, err := json.Marshal(actor)
+		if err != nil {
+			return nil, err
 		}
+		if _, err := insertTaskComment(ctx, q, t.ID, "amux", "system", "Question reopened because the current owner still needs this decision:\n> "+strings.ReplaceAll(question, "\n", "\n> "), nil, nil); err != nil {
+			return nil, err
+		}
+		if _, err := q.ExecContext(ctx, "UPDATE task_questions SET answered_at=NULL,answer_comment_id=NULL,origin_json=? WHERE id=?", string(owner), prior.ID); err != nil {
+			return nil, err
+		}
+		prior.Origin = actor
+	case closer == "user" && (late || prior.Origin == nil || prior.Origin.SessionID != actor.SessionID):
+		// The asker has not received this decision: it was given to a previous
+		// owner, or it arrived after the question had been closed.
 		prior.Answer = answer
+	default:
+		return nil, nil
 	}
 	return &prior, nil
 }
@@ -276,12 +295,14 @@ func closeStrandedTaskQuestions(ctx context.Context, tx *sql.Tx) error {
 		case item.owner == "":
 			reason = "returned to the queue"
 		}
+		// The close time is one millisecond before its comment so a user decision
+		// linked later is always newer than the close (see repeatedTaskQuestion).
 		note, err := insertTaskComment(ctx, tx, item.task, "amux", "system",
 			"Question closed without an answer because the task "+reason+":\n> "+strings.ReplaceAll(item.question, "\n", "\n> "), nil, nil)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE task_questions SET answered_at=?,answer_comment_id=? WHERE id=? AND answered_at IS NULL", note.CreatedAt, note.ID, item.id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE task_questions SET answered_at=?,answer_comment_id=? WHERE id=? AND answered_at IS NULL", note.CreatedAt-1, note.ID, item.id); err != nil {
 			return err
 		}
 	}

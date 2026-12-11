@@ -204,15 +204,18 @@ questions in the same transaction. Each closed question keeps its record and
 points at a system task comment stating the reason
 (`Question closed without an answer because the task …`), so it leaves the open
 list and the task stops reporting `waiting_on_user`. An answer submitted for a
-question closed this way is kept as a user comment and does not move the task;
-only a second user answer to the same question returns a conflict.
+question closed this way is posted as a user comment, recorded as that
+question's decision, and does not move the task; the close comment stays in the
+thread. A second user answer to any question returns a conflict.
 
-Asking is idempotent. `task_ask` with the same question and options as a
-question that is still open returns that question. After reassignment, a new
-owner that asks a question the user already answered for a previous owner
-receives that question with the earlier decision in `answer` and no new
-question is raised. The worker retries a checkout timeout six times, five
-seconds apart, before asking about it.
+Asking is idempotent per task, question and options. `task_ask` returns the
+existing question when it is still open. When the state machine closed it
+unanswered (for example the task was reassigned or released), the same question
+reopens for the current owner with a system comment, keeping its ID, so the user
+is not prompted twice. When the user already decided it for a previous owner, or
+decided it after it was closed, the asker receives that question with the
+decision in `answer` and nothing is asked. The worker retries a checkout timeout
+six times, five seconds apart, before asking about it.
 
 HTTP API routes for questions:
 

@@ -715,6 +715,12 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 			if err := answerTaskQuestion(ctx, tx, id, questionID, result.ID, result.CreatedAt); err != nil {
 				return err
 			}
+		} else if questionID != "" {
+			// A decision given after the state machine closed the question is still
+			// the decision for that question: the next asker receives it.
+			if _, err := tx.ExecContext(ctx, "UPDATE task_questions SET answer_comment_id=? WHERE id=? AND task_id=?", result.ID, questionID, id); err != nil {
+				return err
+			}
 		}
 		if delegation, err := delegationBySource(ctx, tx, project, id); err != nil {
 			return err
