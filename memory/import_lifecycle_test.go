@@ -1,8 +1,10 @@
 package memory
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -160,5 +162,40 @@ func TestImportedLifecycleIgnoresUnrecognizedCurrentMarker(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type storeLookupTransport struct{ applyFixtureTransport }
+
+func (f *storeLookupTransport) MemoryProjects(ctx context.Context) (*ProjectsResponse, error) {
+	return Projects(ctx, f.store)
+}
+
+func (f *storeLookupTransport) GetMemory(ctx context.Context, project, id string) (storage.GatewayMemory, error) {
+	return ReadCurrent(ctx, f.store, project, id)
+}
+
+func (f *storeLookupTransport) PushMemoriesWithSource(context.Context, string, PushSource, []PushItem) (*PushResponse, error) {
+	return nil, errors.New("lookup must not write")
+}
+
+func TestLookupResolvesProjectWithOnlySupersededImports(t *testing.T) {
+	store := searchFixtureStore(t)
+	item := importFixture("a36b4afa-be55-4436-8449-a9bb94df2372")
+	item.SnapshotJSON = strings.Replace(item.SnapshotJSON, `"superseded_by":null`, `"superseded_by":"next"`, 1)
+	item.SemanticHash = fmt.Sprintf("%x", sha256.Sum256([]byte(item.SnapshotJSON)))
+	if _, err := ImportCurrent(t.Context(), store, "alpha", ImportCurrentRequest{SourceNamespace: "source", SourceSHA256: strings.Repeat("a", 64), Memories: []ImportCurrentItem{item}}); err != nil {
+		t.Fatal(err)
+	}
+	gateway := &storeLookupTransport{applyFixtureTransport{store: store}}
+	projects, err := gateway.MemoryProjects(t.Context())
+	if err != nil || len(projects.Projects) != 1 || projects.Projects[0].MemoryCount != 0 {
+		t.Fatalf("projects %+v %v", projects, err)
+	}
+	for _, id := range []string{item.LegacyID, item.LegacyID[:8]} {
+		got, err := GetCurrentIDs(t.Context(), gateway, []string{id})
+		if err != nil || got[0].Memory == nil || got[0].Memory.ID != item.LegacyID || got[0].Memory.ProjectIdent != "alpha" {
+			t.Fatalf("lookup %q: %+v %v", id, got, err)
+		}
 	}
 }
