@@ -450,3 +450,46 @@ func TestGatewayClientAnswerTaskQuestionAcceptsQuotedAcknowledgement(t *testing.
 		t.Fatalf("answered task still waiting: %+v, %v", detail, err)
 	}
 }
+
+// Amux housekeeping asks about a closed task without an agent origin, so no
+// running task is marked waiting; the question is listed until answered.
+func TestGatewayHousekeepingQuestionOnlyOnClosedTask(t *testing.T) {
+	store, h := taskAPI(t)
+	ctx := context.Background()
+	actor := apiActor()
+	task, err := store.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Finished work", Reporter: actor.SessionID, RootReason: stringPtr("user-directed"), Details: stringPtr("Exercise housekeeping questions")}, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ApplyTaskTransition(ctx, "tasks", task.ID, "in_progress", actor, storage.TaskTransitionPolicy{}); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	client, err := gatewayclient.New(srv.URL, "task-key", srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.AskTaskQuestion(ctx, "tasks", task.ID, "Keep the worktree?", nil, nil); err == nil {
+		t.Fatal("housekeeping question accepted on a running task")
+	}
+	if _, err := client.CloseTask(ctx, "tasks", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.AskTaskQuestion(ctx, "tasks", task.ID, "Keep the worktree?", []string{"Keep this worktree"}, nil); err != nil {
+		t.Fatalf("housekeeping question rejected on a closed task: %v", err)
+	}
+	open, err := client.OpenTaskQuestions(ctx)
+	if err != nil || len(open) != 1 || open[0].TaskID != task.ID || open[0].Origin != nil {
+		t.Fatalf("open questions = %+v, %v", open, err)
+	}
+	if _, err := client.AnswerTaskQuestion(ctx, "tasks", task.ID, open[0].ID, open[0].Question, "Keep this worktree"); err != nil {
+		t.Fatalf("answer rejected: %v", err)
+	}
+	if open, err = client.OpenTaskQuestions(ctx); err != nil || len(open) != 0 {
+		t.Fatalf("answered question still open: %+v, %v", open, err)
+	}
+	if detail, err := store.Task(ctx, "tasks", task.ID); err != nil || detail.Task.Status != "done" || detail.Task.WaitingOnUser {
+		t.Fatalf("closed task changed by its housekeeping question: %+v, %v", detail, err)
+	}
+}

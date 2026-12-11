@@ -166,6 +166,8 @@ func TestCleanupRejectsDeletedRemoteDespiteStaleTrackingRef(t *testing.T) {
 	project, root, path := managedFixture(t, taskOne)
 	remote := strings.TrimSpace(runGitTest(t, project, "remote", "get-url", "origin"))
 	branch := "amux/" + taskOne
+	commitFile(t, path, "feature", "published then deleted", "task work")
+	runGitTest(t, path, "push", "origin", branch)
 	runGitTest(t, remote, "update-ref", "-d", "refs/heads/"+branch)
 	client := testGateway(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/subtasks") {
@@ -308,13 +310,21 @@ func managedFixture(t *testing.T, task string) (checkout, root, path string) {
 	runGitTest(t, checkout, "checkout", "-b", "main")
 	runGitTest(t, checkout, "config", "user.name", "Test")
 	runGitTest(t, checkout, "config", "user.email", "test@example.invalid")
-	if err := os.WriteFile(filepath.Join(checkout, "file"), []byte("ok"), 0600); err != nil {
-		t.Fatal(err)
+	for name, content := range map[string]string{"file": "ok", ".gitignore": "target/\n"} {
+		if err := os.WriteFile(filepath.Join(checkout, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	runGitTest(t, checkout, "add", "file")
+	runGitTest(t, checkout, "add", "file", ".gitignore")
 	runGitTest(t, checkout, "commit", "-m", "initial")
 	runGitTest(t, checkout, "push", "--set-upstream", "origin", "main")
 	runGitTest(t, remote, "symbolic-ref", "HEAD", "refs/heads/main")
+	addManagedWorktree(t, checkout, path, task)
+	return checkout, root, path
+}
+
+func addManagedWorktree(t *testing.T, checkout, path, task string) {
+	t.Helper()
 	branch := "amux/" + task
 	runGitTest(t, checkout, "worktree", "add", "-b", branch, path, "main")
 	runGitTest(t, path, "push", "--set-upstream", "origin", branch)
@@ -322,7 +332,6 @@ func managedFixture(t *testing.T, task string) (checkout, root, path string) {
 	if err := os.WriteFile(filepath.Join(strings.TrimSpace(gitDir), "amux-managed-worktree"), []byte("managed\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	return checkout, root, path
 }
 
 func testGateway(t *testing.T, handler http.HandlerFunc) *gatewayclient.Client {

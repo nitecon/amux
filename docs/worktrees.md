@@ -213,25 +213,30 @@ authenticated change stream wakes cleanup on every connected client; startup,
 reconnect and five-minute reconciliation also cover machines that were offline
 at close. Cleanup runs without an agent or active pool slot.
 Remove a worktree only when it is no longer in use. Check that it
-has no uncommitted changes and that its commits are recoverable from a remote
-branch or the merged result. Retire the task branch only after a successful
-merge. Keep and report any worktree that still contains local-only work.
+has no uncommitted changes and that every commit is reachable from the live
+default branch, the live published task branch, or the verified merged result.
+Ignored files such as build output are disposable and never keep a worktree.
+Retire the task branch only after a successful merge. Keep any worktree that
+still contains local-only work.
 
 Automatic host reconciliation counts Amux-managed worktrees on the machine
 against the number of configured local agent slots, including idle slots. At
 two or more worktrees per slot, clean up closed-task worktrees whose changes are
-committed and recoverable remotely. For worktrees that need a decision, ask a
-cleanup question identifying their tasks, paths, and unpublished changes. With
+committed and recoverable remotely. A worktree needs a decision only when it
+holds uncommitted changes, an unfinished Git operation, or commits that exist
+nowhere else. Ask that question once, on the worktree's own closed task, as an
+Amux housekeeping question with no agent origin, so no running task waits on
+it. A marker in the worktree's Git directory records the asked head and status;
+Amux keeps the worktree and asks again only after either changes. With
 zero configured slots, completion cleanup still applies. Open tasks, User review
 tasks and parents with open descendants are preserved even under disk pressure.
-Execution and Git locks are temporary: retain the worktree and retry on a later
-pass without opening a user question on another task.
+Execution and Git locks and an unreachable remote are temporary: retain the
+worktree and retry on a later pass without a question.
 
 Use the same local checkout lock for startup and cleanup. Immediately before
 removal, recheck the task's completion conditions, execution leases, Git
 status, and recoverability of the exact commit. Keep unfamiliar worktrees,
-untracked user files, and in-progress Git operations for review. Deduplicate
-cleanup questions for an unchanged candidate set. The maintenance hook
+untracked user files, and in-progress Git operations for review. The maintenance hook
 removes local worktrees only. Before retiring a remote branch, the gateway
 checks open descendants and checkout, review, and integration dependencies. It coordinates retirement
 with new attachments. Git deletes only the expected remote tip. A worker

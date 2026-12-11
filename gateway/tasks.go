@@ -532,10 +532,6 @@ func (a *Gateway) askTaskQuestion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if origin == nil {
-		writeError(w, 400, "questions require complete agent origin headers")
-		return
-	}
 	var req *struct {
 		Question string   `json:"question"`
 		Options  []string `json:"options"`

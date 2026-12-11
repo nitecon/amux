@@ -84,14 +84,13 @@ func (q TaskQuestion) IsCheckoutBlockQuestion() bool {
 
 // AskTaskQuestion records an open question from the active owner of a task.
 // The question is also posted as an agent comment so the task thread keeps
-// the full history. Ownership and status are unchanged.
+// the full history. Ownership and status are unchanged. Without an origin it
+// records an Amux housekeeping question, which is accepted only on a closed
+// task so it never marks running work as waiting on the user.
 func (s *Store) AskTaskQuestion(ctx context.Context, project, id, question string, options []string, origin *agent.Origin) (*TaskQuestion, error) {
 	question, options, err := normalizeTaskQuestion(question, options)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrTaskQuestionInput, err)
-	}
-	if origin == nil {
-		return nil, ErrTaskOwnership
 	}
 	var result *TaskQuestion
 	err = s.taskMutation(ctx, origin, func(tx *sql.Tx, actor *agent.Origin) error {
@@ -102,10 +101,17 @@ func (s *Store) AskTaskQuestion(ctx context.Context, project, id, question strin
 		if t == nil {
 			return ErrTaskNotFound
 		}
-		if !IsActiveTaskStatus(t.Status) || t.OwnerOrigin == nil || *t.OwnerOrigin != *actor {
+		author, authorType := "amux", "system"
+		if actor == nil {
+			if t.Status != "done" && t.Status != "cancelled" {
+				return ErrTaskOwnership
+			}
+		} else if !IsActiveTaskStatus(t.Status) || t.OwnerOrigin == nil || *t.OwnerOrigin != *actor {
 			return ErrTaskOwnership
+		} else {
+			author, authorType = actor.SessionID, "agent"
 		}
-		comment, err := insertTaskComment(ctx, tx, id, actor.SessionID, "agent", taskQuestionComment(question, options), nil, actor)
+		comment, err := insertTaskComment(ctx, tx, id, author, authorType, taskQuestionComment(question, options), nil, actor)
 		if err != nil {
 			return err
 		}
@@ -117,12 +123,16 @@ func (s *Store) AskTaskQuestion(ctx context.Context, project, id, question strin
 		if err != nil {
 			return err
 		}
-		encodedOrigin, err := json.Marshal(actor)
-		if err != nil {
-			return err
+		var encodedOrigin any
+		if actor != nil {
+			raw, err := json.Marshal(actor)
+			if err != nil {
+				return err
+			}
+			encodedOrigin = string(raw)
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO task_questions(id,task_id,comment_id,question,options_json,origin_json,created_at) VALUES(?,?,?,?,?,?,?)",
-			questionID.String(), id, comment.ID, question, string(encodedOptions), string(encodedOrigin), comment.CreatedAt); err != nil {
+			questionID.String(), id, comment.ID, question, string(encodedOptions), encodedOrigin, comment.CreatedAt); err != nil {
 			return err
 		}
 		result = &TaskQuestion{ID: questionID.String(), TaskID: id, ProjectIdent: t.ProjectIdent, TaskTitle: t.Title, Question: question, Options: options, CommentID: comment.ID, Origin: actor, CreatedAt: comment.CreatedAt}
@@ -163,11 +173,12 @@ func answerTaskQuestion(ctx context.Context, q queryer, taskID, questionID, comm
 }
 
 // OpenTaskQuestions lists unanswered questions on tasks that are not finished,
-// newest first. An empty project lists questions across all projectid.
+// and unanswered Amux housekeeping questions on closed tasks, newest first.
+// An empty project lists questions across all projectid.
 func (s *Store) OpenTaskQuestions(ctx context.Context, project string) ([]TaskQuestion, error) {
 	statement := `SELECT q.id,q.task_id,t.project_ident,t.title,q.question,q.options_json,q.comment_id,q.origin_json,q.created_at
  FROM task_questions q JOIN tasks t ON t.id=q.task_id
- WHERE q.answered_at IS NULL AND t.status NOT IN ('done','cancelled')`
+ WHERE q.answered_at IS NULL AND (t.status NOT IN ('done','cancelled') OR q.origin_json IS NULL)`
 	var params []any
 	if project != "" {
 		statement += " AND t.project_ident=?"

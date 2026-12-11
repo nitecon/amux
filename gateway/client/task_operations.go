@@ -271,11 +271,9 @@ func validateTaskAcknowledgement(task *storage.Task, project, id string) error {
 	return nil
 }
 
-// AskTaskQuestion records a question from the task's owning agent.
+// AskTaskQuestion records a question from the task's owning agent. Without an
+// origin it records an Amux housekeeping question on a closed task.
 func (c *Client) AskTaskQuestion(ctx context.Context, project, id, question string, options []string, origin *agent.Origin) (json.RawMessage, error) {
-	if origin == nil {
-		return nil, fmt.Errorf("questions require an agent origin")
-	}
 	input := struct {
 		Question string   `json:"question"`
 		Options  []string `json:"options,omitempty"`
