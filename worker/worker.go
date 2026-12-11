@@ -403,36 +403,61 @@ func Run(parent context.Context, config Config) (runErr error) {
 	}
 	var mu sync.Mutex
 	var replayingPrompt bool
-	pending := map[string]string{}
+	// pending holds the permission requests awaiting a decision, by provider
+	// request ID. A request leaves it only when the provider accepted a decision
+	// or the provider or the turn ended it, so a decision the provider refuses
+	// leaves the request open to the conversation and to the task question.
+	type permissionRequest struct {
+		eventID  string             // The published event a conversation decision must name.
+		event    conversation.Event // The request, to publish it again after a refused decision.
+		deciding bool               // The provider is being asked to accept a decision.
+	}
+	pending := map[string]*permissionRequest{}
+	// claimPermission takes the turn to decide a request. A conversation
+	// decision names the event it answers; the task question passes "".
+	claimPermission := func(request, eventID string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		p := pending[request]
+		if session == nil || p == nil || p.deciding || (eventID != "" && p.eventID != eventID) {
+			return false
+		}
+		p.deciding = true
+		return true
+	}
+	// settlePermission gives the turn back and returns the request when it
+	// still waits for a decision.
+	settlePermission := func(request string, accepted bool) (conversation.Event, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		p := pending[request]
+		if p == nil {
+			return conversation.Event{}, false
+		}
+		p.deciding = false
+		if accepted {
+			delete(pending, request)
+		}
+		return p.event, !accepted
+	}
 	var sink conversation.Sink
 	// A request nobody decides in the conversation becomes a task question, and
 	// the answer resolves it like a decision made in the conversation.
-	answerFromTask := func(id string, event conversation.Event) {
+	answerFromTask := func(event conversation.Event) {
 		answered := answerApproval(ctx, config.Client, *r, event, approvalRequest{
 			pending: func() bool {
 				mu.Lock()
 				defer mu.Unlock()
-				return pending[id] == event.RequestID
+				return pending[event.RequestID] != nil
 			},
-			claim: func() bool {
-				mu.Lock()
-				defer mu.Unlock()
-				if session == nil || pending[id] != event.RequestID {
-					return false
-				}
-				delete(pending, id)
-				return true
-			},
-			restore: func() {
-				mu.Lock()
-				defer mu.Unlock()
-				pending[id] = event.RequestID
-			},
+			claim: func() bool { return claimPermission(event.RequestID, "") },
 			resolve: func(option string) error {
 				mu.Lock()
 				provider := session
 				mu.Unlock()
-				return provider.ResolvePermission(ctx, event.RequestID, option)
+				err := provider.ResolvePermission(ctx, event.RequestID, option)
+				settlePermission(event.RequestID, err == nil)
+				return err
 			},
 		})
 		if answered {
@@ -456,13 +481,15 @@ func Run(parent context.Context, config Config) (runErr error) {
 		}
 		switch event.Kind {
 		case "permission":
-			for key, request := range pending {
-				if request == event.RequestID {
-					delete(pending, key)
-				}
+			// A request published again keeps its task question.
+			if p := pending[event.RequestID]; p != nil {
+				p.eventID, p.event = id, event
+			} else {
+				pending[event.RequestID] = &permissionRequest{eventID: id, event: event}
+				go answerFromTask(event)
 			}
-			pending[id] = event.RequestID
-			go answerFromTask(id, event)
+		case "permission_resolved":
+			delete(pending, event.RequestID)
 		case "turn_completed":
 			clear(pending)
 		}
@@ -740,15 +767,20 @@ func Run(parent context.Context, config Config) (runErr error) {
 			outcome := "done"
 			switch c.Command.Kind {
 			case "permission":
-				mu.Lock()
-				request, exists := pending[c.Command.PermissionEventID]
-				delete(pending, c.Command.PermissionEventID)
-				mu.Unlock()
-				if !exists || request != c.RequestID {
+				request := c.RequestID
+				if !claimPermission(request, c.Command.PermissionEventID) {
 					outcome = "rejected"
 				} else {
-					if err = session.ResolvePermission(ctx, request, c.Command.OptionID); err != nil {
+					err = session.ResolvePermission(ctx, request, c.Command.OptionID)
+					if event, waits := settlePermission(request, err == nil); err != nil {
 						outcome = "rejected"
+						// The gateway accepts one decision per published request, so
+						// publish the refused request again to let the user decide it.
+						if waits {
+							if err = sink(ctx, event); err != nil {
+								return err
+							}
+						}
 					} else {
 						current, readErr := config.Store.WorkerRun(ctx, r.ID)
 						if readErr != nil {

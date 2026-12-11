@@ -104,19 +104,31 @@ func (s *Store) AskTaskQuestion(ctx context.Context, project, id, question strin
 		if !IsActiveTaskStatus(t.Status) || t.OwnerOrigin == nil || *t.OwnerOrigin != *actor {
 			return ErrTaskOwnership
 		}
-		comment, err := insertTaskComment(ctx, tx, id, actor.SessionID, "agent", taskQuestionComment(question, options), nil, actor)
-		if err != nil {
-			return err
-		}
-		questionID, err := uuid.NewV7()
-		if err != nil {
-			return err
-		}
 		encodedOptions, err := json.Marshal(options)
 		if err != nil {
 			return err
 		}
 		encodedOrigin, err := json.Marshal(actor)
+		if err != nil {
+			return err
+		}
+		// Asking is idempotent while the question is open, so a caller that
+		// lost the response to a committed ask gets the same question back.
+		open := TaskQuestion{TaskID: id, ProjectIdent: t.ProjectIdent, TaskTitle: t.Title, Question: question, Options: options, Origin: actor}
+		err = tx.QueryRowContext(ctx, "SELECT id,comment_id,created_at FROM task_questions WHERE task_id=? AND question=? AND options_json=? AND origin_json=? AND answered_at IS NULL ORDER BY created_at LIMIT 1",
+			id, question, string(encodedOptions), string(encodedOrigin)).Scan(&open.ID, &open.CommentID, &open.CreatedAt)
+		if err == nil {
+			result = &open
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		comment, err := insertTaskComment(ctx, tx, id, actor.SessionID, "agent", taskQuestionComment(question, options), nil, actor)
+		if err != nil {
+			return err
+		}
+		questionID, err := uuid.NewV7()
 		if err != nil {
 			return err
 		}

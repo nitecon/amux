@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -255,5 +256,45 @@ func TestWithdrawTaskQuestionClosesOnlyTheAskingSessionsQuestion(t *testing.T) {
 	}
 	if detail, err := s.Task(ctx, "tasks", task.ID); err != nil || detail.Task.WaitingOnUser {
 		t.Fatalf("task still waits on the user: %+v, %v", detail, err)
+	}
+}
+
+func TestAskTaskQuestionReturnsTheOpenQuestionWhenAskedAgain(t *testing.T) {
+	s := taskStore(t)
+	ctx := context.Background()
+	actor := taskActor()
+	task := makeTask(t, s, nil)
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", actor); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(question string) *TaskQuestion {
+		t.Helper()
+		asked, err := s.AskTaskQuestion(ctx, "tasks", task.ID, question, []string{"Allow once", "Deny"}, actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asked
+	}
+	first, again := ask("Approve the command?"), ask("Approve the command?")
+	if *again.Origin != *first.Origin {
+		t.Fatalf("origin changed: %+v", again.Origin)
+	}
+	again.Origin = first.Origin
+	if !reflect.DeepEqual(first, again) {
+		t.Fatalf("asking again returned %+v, want %+v", again, first)
+	}
+	if other := ask("Approve another command?"); other.ID == first.ID {
+		t.Fatal("a different question reused the open one")
+	}
+	detail, err := s.Task(ctx, "tasks", task.ID)
+	if err != nil || len(detail.Comments) != 2 {
+		t.Fatalf("comments after three asks: %+v, %v", detail, err)
+	}
+	// Once the question is closed, the same text asks a new question.
+	if err := s.WithdrawTaskQuestion(ctx, "tasks", task.ID, first.ID, actor); err != nil {
+		t.Fatal(err)
+	}
+	if reopened := ask("Approve the command?"); reopened.ID == first.ID {
+		t.Fatal("a closed question was returned as open")
 	}
 }

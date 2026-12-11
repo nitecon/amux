@@ -55,10 +55,12 @@ func askApproval(ctx context.Context, client *gatewayclient.Client, run storage.
 	for _, option := range event.Options {
 		names = append(names, option.Name)
 	}
+	// The request reference makes the text unique to this request: the gateway
+	// returns the open question again when a retry repeats a committed ask.
+	text := "I need approval to continue: " + title + "\n\nAnswer with one of the options, or decide it in this task's conversation. Any other answer denies the request.\n\nRequest: " + event.RequestID
 	var question storage.TaskQuestion
 	asked := retry(func() error {
-		raw, err := client.AskTaskQuestion(ctx, run.Project, thread.TaskID,
-			"I need approval to continue: "+title+"\n\nAnswer with one of the options, or decide it in this task's conversation. Any other answer denies the request.", names, &run.Owner)
+		raw, err := client.AskTaskQuestion(ctx, run.Project, thread.TaskID, text, names, &run.Owner)
 		if err != nil {
 			return err
 		}
@@ -103,25 +105,29 @@ func askApproval(ctx context.Context, client *gatewayclient.Client, run storage.
 
 // approvalRequest is one pending permission request as the worker tracks it.
 type approvalRequest struct {
-	pending func() bool        // The request still waits for a decision.
-	claim   func() bool        // Take the request if it still waits.
-	restore func()             // Return a claimed request the provider did not accept.
-	resolve func(string) error // Send the selected option to the provider.
+	pending func() bool        // The request still waits for a decision the provider accepts.
+	claim   func() bool        // Take the turn to decide it; false while another decision is in flight.
+	resolve func(string) error // Send the selected option to the provider and give the turn back.
 }
 
 // answerApproval asks on the task until the provider accepts an answer and
 // reports whether it did. A request the provider refuses stays pending and is
-// asked again, so a provider error never loses it.
+// asked again, so a provider error never loses it. An answer that arrives
+// while a conversation decision is in flight waits for that decision.
 func answerApproval(ctx context.Context, client *gatewayclient.Client, run storage.WorkerRun, event conversation.Event, request approvalRequest) bool {
 	for {
 		option := askApproval(ctx, client, run, event, request.pending)
-		if option == "" || !request.claim() {
+		if option == "" {
 			return false
+		}
+		for !request.claim() {
+			if !request.pending() || !waitContext(ctx, approvalAnswerPoll) {
+				return false
+			}
 		}
 		if request.resolve(option) == nil {
 			return true
 		}
-		request.restore()
 	}
 }
 
