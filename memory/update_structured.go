@@ -141,12 +141,17 @@ func rebuiltCurrentSnapshot(ctx context.Context, gateway RecordTransport, projec
 		Document string `json:"document"`
 		Revision int64  `json:"revision"`
 	}
-	if json.Unmarshal(record.OKF, &envelope) != nil {
+	// Only a record with no stored document starts from its fields alone.
+	if len(record.OKF) == 0 {
 		return state, snapshot, nil
 	}
-	if envelope.Revision > 0 {
-		state.SemanticRevision = envelope.Revision
+	if err := json.Unmarshal(record.OKF, &envelope); err != nil {
+		return currentSnapshot{}, nil, unconvertibleDocumentError(fmt.Errorf("unreadable OKF envelope: %w", err))
 	}
+	if envelope.Revision < 1 {
+		return currentSnapshot{}, nil, unconvertibleDocumentError(fmt.Errorf("OKF envelope has no positive revision"))
+	}
+	state.SemanticRevision = envelope.Revision
 	concept, err := semanticParseConcept(envelope.Document)
 	if err != nil {
 		return currentSnapshot{}, nil, unconvertibleDocumentError(err)
@@ -162,11 +167,51 @@ func rebuiltCurrentSnapshot(ctx context.Context, gateway RecordTransport, projec
 	if err != nil {
 		return currentSnapshot{}, nil, err
 	}
-	snapshot, err = projectOKFPut(snapshot, concept, records, project)
+	// Projection keeps relationships from other producers only when the
+	// snapshot already holds them, so seed them from the document.
+	curated, err := curatedDocumentEdges(metadata)
+	if err != nil {
+		return currentSnapshot{}, nil, unconvertibleDocumentError(err)
+	}
+	fields := make(map[string]json.RawMessage, len(snapshot.Fields))
+	for key, value := range snapshot.Fields {
+		fields[key] = value
+	}
+	fields["relationships"] = curated
+	snapshot, err = projectOKFPut(&LegacySnapshot{Fields: fields}, concept, records, project)
 	if err != nil {
 		return currentSnapshot{}, nil, unconvertibleDocumentError(err)
 	}
 	return state, snapshot, nil
+}
+
+// curatedDocumentEdges returns snapshot relationship rows for the edges a
+// document declares on behalf of a producer other than the document itself.
+// The document carries no resolved target or ordinal for them.
+func curatedDocumentEdges(metadata map[string]any) (json.RawMessage, error) {
+	declared, _ := metadata["edges"].([]any)
+	rows := []json.RawMessage{}
+	for _, value := range declared {
+		edge, _ := value.(map[string]any)
+		producer, _ := edge["x-agent-memory-producer"].(string)
+		switch producer {
+		case "", "okf-document", "okf-markdown", "okf-sources":
+			// Projection derives these from the document.
+			continue
+		}
+		confidence, ok := edge["confidence"].(string)
+		if !ok {
+			confidence = "asserted"
+		}
+		row, err := putOrdered(map[string]any{"dst_memory_id": nil, "dst_ref": edge["target"], "relation": edge["relation"], "confidence": confidence, "producer": producer, "ordinal": nil,
+			"metadata": putExtras(edge, "target", "relation", "confidence", "x-agent-memory-producer")},
+			[]string{"dst_memory_id", "dst_ref", "relation", "confidence", "producer", "ordinal", "metadata"})
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+	return putRawArray(rows), nil
 }
 
 func unconvertibleDocumentError(err error) error {

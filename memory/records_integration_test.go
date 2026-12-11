@@ -430,15 +430,16 @@ func TestCurrentMemoryUpdateKeepsSyncedDocumentSourcesAndLinks(t *testing.T) {
 	if err := store.InsertProject(ctx, storage.Project{Ident: "documents", ChannelName: "documents", RoomID: "documents", Kind: "adhoc"}); err != nil {
 		t.Fatal(err)
 	}
-	push := func(content, hash, document string) storage.GatewayMemory {
+	pushRevision := func(content, hash, document, revision string) storage.GatewayMemory {
 		t.Helper()
 		memoryType, item := "reference", memory.PushItem{Content: &content}
 		item.MemoryType = &memoryType
 		if document != "" {
-			okf, err := json.Marshal(map[string]any{"version": 1, "format": "okf-markdown", "revision": 1, "semantic_hash": hash, "document": document})
+			encoded, err := json.Marshal(document)
 			if err != nil {
 				t.Fatal(err)
 			}
+			okf := json.RawMessage(`{"version":1,"format":"okf-markdown","revision":` + revision + `,"semantic_hash":"` + hash + `","document":` + string(encoded) + `}`)
 			item.ConceptHash, item.OKF = &hash, okf
 		}
 		created, err := client.PushMemories(ctx, "documents", []memory.PushItem{item})
@@ -451,10 +452,14 @@ func TestCurrentMemoryUpdateKeepsSyncedDocumentSourcesAndLinks(t *testing.T) {
 		}
 		return record
 	}
+	push := func(content, hash, document string) storage.GatewayMemory {
+		t.Helper()
+		return pushRevision(content, hash, document, "1")
+	}
 	target := push("link target", "", "")
 	link := "memory://project/documents/" + target.ID
 	// The first source has no ID; the second claims the ID a generated key would take.
-	before := push("document with sources", strings.Repeat("a", 64), "---\ntype: Runbook\ntitle: Route\nsources:\n- resource: https://a.example/guide\n- id: source-0\n  resource: https://b.example/guide\nx-agent-memory:\n  edges:\n  - target: "+link+"\n    relation: related\n---\ndocument with sources")
+	before := push("document with sources", strings.Repeat("a", 64), "---\ntype: Runbook\ntitle: Route\nsources:\n- resource: https://a.example/guide\n- id: source-0\n  resource: https://b.example/guide\nx-agent-memory:\n  edges:\n  - target: "+link+"\n    relation: related\n  - target: memory://project/other\n    relation: derived_from\n    confidence: inferred\n    x-agent-memory-producer: curated\n    x-edge:\n      value: 7\n---\ndocument with sources")
 	tags := []string{"replacement"}
 	result, err := memory.UpdateCurrent(ctx, client, "documents", before.ID, nil, nil, &tags)
 	if err != nil || result.Action != "updated" {
@@ -468,19 +473,32 @@ func TestCurrentMemoryUpdateKeepsSyncedDocumentSourcesAndLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kept := range []string{"type: Runbook\n", "title: Route\n", "https://a.example/guide", "https://b.example/guide", "id: source-0\n", link, "relation: related", "- replacement\n", "memory_type: reference\n"} {
+	for _, kept := range []string{"type: Runbook\n", "title: Route\n", "https://a.example/guide", "https://b.example/guide", "id: source-0\n", link, "relation: related", "- replacement\n", "memory_type: reference\n",
+		"target: memory://project/other\n    relation: derived_from\n    confidence: inferred\n", "x-agent-memory-producer: curated\n", "x-edge:\n      value: 7\n"} {
 		if !strings.Contains(document, kept) {
 			t.Fatalf("stored document lost %q:\n%s", kept, document)
 		}
 	}
 
-	// Two sources claiming one ID cannot be represented, so nothing is written.
-	rejected := push("document that cannot convert", strings.Repeat("b", 64), "---\ntype: Runbook\ntitle: Broken\nsources:\n- id: source-7\n  resource: https://a.example/guide\n- id: source-7\n  resource: https://b.example/guide\n---\ndocument that cannot convert")
-	if result, err := memory.UpdateCurrent(ctx, client, "documents", rejected.ID, nil, nil, &tags); err == nil || !strings.Contains(err.Error(), "memory okf get") || !strings.Contains(err.Error(), "invalid source ID") {
-		t.Fatalf("unconvertible update=%+v err=%v", result, err)
-	}
-	unchanged, err := memory.CurrentRecord(ctx, client, "documents", rejected.ID)
-	if err != nil || unchanged.ServerRevision != rejected.ServerRevision || unchanged.Content != rejected.Content || len(unchanged.Tags) != 0 || string(unchanged.OKF) != string(rejected.OKF) || *unchanged.ConceptHash != *rejected.ConceptHash {
-		t.Fatalf("rejected update changed the record: before=%+v after=%+v err=%v", rejected, unchanged, err)
+	// A stored document that cannot be carried over, or whose revision cannot
+	// be read or advanced, stops the update with nothing written.
+	valid := "---\ntype: Runbook\ntitle: Kept\n---\n"
+	for _, rejection := range []struct {
+		name, hash, document, revision, reason string
+	}{
+		{"two sources claim one ID", strings.Repeat("b", 64), "---\ntype: Runbook\ntitle: Broken\nsources:\n- id: source-7\n  resource: https://a.example/guide\n- id: source-7\n  resource: https://b.example/guide\n---\n", "1", "memory okf get"},
+		{"revision beyond the signed range", strings.Repeat("c", 64), valid, "9223372036854775808", "memory okf get"},
+		{"revision that cannot advance", strings.Repeat("d", 64), valid, "9223372036854775807", "semantic revision overflow"},
+	} {
+		t.Run(rejection.name, func(t *testing.T) {
+			rejected := pushRevision(rejection.name, rejection.hash, rejection.document+rejection.name, rejection.revision)
+			if result, err := memory.UpdateCurrent(ctx, client, "documents", rejected.ID, nil, nil, &tags); err == nil || !strings.Contains(err.Error(), rejection.reason) {
+				t.Fatalf("update=%+v err=%v", result, err)
+			}
+			unchanged, err := memory.CurrentRecord(ctx, client, "documents", rejected.ID)
+			if err != nil || unchanged.ServerRevision != rejected.ServerRevision || unchanged.Content != rejected.Content || len(unchanged.Tags) != 0 || string(unchanged.OKF) != string(rejected.OKF) || *unchanged.ConceptHash != *rejected.ConceptHash {
+				t.Fatalf("rejected update changed the record: before=%+v after=%+v err=%v", rejected, unchanged, err)
+			}
+		})
 	}
 }
