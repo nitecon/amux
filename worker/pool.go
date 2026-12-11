@@ -253,6 +253,24 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		if id == "" {
 			return nil
 		}
+		saved, err := config.Store.WorkerRun(ctx, id)
+		if err != nil {
+			return err
+		}
+		task, err := config.Client.Task(ctx, pool.Project, saved.ConversationID)
+		if err != nil {
+			return err
+		}
+		if task.OwnerOrigin != nil && *task.OwnerOrigin == saved.Owner && storage.IsActiveTaskStatus(task.Status) {
+			if task.WaitingOnUser {
+				return nil
+			}
+			if err := config.Store.ResumeWaitingPoolRun(ctx, pool.ID, slot.ID, id, slot.Owner, saved.Owner); err != nil {
+				return err
+			}
+			scan = ready
+			return nil
+		}
 		if err := report(ctx, slot, true); err != nil {
 			return err
 		}
@@ -285,6 +303,17 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			activeCancel = nil
 			if ctx.Err() != nil {
 				return nil
+			}
+			if errors.Is(err, errPoolWaiting) {
+				if err := config.Store.FinishWorkerPoolRun(ctx, pool.ID, slot.ID, slot.RunID, time.Now()); err != nil {
+					return err
+				}
+				slot.RunID, activeTask = "", ""
+				if err := report(ctx, slot, false); err != nil {
+					return err
+				}
+				scan = ready
+				continue
 			}
 			if taskErr := checkPoolTask(ctx, config, &slot, activeTask); !errors.Is(taskErr, errPoolTaskFinished) {
 				if err != nil || taskErr != nil {
@@ -557,6 +586,7 @@ func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.Wo
 }
 
 var errPoolTaskFinished = errors.New("worker pool task is no longer owned and active")
+var errPoolWaiting = errors.New("idle worker is waiting for a task answer")
 
 func gatewayErrorCode(err error, code string) bool {
 	var response *gatewayclient.HTTPError

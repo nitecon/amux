@@ -27,8 +27,9 @@ exception: it resolves the project like memory does and uses a local snapshot
 only when no project can be resolved. File and document
 commands can operate on the selected checkout without gateway access. For
 standalone pattern catalog operations, `amux tools patterns publish`, `check`,
-and `use` use the configured gateway and selected checkout without claiming
-the bound MCP session identity.
+and `use` use the configured gateway and selected checkout. Like every gateway
+command they carry the caller: the bound worker when there is one, otherwise
+the human caller of the enrolled device.
 
 Use `amux tools index` to refresh checkout knowledge before relying on it;
 `amux tools search` can make the selected index current and find relevant

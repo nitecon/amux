@@ -11,6 +11,22 @@ import (
 	"os"
 )
 
+func envOrigin() agent.Origin {
+	return agent.Origin{SessionID: os.Getenv("AMUX_AGENT_SESSION_ID"), InstanceID: os.Getenv("AMUX_AGENT_INSTANCE_ID"), Provider: os.Getenv("AMUX_AGENT_PROVIDER"), OS: os.Getenv("AMUX_AGENT_OS")}
+}
+
+// BoundCaller returns the native worker binding of this process and the
+// conversation it runs in. The origin is nil in a plain terminal, where the
+// gateway attributes requests to the human caller.
+func BoundCaller() (*agent.Origin, string) {
+	origin := envOrigin()
+	normalized, err := agent.NormalizeOrigin(&origin)
+	if err != nil || normalized.SessionID == uuid.Nil.String() || normalized.InstanceID == uuid.Nil.String() {
+		return nil, ""
+	}
+	return normalized, os.Getenv("AMUX_AGENT_CONVERSATION_ID")
+}
+
 // NativeSessionContext selects the gateway project through the shared resolver
 // and reads the optional native binding. Project resolution never substitutes
 // for the worker identity.
@@ -20,7 +36,7 @@ func NativeSessionContext(ctx context.Context, project, agentID string, requireB
 	if err != nil {
 		return "", nil, err
 	}
-	origin := agent.Origin{SessionID: os.Getenv("AMUX_AGENT_SESSION_ID"), InstanceID: os.Getenv("AMUX_AGENT_INSTANCE_ID"), Provider: os.Getenv("AMUX_AGENT_PROVIDER"), OS: os.Getenv("AMUX_AGENT_OS")}
+	origin := envOrigin()
 	if origin == (agent.Origin{}) && !requireBinding && agentID == "" {
 		return project, nil, nil
 	}

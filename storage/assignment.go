@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"strings"
 	"time"
 
 	"github.com/nitecon/amux/fism"
@@ -263,6 +262,7 @@ func assignmentReadyCandidates(ctx context.Context, q queryer, observed int64) (
 	busy := make(map[string]bool)
 	rows, err := q.QueryContext(ctx, `SELECT DISTINCT json_extract(owner_origin_json,'$.session_id') FROM tasks
  WHERE (status IN ('in_progress','stalled') OR (status='todo' AND EXISTS(SELECT 1 FROM assignment_offers o WHERE o.task_id=tasks.id))) AND owner_origin_json IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=tasks.id AND q.answered_at IS NULL)
  UNION SELECT session_id FROM amux_fleet_threads`)
 	if err != nil {
 		return nil, err
@@ -354,6 +354,9 @@ func queuedAssignmentTasks(ctx context.Context, q queryer, project, session stri
 }
 
 func assignmentEligible(ctx context.Context, q queryer, task Task, candidate assignmentCandidate) (bool, error) {
+	if hasLabel(task.Labels, "review-declined:"+candidate.origin.SessionID) {
+		return false, nil
+	}
 	if task.Status != "todo" ||
 		(task.OwnerAgentID != nil && task.OwnerOrigin == nil) ||
 		task.Routing == nil || !json.Valid(task.Routing) {
@@ -390,30 +393,11 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	if !taskplatform.Matches(task.Labels, candidate.origin.OS) {
 		return false, nil
 	}
-	// Automatic assignment waits for a preferred reviewer that is online. An
-	// excluded session reviews only when it is the project's sole session, and a
-	// wrong-provider session only when no preferred reviewer is online.
-	rank, err := reviewRank(ctx, q, &task, candidate.origin)
-	if err != nil {
+	if err := ensureReviewer(ctx, q, &task, &candidate.origin); err != nil {
+		if errors.Is(err, ErrTaskConflict) {
+			return false, nil
+		}
 		return false, err
-	}
-	if rank != (reviewPreference{}) {
-		if !candidate.presence.ReviewContextClear {
-			return false, nil
-		}
-		others, err := otherLiveSessions(ctx, q, candidate.presence.ProjectIdent, candidate.origin.SessionID)
-		if err != nil {
-			return false, err
-		}
-		if rank.Contributor && len(others) > 0 {
-			return false, nil
-		}
-		for _, other := range others {
-			peer, err := reviewRank(ctx, q, &task, other)
-			if err != nil || peer == (reviewPreference{}) {
-				return false, err
-			}
-		}
 	}
 	if task.OwnerOrigin != nil && task.OwnerOrigin.SessionID != candidate.origin.SessionID {
 		return false, nil
@@ -427,7 +411,7 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 		}
 	}
 	var reworkSession sql.NullString
-	err = q.QueryRowContext(ctx, `SELECT session_id FROM amux_review_rework WHERE source_task_id=?`, task.ID).Scan(&reworkSession)
+	err := q.QueryRowContext(ctx, `SELECT session_id FROM amux_review_rework WHERE source_task_id=?`, task.ID).Scan(&reworkSession)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
@@ -448,109 +432,11 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 			}
 		}
 	}
-	excluded, err := releaseExcludes(ctx, q, task, candidate.origin)
-	return !excluded, err
-}
-
-// releaseExcludes reports whether an explicit release keeps a task away from
-// an execution. The releasing execution is always excluded. Its session, which
-// takes a new instance after every pool run, is excluded while another session
-// is online. Other sessions on the releasing host are excluded while a session
-// on another host is online, because the usual reason is something the host
-// lacks. A review or evaluation also honors releases of the task it reviews.
-func releaseExcludes(ctx context.Context, q queryer, task Task, origin agent.Origin) (bool, error) {
-	source := task.ID
-	for _, label := range task.Labels {
-		if strings.HasPrefix(label, "review-of:") {
-			source = strings.TrimPrefix(label, "review-of:")
-			break
-		}
-	}
-	var exact bool
-	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM assignment_releases WHERE task_id=? AND session_id=? AND instance_id=?)
- OR EXISTS(SELECT 1 FROM task_recovery_sessions WHERE task_id=? AND session_id=?)`,
-		task.ID, origin.SessionID, origin.InstanceID, task.ID, origin.SessionID).Scan(&exact); err != nil || exact {
-		return exact, err
-	}
-	// Recovery from a silent execution says nothing about its host.
-	rows, err := q.QueryContext(ctx, `SELECT r.session_id FROM assignment_releases r WHERE r.task_id IN (?,?)
- AND NOT EXISTS(SELECT 1 FROM task_recovery_sessions s WHERE s.task_id=r.task_id AND s.session_id=r.session_id)`, task.ID, source)
-	if err != nil {
+	var released bool
+	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM assignment_releases WHERE task_id=? AND session_id=?) OR EXISTS(SELECT 1 FROM task_recovery_sessions WHERE task_id=? AND session_id=?)", task.ID, candidate.origin.SessionID, task.ID, candidate.origin.SessionID).Scan(&released); err != nil {
 		return false, err
 	}
-	released := map[string]bool{}
-	for rows.Next() {
-		var session string
-		if err := rows.Scan(&session); err != nil {
-			rows.Close()
-			return false, err
-		}
-		released[session] = true
-	}
-	if err := rows.Close(); err != nil || len(released) == 0 {
-		return false, err
-	}
-	rows, err = q.QueryContext(ctx, `SELECT a.session_id,lower(COALESCE(NULLIF(a.hostname,''),NULLIF(s.hostname,''),'')),MAX(a.state!='gone')
- FROM amux_presence_agents a LEFT JOIN amux_presence_sources s ON s.source=a.source WHERE a.project_ident=? GROUP BY 1,2`, task.ProjectIdent)
-	if err != nil {
-		return false, err
-	}
-	defer rows.Close()
-	hosts, live := map[string]string{}, map[string]bool{}
-	for rows.Next() {
-		var session, host string
-		var online bool
-		if err := rows.Scan(&session, &host, &online); err != nil {
-			return false, err
-		}
-		if host != "" {
-			hosts[session] = host
-		}
-		live[session] = live[session] || online
-	}
-	if err := rows.Err(); err != nil {
-		return false, err
-	}
-	releasedHosts := map[string]bool{}
-	for session := range released {
-		if host := hosts[session]; host != "" {
-			releasedHosts[host] = true
-		}
-	}
-	sameHost := releasedHosts[hosts[origin.SessionID]]
-	if !released[origin.SessionID] && !sameHost {
-		return false, nil
-	}
-	for session, online := range live {
-		if !online || session == origin.SessionID {
-			continue
-		}
-		// The releasing session yields to anyone; its host only to another host.
-		if released[origin.SessionID] || (!released[session] && !releasedHosts[hosts[session]]) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// otherLiveSessions lists the project's sessions, other than the given one,
-// that presence has not marked gone.
-func otherLiveSessions(ctx context.Context, q queryer, project, session string) ([]agent.Origin, error) {
-	rows, err := q.QueryContext(ctx, `SELECT DISTINCT session_id,provider FROM amux_presence_agents
-		WHERE project_ident=? AND state!='gone' AND session_id!=?`, project, session)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var others []agent.Origin
-	for rows.Next() {
-		var other agent.Origin
-		if err := rows.Scan(&other.SessionID, &other.Provider); err != nil {
-			return nil, err
-		}
-		others = append(others, other)
-	}
-	return others, rows.Err()
+	return !released, nil
 }
 
 func sessionRouted(task Task) bool {

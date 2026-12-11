@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/storage"
 )
@@ -115,6 +116,16 @@ func (c *Client) SearchMemories(ctx context.Context, project string, filters mem
 	return &response, nil
 }
 
+// memoryWriteHeaders names this machine for the source fields of a written
+// record. The caller identity itself travels in the client origin headers.
+func memoryWriteHeaders() http.Header {
+	headers := make(http.Header)
+	if _, host := agent.MachineMetadata(); host != nil {
+		headers.Set("X-Agent-Hostname", *host)
+	}
+	return headers
+}
+
 type memoryPushRequest struct {
 	Memories []memory.PushItem `json:"memories"`
 }
@@ -124,17 +135,17 @@ func (c *Client) PushMemories(ctx context.Context, project string, items []memor
 	return c.PushMemoriesWithSource(ctx, project, memory.PushSource{}, items)
 }
 
-// PushMemoriesWithSource preserves the existing gateway source fields using
-// the headers already supported by the memory push route.
+// PushMemoriesWithSource sends the client link fields of source. The gateway
+// records the authenticated caller as the source agent, so source.AgentID and
+// source.Hostname are not sent.
 func (c *Client) PushMemoriesWithSource(ctx context.Context, project string, source memory.PushSource, items []memory.PushItem) (*memory.PushResponse, error) {
 	if strings.TrimSpace(project) == "" {
 		return nil, ErrInvalidMemoryProject
 	}
 	var response memory.PushResponse
 	path := memoriesPath(project) + "/push"
-	headers := make(http.Header)
+	headers := memoryWriteHeaders()
 	for name, value := range map[string]*string{
-		"X-Agent-ID": source.AgentID, "X-Agent-Hostname": source.Hostname,
 		"X-Memory-Client-ID": source.ClientID, "X-Memory-Client-Version": source.ClientVersion,
 	} {
 		if value != nil && strings.TrimSpace(*value) != "" {

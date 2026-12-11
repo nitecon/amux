@@ -146,7 +146,8 @@ func TestImportCurrentExplicitMappingPreservesExistingProvenance(t *testing.T) {
 	store := searchFixtureStore(t)
 	item := importFixture("a36b4afa-be55-4436-8449-a9bb94df2372")
 	typ := item.MemoryType
-	created, err := Push(t.Context(), store, "alpha", PushSource{}, []PushItem{{Content: &item.Content, MemoryType: &typ, Provenance: json.RawMessage(`{"existing":{"large":9007199254740993}}`)}})
+	first, importer, later := "first-writer", "importer", "later-caller"
+	created, err := Push(t.Context(), store, "alpha", PushSource{AgentID: &first}, []PushItem{{Content: &item.Content, MemoryType: &typ, Provenance: json.RawMessage(`{"existing":{"large":9007199254740993}}`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +155,7 @@ func TestImportCurrentExplicitMappingPreservesExistingProvenance(t *testing.T) {
 	if err := RecordAccess(t.Context(), store, []AccessRef{{Project: "alpha", ID: *item.GatewayID}}); err != nil {
 		t.Fatal(err)
 	}
-	req := ImportCurrentRequest{SourceNamespace: "mapped", SourceSHA256: strings.Repeat("c", 64), Memories: []ImportCurrentItem{item}}
+	req := ImportCurrentRequest{SourceNamespace: "mapped", SourceSHA256: strings.Repeat("c", 64), Memories: []ImportCurrentItem{item}, Source: PushSource{AgentID: &importer}}
 	if got, err := ImportCurrent(t.Context(), store, "alpha", req); err != nil || got.Results[0].Action != "mapped" {
 		t.Fatalf("mapping: %+v %v", got, err)
 	}
@@ -165,6 +166,9 @@ func TestImportCurrentExplicitMappingPreservesExistingProvenance(t *testing.T) {
 		}
 		if r.ServerRevision != *item.BaseRevision+1 || !strings.Contains(string(r.Provenance.(json.RawMessage)), `"existing":{"large":9007199254740993}`) {
 			return fmt.Errorf("existing provenance changed: %+v", r)
+		}
+		if r.SourceAgentID == nil || *r.SourceAgentID != importer {
+			return fmt.Errorf("changed import did not record its caller: %+v", r.SourceAgentID)
 		}
 		access, _, err := tx.MemoryAccess(t.Context(), "alpha", r.ID)
 		if err != nil {
@@ -177,8 +181,18 @@ func TestImportCurrentExplicitMappingPreservesExistingProvenance(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	req.Source = PushSource{AgentID: &later}
 	if got, err := ImportCurrent(t.Context(), store, "alpha", req); err != nil || got.Results[0].Action != "unchanged" {
 		t.Fatalf("mapped retry with original base: %+v %v", got, err)
+	}
+	if err := store.WithGatewayMemoryTx(t.Context(), func(tx *storage.GatewayMemoryTx) error {
+		r, _, err := tx.Memory(t.Context(), "alpha", *item.GatewayID)
+		if err == nil && (r.SourceAgentID == nil || *r.SourceAgentID != importer) {
+			err = fmt.Errorf("unchanged import re-attributed the record: %+v", r.SourceAgentID)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 	badRevision := *item.BaseRevision + 2
 	item.BaseRevision = &badRevision

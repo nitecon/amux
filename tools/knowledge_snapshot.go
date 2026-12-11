@@ -611,7 +611,11 @@ func (snapshot *KnowledgeSnapshot) Resolve(query string) (*KnowledgeResource, er
 	}
 	matches = filtered
 	if len(matches) > 1 {
-		return nil, fmt.Errorf("knowledge resource %q is ambiguous", query)
+		candidates := make([]string, len(matches))
+		for i, item := range matches {
+			candidates[i] = fmt.Sprintf("%s (%s)", item.URI, item.Kind)
+		}
+		return nil, fmt.Errorf("knowledge resource %q is ambiguous; candidates: %s", query, strings.Join(candidates, ", "))
 	}
 	return matches[0], nil
 }

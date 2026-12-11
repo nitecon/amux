@@ -101,17 +101,15 @@ decisions should be raised with `task_ask`; **User review** remains available
 when parking a task for the user to take over or return later. Do not repeat
 completed deployments merely to reconcile ticket state.
 
-An explicit agent release also records that execution's session and instance for
-the task. Automatic assignment skips the unchanged task for that execution,
-including after terminal output or a server restart. The releasing session stays
-excluded under later instances while any other session is online for the
-project. Other sessions on the releasing machine (matched by reported hostname)
-are excluded while a session on another machine is online, because a release
-usually means the machine lacks something the task needs. Reviews and
-evaluations of the task honor the same releases. With no such alternative
-online, the task falls back to the same machine and finally to the same
-session, so it never waits on an exclusion alone. An eligible native task
-conversation can call `task_claim` with
+While a task waits on an open question, its owner can finish the current turn
+and take another assignment. An answer resumes the saved conversation once the
+slot is idle. If the owner is gone or cannot resume within the 15-minute
+recovery window, the gateway returns the answered task to the queue.
+
+An explicit release records the session and instance for the task. Automatic
+assignment skips the unchanged task for that session across instance changes
+and server restarts. Other eligible sessions can take it. An eligible native
+task conversation can call `task_claim` with
 the task `id` under normal ownership rules. Task edits (title, description, specification, labels, goal,
 routing or rank), moving to Done, Cancelled or User review, or a new comment from
 another execution or the user clear the guard. The releasing execution's own
@@ -273,15 +271,12 @@ questions use `task_confirm_mutation` followed by `task_set_changeset` with
 transition. See [file changes and task transitions](gateway-cli.md#file-changes-and-task-transitions)
 for the MCP fields and confirmation workflow.
 
-Review assignment is best effort: prefer an available agent from the
-other provider in the same project with the required OS and goal, then prefer
-agents outside the contributor/commenter metadata. Busy, drafting, occupied,
-refusing, incompatible or disconnected agents do not hold the queue indefinitely.
-If only the same provider or a previous contributor can take the review, it is
-assigned with a required context reset. The desktop sends `/clear`, waits five
-seconds, re-verifies the process and input, then injects the review. This overrides
-the optional clear-on-new-task setting. Clients advertise `review_context_clear`;
-older clients cannot receive a fallback that they cannot safely clear.
+Review assignment prefers an independent reviewer from the requested provider.
+An online independent reviewer from that provider keeps the review queued even
+when busy. A contributor may take a fallback review only as the sole online
+project session. Fallbacks require the receiving client to advertise
+`review_context_clear`. Integration evaluations always require independence.
+These checks also apply to claims, reassignment, handoffs, and owner recovery.
 Reviews use the same FIFO assignment
 as other work, except that each ordinary assignment in a project is followed by
 the oldest eligible queued review, if there is one. The server creates at most one

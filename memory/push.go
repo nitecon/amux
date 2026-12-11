@@ -31,6 +31,16 @@ type PushSource struct {
 	AgentID, Hostname, ClientID, ClientVersion *string
 }
 
+// stamp records the caller as the writer of a changed record. A source without
+// an agent, as an in-process caller may pass, leaves the record as it was.
+func (s PushSource) stamp(record *storage.GatewayMemory) {
+	if s.AgentID == nil {
+		return
+	}
+	record.SourceAgentID, record.SourceHostname = s.AgentID, s.Hostname
+	record.SourceClient, record.SourceClientVersion = s.ClientID, s.ClientVersion
+}
+
 type PushItem struct {
 	LocalMemoryID   *string         `json:"local_memory_id"`
 	ClientID        *string         `json:"client_id"`
