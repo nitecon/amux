@@ -198,6 +198,20 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 	}
 	receipt = Receipt{TaskID: taskID, Reference: outcome.Reference, Files: outcome.Files}
 	comment := submissionComment(outcome)
+	taskPackaging := binding != nil && requiresPackaging(binding.Repository, binding.Branch)
+	if taskPackaging {
+		run, err := packagingRun(ctx, repository.root, outcome.Reference, binding.Branch)
+		link := ""
+		if err == nil {
+			link = "Packaging run: " + packagingURL(run)
+		} else {
+			link = fmt.Sprintf("Packaging lookup failed (%v). Exact commit checks: https://github.com/nitecon/amux/commit/%s/checks", err, outcome.Reference)
+		}
+		if len(comment)+len(link)+2 > maxTaskCommentBytes {
+			comment = "Work submitted: " + outcome.Reference
+		}
+		comment += "\n\n" + link
+	}
 	if input.ConversationID != "" {
 		arguments, _ := json.Marshal(map[string]string{"id": taskID, "body": comment})
 		result, commentErr := client.CallTaskToolWithGoal(ctx, input.Project, input.ConversationID, *input.Origin, input.Goal, "task_comment", arguments)
@@ -234,6 +248,9 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 		receipt.CommentID = saved.ID
 	}
 	action := "Review the submitted work at " + outcome.Reference + " and accept it if complete."
+	if taskPackaging {
+		action += " Require a successful packaging push run for this SHA. While queued or running, monitor the linked checks. If absent after five minutes, or still pending after the workflow timeout, record the SHA and checks URL and return the task for CI repair. Return failed or cancelled runs with the run URL."
+	}
 	expectedStatus := "in_progress"
 	update := storage.TaskWorkflowUpdate{
 		Status: "user_review", ExpectedStatus: &expectedStatus, ReviewAction: &action, SubmissionCommentID: receipt.CommentID, Submission: submission,

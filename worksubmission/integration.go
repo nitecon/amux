@@ -147,7 +147,7 @@ func integrateTask(ctx context.Context, client *gatewayclient.Client, input Inpu
 	}
 	commit, err := repository.publishBoundIntegration(ctx, binding, *submission, preferPR)
 	if err != nil {
-		if !errors.Is(err, errIntegrationTargetMoved) && !task.WaitingOnUser && ctx.Err() == nil {
+		if !errors.Is(err, errIntegrationTargetMoved) && !errors.Is(err, errPackagingPending) && !task.WaitingOnUser && ctx.Err() == nil {
 			question := fmt.Sprintf("Integration into %s is blocked. How should this task proceed? %v", submission.Target, err)
 			if _, askErr := client.AskTaskQuestion(ctx, input.Project, task.ID, question, nil, input.Origin); askErr != nil {
 				return receipt, errors.Join(err, fmt.Errorf("record blocked task question: %w", askErr))
@@ -227,6 +227,20 @@ func (r *repo) publishIntegration(ctx context.Context, repository string, submis
 			return merged, nil
 		}
 		return "", fmt.Errorf("%w: merge the current %s tip %s into the approved submission and verify again", errIntegrationTargetMoved, submission.Target, target)
+	}
+	if requiresPackaging(repository, submission.Branch) {
+		if err := requireSuccessfulPackaging(ctx, r.root, submission.Commit, submission.Branch); err != nil {
+			return "", err
+		}
+		if head != submission.Commit {
+			branch := "amux/integration/" + head
+			if _, err := r.git(ctx, "push", "--", submission.Remote, head+":refs/heads/"+branch); err != nil {
+				return "", err
+			}
+			if err := requireSuccessfulPackaging(ctx, r.root, head, branch); err != nil {
+				return "", err
+			}
+		}
 	}
 	if preferPR {
 		return r.integratePullRequest(ctx, repository, submission, true)
