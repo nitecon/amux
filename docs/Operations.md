@@ -437,8 +437,8 @@ did, and the server log (`journalctl -u amux-server`) for one
 check that an enrolled worker pool for the project is connected and matches
 the task's OS label.
 
-Schedules require a gateway and a client CLI from the first release after
-v0.13.5. Workers need no change beyond the enrolled pool they already run.
+Schedules require both the gateway and the client CLI to run v0.13.6 or later.
+Workers need no change beyond the enrolled pool they already run.
 
 ## Worker pools
 
