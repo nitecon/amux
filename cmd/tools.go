@@ -15,6 +15,8 @@ func toolsCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "tools",
 		Usage: "Read, inspect, and index checkout files",
+		// Legacy callers group short flags, such as `grep -il`.
+		UseShortOptionHandling: true,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "directory", Value: ".", Usage: "Checkout directory"},
 		},
@@ -101,7 +103,7 @@ func toolsCommand() *cli.Command {
 			},
 			{
 				Name: "tree", Usage: "Show the checkout directory tree", ArgsUsage: "[PATH]",
-				Flags: []cli.Flag{&cli.IntFlag{Name: "depth", Value: 3}, &cli.IntFlag{Name: "max-files", Value: 20}},
+				Flags: []cli.Flag{&cli.IntFlag{Name: "depth", Aliases: []string{"d"}, Value: 3}, &cli.IntFlag{Name: "max-files", Aliases: []string{"m"}, Value: 20}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if cmd.Args().Len() > 1 {
 						return fmt.Errorf("unexpected argument %q", cmd.Args().Get(1))
@@ -116,7 +118,7 @@ func toolsCommand() *cli.Command {
 			},
 			{
 				Name: "list", Usage: "List checkout directory entries", ArgsUsage: "[PATH]",
-				Flags: []cli.Flag{&cli.BoolFlag{Name: "sizes"}, &cli.BoolFlag{Name: "all"}},
+				Flags: []cli.Flag{&cli.BoolFlag{Name: "sizes", Aliases: []string{"s"}}, &cli.BoolFlag{Name: "all", Aliases: []string{"a"}}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if cmd.Args().Len() > 1 {
 						return fmt.Errorf("unexpected argument %q", cmd.Args().Get(1))
@@ -131,7 +133,7 @@ func toolsCommand() *cli.Command {
 			},
 			{
 				Name: "search", Usage: "Search symbols, files or knowledge in this checkout", ArgsUsage: "QUERY",
-				Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: "Gateway project; omitted uses a fresh local snapshot"}, &cli.StringFlag{Name: "type", Value: "symbol"}, &cli.StringFlag{Name: "file"}, &cli.StringFlag{Name: "kind"}, &cli.StringFlag{Name: "namespace"}, &cli.StringFlag{Name: "status"}, &cli.StringFlag{Name: "origin"}, &cli.StringFlag{Name: "language"}, &cli.StringFlag{Name: "relation"}, &cli.IntFlag{Name: "limit", Value: 20}},
+				Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: "Gateway project; omitted uses a fresh local snapshot"}, &cli.StringFlag{Name: "type", Aliases: []string{"t"}, Value: "symbol"}, &cli.StringFlag{Name: "file", Aliases: []string{"f"}}, &cli.StringFlag{Name: "kind"}, &cli.StringFlag{Name: "namespace"}, &cli.StringFlag{Name: "status"}, &cli.StringFlag{Name: "origin"}, &cli.StringFlag{Name: "language"}, &cli.StringFlag{Name: "relation"}, &cli.IntFlag{Name: "limit", Aliases: []string{"l"}, Value: 20}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := exactArguments(cmd, 1); err != nil {
 						return err
@@ -157,7 +159,7 @@ func toolsCommand() *cli.Command {
 			},
 			{
 				Name: "symbol", Usage: "Extract a symbol from a file or this checkout", ArgsUsage: "NAME",
-				Flags: []cli.Flag{&cli.StringFlag{Name: "project"}, &cli.StringFlag{Name: "file"}},
+				Flags: []cli.Flag{&cli.StringFlag{Name: "project"}, &cli.StringFlag{Name: "file", Aliases: []string{"f"}}, &cli.StringFlag{Name: "type", Aliases: []string{"t"}, Usage: "Keep only this symbol kind, such as fn, method, struct or type"}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := exactArguments(cmd, 1); err != nil {
 						return err
@@ -168,13 +170,13 @@ func toolsCommand() *cli.Command {
 						return err
 					}
 					if cmd.String("file") != "" {
-						output, err = tools.Symbol(ctx, cmd.String("directory"), cmd.Args().First(), cmd.String("file"))
+						output, err = tools.Symbol(ctx, cmd.String("directory"), cmd.Args().First(), cmd.String("file"), cmd.String("type"))
 					} else {
 						gateway, connectionErr := optionalToolsGateway(cmd)
 						if connectionErr != nil {
 							return connectionErr
 						}
-						output, err = tools.SymbolLookup(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First())
+						output, err = tools.SymbolLookup(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), cmd.String("type"))
 					}
 					if err != nil {
 						return err
@@ -190,7 +192,7 @@ func toolsCommand() *cli.Command {
 			},
 			{
 				Name: "index", Usage: "Index the selected checkout locally or in its gateway project",
-				Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: "Gateway project; omitted uses a temporary local snapshot"}},
+				Flags: []cli.Flag{&cli.StringFlag{Name: "project", Usage: "Gateway project; omitted uses a temporary local snapshot"}, &cli.BoolFlag{Name: "rebuild", Hidden: true, Usage: "Accepted for legacy callers; every index is already a fresh snapshot"}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := noArguments(cmd); err != nil {
 						return err
@@ -217,7 +219,7 @@ func toolsCommand() *cli.Command {
 			},
 			{
 				Name: "symbols", Usage: "List symbols in a source file", ArgsUsage: "FILE",
-				Flags: []cli.Flag{&cli.StringFlag{Name: "project"}},
+				Flags: []cli.Flag{&cli.StringFlag{Name: "project"}, &cli.StringFlag{Name: "type", Aliases: []string{"t"}, Usage: "Keep only this symbol kind, such as fn, method, struct or type"}},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := exactArguments(cmd, 1); err != nil {
 						return err
@@ -225,7 +227,7 @@ func toolsCommand() *cli.Command {
 					if err := validateOptionalToolsProject(cmd); err != nil {
 						return err
 					}
-					output, err := tools.Symbols(ctx, cmd.String("directory"), cmd.Args().First())
+					output, err := tools.Symbols(ctx, cmd.String("directory"), cmd.Args().First(), cmd.String("type"))
 					if err != nil {
 						return err
 					}
