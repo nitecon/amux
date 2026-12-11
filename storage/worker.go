@@ -119,6 +119,37 @@ func (s *Store) ConversationWorkerRunID(ctx context.Context, server, project, co
 	}
 	return id, err
 }
+
+// PendingWorkerOutboxRuns lists the runs that still hold unpublished journal
+// entries for one gateway project.
+func (s *Store) PendingWorkerOutboxRuns(ctx context.Context, server, project string) ([]WorkerRun, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM amux_thread_worker_runs r WHERE server=? AND project=?
+ AND EXISTS(SELECT 1 FROM amux_thread_worker_outbox o WHERE o.run_id=r.id) ORDER BY rowid`, server, project)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	runs := make([]WorkerRun, 0, len(ids))
+	for _, id := range ids {
+		run, err := s.WorkerRun(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		runs = append(runs, *run)
+	}
+	return runs, nil
+}
 func (s *Store) SaveWorkerRun(ctx context.Context, r WorkerRun) error {
 	return insertWorkerRun(ctx, s.db, r)
 }

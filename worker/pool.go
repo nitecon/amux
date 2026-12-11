@@ -193,6 +193,42 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			return err
 		}
 	}
+	// A finished run's remaining history uploads behind the slot, which is
+	// already free for the next task. The run lock keeps a follow-up on the
+	// same conversation from publishing the journal concurrently.
+	settleCtx, stopSettling := context.WithCancel(ctx)
+	var settling sync.WaitGroup
+	var settlingRuns sync.Map
+	settleLater := func(runID string) {
+		release, err := config.Store.AcquireWorkerRun(runID)
+		if err != nil {
+			return
+		}
+		settlingRuns.Store(runID, struct{}{})
+		settling.Add(1)
+		go func() {
+			defer settling.Done()
+			defer settlingRuns.Delete(runID)
+			defer release()
+			if err := settleFinishedPoolRun(settleCtx, config, runID); err != nil && settleCtx.Err() == nil {
+				log.Warn().Str("project", pool.Project).Str("slot", initial.ID).Str("run", runID).Err(err).Msg("could not upload finished worker history")
+			}
+		}()
+	}
+	defer func() {
+		stopSettling()
+		settling.Wait()
+	}()
+	// Resume uploads that a previous process left behind for this slot.
+	unsent, err := config.Store.PendingWorkerOutboxRuns(ctx, pool.Server, pool.Project)
+	if err != nil {
+		return err
+	}
+	for _, run := range unsent {
+		if run.ID != slot.RunID && run.Owner.SessionID == slot.Owner.SessionID && run.Directory == pool.Directory {
+			settleLater(run.ID)
+		}
+	}
 	var activeCancel context.CancelFunc
 	var activeDone chan error
 	activeTask := ""
@@ -251,6 +287,9 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			return nil
 		}
 		if id == "" {
+			return nil
+		}
+		if _, uploading := settlingRuns.Load(id); uploading {
 			return nil
 		}
 		saved, err := config.Store.WorkerRun(ctx, id)
@@ -383,12 +422,10 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 						activeCancel()
 						<-activeDone
 						activeCancel, activeDone = nil, nil
-						if err = settleFinishedPoolRun(ctx, config, slot.RunID, activeTask); err != nil {
-							return err
-						}
 						if err = config.Store.FinishWorkerPoolRun(ctx, pool.ID, slot.ID, slot.RunID, time.Now().UTC()); err != nil {
 							return err
 						}
+						settleLater(slot.RunID)
 						slot.RunID = ""
 						if config.StreamAssignments {
 							scan = ready
@@ -422,12 +459,10 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				activeTask = conv.TaskID
 				if err = checkPoolTask(ctx, config, &slot, activeTask); err != nil {
 					if errors.Is(err, errPoolTaskFinished) {
-						if err = settleFinishedPoolRun(ctx, config, run.ID, activeTask); err != nil {
-							return err
-						}
 						if err = config.Store.FinishWorkerPoolRun(ctx, pool.ID, slot.ID, run.ID, time.Now().UTC()); err != nil {
 							return err
 						}
+						settleLater(run.ID)
 						slot.RunID, activeTask = "", ""
 						if config.StreamAssignments {
 							scan = ready
@@ -593,19 +628,19 @@ func gatewayErrorCode(err error, code string) bool {
 	return errors.As(err, &response) && response.Code == code
 }
 
-func settleFinishedPoolRun(ctx context.Context, config PoolConfig, runID, taskID string) error {
+func settleFinishedPoolRun(ctx context.Context, config PoolConfig, runID string) error {
 	run, err := config.Store.WorkerRun(ctx, runID)
-	if err != nil {
-		return err
-	}
-	task, err := retryValue(ctx, func() (*storage.Task, error) {
-		return config.Client.Task(ctx, run.Project, taskID)
-	})
 	if err != nil {
 		return err
 	}
 	conv, err := retryValue(ctx, func() (*storage.Conversation, error) {
 		return config.Client.Conversation(ctx, run.Project, run.ConversationID)
+	})
+	if err != nil {
+		return err
+	}
+	task, err := retryValue(ctx, func() (*storage.Task, error) {
+		return config.Client.Task(ctx, run.Project, conv.TaskID)
 	})
 	if err != nil {
 		return err

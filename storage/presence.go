@@ -353,7 +353,7 @@ func (s *Store) reportPresence(ctx context.Context, report PresenceReport, now t
 			}
 		}
 		if before.exists && before.state != "gone" && state == "gone" {
-			if _, err := tx.ExecContext(ctx, `UPDATE amux_presence_agents SET state='gone' WHERE project_ident=? AND instance_id=? AND session_id=?`, identity[0], identity[1], identity[2]); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE amux_presence_agents SET state='gone',busy=0,draft=0,auto_assign=0,review_context_clear=0 WHERE project_ident=? AND instance_id=? AND session_id=?`, identity[0], identity[1], identity[2]); err != nil {
 				return false, err
 			}
 			if err := capturePresenceTransition(ctx, tx, identity, "gone", nil); err != nil {
@@ -386,7 +386,7 @@ func (s *Store) reportPresence(ctx context.Context, report PresenceReport, now t
 	}
 	rows.Close()
 	for _, key := range departed {
-		if _, err := tx.ExecContext(ctx, `UPDATE amux_presence_agents SET state='gone' WHERE project_ident=? AND instance_id=? AND session_id=? AND source=?`, key[0], key[1], key[2], report.Source); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE amux_presence_agents SET state='gone',busy=0,draft=0,auto_assign=0,review_context_clear=0 WHERE project_ident=? AND instance_id=? AND session_id=? AND source=?`, key[0], key[1], key[2], report.Source); err != nil {
 			return false, err
 		}
 		if err := capturePresenceTransition(ctx, tx, key, "gone", nil); err != nil {
@@ -567,7 +567,12 @@ func reconcilePresenceIn(ctx context.Context, tx *sql.Tx, observed int64, correl
 		if item.state == next {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE amux_presence_agents SET state=? WHERE project_ident=? AND instance_id=? AND session_id=?`, next, item.key[0], item.key[1], item.key[2]); err != nil {
+		update := `UPDATE amux_presence_agents SET state=? WHERE project_ident=? AND instance_id=? AND session_id=?`
+		if next == "gone" {
+			// An execution that stopped reporting is no longer doing anything.
+			update = `UPDATE amux_presence_agents SET state=?,busy=0,draft=0,auto_assign=0,review_context_clear=0 WHERE project_ident=? AND instance_id=? AND session_id=?`
+		}
+		if _, err := tx.ExecContext(ctx, update, next, item.key[0], item.key[1], item.key[2]); err != nil {
 			return false, err
 		}
 		if next != "unknown" {
