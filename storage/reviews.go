@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/nitecon/amux/identity/agent"
@@ -168,11 +167,7 @@ func enqueueReviewStages(ctx context.Context, tx *sql.Tx, source *Task, cycle in
 		// template replacement when they themselves contain placeholder text.
 		specification := strings.NewReplacer("{source_task_id}", source.ID, "{source_title}", source.Title).Replace(spec)
 		title := prefix + ": " + source.Title
-		var hostname *string
-		if name, err := os.Hostname(); err == nil {
-			hostname = &name
-		}
-		task, err := insertTaskRecord(ctx, tx, TaskInsert{Project: source.ProjectIdent, Title: title, Details: &specification, Labels: labels, Hostname: hostname, Reporter: "amux-autoreview", ParentID: &source.ID, Goal: source.Goal}, nil, "software")
+		task, err := insertTaskRecord(ctx, tx, TaskInsert{Project: source.ProjectIdent, Title: title, Details: &specification, Labels: labels, Reporter: "amux-autoreview", ParentID: &source.ID, Goal: source.Goal}, nil, "software")
 		if err != nil {
 			return nil, err
 		}

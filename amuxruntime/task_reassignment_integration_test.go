@@ -26,6 +26,15 @@ import (
 )
 
 func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
+	testTasksReassignCLI(t, false)
+}
+
+// A busy recipient is not refused: the task queues for its session.
+func TestTasksReassignCLIQueuesTaskForBusyRecipient(t *testing.T) {
+	testTasksReassignCLI(t, true)
+}
+
+func testTasksReassignCLI(t *testing.T, recipientBusy bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	base := t.TempDir()
@@ -107,8 +116,17 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 		t.Fatalf("registered target identity=%+v", registered.Target)
 	}
 	if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: "recipient", Sequence: 1,
-		Agents: []storage.PresenceAgent{{ProjectIdent: "demo", Origin: recipient, Generation: &generation, AutoAssign: true, ExecutionIdle: true}}}); err != nil {
+		Agents: []storage.PresenceAgent{{ProjectIdent: "demo", Origin: recipient, Generation: &generation, Busy: recipientBusy, AutoAssign: !recipientBusy, ExecutionIdle: !recipientBusy}}}); err != nil {
 		t.Fatal(err)
+	}
+	if recipientBusy {
+		current, err := store.InsertTask(ctx, storage.TaskInsert{Project: "demo", Title: "Recipient's current work", Reporter: "fixture"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.TransitionTask(ctx, "demo", current.ID, "in_progress", &recipient); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	thread, err := client.CreateConversation(ctx, "demo", task.ID, actor)

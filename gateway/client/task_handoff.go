@@ -78,7 +78,7 @@ func (c *Client) PreviewTaskHandoff(ctx context.Context, project, id, recipient,
 			var available bool
 			var matched bool
 			for _, candidate := range presence {
-				available = available || candidate.AvailableForHandoff(task, entry.Target.Origin)
+				available = available || candidate.ReachableForHandoff(task, entry.Target.Origin)
 				if candidate.ProjectIdent == task.ProjectIdent && candidate.Origin == entry.Target.Origin {
 					matched = true
 					observations = append(observations, fmt.Sprintf("session=%s instance=%s state=%s busy=%t draft=%t auto_assign=%t task_goal=%s presence_goal=%s", entry.Target.Origin.SessionID, entry.Target.Origin.InstanceID, candidate.State, candidate.Busy, candidate.Draft, candidate.AutoAssign, goal(task.Goal), goal(candidate.Goal)))

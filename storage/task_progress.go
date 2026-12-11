@@ -67,6 +67,23 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 				}
 				return err
 			}
+			// A task queued for a session that has gone offline returns to the queue.
+			if task.Status == "todo" && nativeOwner {
+				online := false
+				for _, presence := range agents {
+					online = online || (presence.ProjectIdent == task.ProjectIdent && presence.Origin.SessionID == owner.SessionID && presence.State != "gone")
+				}
+				if !online {
+					if err := commitTaskOwnerTransfer(ctx, tx, task, nil, now); err != nil {
+						return err
+					}
+					if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", fmt.Sprintf("Session %s, which this task was queued for, is no longer online. The task returned to the queue.", owner.SessionID), nil, nil); err != nil {
+						return err
+					}
+					ownershipChanged = true
+					continue
+				}
+			}
 			ownerJSON, err := json.Marshal(owner)
 			if err != nil {
 				return err
@@ -108,6 +125,13 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 			}
 			last = min(now, last)
 			waiting := task.WaitingOnUser || task.CheckoutBlock != nil
+			// A task queued behind its owner's current work is not overdue.
+			if task.Status == "todo" && !waiting {
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE id<>? AND status IN ('in_progress','stalled')
+ AND json_extract(owner_origin_json,'$.session_id')=?)`, task.ID, owner.SessionID).Scan(&waiting); err != nil {
+					return err
+				}
+			}
 			if waiting && pausedAt == 0 {
 				pausedAt = now
 			} else if !waiting && pausedAt != 0 {

@@ -174,14 +174,10 @@ func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent
 			}
 			var available bool
 			for _, candidate := range presence {
-				available = available || candidate.AvailableForHandoff(task, target.Origin)
+				available = available || candidate.ReachableForHandoff(task, target.Origin)
 			}
-			free, err := handoffTargetHasCapacity(ctx, tx, task, target.Origin)
-			if err != nil {
-				return err
-			}
-			if !available || !free {
-				return fmt.Errorf("%w: recipient is not idle and eligible to adopt the task", ErrTaskConflict)
+			if !available {
+				return fmt.Errorf("%w: recipient is not online for this task's project and goal", ErrTaskConflict)
 			}
 		}
 		requiredOS, err := taskplatform.RequiredOS(task.Labels)

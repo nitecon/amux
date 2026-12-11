@@ -59,7 +59,12 @@ The server's `assignment` plugin gives each idle agent (no terminal output for 3
 seconds, no draft, no owned in-progress task) the oldest eligible queued task in
 its project. Creation time defines FIFO. Eligibility respects the task's OS label,
 review exclusion, explicit User review, goal, delegation, owner and exact session
-routing. The server claims the task as that agent through the normal task store,
+routing. A task queued for a session (by handoff, human assignment or a user
+reply) belongs to the session, not to the instance it had at the time: the
+session takes it first when free, under whatever instance it then has. If that
+session goes offline the task returns to the queue with a comment. A task
+whose `os:` label no online agent matches stays unassigned and carries a
+comment saying so. The server claims the task as that agent through the normal task store,
 comments why, and sends a `Queued task review` (or `Queued independent review`)
 notification asking the agent to check whether the task is still required,
 implement it, ask the user, or close it with a reason. One task is handed to an
@@ -98,13 +103,19 @@ completed deployments merely to reconcile ticket state.
 
 An explicit agent release also records that execution's session and instance for
 the task. Automatic assignment skips the unchanged task for that execution,
-including after terminal output or a server restart. Other eligible executions
-can take it; an eligible native task conversation can call `task_claim` with
+including after terminal output or a server restart. The releasing session stays
+excluded under later instances while any other session is online for the
+project. Other sessions on the releasing machine (matched by reported hostname)
+are excluded while a session on another machine is online, because a release
+usually means the machine lacks something the task needs. Reviews and
+evaluations of the task honor the same releases. With no such alternative
+online, the task falls back to the same machine and finally to the same
+session, so it never waits on an exclusion alone. An eligible native task
+conversation can call `task_claim` with
 the task `id` under normal ownership rules. Task edits (title, description, specification, labels, goal,
 routing or rank), moving to Done, Cancelled or User review, or a new comment from
 another execution or the user clear the guard. The releasing execution's own
-comments and automatic assignment comments do not clear it. A fresh execution
-instance is eligible.
+comments and automatic assignment comments do not clear it.
 
 For an execution dependency, keep the existing result subscription on the
 handoff (`notify_results: true` or an authorized `task_set_requester`), record
@@ -140,6 +151,8 @@ marked **Stalled**, pinged or requeued; once answered, a fresh progress window
 starts. Recovery is durable across server restarts. Queued reservations use the
 same ping/release schedule while remaining Queued
 until actually claimed. Output on another task cannot renew that reservation.
+A task queued behind its owner's in-progress work is not reminded or
+released while that work continues.
 Releasing an unstarted reservation does not exclude its owner; the same agent
 can take it once idle if no other agent has started it.
 An undelivered assignment cannot hold work forever.

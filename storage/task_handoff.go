@@ -258,10 +258,17 @@ func handoffTargetHasCapacity(ctx context.Context, q queryer, task *Task, target
 	return !busy, err
 }
 
-// AvailableForHandoff checks the presence facts shared by preview and settlement.
+// ReachableForHandoff checks the presence facts shared by handoff preview and
+// settlement. A busy recipient qualifies: the task queues for its session.
+func (candidate AgentPresence) ReachableForHandoff(task *Task, origin agent.Origin) bool {
+	return candidate.ProjectIdent == task.ProjectIdent && candidate.Origin == origin && candidate.State != "gone" &&
+		(task.Goal == nil || sameOptionalString(candidate.Goal, task.Goal))
+}
+
+// AvailableForHandoff additionally requires the recipient to be free now.
 func (candidate AgentPresence) AvailableForHandoff(task *Task, origin agent.Origin) bool {
-	return candidate.ProjectIdent == task.ProjectIdent && candidate.Origin == origin && candidate.State == "idle" &&
-		!candidate.Busy && !candidate.Draft && candidate.AutoAssign && (task.Goal == nil || sameOptionalString(candidate.Goal, task.Goal))
+	return candidate.ReachableForHandoff(task, origin) && candidate.State == "idle" &&
+		!candidate.Busy && !candidate.Draft && candidate.AutoAssign
 }
 
 func recordTaskHandoff(ctx context.Context, tx *sql.Tx, result *Task, operation string, previous agent.Origin, target *RegisteredTargetIdentity, proof *TaskHandoffProof, now int64) error {
