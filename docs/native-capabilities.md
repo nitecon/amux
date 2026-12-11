@@ -260,10 +260,8 @@ before choosing a native implementation.
 
 At the initial inventory baseline, the twelve non-task MCP tools in
 `mcp/bundled_catalog.go` were thin argv adapters to the bundled `agent-tools`
-and `memory` executables. `bundledtools/` owns process discovery/launch and
-startup recall. The package-ownership observation is a baseline, not a claim
-about concurrent native implementation work; re-check the current tree before
-using it as a completion status.
+and `memory` executables. The `bundledtools/` package located and launched
+the helpers and handled startup recall.
 
 Amux already has useful native ownership to reuse:
 
@@ -275,9 +273,9 @@ Amux already has useful native ownership to reuse:
   identity, project messaging/comms, artifacts, reviews, specifications,
   patterns, checkout management, and work submission should be reused by the
   corresponding adapters, not reimplemented in `tools/`.
-- `worker/` and `startupguidance/` deliver session guidance and recall through
-  bundled helper execution. `docs/agent-instructions.md` documents current
-  memory and code hints, but does not replace the helper skill/setup workflows.
+- `worker/` calls `memory.TurnRecall` for prompt context. `startupguidance/`
+  builds session instructions from available tools and recalled memories. See `docs/agent-instructions.md` for the
+  memory and code tool guidance.
 - `storage/` contains durable task, artifact, review, specification, pattern,
   and memory records. Keep it CRUD-focused; parsing, retrieval, indexing,
   validation, domain orchestration, and import logic belong in `tools/` or
