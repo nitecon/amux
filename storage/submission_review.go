@@ -73,7 +73,7 @@ func (s *Store) FinishSubmissionReview(ctx context.Context, project, id, outcome
 		if source == nil {
 			return fmt.Errorf("%w: review is not the current software submission review", ErrTaskConflict)
 		}
-		if source.Status != "user_review" || source.CompletionOwner == nil {
+		if source.Status != "user_review" || (!evaluation && source.CompletionOwner == nil) {
 			return fmt.Errorf("%w: source is no longer awaiting code review", ErrTaskConflict)
 		}
 		if evaluation {

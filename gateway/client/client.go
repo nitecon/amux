@@ -459,6 +459,6 @@ func (c *Client) WatchWithReady(ctx context.Context, r storage.WorkerRun, observ
 
 func (c *Client) Task(ctx context.Context, project, id string) (*storage.Task, error) {
 	var result storage.Task
-	err := c.do(ctx, "GET", "/v1/projects/"+url.PathEscape(project)+"/tasks/"+url.PathEscape(id), nil, nil, &result)
+	err := c.do(ctx, "GET", "/v1/projects/"+url.PathEscape(project)+"/tasks/"+url.PathEscape(id)+"?comments=0", nil, nil, &result)
 	return &result, err
 }

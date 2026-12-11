@@ -74,7 +74,13 @@ func TestObsoleteSubmissionReviewCanCloseWithoutChangingSource(t *testing.T) {
 					t.Fatal(err)
 				}
 				if state != "awaiting review" {
-					if _, err := s.FinishSubmissionReview(ctx, "tasks", review.ID, "approved", "Stale approval must be rejected", nil, &reviewer); !errors.Is(err, ErrTaskConflict) {
+					retired, err := s.Task(ctx, "tasks", review.ID)
+					if err != nil || retired.Task.Status != "done" {
+						t.Fatalf("orphaned review status %v err %v", retired.Task.Status, err)
+					}
+				}
+				if state != "awaiting review" {
+					if _, err := s.FinishSubmissionReview(ctx, "tasks", review.ID, "approved", "Stale approval must be rejected", nil, &reviewer); !errors.Is(err, ErrTaskOwnership) {
 						t.Fatalf("stale verdict returned %v", err)
 					}
 				}

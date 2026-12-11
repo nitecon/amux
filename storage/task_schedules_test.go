@@ -68,6 +68,32 @@ func TestTaskScheduleRejectsInvalidDefinitions(t *testing.T) {
 	}
 }
 
+func TestTaskScheduleContinuesAfterSettlementError(t *testing.T) {
+	s, ctx := scheduleFixture(t)
+	now := time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC).UnixMilli()
+	input := hourlySchedule()
+	input.Name, input.Cron = "broken", "59 * * * *"
+	broken, err := s.CreateTaskSchedule(ctx, "sre", input, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	healthy, err := s.CreateTaskSchedule(ctx, "sre", hourlySchedule(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE task_schedules SET cron='invalid' WHERE id=?", broken.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	runs, err := s.ReconcileTaskSchedules(ctx, *healthy.NextRunAt)
+	if !errors.Is(err, ErrTaskScheduleInput) || !strings.Contains(err.Error(), broken.ID) {
+		t.Fatalf("expected invalid schedule error for %s, got %v", broken.ID, err)
+	}
+	if len(runs) != 1 || runs[0].ScheduleID != healthy.ID || runs[0].Outcome != TaskScheduleStarted {
+		t.Fatalf("expected healthy schedule to start, got %+v", runs)
+	}
+}
+
 func TestTaskScheduleUsesTheConfiguredTimezone(t *testing.T) {
 	s, ctx := scheduleFixture(t)
 	input := hourlySchedule()

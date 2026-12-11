@@ -226,7 +226,7 @@ func sameReviewMarkers(current, next []string) bool {
 	markers := func(labels []string) map[string]bool {
 		set := map[string]bool{}
 		for _, label := range labels {
-			if label == "task-review" || label == "documentation-review" || strings.HasPrefix(label, "review-of:") || strings.HasPrefix(label, "review-exclude:") || strings.HasPrefix(label, "review-provider:") {
+			if label == "task-review" || label == "documentation-review" || strings.HasPrefix(label, "review-of:") || strings.HasPrefix(label, "review-declined:") || strings.HasPrefix(label, "review-exclude:") || strings.HasPrefix(label, "review-provider:") {
 				set[label] = true
 			}
 		}

@@ -75,7 +75,7 @@ func recordTaskSubmission(ctx context.Context, tx *sql.Tx, t *Task, update TaskW
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO task_integrations(task_id, submission_json, pending) VALUES(?,?,?)
- ON CONFLICT(task_id) DO UPDATE SET submission_json=excluded.submission_json,pending=excluded.pending,merged_commit=NULL,evaluation_id=NULL`, t.ID, string(raw), t.IntegrationEvaluation)
+ ON CONFLICT(task_id) DO UPDATE SET submission_json=excluded.submission_json,pending=excluded.pending,withdrawn_submission_commit=NULL,merged_commit=NULL,evaluation_id=NULL`, t.ID, string(raw), t.IntegrationEvaluation)
 	return err
 }
 
@@ -84,9 +84,28 @@ func pinTaskCheckout(ctx context.Context, tx *sql.Tx, taskID, commit, branch str
 	return err
 }
 
-func discardTaskSubmission(ctx context.Context, tx *sql.Tx, task *Task) error {
+func retireSubmissionReviews(ctx context.Context, tx *sql.Tx, task *Task) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status='done',done_at=?1,updated_at=MAX(updated_at+1,?1),
+ started_at=NULL,owner_origin_json=NULL,owner_agent_id=NULL,review_action=NULL
+ WHERE status NOT IN ('cancelled','done') AND id IN (SELECT review_task_id FROM task_reviews WHERE source_task_id=?2 AND stage='submission')`, time.Now().UnixMilli(), task.ID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "UPDATE task_reviews SET stage='obsolete' WHERE source_task_id=? AND stage='submission'", task.ID); err != nil {
 		return err
+	}
+	return nil
+}
+
+func discardTaskSubmission(ctx context.Context, tx *sql.Tx, task *Task) error {
+	if err := retireSubmissionReviews(ctx, tx, task); err != nil {
+		return err
+	}
+	if task.Submission != nil && task.MergedCommit == "" {
+		_, err := tx.ExecContext(ctx, "UPDATE task_integrations SET withdrawn_submission_commit=?,pending=0 WHERE task_id=?", task.Submission.Commit, task.ID)
+		return err
+	}
+	if task.Submission == nil {
+		return nil
 	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM task_integrations WHERE task_id=?", task.ID)
 	return err
@@ -140,6 +159,10 @@ func settleTaskMerge(ctx context.Context, tx *sql.Tx, t *Task, result *TaskMerge
 	if !t.MergePending || t.Submission == nil || result.SubmissionCommit != t.Submission.Commit || !gitCommitSHA.MatchString(result.MergedCommit) {
 		return nil, fmt.Errorf("%w: the merge does not match the approved submission", ErrTaskConflict)
 	}
+	return recordIntegratedCommit(ctx, tx, t, result, actor, routerReviews)
+}
+
+func recordIntegratedCommit(ctx context.Context, tx *sql.Tx, t *Task, result *TaskMergeResult, actor *agent.Origin, routerReviews bool) (*Task, error) {
 	if _, err := tx.ExecContext(ctx, "UPDATE task_integrations SET pending=0,merged_commit=? WHERE task_id=?", result.MergedCommit, t.ID); err != nil {
 		return nil, err
 	}
@@ -158,7 +181,7 @@ func settleTaskMerge(ctx context.Context, tx *sql.Tx, t *Task, result *TaskMerge
 		return nil, err
 	}
 	action := "Waiting for an independent evaluation of the merged changes."
-	parked, err := applyTaskWorkflow(ctx, tx, t, TaskWorkflowUpdate{Status: "user_review", ReviewAction: &action}, actor, routerReviews)
+	parked, err := applyTaskWorkflow(ctx, tx, t, TaskWorkflowUpdate{Status: "user_review", ReviewAction: &action, Policy: TaskTransitionPolicy{HumanRequest: actor == nil}}, actor, routerReviews)
 	if err != nil {
 		return nil, err
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -45,7 +46,7 @@ func TestReviewTaskToolsPreferAvailablePeerAndPermitFallback(t *testing.T) {
 	now := time.Now()
 	activity := now.Add(-time.Minute).UnixMilli()
 	report := storage.PresenceReport{Source: "peers", Sequence: 1, Agents: []storage.PresenceAgent{
-		{ProjectIdent: "reviews", Origin: owner, AutoAssign: true, LastActivityAt: &activity},
+		{ProjectIdent: "reviews", Origin: owner, ReviewContextClear: true, AutoAssign: true, LastActivityAt: &activity},
 		{ProjectIdent: "reviews", Origin: peer, AutoAssign: true, LastActivityAt: &activity},
 	}}
 	if _, err := s.ReportPresence(ctx, report, now); err != nil {
@@ -76,11 +77,45 @@ func TestReviewTaskToolsPreferAvailablePeerAndPermitFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err = client.CallTaskTool(ctx, "reviews", c.ID, owner, "task_claim", args)
+	if err != nil || !result.IsError {
+		t.Fatalf("claim with busy peer: %+v %v", result, err)
+	}
+	report.Sequence++
+	report.Agents = report.Agents[:1]
+	if _, err := s.ReportPresence(ctx, report, now); err != nil {
+		t.Fatal(err)
+	}
+	result, err = client.CallTaskTool(ctx, "reviews", c.ID, owner, "task_claim", args)
 	if err != nil || result.IsError {
-		t.Fatalf("busy peer blocked fallback: %+v %v", result, err)
+		t.Fatalf("sole reviewer: %+v %v", result, err)
+	}
+	sourceBefore, err := s.Task(ctx, "reviews", source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseArgs, _ := json.Marshal(map[string]any{"id": review.ID, "reason": "I authored this change"})
+	result, err = client.CallTaskTool(ctx, "reviews", c.ID, owner, "task_release", releaseArgs)
+	if err != nil || result.IsError {
+		t.Fatalf("decline: %+v %v", result, err)
+	}
+	released, err := s.Task(ctx, "reviews", review.ID)
+	if err != nil || released.Task.Status != "todo" || released.Task.OwnerOrigin != nil || len(released.Comments) == 0 || released.Comments[len(released.Comments)-1].Content != "I authored this change" {
+		t.Fatalf("release state: %+v %v", released, err)
+	}
+	sourceAfter, err := s.Task(ctx, "reviews", source.ID)
+	if err != nil || !reflect.DeepEqual(sourceBefore, sourceAfter) {
+		t.Fatalf("decline changed source: %+v %v", sourceAfter, err)
+	}
+	result, err = client.CallTaskTool(ctx, "reviews", c.ID, owner, "task_claim", args)
+	if err != nil || !result.IsError {
+		t.Fatalf("declining reviewer reclaimed review: %+v %v", result, err)
+	}
+	result, err = client.CallTaskTool(ctx, "reviews", c.ID, peer, "task_claim", args)
+	if err != nil || result.IsError {
+		t.Fatalf("replacement reviewer: %+v %v", result, err)
 	}
 	args, _ = json.Marshal(map[string]any{"id": review.ID, "changeset": nil})
-	result, err = client.CallTaskTool(ctx, "reviews", c.ID, owner, "task_done", args)
+	result, err = client.CallTaskTool(ctx, "reviews", c.ID, peer, "task_done", args)
 	if err != nil || result.IsError {
 		t.Fatalf("review completion failed: %+v %v", result, err)
 	}

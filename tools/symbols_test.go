@@ -110,19 +110,19 @@ func TestReferenceSymbolParity(t *testing.T) {
 	ctx := context.Background()
 	for name := range symbolFixtures {
 		t.Run("symbols/"+name, func(t *testing.T) {
-			got, err := Symbols(ctx, dir, name)
+			got, err := Symbols(ctx, dir, name, "")
 			compare(t, []string{"symbols", name}, got, err)
 		})
 	}
 	for _, tc := range []struct{ file, name string }{{"sample.go", "Run"}, {"sample.py", "run"}, {"sample.ts", "run"}, {"sample.cs", "Run"}, {"sample.rs", "run"}, {"sample.cpp", "run"}, {"sample.go", "missing"}} {
 		t.Run(fmt.Sprintf("symbol/%s/%s", tc.file, tc.name), func(t *testing.T) {
-			got, err := Symbol(ctx, dir, tc.name, tc.file)
+			got, err := Symbol(ctx, dir, tc.name, tc.file, "")
 			compare(t, []string{"symbol", tc.name, "--file", tc.file}, got, err)
 		})
 	}
 	for _, file := range []string{"invalid.go", "sample.txt", "missing.go"} {
 		t.Run("error/"+file, func(t *testing.T) {
-			got, err := Symbols(ctx, dir, file)
+			got, err := Symbols(ctx, dir, file, "")
 			compare(t, []string{"symbols", file}, got, err)
 		})
 	}
