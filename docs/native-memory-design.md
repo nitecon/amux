@@ -89,19 +89,30 @@ retrieve its initial project context. Recovery can perform recall again for a
 new dispatch attempt; this is not an exactly-once access-count guarantee.
 
 `amux memory get` accepts one to 100 IDs or prefixes of at least four
-characters within the explicitly selected project or global scope. A single
-canonical ID keeps the direct counted GET and existing JSON record shape.
+characters. Without `--project` or `--scope` it looks in every scope the caller
+is authorized to read and needs no resolvable project. With either flag the
+selected scope is preferred: it is searched first and decides a prefix shared
+across scopes, and an ID or prefix missing there is then looked up in the
+other readable scopes. `--scope project` without `--project` resolves the
+project from the bound worker or the Amux-owned checkout; `--scope global`
+rejects `--project`. A single
+canonical ID found in the preferred scope keeps the direct counted GET and
+existing JSON record shape.
 A unique single prefix also emits a record; batches emit ordered per-input
 results with explicit misses and ambiguities. Repeated aliases count one read.
 Valid-length lookup misses do not fail the batch; invalid short inputs and
-transport failures return errors. Bound MCP lookup continues to resolve IDs
+transport failures return errors. Bound MCP lookup likewise resolves IDs
 across the caller's authorized scopes.
 
 `amux memory recall` and `list` support `--memory-type`, all requested
 comma-separated `--tags`, and `--limit`. Recall defaults to ten records; list
 remains unbounded by default, and zero means all. Both order by canonical update
 time with an ID tie breaker, and neither increments access counts. They read
-one explicit scope. The legacy `--agent` filter remains unavailable until its
+one scope: the project given by `--project`, otherwise the bound worker's
+project, otherwise the project of the Amux-owned checkout containing the
+working directory; from any other directory they fail and name these options.
+`--scope global` reads the global scope instead and rejects `--project`. The
+legacy `--agent` filter remains unavailable until its
 descriptive source field is mapped separately from gateway source attribution.
 
 Imported structured memories can be edited when their complete current
