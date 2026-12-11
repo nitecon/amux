@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -297,5 +299,49 @@ func TestAddDirectoryToolApprovalPreservesPreferencesAndRejectsInvalidExistingDa
 		if err := AddDirectoryToolApproval(invalidPath, repo, "git log"); err == nil {
 			t.Errorf("%s: invalid existing preferences were overwritten", name)
 		}
+	}
+}
+
+func TestReplaceToolApprovalEditsAndRemovesGlobalAndDirectoryRules(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "work-preferences.json")
+	project := filepath.Join(t.TempDir(), "project")
+	const initial = `{"work_submission":{"mode":"pull_request","branch_prefix":"amux/"},"tool_approvals":["bash *","git status"],"directory_tool_approvals":[{"directory":%q,"rules":["git log *","go test *"]}]}`
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(initial, project)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := SavedToolApprovals(path)
+	want := []DirectoryToolApproval{{Rules: []string{"bash *", "git status"}}, {Directory: project, Rules: []string{"git log *", "go test *"}}}
+	if err != nil || !reflect.DeepEqual(saved, want) {
+		t.Fatalf("saved rules = %+v, %v", saved, err)
+	}
+	for _, change := range []struct{ directory, rule, replacement string }{
+		{"", "bash *", "bash -n *"},         // edit a global rule
+		{"", "git status", ""},              // remove a global rule
+		{project, "git log *", "go test *"}, // editing onto an existing rule leaves one copy
+		{project, "go test *", ""},          // removing the last rule drops the directory
+	} {
+		if err := ReplaceToolApproval(path, change.directory, change.rule, change.replacement); err != nil {
+			t.Fatalf("replace %+v: %v", change, err)
+		}
+	}
+	saved, err = SavedToolApprovals(path)
+	if want := []DirectoryToolApproval{{Rules: []string{"bash -n *"}}}; err != nil || !reflect.DeepEqual(saved, want) {
+		t.Fatalf("rules after changes = %+v, %v", saved, err)
+	}
+	if got, err := LoadPreferences(path); err != nil || got.Mode != PullRequestMode {
+		t.Fatalf("rule changes lost work submission preferences: %+v, %v", got, err)
+	}
+	before, _ := os.ReadFile(path)
+	if err := ReplaceToolApproval(path, "", "bash -n *", "*"); err == nil {
+		t.Fatal("replacement that names no command was saved")
+	}
+	if err := ReplaceToolApproval(path, "", "git status", ""); err == nil || !strings.Contains(err.Error(), "no longer saved") {
+		t.Fatalf("removing an absent rule = %v", err)
+	}
+	if err := ReplaceToolApproval(path, project, "go test *", ""); err == nil {
+		t.Fatal("removing a rule from an absent directory succeeded")
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Fatalf("refused changes rewrote the file: %s", after)
 	}
 }

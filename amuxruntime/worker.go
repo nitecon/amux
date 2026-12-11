@@ -12,12 +12,15 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
+	"github.com/nitecon/amux/worksubmission"
 	"github.com/nitecon/amux/worktrees"
+	"github.com/rs/zerolog/log"
 	"github.com/urfave/cli/v3"
 )
 
@@ -186,32 +189,71 @@ func ReconcileWorktrees(ctx context.Context, store *storage.Store, client *gatew
 	if err != nil {
 		return err
 	}
-	return worktrees.CleanupHost(ctx, client, pools, run)
+	var failures []error
+	if run.ID == "" {
+		settings := config.Get()
+		for project, directory := range settings.Projects {
+			if !settings.ExcludedProjects[project] {
+				if err := worksubmission.ReconcileExternalIntegrations(ctx, client, project, directory); err != nil {
+					failures = append(failures, err)
+				}
+			}
+		}
+	}
+	return errors.Join(append(failures, worktrees.CleanupHost(ctx, client, pools, run))...)
 }
 
 func startWorktreeReconciliation(ctx context.Context, store *storage.Store, client *gatewayclient.Client) func() {
-	stop := make(chan struct{})
+	return watchWorktreeReconciliation(ctx, client, func(ctx context.Context) error {
+		return ReconcileWorktrees(ctx, store, client, storage.WorkerRun{})
+	})
+}
+
+func watchWorktreeReconciliation(parent context.Context, client *gatewayclient.Client, reconcile func(context.Context) error) func() {
+	ctx, cancel := context.WithCancel(parent)
+	wake := make(chan struct{}, 1)
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		for ctx.Err() == nil {
+			// Ready also invalidates, covering changes made while this host was offline.
+			_ = client.WatchNavigation(ctx, func() error {
+				select {
+				case wake <- struct{}{}:
+				default:
+				}
+				return nil
+			})
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+		}
+	}()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		reconcile := func() {
+		run := func() {
 			workCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			_ = ReconcileWorktrees(workCtx, store, client, storage.WorkerRun{})
+			if err := reconcile(workCtx); err != nil && ctx.Err() == nil {
+				log.Warn().Err(err).Msg("reconcile managed worktrees")
+			}
 			cancel()
 		}
-		reconcile()
+		run()
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-stop:
-				return
+			case <-wake:
+				run()
 			case <-ticker.C:
-				reconcile()
+				run()
 			}
 		}
 	}()
-	return func() { close(stop); <-done }
+	return func() { cancel(); <-watchDone; <-done }
 }

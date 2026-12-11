@@ -3,15 +3,17 @@
 The [worktrees package](../worktrees/worktrees.go) owns the Git worktree
 lifecycle. Call `worktrees.New(checkoutDirectory)` to provision, inspect,
 lock, or clean up worktrees for that checkout. The worker runtime schedules
-cleanup on startup, on its timer, and around task execution.
+cleanup on startup, on gateway broadcasts, on its timer, and around task execution.
 
 Status: Release A implementation is complete. Task worktree provisioning,
 managed-worktree startup guidance, and cleanup are implemented. The configured
-client reconciles on startup and every five minutes, including while idle, and
-worker runs reconcile before and after execution. At twice the configured local
-pool slots, it removes unused clean worktrees whose exact HEAD is still
+client reconciles on startup, after gateway change broadcasts and reconnects,
+and every five minutes, including while idle. Worker runs reconcile before and
+after execution. It removes closed-task worktrees whose exact HEAD is still
 recoverable from the live remote branch, and asks the current task owner about
-retained candidates. Completion cleanup also retires a task branch after the
+retained candidates at twice the configured local pool slots. Open tasks,
+including User review, and parents with open descendants retain their worktrees
+regardless of that limit. Completion cleanup also retires a task branch after the
 source task is done, its merged commit is verified on the live target, and its
 descendants are closed; deletion is guarded against a moved remote tip. This
 document records the contract for Release A of the
@@ -52,6 +54,8 @@ agent opens its own worktree for that commit on the existing branch. In the
 confirmation saves the request locally. The worker checks the clean checkout
 and remote branch again after draining the current turn, before transferring
 ownership. Forced handoff uses published Git without waiting on the sender.
+It does not authorize deleting local work. A dirty or divergent receiving
+checkout blocks execution until its unpublished work is reconciled.
 Record the repository identity, remote, branch, and prefix when the branch is
 first published. Confirm that the receiving checkout belongs to the same
 repository and can fetch the recorded commit.
@@ -116,10 +120,8 @@ uses a worktree. Large repositories use the assigned existing checkout.
 
 1. **The folder exists.** Fetch the task branch and fast-forward. If the folder
    has uncommitted changes or has diverged from the remote branch, stop and
-   report on the task. Never reset. The exception is a folder left by an
-   execution that was fenced by forced reassignment: after verifying the old
-   worker has stopped and the checkout lock is held, its unpublished changes
-   are discarded and the folder is brought to the published branch.
+   report on the task. Preserve unpublished work, including after forced
+   reassignment; never reset or discard it.
 2. **The folder is missing and the branch is on the remote.** Fetch the branch
    and add the worktree from it.
 3. **Neither exists on first checkout.** Create the branch, add the worktree,
@@ -130,19 +132,33 @@ uses a worktree. Large repositories use the assigned existing checkout.
 
 amux then starts the agent with the worktree as its checkout.
 
+Before creating a worktree, Amux records a bounded creation intent under the
+checkout lease and asks Git to lock the new worktree with a unique reason. A
+retry can finish setup only when the intent, Git lock, repository, path,
+branch and expected commit agree and the checkout is clean. Unmarked
+worktrees without that evidence remain outside Amux's ownership. A crash
+before Git has created complete worktree metadata, or a changed base before an
+unmarked checkout is recovered, remains blocked for inspection. Amux does not
+delete or reset the partial checkout to recover it.
+
 ## Pushed work only
 
 Only pushed commits reach another machine. Handoff therefore means pushed:
 
-- `amux submit-work` in a task worktree commits the listed paths and pushes to
-  the task branch.
+- The native MCP `submit_work` tool in a bound task conversation commits the
+  listed paths and publishes them to the task branch. There is no public
+  standalone submit-work CLI.
 - A reviewer reviews the recorded submitted commit in the review's own
   worktree. Uncommitted changes in the author's worktree are never part of the
   review.
 - Ignored and untracked files, including build output, do not travel. A fresh
   worktree needs its own build.
-- Forced reassignment discards the failed execution's unpublished work. The
-  successor starts from the last published commit. See
+- Forced reassignment preserves unpublished work in existing checkouts. A
+  clean successor checkout starts from the last published commit; dirty or
+  divergent checkouts block. Once the old writer has stopped, an operator can
+  reconcile and publish the recovered work to the bound task branch; the
+  waiting worker retries. Timed forced handoffs do not pin a commit. A voluntary
+  handoff pins its verified commit and blocks if the branch has since advanced. See
   [delegation and recovery](goals/tasks.md#delegation-and-recovery).
 
 One agent writes in a task folder at a time. The author, each subtask, and the
@@ -192,19 +208,24 @@ remove its worktree. Worktrees created outside Amux remain outside the managed
 cleanup scope.
 
 When a task and all its subtasks close, Amux removes their worktrees, including
-review worktrees, on every machine that has the project. A reconciliation loop
-repeats the check, so a machine that was offline at close is cleaned up later.
+review worktrees, on every configured client that has the project. The gateway's
+authenticated change stream wakes cleanup on every connected client; startup,
+reconnect and five-minute reconciliation also cover machines that were offline
+at close. Cleanup runs without an agent or active pool slot.
 Remove a worktree only when it is no longer in use. Check that it
 has no uncommitted changes and that its commits are recoverable from a remote
 branch or the merged result. Retire the task branch only after a successful
 merge. Keep and report any worktree that still contains local-only work.
 
-An agent-run maintenance hook counts Amux-managed worktrees on the machine
+Automatic host reconciliation counts Amux-managed worktrees on the machine
 against the number of configured local agent slots, including idle slots. At
-two or more worktrees per slot, clean up unused worktrees whose changes are
+two or more worktrees per slot, clean up closed-task worktrees whose changes are
 committed and recoverable remotely. For worktrees that need a decision, ask a
 cleanup question identifying their tasks, paths, and unpublished changes. With
-zero configured slots, completion cleanup still applies.
+zero configured slots, completion cleanup still applies. Open tasks, User review
+tasks and parents with open descendants are preserved even under disk pressure.
+Execution and Git locks are temporary: retain the worktree and retry on a later
+pass without opening a user question on another task.
 
 Use the same local checkout lock for startup and cleanup. Immediately before
 removal, recheck the task's completion conditions, execution leases, Git
@@ -249,8 +270,9 @@ checkout and use its existing task branch. Do not create another worktree.”
   subtask uses its recorded base according to the parent’s integration state.
   A review gets its own worktree at the submitted commit.
 - **Handoff and cleanup.** Same-project delegation requires a verified published
-  commit. Forced reassignment discards unpublished work, and the successor
-  starts from the last published commit. The successor preloads the existing
+  commit. Forced reassignment preserves unpublished local work and blocks a
+  dirty or divergent checkout. A clean successor starts from the last published
+  commit. The successor preloads the existing
   server conversation before execution. When a task and its subtasks close,
   Amux removes their worktrees on every machine with the project, and a
   reconciliation loop catches any that were missed. The maintenance hook

@@ -13,6 +13,7 @@ import (
 
 var ErrTaskCheckoutPrerequisite = errors.New("waiting for task checkout prerequisite")
 var ErrTaskCheckoutEvidence = errors.New("cannot verify task checkout evidence")
+var errMissingReviewSubmission = fmt.Errorf("%w: unreviewable", ErrTaskCheckoutEvidence)
 
 // TaskCheckoutBinding records the Git destination selected before first publication.
 type TaskCheckoutBinding struct {
@@ -105,6 +106,7 @@ func (s *Store) BindTaskCheckout(ctx context.Context, project, id string, b Task
 		(b.LargeRepository && b.Branch != b.DefaultBranch) || (!b.LargeRepository && b.Branch != b.Prefix+id) {
 		return nil, fmt.Errorf("%w: invalid task checkout destination", ErrTaskConflict)
 	}
+	var parked error
 	err := s.taskMutation(ctx, actor, func(tx *sql.Tx, owner *agent.Origin) error {
 		task, err := readTask(ctx, tx, project, id)
 		if err != nil {
@@ -137,6 +139,10 @@ func (s *Store) BindTaskCheckout(ctx context.Context, project, id string, b Task
 		if old != nil && old.BaseBranch != "" {
 			b.BaseBranch, b.RequiredCommit, b.IntegrationTarget = old.BaseBranch, old.RequiredCommit, old.IntegrationTarget
 		} else if err := resolveTaskCheckout(ctx, tx, task, &b); err != nil {
+			if errors.Is(err, errMissingReviewSubmission) {
+				parked = err
+				return parkMissingReview(ctx, tx, task)
+			}
 			return err
 		}
 		if err := CheckTaskBranchRetirement(ctx, tx, b.Repository, b.Branch, b.BaseBranch, b.IntegrationTarget); err != nil {
@@ -168,6 +174,9 @@ func (s *Store) BindTaskCheckout(ctx context.Context, project, id string, b Task
 	})
 	if err != nil {
 		return nil, err
+	}
+	if parked != nil {
+		return nil, parked
 	}
 	return &b, nil
 }
@@ -233,7 +242,7 @@ func resolveTaskCheckout(ctx context.Context, q *sql.Tx, task *Task, b *TaskChec
 	case review:
 		if commit == "" {
 			if parent.Status == "done" || parent.Status == "cancelled" {
-				return fmt.Errorf("%w: parent task %s has no submitted commit", ErrTaskCheckoutEvidence, parent.ID)
+				return fmt.Errorf("%w: parent task %s has no submitted commit", errMissingReviewSubmission, parent.ID)
 			}
 			return fmt.Errorf("%w: parent task %s has no submitted commit", ErrTaskCheckoutPrerequisite, parent.ID)
 		}
@@ -310,4 +319,41 @@ func survivingTaskCheckoutTarget(ctx context.Context, q queryer, parent *Task, t
 		target = ancestor.Submission.Target
 	}
 	return target, nil
+}
+
+func parkMissingReview(ctx context.Context, tx *sql.Tx, task *Task) error {
+	if _, err := resolveCheckoutQuestions(ctx, tx, task.ID); err != nil {
+		return err
+	}
+	reason := fmt.Sprintf("Parent task %s has no submitted commit. Provide the commit to review or close this review.", task.Parent.ID)
+	_, err := applyTaskWorkflow(ctx, tx, task, TaskWorkflowUpdate{Status: "user_review", ReviewAction: &reason}, task.OwnerOrigin, false)
+	return err
+}
+
+// Recheck blocked reviews even if their worker has disappeared.
+func parkBlockedReview(ctx context.Context, tx *sql.Tx, task *Task) (bool, error) {
+	if task.CheckoutBlock == nil || task.Parent == nil || !hasLabel(task.Labels, "task-review") {
+		return false, nil
+	}
+	binding, err := readTaskCheckoutBinding(ctx, tx, task.ProjectIdent, task.ID)
+	if err != nil || (binding != nil && binding.RequiredCommit != "") {
+		return false, err
+	}
+	probe := TaskCheckoutBinding{}
+	parentBinding, err := readTaskCheckoutBinding(ctx, tx, task.Parent.ProjectIdent, task.Parent.ID)
+	if err != nil {
+		return false, err
+	}
+	if parentBinding != nil {
+		probe.Repository = parentBinding.Repository
+		probe.Remote = parentBinding.Remote
+	}
+	err = resolveTaskCheckout(ctx, tx, task, &probe)
+	if errors.Is(err, errMissingReviewSubmission) {
+		return true, parkMissingReview(ctx, tx, task)
+	}
+	if errors.Is(err, ErrTaskCheckoutEvidence) || errors.Is(err, ErrTaskCheckoutPrerequisite) || errors.Is(err, ErrTaskConflict) {
+		return false, nil
+	}
+	return false, err
 }

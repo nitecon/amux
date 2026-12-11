@@ -18,6 +18,7 @@ import (
 	server "github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
 )
@@ -28,6 +29,7 @@ type fixtureSession struct {
 	sink      conversation.Sink
 	entered   chan string
 	resolved  chan struct{}
+	fenceGate chan struct{}
 	count     atomic.Int32
 }
 
@@ -47,7 +49,14 @@ func (f *fixtureSession) Prompt(ctx context.Context, text string) (string, error
 	}
 	return "end_turn", nil
 }
-func (f *fixtureSession) ResolvePermission(_ context.Context, id, option string) error {
+func (f *fixtureSession) ResolvePermission(ctx context.Context, id, option string) error {
+	if id == `"permission-fence"` && option == "reject" && f.fenceGate != nil {
+		close(f.fenceGate)
+		<-ctx.Done()
+		// Simulate successful provider completion racing cancellation so the
+		// following foreground journal read sees the canceled run context.
+		return nil
+	}
 	if id != `"permission-1"` || option != "reject" {
 		return errors.New("unexpected permission")
 	}
@@ -85,8 +94,8 @@ func (f *flakyTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return result, err
 }
 func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	setupStarted := time.Now()
+	ctx := t.Context()
 	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +119,21 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	}
 	var current atomic.Value
 	current.Store(handler)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { current.Load().(http.Handler).ServeHTTP(w, r) }))
+	var recallCount atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/projects/demo/memories/search" {
+			var request memory.RetrievalRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Query != "Inspect the task" || request.Limit != 5 {
+				t.Errorf("recall request: %+v, %v", request, err)
+				http.Error(w, "invalid", http.StatusBadRequest)
+				return
+			}
+			recallCount.Add(1)
+			_ = json.NewEncoder(w).Encode(memory.RetrievalResponse{Results: []memory.RetrievalResult{{Memory: storage.GatewayMemory{ProjectIdent: "demo", Content: "fixture context"}}}})
+			return
+		}
+		current.Load().(http.Handler).ServeHTTP(w, r)
+	}))
 	defer srv.Close()
 	defer func() {
 		current.Load().(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
@@ -138,7 +161,11 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	if err = local.SaveWorkerRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	provider := &fixtureSession{done: make(chan struct{}), entered: make(chan string, 2), resolved: make(chan struct{}, 1)}
+	setupElapsed := time.Since(setupStarted)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	executionStarted := time.Now()
+	provider := &fixtureSession{done: make(chan struct{}), entered: make(chan string, 2), resolved: make(chan struct{}, 1), fenceGate: make(chan struct{})}
 	workerCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	var once sync.Once
@@ -167,8 +194,10 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	}
 	select {
 	case <-claimCommitted:
+	case err := <-done:
+		t.Fatalf("worker exited before the reserved claim after setup %s and execution %s: %v", setupElapsed, time.Since(executionStarted), err)
 	case <-ctx.Done():
-		t.Fatal("worker never sent the reserved claim")
+		t.Fatalf("worker never sent the reserved claim after setup %s and execution %s: %v", setupElapsed, time.Since(executionStarted), ctx.Err())
 	}
 	canonical, err := remote.ConversationCommands(ctx, "demo", bound.ID, 0, 1)
 	if err != nil || len(canonical) != 1 || canonical[0].ID != promptID || canonical[0].State != "claimed" {
@@ -183,7 +212,10 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	}
 	close(loseResponse)
 	select {
-	case <-provider.entered:
+	case prompt := <-provider.entered:
+		if !strings.HasPrefix(prompt, "Inspect the task\n\n") || !strings.Contains(prompt, "[bound project: demo] fixture context") || recallCount.Load() != 1 {
+			t.Fatalf("provider prompt %q, recall calls %d", prompt, recallCount.Load())
+		}
 	case err := <-done:
 		t.Fatalf("worker exited: %v", err)
 	case <-ctx.Done():
@@ -266,6 +298,7 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	}
 	found := false
 	readyEvents := 0
+	userMessages := 0
 	for _, event := range events {
 		if event.Event.Kind == "session_ready" {
 			readyEvents++
@@ -273,12 +306,58 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 		if event.Event.Text == "recorded while offline" {
 			found = true
 		}
+		if event.Event.Kind == "user_message" {
+			userMessages++
+			if event.Event.Text != "Inspect the task" {
+				t.Fatalf("durable user message changed: %q", event.Event.Text)
+			}
+		}
 	}
 	if readyEvents != 1 {
 		t.Fatalf("lost acknowledgement duplicated session event: %d", readyEvents)
 	}
 	if !found {
 		t.Fatal("offline output disappeared on reconnect")
+	}
+	if userMessages != 1 || recallCount.Load() != 1 {
+		t.Fatalf("user messages %d, recall calls %d", userMessages, recallCount.Load())
+	}
+	// Hold the foreground in provider I/O until the background owner fence
+	// cancels its context. The ensuing journal read must not hide that fence.
+	if err := provider.sink(ctx, conversation.Event{Kind: "permission", SessionID: "native", RequestID: `"permission-fence"`, Options: []conversation.PermissionOption{{ID: "reject", Name: "Reject", Kind: "reject_once"}}}); err != nil {
+		t.Fatal(err)
+	}
+	var fencePermission string
+	for fencePermission == "" {
+		changed := remote.ConversationChanges()
+		events, err := remote.ConversationEvents(ctx, "demo", bound.ID, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if event.Event.Kind == "permission" && event.Event.RequestID == `"permission-fence"` {
+				fencePermission = event.ID
+			}
+		}
+		if fencePermission == "" {
+			select {
+			case <-changed:
+			case err := <-done:
+				t.Fatalf("worker exited: %v", err)
+			case <-ctx.Done():
+				t.Fatal("fence permission was not published")
+			}
+		}
+	}
+	if err := client.Enqueue(ctx, "demo", bound.ID, uuid.NewString(), conversation.Command{Kind: "permission", PermissionEventID: fencePermission, OptionID: "reject"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-provider.fenceGate:
+	case err := <-done:
+		t.Fatalf("worker exited before foreground gate: %v", err)
+	case <-ctx.Done():
+		t.Fatal("foreground gate not entered")
 	}
 	currentOwner, err := remote.Conversation(ctx, "demo", bound.ID)
 	if err != nil {

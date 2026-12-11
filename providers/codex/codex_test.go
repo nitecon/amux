@@ -2,20 +2,29 @@ package codex
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/providers/rpc"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 func TestNativeCodexFixture(t *testing.T) {
 	if os.Getenv("AMUX_CODEX_FIXTURE") != "1" {
 		return
+	}
+	if os.Getenv("AMUX_CODEX_FAIL_START") == "1" {
+		fmt.Fprintln(os.Stderr, "codex fixture startup diagnostic")
+		os.Exit(7)
 	}
 	info, _ := os.Stdin.Stat()
 	if info.Mode()&os.ModeCharDevice != 0 {
@@ -33,6 +42,7 @@ func TestNativeCodexFixture(t *testing.T) {
 	turnNumber := 0
 	turnID := ""
 	turnCompleted := false
+	promptText := ""
 	for scan.Scan() {
 		var req struct {
 			Version string          `json:"jsonrpc"`
@@ -68,8 +78,17 @@ func TestNativeCodexFixture(t *testing.T) {
 					os.Exit(14)
 				}
 				thread = params.ID
-				if os.Getenv("AMUX_CODEX_MISSING") == "1" {
-					send(map[string]any{"id": req.ID, "error": map[string]any{"code": -32600, "message": "thread missing"}})
+				if missing := os.Getenv("AMUX_CODEX_MISSING"); missing != "" {
+					code, message := -32600, "no rollout found for thread id "+params.ID
+					switch missing {
+					case "other-thread":
+						message = "no rollout found for thread id other-thread"
+					case "other-code":
+						code = -32603
+					case "auth":
+						message = "authentication failed: no rollout found for thread id " + params.ID
+					}
+					send(map[string]any{"id": req.ID, "error": map[string]any{"code": code, "message": message}})
 					continue
 				}
 			}
@@ -79,6 +98,10 @@ func TestNativeCodexFixture(t *testing.T) {
 			send(map[string]any{"method": "thread/started", "params": map[string]any{"thread": map[string]any{"id": thread}}})
 			respond(map[string]any{"thread": map[string]any{"id": thread, "status": map[string]any{"type": "idle"}, "turns": []any{}}})
 		case "turn/start":
+			if os.Getenv("AMUX_CODEX_FAIL_TURN") == "1" {
+				fmt.Fprintln(os.Stderr, "codex fixture runtime diagnostic")
+				os.Exit(7)
+			}
 			var params struct {
 				ID    string                        `json:"threadId"`
 				Input []struct{ Type, Text string } `json:"input"`
@@ -88,12 +111,18 @@ func TestNativeCodexFixture(t *testing.T) {
 				os.Exit(15)
 			}
 			turnNumber++
+			promptText = params.Input[0].Text
 			turnID = fmt.Sprintf("turn-%d", turnNumber)
 			turnCompleted = false
 			send(map[string]any{"method": "turn/started", "params": map[string]any{"threadId": thread, "turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}}}})
 			respond(map[string]any{"turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}}})
 			send(map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{"threadId": "foreign-thread", "turnId": turnID, "itemId": "foreign-message", "delta": "must not leak"}})
 			send(map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{"threadId": thread, "turnId": turnID, "itemId": fmt.Sprintf("message-%d", turnNumber), "delta": "Inspecting task"}})
+			if promptText == "retry diagnostic" || promptText == "failed diagnostic" {
+				send(map[string]any{"method": "error", "params": map[string]any{"threadId": "foreign-thread", "turnId": turnID, "willRetry": true, "error": map[string]any{"message": "foreign error"}}})
+				send(map[string]any{"method": "error", "params": map[string]any{"threadId": thread, "turnId": "old-turn", "willRetry": true, "error": map[string]any{"message": "stale error"}}})
+				send(map[string]any{"method": "error", "params": map[string]any{"threadId": thread, "turnId": turnID, "willRetry": promptText == "retry diagnostic", "error": map[string]any{"message": "upstream unavailable", "additionalDetails": "fixture details"}}})
+			}
 			if params.Input[0].Text == "finish immediately" {
 				complete("completed")
 				os.Exit(0)
@@ -161,12 +190,135 @@ func TestNativeCodexFixture(t *testing.T) {
 			}
 			send(map[string]any{"method": "serverRequest/resolved", "params": map[string]any{"threadId": thread, "requestId": req.ID}})
 			send(map[string]any{"method": "item/completed", "params": map[string]any{"threadId": thread, "turnId": turnID, "item": map[string]any{"id": fmt.Sprintf("tool-%d", turnNumber), "type": "commandExecution", "command": "git status", "status": "declined"}}})
-			complete("completed")
+			if promptText == "failed diagnostic" {
+				complete("failed")
+			} else {
+				complete("completed")
+			}
 		default:
 			os.Exit(18)
 		}
 	}
 	os.Exit(0)
+}
+
+func TestCodexResumeOtherErrorsAreNotMissingThread(t *testing.T) {
+	previous := log.Logger
+	defer func() { log.Logger = previous }()
+	for _, fixture := range []string{"other-thread", "other-code", "auth"} {
+		t.Run(fixture, func(t *testing.T) {
+			var logs bytes.Buffer
+			log.Logger = zerolog.New(&logs)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			session, err := Start(ctx, Config{Directory: t.TempDir(), ResumeID: "saved-thread", Command: []string{os.Args[0], "-test.run=^TestNativeCodexFixture$"}, Env: append(os.Environ(), "AMUX_CODEX_FIXTURE=1", "AMUX_CODEX_MISSING="+fixture)}, func(context.Context, conversation.Event) error { return nil })
+			if session != nil {
+				session.Close()
+				t.Fatal("unexpected successful resume")
+			}
+			if err == nil || errors.Is(err, ErrMissingThread) {
+				t.Fatalf("incorrect missing thread classification: %v", err)
+			}
+			if fixture != "other-code" && (!strings.Contains(logs.String(), "unrecognized wording") || !strings.Contains(logs.String(), "saved-thread")) {
+				t.Fatalf("near-miss not logged: %s", logs.String())
+			}
+			if fixture == "other-code" && logs.Len() != 0 {
+				t.Fatalf("unexpected near-miss log: %s", logs.String())
+			}
+		})
+	}
+}
+
+func TestCodexStartupFailureIncludesProcessStderr(t *testing.T) {
+	_, err := Start(t.Context(), Config{Directory: t.TempDir(), Command: []string{os.Args[0], "-test.run=^TestNativeCodexFixture$"}, Env: append(os.Environ(), "AMUX_CODEX_FIXTURE=1", "AMUX_CODEX_FAIL_START=1", "GORACE=atexit_sleep_ms=0")}, func(context.Context, conversation.Event) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "codex fixture startup diagnostic") {
+		t.Fatalf("startup error: %v", err)
+	}
+}
+
+func TestCodexSessionErrorIncludesProcessStderr(t *testing.T) {
+	s, err := Start(t.Context(), Config{Directory: t.TempDir(), Command: []string{os.Args[0], "-test.run=^TestNativeCodexFixture$"}, Env: append(os.Environ(), "AMUX_CODEX_FIXTURE=1", "AMUX_CODEX_FAIL_TURN=1", "GORACE=atexit_sleep_ms=0")}, func(context.Context, conversation.Event) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_, _ = s.Prompt(t.Context(), "trigger failure")
+	<-s.Done()
+	if err := s.Err(); err == nil || !strings.Contains(err.Error(), "codex fixture runtime diagnostic") {
+		t.Fatalf("session error: %v", err)
+	}
+}
+
+func TestCodexErrorNotificationRequiresEssentialFields(t *testing.T) {
+	session := &Session{id: "thread", active: &turn{id: "turn"}}
+	for _, params := range []string{
+		`{"threadId":"thread","turnId":"turn","error":{"message":"x"}}`,
+		`{"threadId":"thread","turnId":"turn","willRetry":true,"error":null}`,
+		`{"threadId":"thread","turnId":"turn","willRetry":false,"error":{}}`,
+	} {
+		if err := session.handle(context.Background(), nil, rpc.Message{Method: "error", Params: json.RawMessage(params)}); err == nil {
+			t.Fatalf("accepted malformed diagnostic: %s", params)
+		}
+	}
+}
+
+func TestCodexErrorNotificationPreservedUntilTerminalCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		prompt, status string
+		failed         bool
+	}{
+		{"retry diagnostic", "retrying", false}, {"failed diagnostic", "error", true},
+	} {
+		t.Run(tc.prompt, func(t *testing.T) {
+			session, events := nativeSession(t, "")
+			done := make(chan error, 1)
+			go func() { _, err := session.Prompt(context.Background(), tc.prompt); done <- err }()
+			var diagnostic *conversation.Event
+			for {
+				select {
+				case event := <-events:
+					if strings.Contains(event.Text, "foreign error") || strings.Contains(event.Text, "stale error") {
+						t.Fatal("foreign diagnostic leaked")
+					}
+					if strings.Contains(event.Text, "upstream unavailable") {
+						copy := event
+						diagnostic = &copy
+					}
+					if event.Kind != "permission" {
+						continue
+					}
+					if diagnostic == nil {
+						t.Fatal("Codex error notification was dropped")
+					}
+					if diagnostic.Kind != "local_error" || diagnostic.Status != tc.status || diagnostic.SessionID != "thread-native" || tc.status == "retrying" && !strings.Contains(diagnostic.Text, "retrying") || !json.Valid(diagnostic.Data) || !bytes.Contains(diagnostic.Data, []byte(`"additionalDetails":"fixture details"`)) || !bytes.Contains(diagnostic.Data, []byte(`"turnId":"turn-1"`)) {
+						t.Fatalf("unexpected diagnostic: %+v", diagnostic)
+					}
+					select {
+					case err := <-done:
+						t.Fatalf("diagnostic ended the turn: %v", err)
+					default:
+					}
+					if err := session.ResolvePermission(context.Background(), event.RequestID, "decline"); err != nil {
+						t.Fatal(err)
+					}
+					select {
+					case err := <-done:
+						if (err != nil) != tc.failed {
+							t.Fatalf("terminal error = %v", err)
+						}
+						if tc.failed && !strings.Contains(err.Error(), "persisted error event") {
+							t.Fatalf("missing diagnostic guidance: %v", err)
+						}
+					case <-time.After(5 * time.Second):
+						t.Fatal("terminal completion timed out")
+					}
+					return
+				case <-time.After(5 * time.Second):
+					t.Fatal("permission barrier timed out")
+				}
+			}
+		})
+	}
 }
 func nativeSession(t *testing.T, resume string, extraEnv ...string) (*Session, <-chan conversation.Event) {
 	t.Helper()
@@ -400,5 +552,8 @@ func TestCodexMissingResumeFailsWithoutFreshThread(t *testing.T) {
 	}
 	if ready {
 		t.Fatal("failed resume emitted a ready thread")
+	}
+	if !errors.Is(err, ErrMissingThread) {
+		t.Fatalf("missing thread was not classified: %v", err)
 	}
 }

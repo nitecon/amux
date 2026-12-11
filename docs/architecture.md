@@ -141,6 +141,16 @@ slot is its own agent. The exact session and instance remain execution fences. T
 a UUID, and authorship stays with each recorded message or action when task
 ownership changes.
 
+If Codex confirms that a task's saved native thread is missing, the owning
+worker may restore that conversation in a fresh native thread. The gateway
+checks the current execution, generation and native binding, then records the
+recovery and clears that binding atomically. The worker journals this operation
+before sending it and restores context from the retained gateway transcript.
+The task, conversation and earlier authorship stay intact. Recovery remains
+discoverable after a restart, and context restoration remains pending until a
+replacement thread completes a turn. Other startup failures do not trigger
+this recovery.
+
 Keep these relationships without prescribing a new schema:
 
 - A sender-scoped request identity stays stable when retrying the same submission.

@@ -112,8 +112,8 @@ func TestHeadlessEnrolledWorkerProcessStartsAndResumesPairedProfile(t *testing.T
 // assignment panel. The worker has only its own checkout, journal and identity.
 func TestHeadlessClientAcceptsAssignmentFromAnotherEnrolledPeer(t *testing.T) {
 	t.Setenv("AMUX_GO_ACP_TEST", "1")
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	setupStarted := time.Now()
+	ctx := t.Context()
 	profile := t.TempDir()
 	const project = "remote-assignment"
 	const missingProject = "missing-checkout"
@@ -154,6 +154,8 @@ func TestHeadlessClientAcceptsAssignmentFromAnotherEnrolledPeer(t *testing.T) {
 		return peer.ProfilePath
 	}
 	workerProfile, operatorProfile := enroll(), enroll()
+	t.Logf("server and peer enrollment took %s", time.Since(setupStarted))
+	checkoutStarted := time.Now()
 	operator, err := gatewayclient.NewEnrolledFromManifest("https://"+address, operatorProfile)
 	if err != nil {
 		t.Fatal(err)
@@ -205,6 +207,11 @@ func TestHeadlessClientAcceptsAssignmentFromAnotherEnrolledPeer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("checkout and task setup took %s", time.Since(checkoutStarted))
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	executionStarted := time.Now()
+	defer func() { t.Logf("worker execution took %s", time.Since(executionStarted)) }()
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan error, 1)
 	var workerLogs bytes.Buffer
@@ -239,14 +246,23 @@ func TestHeadlessClientAcceptsAssignmentFromAnotherEnrolledPeer(t *testing.T) {
 		}
 	}
 	if _, err := operator.AssignTask(ctx, project, task.ID, target); err != nil {
-		t.Fatal(err)
+		t.Fatalf("assignment failed after %s of execution: %v", time.Since(executionStarted), err)
 	}
 	if _, err := operator.SetPluginEnabled(ctx, "assignment", true); err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("assignment accepted after %s of execution", time.Since(executionStarted))
+	logAssignmentState := func() {
+		diagnostic, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		detail, detailErr := operator.TaskDetail(diagnostic, project, task.ID)
+		conversations, conversationErr := operator.TaskConversations(diagnostic, project, task.ID, "", 10)
+		t.Logf("headless assignment after %s: task=%+v taskErr=%v conversations=%+v conversationErr=%v", time.Since(executionStarted), detail, detailErr, conversations, conversationErr)
+	}
 	for {
 		conversations, err := operator.TaskConversations(ctx, project, task.ID, "", 10)
 		if err != nil {
+			logAssignmentState()
 			t.Fatal(err)
 		}
 		if len(conversations) == 1 && conversations[0].NativeSessionID == "native-headless" {
@@ -262,10 +278,8 @@ func TestHeadlessClientAcceptsAssignmentFromAnotherEnrolledPeer(t *testing.T) {
 		}
 		select {
 		case <-ctx.Done():
-			diagnostic, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			detail, detailErr := operator.TaskDetail(diagnostic, project, task.ID)
-			t.Fatalf("headless assignment or checkout report missing for %s: conversations=%+v task=%+v detailErr=%v", task.ID, conversations, detail, detailErr)
+			logAssignmentState()
+			t.Fatalf("headless assignment or checkout report missing for %s: conversations=%+v", task.ID, conversations)
 		case <-tick.C:
 		}
 	}

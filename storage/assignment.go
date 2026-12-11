@@ -122,42 +122,6 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 				continue
 			}
 			isReview := isReviewAssignment(task)
-			if isReview {
-				selected, err := reviewRank(ctx, tx, &task, origin)
-				if err != nil {
-					return err
-				}
-				if selected != (reviewPreference{}) && !candidate.presence.ReviewContextClear {
-					continue
-				}
-				preferredPeer := false
-				for _, peer := range candidates {
-					if !ready[peer.origin.SessionID] || peer.presence.ProjectIdent != candidate.presence.ProjectIdent || peer.origin.SessionID == origin.SessionID {
-						continue
-					}
-					peerEligible, err := assignmentEligible(ctx, tx, task, peer)
-					if err != nil {
-						return err
-					}
-					if !peerEligible {
-						continue
-					}
-					rank, err := reviewRank(ctx, tx, &task, peer.origin)
-					if err != nil {
-						return err
-					}
-					if rank != (reviewPreference{}) && !peer.presence.ReviewContextClear {
-						continue
-					}
-					if rank.betterThan(selected) {
-						preferredPeer = true
-						break
-					}
-				}
-				if preferredPeer {
-					continue
-				}
-			}
 			newTask := false
 			if registry != nil {
 				encodedTask, err := json.Marshal(task)
@@ -245,6 +209,7 @@ func assignmentReadyCandidates(ctx context.Context, q queryer, observed int64) (
 	busy := make(map[string]bool)
 	rows, err := q.QueryContext(ctx, `SELECT DISTINCT json_extract(owner_origin_json,'$.session_id') FROM tasks
  WHERE (status IN ('in_progress','stalled') OR (status='todo' AND EXISTS(SELECT 1 FROM assignment_offers o WHERE o.task_id=tasks.id))) AND owner_origin_json IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=tasks.id AND q.answered_at IS NULL)
  UNION SELECT session_id FROM amux_fleet_threads`)
 	if err != nil {
 		return nil, err
@@ -335,6 +300,9 @@ func queuedAssignmentTasks(ctx context.Context, q queryer, project, session stri
 }
 
 func assignmentEligible(ctx context.Context, q queryer, task Task, candidate assignmentCandidate) (bool, error) {
+	if hasLabel(task.Labels, "review-declined:"+candidate.origin.SessionID) {
+		return false, nil
+	}
 	if task.Status != "todo" ||
 		(task.OwnerAgentID != nil && task.OwnerOrigin == nil) ||
 		task.Routing == nil || !json.Valid(task.Routing) {
@@ -368,8 +336,11 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	if !taskplatform.Matches(task.Labels, candidate.origin.OS) {
 		return false, nil
 	}
-	if task.IntegrationEvaluation && hasLabel(task.Labels, "review-exclude:"+candidate.origin.SessionID) {
-		return false, nil
+	if err := ensureReviewer(ctx, q, &task, &candidate.origin); err != nil {
+		if errors.Is(err, ErrTaskConflict) {
+			return false, nil
+		}
+		return false, err
 	}
 	if task.OwnerOrigin != nil && (task.OwnerOrigin.SessionID != candidate.origin.SessionID || task.OwnerOrigin.InstanceID != candidate.origin.InstanceID) {
 		return false, nil
@@ -405,7 +376,7 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 		}
 	}
 	var released bool
-	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM assignment_releases WHERE task_id=? AND session_id=? AND instance_id=?) OR EXISTS(SELECT 1 FROM task_recovery_sessions WHERE task_id=? AND session_id=?)", task.ID, candidate.origin.SessionID, candidate.origin.InstanceID, task.ID, candidate.origin.SessionID).Scan(&released); err != nil {
+	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM assignment_releases WHERE task_id=? AND session_id=?) OR EXISTS(SELECT 1 FROM task_recovery_sessions WHERE task_id=? AND session_id=?)", task.ID, candidate.origin.SessionID, task.ID, candidate.origin.SessionID).Scan(&released); err != nil {
 		return false, err
 	}
 	return !released, nil

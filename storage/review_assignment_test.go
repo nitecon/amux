@@ -25,7 +25,7 @@ func reviewAssignmentAgent(project, session, instance, provider, os string, now 
 	return agent
 }
 
-func TestReviewsPreferAvailablePeersAndFallbackWithRequiredContextClear(t *testing.T) {
+func TestReviewsGoOnlyToAnIdleSessionOfTheRequiredProvider(t *testing.T) {
 	const (
 		codexSession   = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 		codexInstance  = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -36,14 +36,11 @@ func TestReviewsPreferAvailablePeersAndFallbackWithRequiredContextClear(t *testi
 		name       string
 		claudeOS   string
 		claudeBusy bool
-		codexClear bool
 		wantOwner  string
-		wantStatus string
 	}{
-		{name: "available preferred peer wins", claudeOS: "linux", codexClear: true, wantOwner: claudeSession, wantStatus: "in_progress"},
-		{name: "fallback with clear context", claudeOS: "linux", claudeBusy: true, codexClear: true, wantOwner: codexSession, wantStatus: "in_progress"},
-		{name: "fallback requires clear context", claudeOS: "linux", claudeBusy: true, wantStatus: "todo"},
-		{name: "ineligible preferred peer permits fallback", claudeOS: "windows", codexClear: true, wantOwner: codexSession, wantStatus: "in_progress"},
+		{name: "required provider receives the review", claudeOS: "linux", wantOwner: claudeSession},
+		{name: "busy required provider leaves the review queued", claudeOS: "linux", claudeBusy: true},
+		{name: "ineligible required provider leaves the review queued", claudeOS: "windows"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			s := taskStore(t)
@@ -51,74 +48,73 @@ func TestReviewsPreferAvailablePeersAndFallbackWithRequiredContextClear(t *testi
 			now := time.UnixMilli(1_800_000_000_000)
 			task := reviewAssignmentTask(t, s, "review-provider:claude", "os:linux")
 			reportAssignmentPresence(t, s, now, "workers", 1,
-				reviewAssignmentAgent("tasks", codexSession, codexInstance, "codex", "linux", now, test.codexClear, false),
+				reviewAssignmentAgent("tasks", codexSession, codexInstance, "codex", "linux", now, true, false),
 				reviewAssignmentAgent("tasks", claudeSession, claudeInstance, "claude", test.claudeOS, now, false, test.claudeBusy),
 			)
-			if err := s.ReconcileAssignments(ctx, now); err != nil {
-				t.Fatal(err)
+			for range 2 {
+				if err := s.ReconcileAssignments(ctx, now); err != nil {
+					t.Fatal(err)
+				}
 			}
 			got, err := s.Task(ctx, "tasks", task.ID)
-			if err != nil || got == nil || got.Task.Status != test.wantStatus {
-				t.Fatalf("review status = %+v, %v; want %s", got, err, test.wantStatus)
+			if err != nil || got == nil {
+				t.Fatalf("review = %+v, %v", got, err)
 			}
-			if test.wantOwner != "" && (got.Task.OwnerOrigin == nil || got.Task.OwnerOrigin.SessionID != test.wantOwner) {
-				t.Fatalf("review owner = %+v; want session %s", got.Task.OwnerOrigin, test.wantOwner)
+			if test.wantOwner == "" {
+				if got.Task.Status != "todo" || got.Task.OwnerOrigin != nil || got.Task.OwnerAgentID != nil {
+					t.Fatalf("review without an eligible reviewer must stay unowned in todo: %+v", got.Task)
+				}
+				return
+			}
+			if got.Task.Status != "in_progress" || got.Task.OwnerOrigin == nil || got.Task.OwnerOrigin.SessionID != test.wantOwner {
+				t.Fatalf("review owner = %+v (%s); want session %s", got.Task.OwnerOrigin, got.Task.Status, test.wantOwner)
 			}
 		})
 	}
 }
 
-func TestReviewAssignmentRanksIndependentPeerBeforeContributor(t *testing.T) {
+func TestReviewAssignmentNeverOffersExcludedOrReleasingSession(t *testing.T) {
 	s := taskStore(t)
 	ctx := context.Background()
 	now := time.UnixMilli(1_800_000_000_000)
-	const (
-		contributorSession  = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-		contributorInstance = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-		independentSession  = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-		independentInstance = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
-	)
-	task := reviewAssignmentTask(t, s, "review-exclude:"+contributorSession, "review-provider:codex")
-	reportAssignmentPresence(t, s, now, "workers", 1,
-		reviewAssignmentAgent("tasks", contributorSession, contributorInstance, "codex", "linux", now, true, false),
-		reviewAssignmentAgent("tasks", independentSession, independentInstance, "claude", "linux", now, true, false),
-	)
+	author := assignmentOrigin("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "claude", "linux")
+	reviewer := assignmentOrigin("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "claude", "linux")
+	task := reviewAssignmentTask(t, s, "review-exclude:"+author.SessionID, "review-provider:claude")
+	requireQueued := func(when string) {
+		t.Helper()
+		for range 2 {
+			if err := s.ReconcileAssignments(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := s.Task(ctx, "tasks", task.ID)
+		if err != nil || got == nil || got.Task.Status != "todo" || got.Task.OwnerOrigin != nil || got.Task.OwnerAgentID != nil {
+			t.Fatalf("%s: review must stay unowned in todo: %+v, %v", when, got, err)
+		}
+	}
+
+	authorAgent := reviewAssignmentAgent("tasks", author.SessionID, author.InstanceID, "claude", "linux", now, true, false)
+	reportAssignmentPresence(t, s, now, "workers", 1, authorAgent,
+		reviewAssignmentAgent("tasks", reviewer.SessionID, reviewer.InstanceID, "claude", "linux", now, true, true))
+	requireQueued("the reviewer is busy and only the excluded author is idle")
+
+	reportAssignmentPresence(t, s, now, "workers", 2, authorAgent,
+		reviewAssignmentAgent("tasks", reviewer.SessionID, reviewer.InstanceID, "claude", "linux", now, true, false))
 	if err := s.ReconcileAssignments(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Task(ctx, "tasks", task.ID)
-	if err != nil || got == nil || got.Task.Status != "in_progress" || got.Task.OwnerOrigin == nil || got.Task.OwnerOrigin.SessionID != independentSession {
-		t.Fatalf("independent reviewer should beat contributor: %+v, %v", got, err)
+	if err != nil || got == nil || got.Task.Status != "in_progress" || got.Task.OwnerOrigin == nil || got.Task.OwnerOrigin.SessionID != reviewer.SessionID {
+		t.Fatalf("eligible reviewer should receive the review: %+v, %v", got, err)
 	}
-}
 
-func TestReviewAssignmentContributorFallbackRequiresClearContext(t *testing.T) {
-	const (
-		contributorSession  = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-		contributorInstance = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-	)
-	for _, clear := range []bool{false, true} {
-		t.Run(map[bool]string{false: "context required", true: "clear context fallback"}[clear], func(t *testing.T) {
-			s := taskStore(t)
-			ctx := context.Background()
-			now := time.UnixMilli(1_800_000_000_000)
-			task := reviewAssignmentTask(t, s, "review-exclude:"+contributorSession)
-			reportAssignmentPresence(t, s, now, "workers", 1,
-				reviewAssignmentAgent("tasks", contributorSession, contributorInstance, "codex", "linux", now, clear, false),
-			)
-			if err := s.ReconcileAssignments(ctx, now); err != nil {
-				t.Fatal(err)
-			}
-			got, err := s.Task(ctx, "tasks", task.ID)
-			wantStatus := "todo"
-			if clear {
-				wantStatus = "in_progress"
-			}
-			if err != nil || got == nil || got.Task.Status != wantStatus {
-				t.Fatalf("contributor fallback status = %+v, %v; want %s", got, err, wantStatus)
-			}
-		})
+	released, err := s.TransitionTask(ctx, "tasks", task.ID, "todo", &reviewer)
+	if err != nil || !hasLabel(released.Labels, "review-exclude:"+reviewer.SessionID) {
+		t.Fatalf("release should exclude the releasing reviewer: %+v, %v", released, err)
 	}
+	requireQueued("the reviewer released and only excluded sessions are idle")
+	reportAssignmentPresence(t, s, now, "workers", 3, reviewAssignmentAgent("tasks", reviewer.SessionID, "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "claude", "linux", now, true, false))
+	requireQueued("only the declining session is online with a new execution")
 }
 
 func TestEachOrdinaryAssignmentIsFollowedByAQueuedReview(t *testing.T) {
@@ -258,5 +254,31 @@ func TestReviewAssignmentMultiProjectBusyAndConcurrentTicksDoNotDuplicate(t *tes
 	var duplicateClaims int
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks WHERE status='in_progress' AND id IN(?,?)", first.ID, other.ID).Scan(&duplicateClaims); err != nil || duplicateClaims != 2 {
 		t.Fatalf("concurrent ticks left duplicate/missing review claims: count=%d err=%v", duplicateClaims, err)
+	}
+}
+
+func TestSoleReviewerReleaseSurvivesExclusionLabelAndInstanceChange(t *testing.T) {
+	ctx := t.Context()
+	s := taskStore(t)
+	review := reviewAssignmentTask(t, s, "review-provider:codex")
+	owner := *taskActor()
+	if _, err := s.TransitionTask(ctx, "tasks", review.ID, "in_progress", &owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TransitionTask(ctx, "tasks", review.ID, "todo", &owner); err != nil {
+		t.Fatal(err)
+	}
+	owner.InstanceID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	now := time.Now()
+	reportAssignmentPresence(t, s, now, "workers", 1, reviewPresence(owner, "tasks", now))
+	if err := s.ReconcileAssignments(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := s.Task(ctx, "tasks", review.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Task.OwnerOrigin != nil {
+		t.Fatalf("unchanged review returned to releasing session: %v", detail.Task.OwnerOrigin)
 	}
 }

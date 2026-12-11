@@ -20,7 +20,7 @@ var ErrTaskGuidedQuestion = errors.New("task mutation confirmation required")
 type TaskGuidedQuestion struct{ TaskID string }
 
 func (e *TaskGuidedQuestion) Error() string {
-	return fmt.Sprintf("Did this task mutate any files?\nTask: %s\nThe task has not moved. If files were mutated, run `amux set-task %s software` (MCP `task_confirm_mutation`), then follow the changeset instruction. If no files were mutated, run `amux set-changeset %s null` (MCP `task_set_changeset` with changeset null).", e.TaskID, e.TaskID, e.TaskID)
+	return fmt.Sprintf("Did this task mutate any files?\nTask: %s\nThe task has not moved. If files were mutated, call `task_confirm_mutation` with `id: %s`, then call `task_set_changeset` with `id: %s` and `changeset: [every changed path]`. If no files were mutated, call `task_set_changeset` with `id: %s` and `changeset: null`.", e.TaskID, e.TaskID, e.TaskID, e.TaskID)
 }
 func (e *TaskGuidedQuestion) Unwrap() error { return ErrTaskGuidedQuestion }
 
@@ -29,6 +29,7 @@ type TaskWorkflowUpdate struct {
 	Status              string               `json:"status,omitempty"`
 	ExpectedStatus      *string              `json:"expected_status,omitempty"`
 	ReviewAction        *string              `json:"review_action,omitempty"`
+	ReleaseReason       *string              `json:"release_reason,omitempty"`
 	Changeset           json.RawMessage      `json:"changeset,omitempty"`
 	SubmissionCommentID string               `json:"submission_comment_id,omitempty"`
 	Submission          *TaskSubmission      `json:"submission,omitempty"`
@@ -157,7 +158,7 @@ func (s *Store) UpdateTaskWorkflow(ctx context.Context, project, id string, upda
 			return err
 		}
 		if update.MergeResult != nil {
-			if update.Status != "" || update.Submission != nil || update.SubmissionCommentID != "" || metadataPresent(update.TaskMetadataUpdate) || update.ReviewAction != nil || update.Changeset != nil || update.ConfirmationToken != nil {
+			if update.ReleaseReason != nil || update.Status != "" || update.Submission != nil || update.SubmissionCommentID != "" || metadataPresent(update.TaskMetadataUpdate) || update.ReviewAction != nil || update.Changeset != nil || update.ConfirmationToken != nil {
 				return fmt.Errorf("%w: record merge results as a separate operation", ErrTaskConflict)
 			}
 			if update.Policy.CheckGoal && t.Goal != nil && strings.TrimSpace(update.Policy.SelectedGoal) != *t.Goal {
@@ -246,6 +247,15 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 	}
 	if err := checkExpectedTaskStatus(update.ExpectedStatus, t.Status); err != nil {
 		return nil, err
+	}
+	if update.ReleaseReason != nil {
+		reason := strings.TrimSpace(*update.ReleaseReason)
+		if update.Status != "todo" || actor == nil || t.OwnerOrigin == nil || *actor != *t.OwnerOrigin || !hasLabel(t.Labels, "task-review") || reason == "" || len(reason) > 4096 {
+			return nil, fmt.Errorf("%w: declining requires an owned review and a reason of 1 to 4096 bytes", ErrTaskConflict)
+		}
+		if _, err := insertTaskComment(ctx, tx, t.ID, actor.SessionID, "agent", reason, nil, actor); err != nil {
+			return nil, err
+		}
 	}
 	human := update.Policy.HumanRequest
 	requestedStatus := update.Status
@@ -366,13 +376,11 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 	switch requestedStatus {
 	case "todo", "in_progress":
 		if t.Status == "user_review" {
-			if t.Submission != nil {
-				if t.MergedCommit != "" {
-					return nil, fmt.Errorf("%w: this task is awaiting evaluation of the published merge", ErrTaskConflict)
-				}
-				if err := discardTaskSubmission(ctx, tx, t); err != nil {
-					return nil, err
-				}
+			if t.MergedCommit != "" {
+				return nil, fmt.Errorf("%w: this task is awaiting evaluation of the published merge", ErrTaskConflict)
+			}
+			if err := discardTaskSubmission(ctx, tx, t); err != nil {
+				return nil, err
 			}
 			if !human || update.Status != "todo" {
 				return nil, fmt.Errorf("%w: tasks in user review require a user decision", ErrTaskConflict)
@@ -429,7 +437,7 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 				}
 				return requestTaskMerge(ctx, tx, t)
 			}
-			if nextType == "software" && !hasLabel(t.Labels, "task-review") && !(t.Kind == "delegated" && t.DelegationReady) {
+			if !human && nextType == "software" && !hasLabel(t.Labels, "task-review") && !(t.Kind == "delegated" && t.DelegationReady) {
 				binding, err := readTaskCheckoutBinding(ctx, tx, t.ProjectIdent, t.ID)
 				if err != nil {
 					return nil, err
@@ -459,14 +467,14 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 				return nil, err
 			}
 			if evaluation != nil {
-				return nil, fmt.Errorf("%w: finish the independent evaluation using task_finish_review", ErrTaskConflict)
+				return nil, fmt.Errorf("%w: finish the independent evaluation using task_finish_review, or decline using task_release", ErrTaskConflict)
 			}
 			source, err := currentSubmissionReviewSource(ctx, tx, t.ProjectIdent, t.ID)
 			if err != nil {
 				return nil, err
 			}
 			if source != nil && source.Status == "user_review" && source.CompletionOwner != nil {
-				return nil, fmt.Errorf("%w: finish this code review using task_finish_review", ErrTaskConflict)
+				return nil, fmt.Errorf("%w: finish this code review using task_finish_review, or release it with task_release if you cannot review it", ErrTaskConflict)
 			}
 			// Preserve the obsolete review without letting a later source completion
 			// reuse its ordinary closure as a code-review verdict.
@@ -505,6 +513,11 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM amux_review_rework WHERE source_task_id=?", t.ID); err != nil {
+			return nil, err
+		}
+	}
+	if requestedStatus == "done" && t.Status != "done" {
+		if err := retireSubmissionReviews(ctx, tx, t); err != nil {
 			return nil, err
 		}
 	}
@@ -596,7 +609,7 @@ func (s *Store) ConfirmTaskWorkflow(ctx context.Context, project, id string, inp
 		return TaskConfirmationResult{}, fmt.Errorf("%w: supply mutation confirmation or a changeset, not both", ErrTaskConflict)
 	}
 	if input.TaskType != nil && *input.TaskType != "software" {
-		return TaskConfirmationResult{}, fmt.Errorf("%w: set-task confirms software mutation only; for no changes use set-changeset null", ErrTaskConflict)
+		return TaskConfirmationResult{}, fmt.Errorf("%w: task_confirm_mutation confirms software mutation only; for no changes call task_set_changeset with changeset null", ErrTaskConflict)
 	}
 	if input.Changeset != nil {
 		if _, err := ValidateChangeset(input.Changeset); err != nil {

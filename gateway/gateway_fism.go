@@ -42,6 +42,7 @@ func NewGatewayFISM(store *storage.Store, retentionDays, botRetentionDays uint64
 		controllers.RetentionController(store, retentionDays, botRetentionDays),
 		controllers.NativeDeliveryController(store),
 		controllers.ProjectInboxController(store),
+		controllers.ScheduleController(reconcileTaskSchedules(store)),
 	}
 	runtime, err := fism.NewRuntime(&gatewayFISMJournal{Store: store}, store.EventBus(), defs, builtins, fism.RunConfig{})
 	if err != nil {

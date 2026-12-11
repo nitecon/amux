@@ -12,7 +12,7 @@ import (
 	"github.com/nitecon/amux/conversation"
 )
 
-func TestTaskProgressThreeNudgesRequeueAndAssignAnotherAgent(t *testing.T) {
+func TestTaskProgressTwoPingsRequeueAndAssignAnotherAgent(t *testing.T) {
 	ctx := context.Background()
 	s := taskStore(t)
 	registry := reminderTestRegistry(t)
@@ -34,7 +34,7 @@ func TestTaskProgressThreeNudgesRequeueAndAssignAnotherAgent(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE tasks SET updated_at=? WHERE id=?", now.UnixMilli(), task.ID); err != nil {
 		t.Fatal(err)
 	}
-	for i, offset := range []time.Duration{5*time.Minute - time.Millisecond, 5 * time.Minute, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute, 20 * time.Minute} {
+	for i, offset := range []time.Duration{5*time.Minute - time.Millisecond, 5 * time.Minute, 5 * time.Minute, 10*time.Minute - time.Millisecond, 10 * time.Minute, 15*time.Minute - time.Millisecond, 15 * time.Minute, 15 * time.Minute} {
 		at := now.Add(offset)
 		// A fresh heartbeat and a permanent busy flag are not progress.
 		agent := idleAssignmentAgent("tasks", owner, at)
@@ -52,13 +52,10 @@ func TestTaskProgressThreeNudgesRequeueAndAssignAnotherAgent(t *testing.T) {
 		if i == 0 {
 			wantStatus, wantPings = "in_progress", 0
 		}
-		if i == 3 {
+		if i >= 4 {
 			wantPings = 2
 		}
-		if i >= 4 {
-			wantPings = 3
-		}
-		if i == 5 {
+		if i >= 6 {
 			wantStatus = "todo"
 		}
 		assertReclaimValue(t, s, "SELECT status FROM tasks WHERE id=?", wantStatus, task.ID)
@@ -79,10 +76,10 @@ func TestTaskProgressThreeNudgesRequeueAndAssignAnotherAgent(t *testing.T) {
 	if _, err := s.FinishConversationCommand(ctx, "tasks", conv.ID, command.ID, "interrupted", &owner); !errors.Is(err, ErrTaskOwnership) {
 		t.Fatalf("revoked execution reported a command outcome: %v", err)
 	}
-	at := now.Add(20 * time.Minute)
+	at := now.Add(15 * time.Minute)
 	rotated := owner
 	rotated.InstanceID = uuid.NewString()
-	reportAssignmentPresence(t, s, at, "stalled", 7, idleAssignmentAgent("tasks", rotated, at), idleAssignmentAgent("tasks", other, at))
+	reportAssignmentPresence(t, s, at, "stalled", 9, idleAssignmentAgent("tasks", rotated, at), idleAssignmentAgent("tasks", other, at))
 	if err := s.ReconcileAssignments(ctx, at); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +98,7 @@ func TestTaskProgressQueuedReservationNeverBecomesStartedFromOwnerOutput(t *test
 	if _, err := s.db.Exec("UPDATE tasks SET updated_at=? WHERE id=?", now.UnixMilli(), task.ID); err != nil {
 		t.Fatal(err)
 	}
-	for i, offset := range []time.Duration{5 * time.Minute, 6 * time.Minute, 10 * time.Minute, 15 * time.Minute, 20 * time.Minute} {
+	for i, offset := range []time.Duration{5 * time.Minute, 6 * time.Minute, 10 * time.Minute, 15*time.Minute - time.Millisecond, 15 * time.Minute} {
 		at := now.Add(offset)
 		agent := idleAssignmentAgent("tasks", owner, at)
 		agent.LastActivityAt = ptrI64(at.UnixMilli()) // output on unrelated work
@@ -114,9 +111,6 @@ func TestTaskProgressQueuedReservationNeverBecomesStartedFromOwnerOutput(t *test
 		want := 1
 		if i >= 2 {
 			want = 2
-		}
-		if i >= 3 {
-			want = 3
 		}
 		if count := reminderNoticeCount(t, s); count != want {
 			t.Fatalf("pings=%d want %d", count, want)
@@ -136,7 +130,7 @@ func TestTaskProgressQueuedReservationNeverBecomesStartedFromOwnerOutput(t *test
 	}
 }
 
-func TestTaskProgressLegacyClaimsUseTheSameThreeNudgeRecovery(t *testing.T) {
+func TestTaskProgressLegacyClaimsUseTheSameTwoPingRecovery(t *testing.T) {
 	for _, kind := range []string{"unowned", "legacy-id", "partial-origin"} {
 		t.Run(kind, func(t *testing.T) {
 			s := taskStore(t)
@@ -152,7 +146,7 @@ func TestTaskProgressLegacyClaimsUseTheSameThreeNudgeRecovery(t *testing.T) {
 			if _, err := s.db.Exec("UPDATE tasks SET status='in_progress',updated_at=?,owner_agent_id=?,owner_origin_json=? WHERE id=?", now.UnixMilli(), owner, origin, task.ID); err != nil {
 				t.Fatal(err)
 			}
-			for i := 1; i <= 4; i++ {
+			for i := 1; i <= 3; i++ {
 				event := reminderClock(now.Add(time.Duration(i) * 5 * time.Minute))
 				if err := s.ReconcileRouterProgress(context.Background(), reminderTestRegistry(t), event); err != nil {
 					t.Fatal(err)
@@ -161,7 +155,7 @@ func TestTaskProgressLegacyClaimsUseTheSameThreeNudgeRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := "stalled"
-				if i == 4 {
+				if i == 3 {
 					want = "todo"
 				}
 				assertReclaimValue(t, s, "SELECT status FROM tasks WHERE id=?", want, task.ID)
@@ -243,15 +237,16 @@ func TestTaskProgressPingCountersSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertReclaimValue(t, s, "SELECT ping_count FROM task_progress WHERE task_id=?", int64(2), task.ID)
+	if err := s.ReconcileRouterProgress(ctx, reminderTestRegistry(t), reminderClock(now.Add(10*time.Minute-time.Millisecond))); err != nil {
+		t.Fatal(err)
+	}
+	assertReclaimValue(t, s, "SELECT ping_count FROM task_progress WHERE task_id=?", int64(2), task.ID)
+	assertReclaimValue(t, s, "SELECT status FROM tasks WHERE id=?", "stalled", task.ID)
 	if err := s.ReconcileRouterProgress(ctx, reminderTestRegistry(t), reminderClock(now.Add(10*time.Minute))); err != nil {
 		t.Fatal(err)
 	}
-	assertReclaimValue(t, s, "SELECT ping_count FROM task_progress WHERE task_id=?", int64(3), task.ID)
-	if err := s.ReconcileRouterProgress(ctx, reminderTestRegistry(t), reminderClock(now.Add(15*time.Minute))); err != nil {
-		t.Fatal(err)
-	}
 	assertReclaimValue(t, s, "SELECT status FROM tasks WHERE id=?", "todo", task.ID)
-	if count := reminderNoticeCount(t, s); count != 3 {
+	if count := reminderNoticeCount(t, s); count != 2 {
 		t.Fatalf("restart duplicated pings: %d", count)
 	}
 }
@@ -428,5 +423,51 @@ func TestTaskProgressOpenQuestionKeepsOwnerUntilAnsweredThenStartsFreshWindow(t 
 	tick(answeredAt.Add(6*time.Minute), 7)
 	if count := reminderNoticeCount(t, s); count != 1 {
 		t.Fatalf("answered task is exempt from recovery: %d pings", count)
+	}
+	tick(answeredAt.Add(15*time.Minute), 8)
+	assertReclaimValue(t, s, "SELECT owner_origin_json FROM tasks WHERE id=?", nil, task.ID)
+	assertReclaimValue(t, s, "SELECT status FROM tasks WHERE id=?", "todo", task.ID)
+}
+
+func TestProgressParksPreviouslyBlockedReviewWithoutWorker(t *testing.T) {
+	ctx := t.Context()
+	s := taskStore(t)
+	parent := makeTask(t, s, nil)
+	if _, err := s.UpdateTaskWorkflow(ctx, "tasks", parent.ID, TaskWorkflowUpdate{Status: "done", Policy: TaskTransitionPolicy{HumanRequest: true}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	review, err := s.InsertTask(ctx, TaskInsert{Project: "tasks", Title: "Review", Reporter: "fixture", ParentID: &parent.ID, Labels: []string{"task-review"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := taskActor()
+	if _, err := s.TransitionTask(ctx, "tasks", review.ID, "in_progress", owner); err != nil {
+		t.Fatal(err)
+	}
+	reason := "cannot verify task checkout evidence: parent task " + parent.ID + " has no submitted commit"
+	if err := s.SetTaskCheckoutBlock(ctx, "tasks", review.ID, *owner, reason); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AskTaskQuestion(ctx, "tasks", review.ID, CheckoutBlockQuestion(reason), nil, owner); err != nil {
+		t.Fatal(err)
+	}
+	registry := reminderTestRegistry(t)
+	var rev int64
+	for i := range 2 {
+		if err := s.ReconcileRouterProgress(ctx, registry, reminderClock(time.Now())); err != nil {
+			t.Fatal(err)
+		}
+		detail, err := s.Task(ctx, "tasks", review.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		task := detail.Task
+		if task.Status != "user_review" || task.OwnerOrigin != nil || task.WaitingOnUser || task.ReviewAction == nil {
+			t.Fatalf("parked review: %+v", task)
+		}
+		if i == 1 && task.Revision != rev {
+			t.Fatalf("review parked twice: revisions %d and %d", rev, task.Revision)
+		}
+		rev = task.Revision
 	}
 }

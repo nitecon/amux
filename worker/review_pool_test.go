@@ -48,8 +48,8 @@ func (s *reviewPoolSession) Close() error {
 }
 
 func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	setupStarted := time.Now()
+	ctx := t.Context()
 
 	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
@@ -87,6 +87,7 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("review pool fixture setup: %s", time.Since(setupStarted))
 
 	opened := make(chan reviewPoolOpenedRun, 3)
 	var openCount atomic.Int32
@@ -100,27 +101,42 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 			return nil, err
 		}
 		entry := reviewPoolOpenedRun{run: run, prompt: make(chan struct{}, 1)}
-		opened <- entry
+		if err := notifyReviewPoolOpened(openCtx, opened, entry); err != nil {
+			return nil, err
+		}
 		return &reviewPoolPromptSession{reviewPoolSession: session, prompt: entry.prompt}, nil
 	}
 
-	poolCtx, stopPool := context.WithCancel(ctx)
-	poolDone := make(chan error, 1)
+	poolCtx, stopPool := context.WithCancel(t.Context())
+	poolDone := make(chan struct{})
+	var poolErr error
 	go func() {
-		poolDone <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+		poolErr = RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+		close(poolDone)
 	}()
 	defer func() {
 		stopPool()
 		select {
-		case err := <-poolDone:
-			if err != nil {
-				t.Errorf("worker pool shutdown: %v", err)
+		case <-poolDone:
+			if poolErr != nil {
+				t.Errorf("worker pool shutdown: %v", poolErr)
 			}
 		case <-time.After(3 * time.Second):
 			t.Error("worker pool did not stop")
 		}
 	}()
 
+	sourceStarted := time.Now()
+	ctx, cancelSource := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancelSource()
+	var reviewStarted time.Time
+	defer func() {
+		if !reviewStarted.IsZero() {
+			t.Logf("fallback review phase: %s", time.Since(reviewStarted))
+		} else {
+			t.Logf("source phase: %s", time.Since(sourceStarted))
+		}
+	}()
 	waitFor := func(label string, condition func() (bool, error)) {
 		t.Helper()
 		for {
@@ -134,8 +150,8 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 			select {
 			case <-ctx.Done():
 				t.Fatalf("timed out waiting for %s", label)
-			case err := <-poolDone:
-				t.Fatalf("worker pool exited waiting for %s: %v", label, err)
+			case <-poolDone:
+				t.Fatalf("worker pool exited waiting for %s: %v", label, poolErr)
 			case <-time.After(10 * time.Millisecond):
 			}
 		}
@@ -155,12 +171,8 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 		}
 		return sourceConversation != "", err
 	})
-	sourceRun := receiveReviewPoolRun(t, ctx, opened, poolDone, "source provider prompt")
-	select {
-	case <-sourceRun.prompt:
-	case <-ctx.Done():
-		t.Fatal("source provider prompt did not start")
-	}
+	sourceRun := receiveReviewPoolRun(t, ctx, opened, poolDone, &poolErr, "source provider prompt")
+	waitReviewPoolPrompt(t, ctx, sourceRun.prompt, poolDone, &poolErr, "source")
 	sourceDetail, err := remote.Task(ctx, pool.Project, source.ID)
 	if err != nil || sourceDetail.Task.OwnerOrigin == nil || sourceDetail.Task.OwnerOrigin.Provider != "codex" {
 		t.Fatalf("source ownership = %+v, err = %v", sourceDetail, err)
@@ -189,6 +201,12 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 			t.Fatalf("review did not preserve contributor/provider preferences: %+v", review)
 		}
 	}
+	t.Logf("source phase: %s", time.Since(sourceStarted))
+	cancelSource()
+	reviewStarted = time.Now()
+	var cancelReview context.CancelFunc
+	ctx, cancelReview = context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancelReview()
 	waitFor("source run release", func() (bool, error) {
 		slots, err := local.WorkerPoolSlots(ctx, pool.ID)
 		return err == nil && len(slots) == 1 && slots[0].RunID == "", err
@@ -230,12 +248,8 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 	if claimed != 1 {
 		t.Fatalf("reviews after one scheduler tick = %+v; want exactly one claimed", reviews)
 	}
-	reviewRun := receiveReviewPoolRun(t, ctx, opened, poolDone, "fallback review provider prompt")
-	select {
-	case <-reviewRun.prompt:
-	case <-ctx.Done():
-		t.Fatal("fallback review provider prompt did not start")
-	}
+	reviewRun := receiveReviewPoolRun(t, ctx, opened, poolDone, &poolErr, "fallback review provider prompt")
+	waitReviewPoolPrompt(t, ctx, reviewRun.prompt, poolDone, &poolErr, "fallback review")
 	if sourceRun.run.ID == reviewRun.run.ID || sourceRun.run.ConversationID == reviewRun.run.ConversationID {
 		t.Fatalf("review reused source run/conversation: source=%+v review=%+v", sourceRun.run, reviewRun.run)
 	}
@@ -262,21 +276,45 @@ type reviewPoolPromptSession struct {
 }
 
 func (s *reviewPoolPromptSession) Prompt(ctx context.Context, text string) (string, error) {
-	s.prompt <- struct{}{}
+	select {
+	case s.prompt <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 	return s.reviewPoolSession.Prompt(ctx, text)
 }
 
-func receiveReviewPoolRun(t *testing.T, ctx context.Context, opened <-chan reviewPoolOpenedRun, poolDone <-chan error, label string) reviewPoolOpenedRun {
+func notifyReviewPoolOpened(ctx context.Context, opened chan<- reviewPoolOpenedRun, run reviewPoolOpenedRun) error {
+	select {
+	case opened <- run:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func receiveReviewPoolRun(t *testing.T, ctx context.Context, opened <-chan reviewPoolOpenedRun, poolDone <-chan struct{}, poolErr *error, label string) reviewPoolOpenedRun {
 	t.Helper()
 	select {
 	case run := <-opened:
 		return run
 	case <-ctx.Done():
 		t.Fatalf("timed out waiting for %s", label)
-	case err := <-poolDone:
-		t.Fatalf("worker pool exited waiting for %s: %v", label, err)
+	case <-poolDone:
+		t.Fatalf("worker pool exited waiting for %s: %v", label, *poolErr)
 	}
 	return reviewPoolOpenedRun{}
+}
+
+func waitReviewPoolPrompt(t *testing.T, ctx context.Context, prompt <-chan struct{}, poolDone <-chan struct{}, poolErr *error, label string) {
+	t.Helper()
+	select {
+	case <-prompt:
+	case <-ctx.Done():
+		t.Fatalf("%s provider prompt did not start: %v", label, ctx.Err())
+	case <-poolDone:
+		t.Fatalf("worker pool exited before %s provider prompt: %v", label, *poolErr)
+	}
 }
 
 func containsReviewLabel(labels []string, want string) bool {

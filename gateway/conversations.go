@@ -23,11 +23,37 @@ func (a *Gateway) registerConversationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/projects/{ident}/conversation-approvals", a.conversationApprovals)
 	mux.HandleFunc("GET /v1/projects/{ident}/conversations/{conversation}", a.getConversation)
 	mux.HandleFunc("PUT /v1/projects/{ident}/conversations/{conversation}/session", a.bindConversation)
+	mux.HandleFunc("POST /v1/projects/{ident}/conversations/{conversation}/restart-missing-session", a.restartMissingTaskThread)
 	mux.HandleFunc("POST /v1/projects/{ident}/conversations/{conversation}/resume", a.resumeConversation)
 	mux.HandleFunc("GET /v1/projects/{ident}/conversations/{conversation}/append", a.conversationAppendStream)
 	mux.HandleFunc("POST /v1/projects/{ident}/conversations/{conversation}/reset", a.resetStandaloneConversation)
 	mux.HandleFunc("GET /v1/projects/{ident}/conversations/{conversation}/events", a.conversationEvents)
 	mux.HandleFunc("GET /v1/projects/{ident}/conversations/{conversation}/stream", a.conversationStream)
+}
+
+func (a *Gateway) restartMissingTaskThread(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.conversationActor(w, r)
+	if !ok {
+		return
+	}
+	var req *struct {
+		NativeSessionID string `json:"native_session_id"`
+		Generation      int64  `json:"generation"`
+	}
+	if !readTaskRequest(w, r, &req) {
+		return
+	}
+	if req == nil {
+		writeError(w, 400, "missing session expectation required")
+		return
+	}
+	marker := conversation.MissingThreadRecoveryEvent(req.NativeSessionID, actor.SessionID, req.Generation)
+	c, err := a.store.RestartMissingTaskThread(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), req.NativeSessionID, req.Generation, actor, marker)
+	if err != nil {
+		conversationError(w, err)
+		return
+	}
+	writeJSON(w, c)
 }
 
 func (a *Gateway) conversationApprovals(w http.ResponseWriter, r *http.Request) {
@@ -366,7 +392,7 @@ func (a *Gateway) conversationStream(w http.ResponseWriter, r *http.Request) {
 				}
 				after = event.Sequence
 			}
-			commands, err := a.store.ConversationCommandChanges(ctx, project, id, afterCommands, 100)
+			commands, err := a.store.ConversationCommandSnapshots(ctx, project, id, afterCommands, 100)
 			if err != nil {
 				return
 			}

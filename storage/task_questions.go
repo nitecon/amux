@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 )
@@ -193,4 +195,27 @@ func (s *Store) OpenTaskQuestions(ctx context.Context, project string) ([]TaskQu
 		result = append(result, question)
 	}
 	return result, rows.Err()
+}
+
+// queueAnsweredTask wakes the saved pool conversation even if the slot has
+// rotated its instance while running another task. The comment ID is the
+// durable prompt identity used by notification delivery and timed recovery.
+func queueAnsweredTask(ctx context.Context, tx *sql.Tx, task *Task, answer *TaskComment) error {
+	var ready bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_runs r
+ JOIN amux_threads c ON c.id=r.conversation_id JOIN tasks t ON t.id=r.task_id
+ WHERE t.id=? AND t.owner_origin_json=c.owner_json AND t.status IN ('in_progress','stalled')
+ AND NOT EXISTS(SELECT 1 FROM thread_revoked v WHERE v.conversation_id=c.id)
+ AND NOT EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=t.id AND q.answered_at IS NULL))`, task.ID).Scan(&ready)
+	if err != nil || !ready {
+		return err
+	}
+	_, err = enqueueConversationCommandIn(ctx, tx, task.ProjectIdent, task.ID, answer.ID, conversation.Command{Kind: "prompt", Text: answer.Content})
+	return err
+}
+
+func resolveCheckoutQuestions(ctx context.Context, tx *sql.Tx, id string) (sql.Result, error) {
+	return tx.ExecContext(ctx, `UPDATE task_questions SET answered_at=?
+ WHERE task_id=? AND answered_at IS NULL AND origin_json IS NOT NULL AND json_array_length(options_json)=0
+ AND question GLOB ?`, time.Now().UnixMilli(), id, checkoutQuestionPrefix+"?*"+checkoutQuestionSuffix)
 }

@@ -16,6 +16,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 )
 
 func TestBundledRunnerAvailabilityUsesOnlySiblingOrOverrideFiles(t *testing.T) {
@@ -58,7 +59,7 @@ func TestBundledRunnerExecutesSiblingWithOwnedContextAndLiteralArgv(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	copyBundledTestBinary(t, executable, filepath.Join(directory, bundledToolFileName("agent-tools")))
+	testfixture.CopyExecutable(t, executable, filepath.Join(directory, bundledToolFileName("agent-tools")))
 	workDirectory := t.TempDir()
 	runner := bundledToolRunner{Executable: filepath.Join(directory, "amux"), Directory: workDirectory}
 
@@ -221,17 +222,6 @@ func bundledToolNames(tools []storage.TaskTool) []string {
 func writeBundledFixtureFile(t *testing.T, path string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte("fixture"), 0700); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func copyBundledTestBinary(t *testing.T, source, target string) {
-	t.Helper()
-	data, err := os.ReadFile(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(target, data, 0700); err != nil {
 		t.Fatal(err)
 	}
 }
