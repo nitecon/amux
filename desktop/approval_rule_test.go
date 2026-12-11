@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"encoding/json"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -24,9 +25,20 @@ func TestAlwaysAllowEditsSavesDirectoryRuleAndApprovesPendingRequest(t *testing.
 		t.Fatal(err)
 	}
 	callbacks := newUICallbacks()
-	directory := t.TempDir()
+	// The conversation runs in a task worktree; the rule belongs to the main
+	// checkout so it also applies to the next task.
+	directory, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(t.TempDir(), "task")
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "base"}, {"worktree", "add", "-q", "-b", "task", worktree}} {
+		if output, err := exec.Command("git", append([]string{"-C", directory}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, output)
+		}
+	}
 	path := filepath.Join(t.TempDir(), "work-preferences.json")
-	ui, err := New(Config{Client: client, Project: testProject, ConversationID: testConv, Dispatch: callbacks.dispatch, ToolApprovalsPath: path, ToolApprovalDirectory: directory})
+	ui, err := New(Config{Client: client, Project: testProject, ConversationID: testConv, Dispatch: callbacks.dispatch, ToolApprovalsPath: path, ToolApprovalDirectory: worktree})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +50,7 @@ func TestAlwaysAllowEditsSavesDirectoryRuleAndApprovesPendingRequest(t *testing.
 		t.Fatalf("missing Always allow: %v", controls)
 	}
 	fynetest.Tap(controls[0].(*widget.Button))
-	callbacks.pump()
+	waitForUI(t, callbacks, 3*time.Second, func() bool { return len(ui.renderApprovalRule(permission)) > 1 })
 	controls = ui.renderApprovalRule(permission)
 	form := controls[1].(*widget.Form)
 	directoryEntry := form.Items[0].Widget.(*widget.Entry)

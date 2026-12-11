@@ -33,14 +33,16 @@ func TestAlwaysAllowOnlyForConversationsOnThisHostsWorker(t *testing.T) {
 	local = strings.TrimSpace(local)
 	remote := "remote-" + local
 	for name, test := range map[string]struct {
-		hostname *string
-		want     string
+		fleet, owner *string
+		want         string
 	}{
-		"local worker":  {&local, browser.workPreferencesPath},
-		"remote worker": {&remote, ""},
-		"unknown host":  {nil, ""},
+		"local worker":       {&local, nil, browser.workPreferencesPath},
+		"remote worker":      {&remote, nil, ""},
+		"local task worker":  {nil, &local, browser.workPreferencesPath},
+		"remote task worker": {nil, &remote, ""},
+		"unknown host":       {nil, nil, ""},
 	} {
-		chat := browser.chatForConversation(storage.Conversation{ID: name, ProjectIdent: "demo", Provider: "claude", FleetHostname: test.hostname})
+		chat := browser.chatForConversation(storage.Conversation{ID: name, ProjectIdent: "demo", Provider: "claude", FleetHostname: test.fleet, OwnerHostname: test.owner})
 		if chat == nil {
 			t.Fatalf("%s: conversation did not open", name)
 		}

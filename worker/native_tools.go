@@ -16,6 +16,7 @@ import (
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/worktrees"
 )
 
 // NativeToolsConfig identifies the amux MCP CLI and the credential variable
@@ -84,21 +85,40 @@ func OpenWithNativeTools(config NativeToolsConfig) Open {
 	return OpenWithToolApprovals(open, config.WorkPreferencesPath)
 }
 
-// toolApprovals answers permission requests that match a rule the user saved
-// with "Always allow", and forwards every other request to the user.
+// toolApprovals is the one approval loop of a managed session. It answers a
+// permission request that matches a built-in Amux rule or a rule the user
+// saved with "Always allow", and forwards every other request to the user.
 type toolApprovals struct {
 	path      string
 	directory string
 	session   atomic.Pointer[providers.Session]
 }
 
+// rules returns the built-in rules and the saved rules for a request made in
+// directory. A task worktree also uses the rules saved for its main checkout,
+// so a rule outlives the task it was saved in. Saved rules that cannot be read
+// approve nothing.
+func (a *toolApprovals) rules(ctx context.Context, directory string) []string {
+	session := worksubmission.ToolApprovalDirectory(conversation.Event{}, a.directory)
+	rules := worksubmission.BuiltinToolApprovals(directory != "" && directory == session)
+	saved, err := worksubmission.LoadDirectoryToolApprovals(a.path, directory)
+	if main := worktrees.MainCheckout(ctx, directory); err == nil && directory != "" && main != directory {
+		var inherited []string
+		inherited, err = worksubmission.LoadDirectoryToolApprovals(a.path, main)
+		saved = append(saved, inherited...)
+	}
+	if err != nil {
+		return rules
+	}
+	return append(rules, saved...)
+}
+
 func (a *toolApprovals) sink(next conversation.Sink) conversation.Sink {
 	return func(ctx context.Context, event conversation.Event) error {
 		if event.Kind == "permission" && event.RequestID != "" {
 			if session := a.session.Load(); session != nil {
-				directory := worksubmission.ToolApprovalDirectory(event, a.directory)
-				rules, err := worksubmission.LoadDirectoryToolApprovals(a.path, directory)
-				if option := worksubmission.ToolApprovalOption(rules, event); err == nil && option != "" &&
+				rules := a.rules(ctx, worksubmission.ToolApprovalDirectory(event, a.directory))
+				if option := worksubmission.ToolApprovalOption(rules, event); option != "" &&
 					(*session).ResolvePermission(ctx, event.RequestID, option) == nil {
 					return nil
 				}

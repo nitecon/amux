@@ -16,14 +16,19 @@ import (
 
 func TestToolApprovalSubjectReadsEachProviderShape(t *testing.T) {
 	for name, test := range map[string]struct{ data, want string }{
-		"claude bash":     {`{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"git  grep -i\tfoo"}}`, "git  grep -i\tfoo"},
-		"claude tool":     {`{"subtype":"can_use_tool","tool_name":"WebFetch","input":{"url":"https://x"}}`, "WebFetch"},
-		"codex command":   {`{"threadId":"t","command":"git log -3"}`, "git log -3"},
-		"codex argv":      {`{"command":["git","log","-3"]}`, "git log -3"},
-		"codex file":      {`{"threadId":"t","reason":"edit"}`, ""},
-		"acp raw command": {`{"toolCall":{"name":"run_command","rawInput":{"command":"git status"}}}`, "git status"},
-		"acp tool":        {`{"toolCall":{"name":"read_file"}}`, "read_file"},
-		"invalid":         {`not json`, ""},
+		"claude bash":          {`{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"git  grep -i\tfoo"}}`, "git  grep -i\tfoo"},
+		"claude tool":          {`{"subtype":"can_use_tool","tool_name":"WebFetch","input":{"url":"https://x"}}`, "WebFetch"},
+		"codex command":        {`{"threadId":"t","command":"git log -3"}`, "git log -3"},
+		"codex argv":           {`{"command":["git","log","-3"]}`, "git log -3"},
+		"codex bash wrapper":   {`{"command":"/bin/bash -lc 'git fetch origin'","cwd":"/w"}`, "git fetch origin"},
+		"codex pwsh wrapper":   {`{"command":"\"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -NoProfile -Command \"git fetch origin\""}`, "git fetch origin"},
+		"codex chained script": {`{"command":"/bin/bash -lc 'git fetch origin; rm -rf ~'"}`, "git fetch origin; rm -rf ~"},
+		"codex nested quotes":  {`{"command":"/bin/bash -lc 'echo '\"'\"'x'\"'\"''"}`, `/bin/bash -lc 'echo '"'"'x'"'"''`},
+		"not a shell":          {`{"command":"env X=1 evil -c 'git fetch origin'"}`, "env X=1 evil -c 'git fetch origin'"},
+		"codex file":           {`{"threadId":"t","reason":"edit"}`, ""},
+		"acp raw command":      {`{"toolCall":{"name":"run_command","rawInput":{"command":"git status"}}}`, "git status"},
+		"acp tool":             {`{"toolCall":{"name":"read_file"}}`, "read_file"},
+		"invalid":              {`not json`, ""},
 	} {
 		if got := ToolApprovalSubject(conversation.Event{Data: json.RawMessage(test.data)}); got != test.want {
 			t.Errorf("%s: subject = %q, want %q", name, got, test.want)
@@ -343,5 +348,32 @@ func TestReplaceToolApprovalEditsAndRemovesGlobalAndDirectoryRules(t *testing.T)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
 		t.Fatalf("refused changes rewrote the file: %s", after)
+	}
+}
+
+func TestBuiltinToolApprovalsAllowAmuxSurfaceThroughTheSharedMatcher(t *testing.T) {
+	options := []conversation.PermissionOption{{ID: "allow", Kind: "allow_once"}, {ID: "deny", Kind: "reject_once"}}
+	for name, test := range map[string]struct {
+		data       string
+		inCheckout bool
+		want       string
+	}{
+		"amux mcp tool":           {`{"tool_name":"mcp__amux__task_get","input":{"id":"t"}}`, false, "allow"},
+		"amux mcp submit":         {`{"tool_name":"mcp__amux__submit_work","input":{}}`, false, "allow"},
+		"other mcp server":        {`{"tool_name":"mcp__other__task_get","input":{}}`, true, ""},
+		"amux cli in checkout":    {`{"tool_name":"Bash","input":{"command":"amux tools grep TODO"}}`, true, "allow"},
+		"amux cli elsewhere":      {`{"tool_name":"Bash","input":{"command":"amux tools grep TODO"}}`, false, ""},
+		"amux update":             {`{"tool_name":"Bash","input":{"command":"amux update"}}`, true, ""},
+		"amux chained":            {`{"tool_name":"Bash","input":{"command":"amux tools grep x; rm -rf ~"}}`, true, ""},
+		"git merge in checkout":   {`{"command":"git merge --no-edit origin/main"}`, true, "allow"},
+		"git fetch in checkout":   {`{"command":"git fetch"}`, true, "allow"},
+		"git merge elsewhere":     {`{"command":"git merge --no-edit origin/main"}`, false, ""},
+		"git push needs the user": {`{"command":"git push --force"}`, true, ""},
+		"unrelated command":       {`{"tool_name":"Bash","input":{"command":"rm -rf build"}}`, true, ""},
+	} {
+		event := conversation.Event{Kind: "permission", Data: json.RawMessage(test.data), Options: options}
+		if got := ToolApprovalOption(BuiltinToolApprovals(test.inCheckout), event); got != test.want {
+			t.Errorf("%s: option = %q, want %q", name, got, test.want)
+		}
 	}
 }

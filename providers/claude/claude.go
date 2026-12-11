@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -98,6 +99,11 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 	}
 	command = appendMCPConfig(command, config.MCP)
 	command = append(command, "--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host")
+	// Without the stdio prompt tool Claude denies every request that needs a
+	// decision instead of sending it to this host.
+	if !slices.Contains(command, "--permission-prompt-tool") {
+		command = append(command, "--permission-prompt-tool", "stdio")
+	}
 	resumeID := config.ResumeID
 	if config.ResumeID != "" {
 		command = append(command, "--resume", config.ResumeID)

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/nitecon/amux/conversation"
@@ -132,5 +134,67 @@ func TestOpenWithToolApprovalsUsesPermissionCWDAndFallback(t *testing.T) {
 	}
 	if forwarded != 2 || len(session.resolved) != 4 {
 		t.Fatalf("fallback forwarded=%v resolved=%v", forwarded, session.resolved)
+	}
+}
+
+func TestToolApprovalsAllowAmuxByDefaultAndInheritMainCheckoutRules(t *testing.T) {
+	main := filepath.Join(t.TempDir(), "main")
+	runGit(t, filepath.Dir(main), "init", "-q", "-b", "main", main)
+	runGit(t, main, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "base")
+	main, err := filepath.EvalSymlinks(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := filepath.Join(filepath.Dir(main), "task")
+	runGit(t, main, "worktree", "add", "-q", "-b", "task", task)
+	// The desktop saves a rule for the main checkout; no rule names Amux.
+	path := filepath.Join(t.TempDir(), "work-preferences.json")
+	if err := worksubmission.AddDirectoryToolApproval(path, main, "go test *"); err != nil {
+		t.Fatal(err)
+	}
+	var forwarded []string
+	approvals := &toolApprovals{path: path, directory: task}
+	sink := approvals.sink(func(_ context.Context, event conversation.Event) error {
+		forwarded = append(forwarded, event.RequestID)
+		return nil
+	})
+	session := &approvalRecorder{}
+	var opened providers.Session = session
+	approvals.session.Store(&opened)
+	options := []conversation.PermissionOption{{ID: "allow", Kind: "allow_once"}, {ID: "deny", Kind: "reject_once"}}
+	for id, data := range map[string]map[string]any{
+		"mcp":           {"tool_name": "mcp__amux__task_comment", "input": map[string]string{"id": "t"}},
+		"cli":           {"tool_name": "Bash", "input": map[string]string{"command": "amux tools grep TODO"}},
+		"merge":         {"command": "git merge --no-edit origin/main", "cwd": task},
+		"saved":         {"command": "go test ./...", "cwd": task},
+		"cli-elsewhere": {"command": "amux tools grep TODO", "cwd": t.TempDir()},
+		"unmatched":     {"command": "rm -rf build", "cwd": task},
+	} {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sink(context.Background(), conversation.Event{Kind: "permission", RequestID: id, Data: raw, Options: options}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slices.Sort(session.resolved)
+	slices.Sort(forwarded)
+	if want := []string{"cli/allow", "mcp/allow", "merge/allow", "saved/allow"}; !slices.Equal(session.resolved, want) {
+		t.Fatalf("resolved = %q, want %q", session.resolved, want)
+	}
+	if want := []string{"cli-elsewhere", "unmatched"}; !slices.Equal(forwarded, want) {
+		t.Fatalf("forwarded = %q, want %q", forwarded, want)
+	}
+	// Built-in rules do not depend on a readable preferences file.
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink(context.Background(), conversation.Event{Kind: "permission", RequestID: "broken-file", Options: options,
+		Data: json.RawMessage(`{"tool_name":"mcp__amux__task_get","input":{}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(session.resolved, "broken-file/allow") {
+		t.Fatalf("built-in rule needed the preferences file: %q", session.resolved)
 	}
 }

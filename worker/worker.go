@@ -404,7 +404,29 @@ func Run(parent context.Context, config Config) (runErr error) {
 	var mu sync.Mutex
 	var replayingPrompt bool
 	pending := map[string]string{}
-	sink := func(_ context.Context, event conversation.Event) error {
+	var sink conversation.Sink
+	// A request nobody decides in the conversation becomes a task question, and
+	// the answer resolves it like a decision made in the conversation.
+	answerFromTask := func(id string, event conversation.Event) {
+		owned := func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return pending[id] == event.RequestID
+		}
+		option := askApproval(ctx, config.Client, *r, event, owned)
+		mu.Lock()
+		provider := session
+		settled := option == "" || provider == nil || pending[id] != event.RequestID
+		if !settled {
+			delete(pending, id)
+		}
+		mu.Unlock()
+		if settled || provider.ResolvePermission(ctx, event.RequestID, option) != nil {
+			return
+		}
+		_ = sink(ctx, conversation.Event{Kind: "permission_resolved", SessionID: event.SessionID, RequestID: event.RequestID, Status: "resolved"})
+	}
+	sink = func(_ context.Context, event conversation.Event) error {
 		// Local commits remain available during network loss and bounded shutdown.
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -427,6 +449,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 				}
 			}
 			pending[id] = event.RequestID
+			go answerFromTask(id, event)
 		case "turn_completed":
 			clear(pending)
 		}
@@ -479,7 +502,9 @@ func Run(parent context.Context, config Config) (runErr error) {
 	if err != nil {
 		return err
 	}
+	mu.Lock()
 	session = opened
+	mu.Unlock()
 	if err := recordLifecycle(ctx, config, phase, "worker_connected", nil); err != nil {
 		return err
 	}

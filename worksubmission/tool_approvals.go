@@ -28,6 +28,28 @@ type DirectoryToolApproval struct {
 // "git grep *" cannot approve "git grep x; rm -rf ~".
 const shellControl = ";&|<>`$\n\r"
 
+// amuxToolApprovals allows the amux MCP server registered for a managed
+// session. Claude names its tools "mcp__amux__<tool>".
+var amuxToolApprovals = []string{"mcp__amux__*"}
+
+// checkoutToolApprovals allows the agent-facing amux CLI and the Git steps a
+// task requires. They apply only to requests made in the session's checkout.
+var checkoutToolApprovals = []string{
+	"amux --help", "amux --version", "amux tools *", "amux memory *", "amux conversation *",
+	"git fetch", "git fetch *", "git merge *", "git add *", "git commit *",
+}
+
+// BuiltinToolApprovals returns the rules every managed session has without a
+// saved rule. inCheckout reports that the request runs in the session's own
+// checkout. Callers evaluate them with the saved rules through
+// ToolApprovalOption.
+func BuiltinToolApprovals(inCheckout bool) []string {
+	if !inCheckout {
+		return amuxToolApprovals
+	}
+	return append(slices.Clone(amuxToolApprovals), checkoutToolApprovals...)
+}
+
 // LoadToolApprovals reads the saved tool approval rules. A missing file or key
 // means no rules.
 func LoadToolApprovals(path string) ([]string, error) {
@@ -301,7 +323,7 @@ func ToolApprovalSubject(event conversation.Event) string {
 	if json.Unmarshal(event.Data, &data) != nil {
 		return ""
 	}
-	for _, candidate := range []string{data.Input.Command, stringValue(data.Command), commandValue(data.Command), stringValue(data.ToolCall.RawInput.Command), commandValue(data.ToolCall.RawInput.Command), data.ToolName, data.ToolCall.Name} {
+	for _, candidate := range []string{data.Input.Command, shellScript(stringValue(data.Command)), commandValue(data.Command), stringValue(data.ToolCall.RawInput.Command), commandValue(data.ToolCall.RawInput.Command), data.ToolName, data.ToolCall.Name} {
 		if strings.TrimSpace(candidate) != "" {
 			return candidate
 		}
@@ -432,4 +454,19 @@ func writePreferencesRoot(path string, root map[string]json.RawMessage) error {
 		return err
 	}
 	return writePreferencesFile(path, data)
+}
+
+// shellWrapper matches a command a provider wrapped in a login shell, such as
+// Codex's "/bin/bash -lc 'git fetch origin'", and captures the quoted script.
+var shellWrapper = regexp.MustCompile(`^(?:"[^"]*[/\\]|[^\s'"]*[/\\])?(?:bash|sh|zsh|pwsh|powershell)(?:\.exe)?"?(?: -[A-Za-z]+)* -(?:[a-z]*c|Command) (?:'([^']*)'|"([^"]*)")$`)
+
+// shellScript returns the script of a shell-wrapped command, so a rule names
+// the command the agent asked for on every provider. Any other command, and a
+// script whose quoting is not a single plain quoted string, is returned
+// unchanged.
+func shellScript(command string) string {
+	if match := shellWrapper.FindStringSubmatch(command); match != nil {
+		return match[1] + match[2]
+	}
+	return command
 }

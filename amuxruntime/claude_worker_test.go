@@ -52,7 +52,7 @@ func runClaudeWorkerFixture() int {
 		}
 		return ""
 	}
-	if argValue("--permission-prompts") != "host" || argValue("--input-format") != "stream-json" || argValue("--output-format") != "stream-json" {
+	if argValue("--permission-prompts") != "host" || argValue("--permission-prompt-tool") != "stdio" || argValue("--input-format") != "stream-json" || argValue("--output-format") != "stream-json" {
 		return 42
 	}
 	sessionID := argValue("--resume")

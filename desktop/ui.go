@@ -20,6 +20,7 @@ import (
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/worktrees"
 )
 
 // Config identifies a remote conversation. Dispatch is mainly useful to make
@@ -710,8 +711,15 @@ func (u *UI) renderApprovalRule(permission chat.Permission) []fyne.CanvasObject 
 	draft, editing := u.approvalRuleDrafts[permission.EventID]
 	if !editing {
 		return []fyne.CanvasObject{widget.NewButton("Always allow…", func() {
-			u.approvalRuleDrafts[permission.EventID] = approvalRuleDraft{worksubmission.ToolApprovalRuleDraft(subject), directory}
-			u.dispatch(u.refresh)
+			u.launch(func(ctx context.Context) {
+				// A task worktree is removed with its task, so the rule is
+				// saved for the main checkout that every task of it shares.
+				directory := worktrees.MainCheckout(ctx, directory)
+				u.dispatch(func() {
+					u.approvalRuleDrafts[permission.EventID] = approvalRuleDraft{worksubmission.ToolApprovalRuleDraft(subject), directory}
+					u.refresh()
+				})
+			})
 		})}
 	}
 	entry := widget.NewEntry()

@@ -147,6 +147,9 @@ func TestNativeCodexFixture(t *testing.T) {
 			if params.Input[0].Text == "only accept" {
 				approval["availableDecisions"] = []string{"accept"}
 			}
+			if params.Input[0].Text == "structured decision" {
+				approval["availableDecisions"] = []any{"accept", map[string]any{"acceptWithExecpolicyAmendment": map[string]any{"execpolicy_amendment": []string{"git", "status"}}}, "cancel"}
+			}
 			send(map[string]any{"id": fmt.Sprintf("approval-%d", turnNumber), "method": method, "params": approval})
 		case "turn/interrupt":
 			var params struct {
@@ -555,5 +558,32 @@ func TestCodexMissingResumeFailsWithoutFreshThread(t *testing.T) {
 	}
 	if !errors.Is(err, ErrMissingThread) {
 		t.Fatalf("missing thread was not classified: %v", err)
+	}
+}
+
+func TestCodexApprovalOffersPlainDecisionsBesideStructuredOnes(t *testing.T) {
+	session, events := nativeSession(t, "")
+	done := make(chan error, 1)
+	go func() { _, err := session.Prompt(context.Background(), "structured decision"); done <- err }()
+	for {
+		select {
+		case event := <-events:
+			if event.Kind == "unsupported_request" {
+				t.Fatal("approval with a structured decision was rejected")
+			}
+			if event.Kind != "permission" {
+				continue
+			}
+			if len(event.Options) != 2 || event.Options[0].ID != "accept" || event.Options[0].Kind != "allow_once" || event.Options[1].ID != "cancel" {
+				t.Fatalf("options = %+v", event.Options)
+			}
+			if err := session.ResolvePermission(context.Background(), event.RequestID, "cancel"); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+			return
+		case <-time.After(3 * time.Second):
+			t.Fatal("approval did not arrive")
+		}
 	}
 }

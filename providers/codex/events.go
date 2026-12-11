@@ -257,7 +257,9 @@ func (s *Session) request(ctx context.Context, p *rpc.Peer, message rpc.Message)
 		for _, raw := range allowed {
 			var decision string
 			if json.Unmarshal(raw, &decision) != nil {
-				return unsupported()
+				// A structured decision, such as a policy amendment, is not
+				// offered. The plain decisions beside it still are.
+				continue
 			}
 			var name, kind string
 			switch decision {

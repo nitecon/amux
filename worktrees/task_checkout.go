@@ -715,3 +715,22 @@ func (w *Worktrees) IsManagedWorktree(ctx context.Context) bool {
 	marker, err := os.Lstat(filepath.Join(gitDir, managedWorktreeMarker))
 	return err == nil && marker.Mode().IsRegular()
 }
+
+// MainCheckout returns the main working tree that owns the linked worktree at
+// directory. Any other directory, including a subdirectory, is returned
+// unchanged.
+func MainCheckout(ctx context.Context, directory string) string {
+	top, err := gitValue(ctx, directory, "rev-parse", "--path-format=absolute", "--show-toplevel")
+	if err != nil {
+		return directory
+	}
+	canonical, err := projectid.CanonicalDirectory(directory)
+	if top, topErr := projectid.CanonicalDirectory(top); err != nil || topErr != nil || top != canonical {
+		return directory
+	}
+	common, err := commonGitDirectory(ctx, directory)
+	if err != nil || filepath.Base(common) != ".git" {
+		return directory
+	}
+	return filepath.Dir(common)
+}

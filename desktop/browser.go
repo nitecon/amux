@@ -2211,7 +2211,9 @@ func (b *Browser) chatForConversation(c storage.Conversation) *UI {
 		}
 		approvalsPath := ""
 		host, hostErr := os.Hostname()
-		if c.FleetHostname != nil && hostErr == nil && strings.EqualFold(strings.TrimSpace(host), strings.TrimSpace(*c.FleetHostname)) {
+		// Rules are saved on this machine, so offer them for any conversation
+		// that runs here: a fleet conversation or a task worker.
+		if hostErr == nil && strings.EqualFold(strings.TrimSpace(host), conversationHostname(c)) {
 			approvalsPath = b.workPreferencesPath
 		}
 		approvalDirectory := c.WorkingDirectory
