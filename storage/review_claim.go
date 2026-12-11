@@ -72,6 +72,11 @@ func ensureReviewer(ctx context.Context, q queryer, task *Task, origin *agent.Or
 	if task == nil || origin == nil || !hasLabel(task.Labels, "task-review") {
 		return nil
 	}
+	// Admission has already succeeded for this exact owner. ResumeThread
+	// verifies the successor belongs to the same session before recovery.
+	if IsActiveTaskStatus(task.Status) && task.OwnerOrigin != nil && *task.OwnerOrigin == *origin {
+		return nil
+	}
 	selected, err := reviewRank(ctx, q, task, *origin)
 	if err != nil {
 		return err

@@ -229,3 +229,47 @@ func TestClaudeSubmissionAssignedToIndependentCodex(t *testing.T) {
 		}
 	}
 }
+
+func TestActiveFallbackReviewerCanResume(t *testing.T) {
+	ctx := t.Context()
+	store, client := schedulingGateway(t)
+	owner := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "claude", OS: "linux"}
+	target, err := client.RegisterTarget(ctx, project, storage.TargetRegistration{Origin: owner, Generation: owner.InstanceID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := store.InsertTask(ctx, storage.TaskInsert{Project: project, Title: "Review", Reporter: "fixture", Labels: []string{"task-review", "review-provider:codex", "review-exclude:" + owner.SessionID}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := storage.PresenceReport{Source: owner.SessionID, Sequence: 1, Agents: []storage.PresenceAgent{{ProjectIdent: project, Origin: owner, ReviewContextClear: true}}}
+	if _, err := client.ReportPresence(ctx, report); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.TaskUpdate(ctx, project, task.ID, storage.TaskWorkflowUpdate{Status: "in_progress"}, &owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := client.CreateConversation(ctx, project, task.ID, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report.Sequence++
+	report.Agents[0].Busy = true
+	report.Agents[0].ReviewContextClear = false
+	if _, err := client.ReportPresence(ctx, report); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AssignTaskFromUser(ctx, project, task.ID, target.Target, time.Now()); err != nil {
+		t.Errorf("reselecting active reviewer: %v", err)
+	}
+	next := owner
+	next.InstanceID = uuid.NewString()
+	run := storage.WorkerRun{Project: project, ConversationID: thread.ID, Owner: owner, ThreadGeneration: thread.Generation}
+	if err := client.Resume(ctx, run, next); err != nil {
+		t.Fatal(err)
+	}
+	got, err := client.Task(ctx, project, task.ID)
+	if err != nil || got.OwnerOrigin == nil || *got.OwnerOrigin != next || got.Status != "in_progress" {
+		t.Fatalf("resumed review: %+v, %v", got, err)
+	}
+}
