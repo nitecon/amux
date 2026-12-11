@@ -96,6 +96,7 @@ type toolApprovals struct {
 	path      string
 	directory string
 	project   string
+	provider  string
 	session   atomic.Pointer[providers.Session]
 }
 
@@ -105,7 +106,7 @@ func (a *toolApprovals) sink(next conversation.Sink) conversation.Sink {
 			if session := a.session.Load(); session != nil {
 				option := ""
 				if amuxconfig.Get().Privileged(a.project) {
-					option = privilegedOption(event)
+					option = privilegedOption(a.provider, event)
 				}
 				if option == "" {
 					directory := worksubmission.ToolApprovalDirectory(event, a.directory)
@@ -130,7 +131,7 @@ func OpenWithToolApprovals(open Open, preferencesPath string) Open {
 		if pathErr != nil {
 			return nil, pathErr
 		}
-		approvals := &toolApprovals{path: path, directory: run.Directory, project: run.Project}
+		approvals := &toolApprovals{path: path, directory: run.Directory, project: run.Project, provider: run.Owner.Provider}
 		session, err := open(ctx, run, approvals.sink(sink))
 		if err != nil {
 			return nil, err

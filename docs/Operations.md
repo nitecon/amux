@@ -793,9 +793,11 @@ starts a provider session, and nothing else.
   with `--permission-prompt-tool stdio`; for Codex, Amux answers approval
   requests that also offer a structured decision such as a saved policy
   amendment (it never selects that decision).
-- It approves, once per request, a request to run a single command of the
-  form `sudo -n COMMAND`, including the provider's `/bin/bash -lc 'sudo -n
-  COMMAND'` wrapper. A command that chains, pipes, redirects or expands
+- It approves, once per request, a Claude `Bash` call or a Codex command
+  execution that runs a single command of the form `sudo -n COMMAND`. For
+  Codex this includes its `/bin/bash -lc 'sudo -n COMMAND'` wrapper when the
+  shell is `sh`, `bash`, `dash` or `zsh` in `/bin` or `/usr/bin`. Requests from
+  any other tool or provider are never approved this way. A command that chains, pipes, redirects or expands
   (`; & | < > $`, backticks, line breaks) is never approved this way, and
   neither is `sudo` without `-n`. For Codex the approved request runs that one
   command outside the Codex sandbox, which is required because the sandbox
