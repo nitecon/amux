@@ -38,6 +38,8 @@ type Request struct {
 	Root, TaskID, Message string
 	Paths                 []string
 	NoRebase              bool
+	ExpectedRemoteCommit  string
+	IntegrationTarget     string
 }
 type Outcome struct {
 	Reference string
@@ -105,7 +107,7 @@ func Submit(ctx context.Context, req Request, prefs Preferences, open OpenPullRe
 		if commit == "" {
 			return nil, errors.New("git commit succeeded but its full commit ID was not reported; the commit was left local and was not published")
 		}
-		ref, e := repo.publishSubmission(ctx, up, commit, taskID, files, req.NoRebase)
+		ref, e := repo.publishSubmission(ctx, up, commit, taskID, files, req.NoRebase, req.ExpectedRemoteCommit)
 		if e != nil {
 			return nil, e
 		}
@@ -204,10 +206,22 @@ func Resume(ctx context.Context, req Request, prefs Preferences, commit string, 
 		return &Outcome{Reference: commit, Files: files}, nil
 	}
 	if !repo.isAncestor(ctx, parent, base) {
-		return nil, errors.New("resume would publish other local history; reconcile the commit parent with upstream first")
+		// Managed submissions may have been committed after a verified
+		// fast-forward to the target. Recover that publication without rebasing.
+		if !req.NoRebase || req.IntegrationTarget == "" {
+			return nil, errors.New("resume would publish other local history; reconcile the commit parent with upstream first")
+		}
+		target, err := repo.fetchBranch(ctx, up.remote, req.IntegrationTarget)
+		if err != nil {
+			return nil, err
+		}
+		if parent != target || !repo.isAncestor(ctx, base, parent) {
+			return nil, errors.New("resume commit parent must fast-forward the published task tip to the current integration target")
+		}
+		req.ExpectedRemoteCommit = base
 	}
 	if prefs.Mode == CommitAndPush {
-		ref, e := repo.publishSubmission(ctx, up, commit, taskID, files, req.NoRebase)
+		ref, e := repo.publishSubmission(ctx, up, commit, taskID, files, req.NoRebase, req.ExpectedRemoteCommit)
 		if e != nil {
 			return nil, e
 		}
@@ -574,11 +588,21 @@ func (r *repo) isAncestor(ctx context.Context, a, b string) bool {
 	return e == nil
 }
 
-func (r *repo) publishSubmission(ctx context.Context, u upstream, commit, taskID string, files []string, noRebase bool) (string, error) {
+func (r *repo) publishSubmission(ctx context.Context, u upstream, commit, taskID string, files []string, noRebase bool, expected string) (string, error) {
 	if !noRebase {
 		return r.publish(ctx, u, commit, taskID, files)
 	}
-	if _, err := r.git(ctx, "push", "--", u.remote, commit+":"+u.merge); err != nil {
+	args := []string{"push"}
+	if expected != "" {
+		// The lease also rejects a concurrent advance already contained in
+		// commit. The ancestry check keeps this a fast-forward publication.
+		if !r.isAncestor(ctx, expected, commit) {
+			return "", fmt.Errorf("commit %s does not contain the expected remote tip; it was not pushed", commit)
+		}
+		args = append(args, "--force-with-lease="+u.merge+":"+expected)
+	}
+	args = append(args, "--", u.remote, commit+":"+u.merge)
+	if _, err := r.git(ctx, args...); err != nil {
 		return "", fmt.Errorf("commit %s is kept locally and was not pushed: %w", commit, err)
 	}
 	return commit, nil
