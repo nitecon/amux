@@ -66,8 +66,12 @@ search keeps ten. Both use the same request validation and retrieval path.
 Managed task dispatch recalls against the original accepted prompt and stable
 gateway project binding, with five results, a five-second deadline and a
 10,000-byte UTF-8 output limit. It leaves the durable user message unchanged.
-Managed startup avoids a duplicate query; standalone startup retains initial
-project recall. Retrieval failure preserves ordinary guidance and task dispatch.
+The same recall applies to an Amux-managed own conversation when it is bound to
+a project. Managed startup runs no recall query; it only names the
+`memory_search`, `memory_context` and `memory_get` tools for further lookup.
+Independently launched Claude and Codex sessions get no Amux MCP server and no
+automatic memory context; they can run `amux memory search`, `context` or `get`
+explicitly. Retrieval failure preserves ordinary guidance and task dispatch.
 It no longer launches the memory helper. Bound MCP search/store/get/update use gateway records, even
 with the helper absent. Get resolves current full IDs and prefixes across
 authorized scopes, reports ambiguous/missing inputs per item, and accepts

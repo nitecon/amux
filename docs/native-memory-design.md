@@ -83,10 +83,23 @@ visible. A warm gateway search is expected to finish within half of the
 deadline: the gateway keeps each unchanged record's derived search state and the
 corpus graph edges in process, and derives them again only for records whose
 stored fields changed.
-The durable user message stays unchanged. Managed startup skips its duplicate
-fixed-query recall while retaining tool guidance; standalone startup can still
-retrieve its initial project context. Recovery can perform recall again for a
-new dispatch attempt; this is not an exactly-once access-count guarantee.
+The durable user message stays unchanged. Recovery can perform recall again for
+a new dispatch attempt; this is not an exactly-once access-count guarantee.
+
+This per-turn recall is the only automatic memory context. It applies to every
+Amux-managed turn with a bound project, including an Amux-managed own
+conversation; an unbound conversation gets none. Managed startup performs no
+fixed-query recall. It supplies lookup guidance only: when memory tools are
+registered, the session is told to use `memory_search`, `memory_context` for a
+short digest and `memory_get` for a full record. Claude receives this as MCP
+server instructions and Codex as developer instructions; a Codex configuration
+that already sets developer instructions is kept and receives no Amux guidance.
+
+Amux serves its MCP tools only to providers it launches. A Claude or Codex
+session started independently of Amux gets no Amux MCP server, startup guidance
+or automatic memory context. There, memory is available only through explicit
+`amux memory` commands such as `search`, `context` and `get`, with the project
+selected as those commands require.
 
 `amux memory get` accepts one to 100 IDs or prefixes of at least four
 characters within the explicitly selected project or global scope. A single
