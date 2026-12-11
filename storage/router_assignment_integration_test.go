@@ -2,12 +2,16 @@ package storage
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/fism"
+	"github.com/nitecon/amux/identity/agent"
 )
 
 func assignmentNotifyObserver() fism.Controller {
@@ -189,4 +193,76 @@ func TestAssignmentPluginReservesFromTaskEventBeforeTick(t *testing.T) {
 		t.Fatalf("repeated task event double-assigned the worker: %+v %v", got, err)
 	}
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM assignment_offers", int64(1))
+}
+
+func TestAssignmentPluginSurfacesRequestedCorrections(t *testing.T) {
+	for _, scenario := range []string{"ordinary", "changes_requested"} {
+		t.Run(scenario, func(t *testing.T) {
+			rework := scenario == "changes_requested"
+			s, implementer, source, _ := assignmentPluginFixture(t)
+			ctx := context.Background()
+			var reviewID string
+			const corrections = "Preserve the caller identity when recording the write."
+			if rework {
+				if _, err := s.TransitionTask(ctx, "presence", source.ID, "in_progress", &implementer.Origin); err != nil {
+					t.Fatal(err)
+				}
+				parked, err := s.UpdateTaskWorkflow(ctx, "presence", source.ID, TaskWorkflowUpdate{
+					Status: "user_review", ReviewAction: ptr("Review the submission"), Changeset: json.RawMessage(`["main.go"]`),
+				}, &implementer.Origin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := s.taskMutation(ctx, nil, func(tx *sql.Tx, _ *agent.Origin) error {
+					reviews, err := enqueueReviewStages(ctx, tx, parked, 1, []string{"submission"})
+					if err == nil {
+						reviewID = reviews[0].ID
+					}
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				reviewer := implementer.Origin
+				reviewer.SessionID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+				reviewer.Provider = "claude"
+				if _, err := s.TransitionTask(ctx, "presence", reviewID, "in_progress", &reviewer); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.FinishSubmissionReview(ctx, "presence", reviewID, "changes_requested", corrections, nil, &reviewer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.ReconcilePresence(ctx, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			definitions := append(append(nativePresenceDefinitions(), RouterTaskEventDefinitions()...), controllers.NotificationEventDefinitions()...)
+			runtime, err := fism.NewRuntime(s, s.EventBus(), definitions, []fism.Controller{
+				controllers.PresenceController(s), controllers.AssignmentController(s), assignmentNotifyObserver(),
+			}, fism.RunConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.ReconcileRouterAssignmentsWithRegistry(ctx, runtime.Registry(), assignmentClock(time.Now().UnixMilli())); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Task(ctx, "presence", source.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Task.OwnerOrigin == nil || *got.Task.OwnerOrigin != implementer.Origin {
+				t.Fatalf("assignment did not return to implementer: %+v", got.Task)
+			}
+			comment := got.Comments[len(got.Comments)-1].Content
+			if rework {
+				if !strings.Contains(comment, "changes_requested") || !strings.Contains(comment, reviewID) || !strings.Contains(comment, "required corrections") {
+					t.Fatalf("assignment lost review context: %s", comment)
+				}
+				if got.Comments[len(got.Comments)-2].Content != corrections {
+					t.Fatal("referenced corrections are missing from source comments")
+				}
+			} else if !strings.Contains(comment, "Evaluate whether this task is still required") || strings.Contains(comment, "changes_requested") {
+				t.Fatalf("ordinary assignment changed: %s", comment)
+			}
+		})
+	}
 }
