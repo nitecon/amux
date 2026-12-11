@@ -146,6 +146,7 @@ func waitForTaskCheckout(ctx context.Context, client *gatewayclient.Client, run 
 func waitForRecoveredTaskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, taskID string, reserved *os.File, ownedFollowUp, recovered bool) (*os.File, error) {
 	lastQuestion := ""
 	lastBlock := ""
+	failing, failures := "", 0
 	for {
 		if ownedFollowUp {
 			conversation, err := retryValue(ctx, func() (*storage.Conversation, error) {
@@ -253,8 +254,12 @@ func waitForRecoveredTaskCheckout(ctx context.Context, client *gatewayclient.Cli
 				lastBlock = reason
 			}
 		}
-		question := storage.CheckoutBlockQuestion(err.Error())
-		if !task.WaitingOnUser && question != lastQuestion && !gatewayclient.Retryable(err) &&
+		if reason := err.Error(); reason != failing {
+			failing, failures = reason, 0
+		}
+		failures++
+		question, ask := checkoutBlockQuestion(err, failures)
+		if ask && !task.WaitingOnUser && question != lastQuestion && !gatewayclient.Retryable(err) &&
 			!errors.Is(err, storage.ErrTaskCheckoutPrerequisite) && !errors.Is(err, storage.ErrTaskCheckoutEvidence) {
 			if _, askErr := client.AskTaskQuestion(ctx, run.Project, task.ID, question, nil, &run.Owner); askErr == nil {
 				lastQuestion = question
@@ -406,4 +411,18 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 	run.Directory = request.Path
 	run.LargeRepository = binding.LargeRepository
 	return lease, nil
+}
+
+// checkoutAskAttempts is how many consecutive five-second attempts a timeout
+// must fail before the user is asked about it.
+const checkoutAskAttempts = 6
+
+// checkoutBlockQuestion returns the question for a checkout failure and
+// whether to raise it now. A timeout is usually transient, so the loop keeps
+// retrying and asks only once it has persisted, with that diagnosis attached.
+func checkoutBlockQuestion(err error, failures int) (string, bool) {
+	if !errors.Is(err, context.DeadlineExceeded) {
+		return storage.CheckoutBlockQuestion(err.Error()), true
+	}
+	return storage.CheckoutBlockQuestion(fmt.Sprintf("%s (timed out on %d consecutive attempts)", err, checkoutAskAttempts)), failures >= checkoutAskAttempts
 }

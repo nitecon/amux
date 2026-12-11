@@ -197,6 +197,23 @@ or submitting a typed reply posts a user task comment quoting the question
 through the existing user-comment notification, and starts a fresh stalled-work
 progress window once no questions remain open.
 
+A question lives only while its task stays in the state it was asked in: active
+and owned by the asking session. When any task change releases, reassigns, parks
+(User review), completes or cancels the task, the gateway closes its open
+questions in the same transaction. Each closed question keeps its record and
+points at a system task comment stating the reason
+(`Question closed without an answer because the task …`), so it leaves the open
+list and the task stops reporting `waiting_on_user`. An answer submitted for a
+question closed this way is kept as a user comment and does not move the task;
+only a second user answer to the same question returns a conflict.
+
+Asking is idempotent. `task_ask` with the same question and options as a
+question that is still open returns that question. After reassignment, a new
+owner that asks a question the user already answered for a previous owner
+receives that question with the earlier decision in `answer` and no new
+question is raised. The worker retries a checkout timeout six times, five
+seconds apart, before asking about it.
+
 HTTP API routes for questions:
 
 - `POST /v1/projects/{ident}/tasks/{id}/questions`: record a question

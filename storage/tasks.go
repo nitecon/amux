@@ -180,6 +180,9 @@ func (s *Store) taskMutation(ctx context.Context, origin *agent.Origin, mutate f
 	if err := mutate(tx, origin); err != nil {
 		return err
 	}
+	if err := closeStrandedTaskQuestions(ctx, tx); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "UPDATE task_mutation_context SET origin_json=NULL WHERE id=1"); err != nil {
 		return err
 	}
@@ -196,7 +199,7 @@ const taskSelect = `t.id,t.project_ident,t.title,t.description,t.details,t.statu
  (SELECT json_object('id',p.id,'project_ident',p.project_ident,'title',p.title) FROM task_subtasks s JOIN tasks p ON p.id=s.parent_id WHERE s.child_id=t.id),t.review_action,t.task_type,t.changeset_json,
  (SELECT origin_json FROM task_completion_owners WHERE task_id=t.id),
  (t.kind='delegated' AND EXISTS(SELECT 1 FROM task_delegations d JOIN tasks target ON target.id=d.target_task_id AND target.project_ident=d.target_project_ident WHERE d.source_project_ident=t.project_ident AND d.source_task_id=t.id AND target.status='done')),
- (t.status NOT IN ('done','cancelled') AND EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=t.id AND q.answered_at IS NULL)),
+ (t.status IN ('in_progress','stalled') AND EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=t.id AND q.answered_at IS NULL)),
  (SELECT json_object('operation_id',h.operation_id,'previous',json(h.previous_json),'published_commit',h.published_commit,
  'instructions',h.instructions,'forced',json(CASE WHEN h.forced=1 THEN 'true' ELSE 'false' END))
  FROM task_handoffs h WHERE h.task_id=t.id ORDER BY h.created_at DESC,h.rowid DESC LIMIT 1),
@@ -663,6 +666,7 @@ func (s *Store) AnswerTaskQuestion(ctx context.Context, project, taskID, questio
 
 func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorType, content string, hostname *string, origin *agent.Origin, questionID string) (*TaskComment, error) {
 	var result *TaskComment
+	questionOpen := false
 	err := s.taskMutation(ctx, origin, func(tx *sql.Tx, actor *agent.Origin) error {
 		t, err := readTask(ctx, tx, project, id)
 		if err != nil {
@@ -682,7 +686,9 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 				return ErrTaskOwnership
 			}
 		}
-		if t.Status == "user_review" && authorType == "user" && actor == nil && strings.TrimSpace(content) != "" {
+		// An answer never moves the task: an open question belongs to an active
+		// task, and a late answer to a closed one is kept as a comment only.
+		if questionID == "" && t.Status == "user_review" && authorType == "user" && actor == nil && strings.TrimSpace(content) != "" {
 			if err := ordinaryWorkflowTask(ctx, tx, t); err == nil {
 				if err := resumeTaskOnUserComment(ctx, tx, t); err != nil {
 					return err
@@ -695,8 +701,8 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 			if authorType != "user" || actor != nil {
 				return fmt.Errorf("%w: only the user can answer a question", ErrTaskOwnership)
 			}
-			question, err := openTaskQuestionText(ctx, tx, id, questionID)
-			if err != nil {
+			var question string
+			if question, questionOpen, err = taskQuestionForAnswer(ctx, tx, id, questionID); err != nil {
 				return err
 			}
 			content = TaskAnswerComment(question, content)
@@ -705,7 +711,7 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 		if err != nil || authorType == "system" {
 			return err
 		}
-		if questionID != "" {
+		if questionOpen {
 			if err := answerTaskQuestion(ctx, tx, id, questionID, result.ID, result.CreatedAt); err != nil {
 				return err
 			}
