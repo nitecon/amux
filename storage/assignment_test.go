@@ -254,7 +254,8 @@ func TestReconcileAssignmentsSuppressesExplicitReleaseUntilTaskChanges(t *testin
 	if err != nil || got.Task.Status != "todo" {
 		t.Fatalf("released task looped back to same session: %+v, %v", got, err)
 	}
-	if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET title='Changed work' WHERE id=?", task.ID); err != nil {
+	title := "Changed work"
+	if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{TaskMetadataUpdate: TaskMetadataUpdate{Title: &title}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ReconcileAssignments(ctx, now); err != nil {

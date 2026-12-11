@@ -64,7 +64,8 @@ reply) belongs to the session, not to the instance it had at the time: the
 session takes it first when free, under whatever instance it then has. If that
 session goes offline the task returns to the queue with a comment. A task
 whose `os:` label no online agent matches stays unassigned and carries a
-comment saying so. The server claims the task as that agent through the normal task store,
+comment saying so. Claim, human assignment, handoff, stall recovery and
+automatic assignment all use the same host check for the required OS. The server claims the task as that agent through the normal task store,
 comments why, and sends a `Queued task review` (or `Queued independent review`)
 notification asking the agent to check whether the task is still required,
 implement it, ask the user, or close it with a reason. One task is handed to an
@@ -108,11 +109,25 @@ recovery window, the gateway returns the answered task to the queue.
 
 An explicit release records the session and instance for the task. Automatic
 assignment skips the unchanged task for that session across instance changes
-and server restarts. Other eligible sessions can take it. An eligible native
+and server restarts. Other eligible sessions can take it.
+
+An agent that releases work it had started also leaves `released-by:<session>`
+and, when its machine reports a hostname, `released-host:<hostname>` labels on
+the task. Automatic assignment, agent handoff and stall recovery do not offer
+the task to that session or to any session on that machine, because a release
+usually means the machine lacks something the task needs. The labels stay
+through review, evaluation and integration, and a review or evaluation honors
+the labels of the task it reviews. Nothing falls back to an excluded machine:
+with no other machine online the task waits unassigned, and a system comment
+on it says which session and host released it. A user comment on the task, or
+a user edit of its title, description or specification, removes the labels; so
+does removing them by hand. Comments and edits by agents do not. A person can
+still assign the task to an excluded agent, and the releasing agent can take
+it back with `task_claim`. An eligible native
 task conversation can call `task_claim` with
 the task `id` under normal ownership rules. Task edits (title, description, specification, labels, goal,
 routing or rank), moving to Done, Cancelled or User review, or a new comment from
-another execution or the user clear the guard. The releasing execution's own
+another execution or the user clear that session record, not the labels. The releasing execution's own
 comments and automatic assignment comments do not clear it.
 
 For an execution dependency, keep the existing result subscription on the
@@ -120,8 +135,8 @@ handoff (`notify_results: true` or an authorized `task_set_requester`), record
 what remains, then release the current task with `task_release` and its `id`.
 Include the complete `changeset` array, or `null` when no files changed. Read
 the dependency result when it arrives and call `task_claim` with the waiting
-task's `id` when ready. A readiness comment from the
-dependency owner on the waiting task also restores automatic pickup.
+task's `id` when ready. Automatic pickup by the releasing
+session does not resume on its own; another machine may take the task meanwhile.
 A result on a different task remains informational;
 it does not establish readiness for every waiting task. For a blocking human
 decision while keeping ownership, ask with `task_ask`; **User review** is for

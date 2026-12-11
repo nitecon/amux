@@ -11,7 +11,6 @@ import (
 	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/taskplatform"
 )
 
 func ensureTaskNotManagedDispatch(ctx context.Context, q queryer, taskID string) error {
@@ -45,13 +44,14 @@ func resumeTaskOnUserComment(ctx context.Context, tx *sql.Tx, task *Task) error 
 		if err != nil {
 			return err
 		}
-		osName, err := taskplatform.RequiredOS(task.Labels)
-		if err != nil {
-			return err
-		}
 		for _, entry := range directory.Targets {
 			origin := entry.Target.Origin
-			if origin.SessionID != previous.SessionID || origin.Provider != previous.Provider || (osName != "" && osName != origin.OS) {
+			if origin.SessionID != previous.SessionID || origin.Provider != previous.Provider {
+				continue
+			}
+			if reason, err := hostEligibility(ctx, tx, task, origin, false); err != nil {
+				return err
+			} else if reason != "" {
 				continue
 			}
 			if preferred != nil {
@@ -180,12 +180,11 @@ func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent
 				return fmt.Errorf("%w: recipient is not online for this task's project and goal", ErrTaskConflict)
 			}
 		}
-		requiredOS, err := taskplatform.RequiredOS(task.Labels)
-		if err != nil {
-			return fmt.Errorf("%w: invalid task OS labels: %v", ErrTaskConflict, err)
-		}
-		if requiredOS != "" && requiredOS != target.Origin.OS {
-			return fmt.Errorf("%w: target agent OS does not match task labels", ErrTaskConflict)
+		// A person may send a task back to a host that released it; an agent may not.
+		if reason, err := hostEligibility(ctx, tx, task, target.Origin, !human); err != nil {
+			return err
+		} else if reason != "" {
+			return fmt.Errorf("%w: target agent cannot take this task: %s", ErrTaskConflict, reason)
 		}
 		if enabled, err := providerEnabled(ctx, tx, target.Origin.Provider); err != nil {
 			return err

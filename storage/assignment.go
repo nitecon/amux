@@ -11,7 +11,6 @@ import (
 
 	"github.com/nitecon/amux/fism"
 	"github.com/nitecon/amux/identity/agent"
-	"github.com/nitecon/amux/taskplatform"
 )
 
 // migrateAssignments adds the exact-session suppression recorded when an
@@ -186,48 +185,6 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 	return explainWaitingTasks(ctx, tx)
 }
 
-// explainWaitingTasks comments once on each unowned queued task whose required
-// OS no online agent in its project has, so the wait is visible on the task.
-func explainWaitingTasks(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, "SELECT "+taskSelect+` FROM tasks t WHERE t.status='todo'
- AND t.owner_origin_json IS NULL AND t.owner_agent_id IS NULL AND t.labels LIKE '%"os:%'`)
-	if err != nil {
-		return err
-	}
-	var waiting []*Task
-	for rows.Next() {
-		task, err := scanTask(rows)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		waiting = append(waiting, task)
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	for _, task := range waiting {
-		required, err := taskplatform.RequiredOS(task.Labels)
-		if err != nil || required == "" {
-			continue
-		}
-		var online bool
-		var last sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_presence_agents WHERE project_ident=? AND state!='gone' AND os=?),
- (SELECT content FROM task_comments WHERE task_id=? ORDER BY created_at DESC,id DESC LIMIT 1)`, task.ProjectIdent, required, task.ID).Scan(&online, &last); err != nil {
-			return err
-		}
-		note := fmt.Sprintf("Waiting unassigned: this task requires a %s host and no %s agent is online for the project.", required, required)
-		if online || last.String == note {
-			continue
-		}
-		if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", note, nil, nil); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func reserveAssignment(ctx context.Context, tx *sql.Tx, task Task, owner agent.Origin, ownerJSON []byte) (*Task, error) {
 	if err := ordinaryWorkflowTask(ctx, tx, &task); err != nil {
 		return nil, err
@@ -390,8 +347,8 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	if task.Goal != nil && (candidate.presence.Goal == nil || *candidate.presence.Goal != *task.Goal) {
 		return false, nil
 	}
-	if !taskplatform.Matches(task.Labels, candidate.origin.OS) {
-		return false, nil
+	if reason, err := hostEligibility(ctx, q, &task, candidate.origin, true); err != nil || reason != "" {
+		return false, err
 	}
 	if err := ensureReviewer(ctx, q, &task, &candidate.origin); err != nil {
 		if errors.Is(err, ErrTaskConflict) {

@@ -443,8 +443,13 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 	var ownerID, ownerJSON, started any
 	if status == "in_progress" {
 		if !IsActiveTaskStatus(t.Status) {
-			if actor != nil && !taskplatform.Matches(t.Labels, actor.OS) {
-				return nil, fmt.Errorf("%w: claiming agent OS does not match the task os: label", ErrTaskConflict)
+			// An explicit claim may override an earlier release, not the OS.
+			if actor != nil {
+				if reason, err := hostEligibility(ctx, tx, t, *actor, false); err != nil {
+					return nil, err
+				} else if reason != "" {
+					return nil, fmt.Errorf("%w: claiming agent cannot take this task: %s", ErrTaskConflict, reason)
+				}
 			}
 			if actor == nil {
 				required, _ := taskplatform.RequiredOS(t.Labels)
@@ -468,6 +473,11 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 				encoded, _ := json.Marshal(t.OwnerOrigin)
 				ownerJSON = string(encoded)
 			}
+		}
+	}
+	if status == "todo" && actor != nil && t.OwnerOrigin != nil && IsActiveTaskStatus(t.Status) {
+		if err := markTaskReleased(ctx, tx, t, *actor); err != nil {
+			return nil, err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status=?,owner_agent_id=?,owner_origin_json=?,started_at=?,updated_at=? WHERE id=? AND project_ident=?", status, ownerID, ownerJSON, started, time.Now().UnixMilli(), id, t.ProjectIdent); err != nil {
@@ -692,6 +702,11 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 		result, err = insertTaskComment(ctx, tx, id, author, authorType, content, hostname, actor)
 		if err != nil || authorType == "system" {
 			return err
+		}
+		if authorType == "user" && actor == nil {
+			if err := clearTaskReleases(ctx, tx, t); err != nil {
+				return err
+			}
 		}
 		if questionID != "" {
 			if err := answerTaskQuestion(ctx, tx, id, questionID, result.ID, result.CreatedAt); err != nil {

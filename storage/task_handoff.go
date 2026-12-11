@@ -13,7 +13,6 @@ import (
 	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/taskplatform"
 )
 
 func migrateTaskHandoff(ctx context.Context, tx *sql.Tx) error {
@@ -222,7 +221,12 @@ func recoveryTarget(ctx context.Context, tx *sql.Tx, task *Task, owner agent.Ori
 	}
 	for _, entry := range directory.Targets {
 		origin := entry.Target.Origin
-		if origin.SessionID == owner.SessionID || (prior != nil && (entry.Agent == nil || entry.Agent.ID == prior.ID)) || !taskplatform.Matches(task.Labels, origin.OS) {
+		if origin.SessionID == owner.SessionID || (prior != nil && (entry.Agent == nil || entry.Agent.ID == prior.ID)) {
+			continue
+		}
+		if reason, err := hostEligibility(ctx, tx, task, origin, true); err != nil {
+			return nil, err
+		} else if reason != "" {
 			continue
 		}
 		for _, candidate := range live {

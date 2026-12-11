@@ -143,6 +143,12 @@ func applyTaskMetadata(ctx context.Context, tx *sql.Tx, current *Task, update Ta
 			return nil, fmt.Errorf("%w: only a user may clear the review finding hold", ErrTaskConflict)
 		}
 	}
+	// A user rewriting the task lifts earlier releases: the work has changed.
+	if actor == nil && (update.Title != nil || update.Description != nil || update.DetailsValue() != nil) {
+		if kept := withoutReleaseLabels(labels); len(kept) != len(labels) {
+			labels, labelsChanged = kept, true
+		}
+	}
 	currentOS, _ := taskplatform.RequiredOS(current.Labels) // legacy invalid labels are tolerated.
 	nextOS := currentOS
 	if labelsChanged {
