@@ -254,3 +254,29 @@ func TestReviewAssignmentMultiProjectBusyAndConcurrentTicksDoNotDuplicate(t *tes
 		t.Fatalf("concurrent ticks left duplicate/missing review claims: count=%d err=%v", duplicateClaims, err)
 	}
 }
+
+func TestSoleReviewerReleaseSurvivesExclusionLabelAndInstanceChange(t *testing.T) {
+	ctx := t.Context()
+	s := taskStore(t)
+	review := reviewAssignmentTask(t, s, "review-provider:codex")
+	owner := *taskActor()
+	if _, err := s.TransitionTask(ctx, "tasks", review.ID, "in_progress", &owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TransitionTask(ctx, "tasks", review.ID, "todo", &owner); err != nil {
+		t.Fatal(err)
+	}
+	owner.InstanceID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	now := time.Now()
+	reportAssignmentPresence(t, s, now, "workers", 1, reviewPresence(owner, "tasks", now))
+	if err := s.ReconcileAssignments(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := s.Task(ctx, "tasks", review.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Task.OwnerOrigin != nil {
+		t.Fatalf("unchanged review returned to releasing session: %v", detail.Task.OwnerOrigin)
+	}
+}

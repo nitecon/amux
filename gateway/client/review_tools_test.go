@@ -45,7 +45,7 @@ func TestReviewTaskToolsPreferAvailablePeerAndPermitFallback(t *testing.T) {
 	now := time.Now()
 	activity := now.Add(-time.Minute).UnixMilli()
 	report := storage.PresenceReport{Source: "peers", Sequence: 1, Agents: []storage.PresenceAgent{
-		{ProjectIdent: "reviews", Origin: owner, AutoAssign: true, LastActivityAt: &activity},
+		{ProjectIdent: "reviews", Origin: owner, ReviewContextClear: true, AutoAssign: true, LastActivityAt: &activity},
 		{ProjectIdent: "reviews", Origin: peer, AutoAssign: true, LastActivityAt: &activity},
 	}}
 	if _, err := s.ReportPresence(ctx, report, now); err != nil {
@@ -76,8 +76,17 @@ func TestReviewTaskToolsPreferAvailablePeerAndPermitFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err = client.CallTaskTool(ctx, "reviews", c.ID, owner, "task_claim", args)
+	if err != nil || !result.IsError {
+		t.Fatalf("claim with busy peer: %+v %v", result, err)
+	}
+	report.Sequence++
+	report.Agents = report.Agents[:1]
+	if _, err := s.ReportPresence(ctx, report, now); err != nil {
+		t.Fatal(err)
+	}
+	result, err = client.CallTaskTool(ctx, "reviews", c.ID, owner, "task_claim", args)
 	if err != nil || result.IsError {
-		t.Fatalf("busy peer blocked fallback: %+v %v", result, err)
+		t.Fatalf("sole reviewer: %+v %v", result, err)
 	}
 	args, _ = json.Marshal(map[string]any{"id": review.ID, "changeset": nil})
 	result, err = client.CallTaskTool(ctx, "reviews", c.ID, owner, "task_done", args)
