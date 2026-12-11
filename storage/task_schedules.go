@@ -368,6 +368,7 @@ func (s *Store) ReconcileTaskSchedules(ctx context.Context, nowMS int64) ([]Task
 		return nil, err
 	}
 	var runs []TaskScheduleRun
+	var settleErrors []error
 	for _, id := range due {
 		var run *TaskScheduleRun
 		// The task mutation keeps the run record, the schedule advance, and the
@@ -384,13 +385,14 @@ func (s *Store) ReconcileTaskSchedules(ctx context.Context, nowMS int64) ([]Task
 			return err
 		})
 		if err != nil {
-			return runs, fmt.Errorf("settle task schedule %s: %w", id, err)
+			settleErrors = append(settleErrors, fmt.Errorf("settle task schedule %s: %w", id, err))
+			continue
 		}
 		if run != nil {
 			runs = append(runs, *run)
 		}
 	}
-	return runs, nil
+	return runs, errors.Join(settleErrors...)
 }
 
 func settleTaskSchedule(ctx context.Context, tx *sql.Tx, schedule *TaskSchedule, nowMS int64) (*TaskScheduleRun, error) {

@@ -55,7 +55,7 @@ func symbolLanguages(file string) (symbolLanguage, error) {
 	case "cs":
 		lang = symbolLanguage{"C#", csharp.Language, map[string]string{"method_declaration": "method", "class_declaration": "class", "struct_declaration": "struct", "enum_declaration": "enum", "interface_declaration": "interface", "namespace_declaration": "namespace", "property_declaration": "prop"}, names("identifier")}
 	case "go":
-		lang = symbolLanguage{"Go", golang.Language, map[string]string{"function_declaration": "fn", "method_declaration": "method", "type_declaration": "type", "const_declaration": "const", "var_declaration": "var"}, names("identifier", "type_identifier", "field_identifier")}
+		lang = symbolLanguage{"Go", golang.Language, map[string]string{"function_declaration": "fn", "method_declaration": "method", "type_spec": "type", "type_alias": "type", "const_declaration": "const", "var_declaration": "var"}, names("identifier", "type_identifier", "field_identifier")}
 	default:
 		return lang, fmt.Errorf("Error: Unsupported language: No grammar for extension: .%s\n", ext)
 	}
@@ -77,13 +77,17 @@ func ExtractSymbols(ctx context.Context, directory, file string) ([]SymbolRecord
 }
 
 // Symbols renders the symbols in a file in the reference command's format.
-func Symbols(ctx context.Context, directory, file string) (string, error) {
+// A non-empty kind keeps only symbols of that displayed kind, such as fn.
+func Symbols(ctx context.Context, directory, file, kind string) (string, error) {
 	records, err := ExtractSymbols(ctx, directory, file)
 	if err != nil {
 		return "", err
 	}
 	var out strings.Builder
 	for _, s := range records {
+		if kind != "" && s.Kind != kind {
+			continue
+		}
 		parent := ""
 		if s.Parent != "" {
 			parent = " (in " + s.Parent + ")"
@@ -94,13 +98,14 @@ func Symbols(ctx context.Context, directory, file string) (string, error) {
 }
 
 // Symbol renders the first exact name match and its numbered source lines.
-func Symbol(ctx context.Context, directory, name, file string) (string, error) {
+// A non-empty kind keeps only symbols of that displayed kind.
+func Symbol(ctx context.Context, directory, name, file, kind string) (string, error) {
 	source, records, err := parseSymbols(ctx, directory, file)
 	if err != nil {
 		return "", err
 	}
 	for _, s := range records {
-		if s.Name != name {
+		if s.Name != name || kind != "" && s.Kind != kind {
 			continue
 		}
 		return renderSymbol(source, s), nil
@@ -211,7 +216,23 @@ func collectSymbols(ctx context.Context, node *sitter.Node, source []byte, lang 
 			if parent != "" && (node.Kind() == "function_definition" && (lang.name == "C/C++" || lang.name == "Python") || node.Kind() == "function_item" && lang.name == "Rust") {
 				kind = "method"
 			}
-			*result = append(*result, SymbolRecord{Name: name, Kind: kind, File: file, Language: lang.name, Parent: parent, StartLine: int(node.StartPosition().Row) + 1, EndLine: int(node.EndPosition().Row) + 1, StartByte: int(node.StartByte()), EndByte: int(node.EndByte())})
+			span := node
+			if node.Kind() == "type_spec" || node.Kind() == "type_alias" {
+				// Go names the type on the spec. A lone spec spans its whole
+				// declaration so the extracted source starts at the keyword.
+				if declared := node.ChildByFieldName("type"); declared != nil && node.Kind() == "type_spec" {
+					switch declared.Kind() {
+					case "struct_type":
+						kind = "struct"
+					case "interface_type":
+						kind = "interface"
+					}
+				}
+				if declaration := node.Parent(); declaration != nil && declaration.NamedChildCount() == 1 {
+					span = declaration
+				}
+			}
+			*result = append(*result, SymbolRecord{Name: name, Kind: kind, File: file, Language: lang.name, Parent: parent, StartLine: int(span.StartPosition().Row) + 1, EndLine: int(span.EndPosition().Row) + 1, StartByte: int(span.StartByte()), EndByte: int(span.EndByte())})
 			parent = name
 		}
 	}

@@ -427,6 +427,16 @@ authenticated principal for bearer clients. Caller-supplied owner scopes are
 rejected. Bearer clients using the shared API key share that principal's
 namespace; enrolled machine identity is needed for independent machine scopes.
 
+The tools CLI keeps the short flags of the earlier agent-tools binary
+(`list -s -a`, `tree -d -m`, `search -t -f -l`, `symbol -f -t`, `symbols -t`,
+`graph -r -d -D -l`), grouped short flags, and attached values such as
+`grep -C1`. `symbol` and `symbols` accept `--type KIND` with the displayed kind
+(`fn`, `method`, `struct`, `interface`, `type`, ...). `knowledge get --json`
+emits the resource, its direct edges and access count. An ambiguous name on
+`refs`, `graph`, `imports`, `impls` or `knowledge get` lists the candidate URIs
+to pass instead. `index --rebuild` is accepted and ignored because every index
+is already a fresh snapshot.
+
 `amux tools symbols FILE` runs local extraction. `amux tools index --project ID`
 uses the selected directory and authenticated gateway configuration. Each
 snapshot identifies project, canonical repository, checkout UUID, Git revision,
@@ -705,13 +715,13 @@ retirement. The MCP memory tools still launch the pinned helper. The project
 store defaults to `user`; global store requires explicit gateway type
 (`global`, `preference`, or `user_preference`). The legacy mapping from global
 user/reference memories to gateway global type is not yet implemented. Updating
-document-backed content, type, or tags is rejected until the OKF document can
-be edited coherently; no-op updates are allowed. Project IDs select the
+document-backed content, type, or tags rewrites the stored OKF document in the
+same revision-checked write; no-op updates write nothing. Project IDs select the
 gateway route; a valid gateway credential may explicitly select another
 existing project. Real gateway/SQLite tests cover pagination beyond 500
 records, interleaved revisions and tombstones across pages, concurrent revision
 conflicts, metadata retention, bad credentials, missing projects, and
-document-backed edit guards.
+document-backed edits.
 
 `amux memory okf validate FILE|-` validates standalone memory OKF documents
 without gateway configuration or models. It applies the pinned input and typed

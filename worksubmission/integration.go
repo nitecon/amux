@@ -292,3 +292,43 @@ func (r *repo) pushIntegrationRef(ctx context.Context, submission storage.TaskSu
 	}
 	return output.String(), nil
 }
+
+// ReconcileExternalIntegrations observes the published target without changing
+// the checkout or publishing work. Fetch each target once for this pass.
+func ReconcileExternalIntegrations(ctx context.Context, client *gatewayclient.Client, project, directory string) error {
+	candidates, err := client.IntegrationCandidates(ctx, project)
+	if err != nil || len(candidates) == 0 {
+		return err
+	}
+	identity, err := projectid.ResolveCheckout(ctx, directory)
+	if err != nil {
+		return err
+	}
+	repository := repo{root: identity.Directory}
+	lock, err := worktrees.New(identity.Directory).LockCheckoutMutation()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	tips := map[string]string{}
+	var failures []error
+	for _, candidate := range candidates {
+		if candidate.Repository != identity.Upstream {
+			return fmt.Errorf("checkout does not match repository %s", candidate.Repository)
+		}
+		tip, fetched := tips[candidate.Target]
+		if !fetched {
+			tip, err = repository.fetchBranch(ctx, "origin", candidate.Target)
+			if err != nil {
+				failures = append(failures, err)
+			}
+			tips[candidate.Target] = tip
+		}
+		if tip != "" && repository.isAncestor(ctx, candidate.Commit, tip) {
+			if err := client.RecordExternalIntegration(ctx, project, candidate, tip); err != nil {
+				failures = append(failures, err)
+			}
+		}
+	}
+	return errors.Join(failures...)
+}

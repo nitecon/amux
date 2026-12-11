@@ -300,6 +300,15 @@ func (s *Store) NextWorkerPoolReport(ctx context.Context, poolID, slotID string)
 
 // AdoptIdleFollowUpOwner records a resumed run's exact owner on its idle slot.
 func (s *Store) AdoptIdleFollowUpOwner(ctx context.Context, poolID, slotID, runID string, expectedOwner, owner agent.Origin) error {
+	return s.adoptSavedPoolRun(ctx, poolID, slotID, runID, expectedOwner, owner, "")
+}
+
+// ResumeWaitingPoolRun attaches the saved journal before restarting an answered task.
+func (s *Store) ResumeWaitingPoolRun(ctx context.Context, poolID, slotID, runID string, expectedOwner, owner agent.Origin) error {
+	return s.adoptSavedPoolRun(ctx, poolID, slotID, runID, expectedOwner, owner, runID)
+}
+
+func (s *Store) adoptSavedPoolRun(ctx context.Context, poolID, slotID, runID string, expectedOwner, owner agent.Origin, activeRunID string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -322,7 +331,7 @@ func (s *Store) AdoptIdleFollowUpOwner(ctx context.Context, poolID, slotID, runI
 	}
 	previous, _ := json.Marshal(expectedOwner)
 	next, _ := json.Marshal(owner)
-	result, err := tx.ExecContext(ctx, `UPDATE amux_worker_pool_slots SET owner_json=? WHERE pool_id=? AND id=? AND run_id='' AND owner_json=?`, string(next), poolID, slotID, string(previous))
+	result, err := tx.ExecContext(ctx, `UPDATE amux_worker_pool_slots SET owner_json=?,run_id=? WHERE pool_id=? AND id=? AND run_id='' AND owner_json=?`, string(next), activeRunID, poolID, slotID, string(previous))
 	if err != nil {
 		return err
 	}
