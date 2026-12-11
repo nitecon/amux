@@ -77,6 +77,9 @@ func ensureReviewer(ctx context.Context, tx *sql.Tx, task *Task, origin *agent.O
 	if task == nil || origin == nil || !hasLabel(task.Labels, "task-review") {
 		return nil
 	}
+	if hasLabel(task.Labels, "review-declined:"+origin.SessionID) {
+		return fmt.Errorf("%w: this session declined the review", ErrTaskConflict)
+	}
 	selected, err := reviewRank(ctx, tx, task, *origin)
 	if err != nil {
 		return err

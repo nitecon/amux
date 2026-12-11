@@ -12,11 +12,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
+	"github.com/nitecon/amux/worksubmission"
 	"github.com/nitecon/amux/worktrees"
 	"github.com/rs/zerolog/log"
 	"github.com/urfave/cli/v3"
@@ -187,7 +189,18 @@ func ReconcileWorktrees(ctx context.Context, store *storage.Store, client *gatew
 	if err != nil {
 		return err
 	}
-	return worktrees.CleanupHost(ctx, client, pools, run)
+	var failures []error
+	if run.ID == "" {
+		settings := config.Get()
+		for project, directory := range settings.Projects {
+			if !settings.ExcludedProjects[project] {
+				if err := worksubmission.ReconcileExternalIntegrations(ctx, client, project, directory); err != nil {
+					failures = append(failures, err)
+				}
+			}
+		}
+	}
+	return errors.Join(append(failures, worktrees.CleanupHost(ctx, client, pools, run))...)
 }
 
 func startWorktreeReconciliation(ctx context.Context, store *storage.Store, client *gatewayclient.Client) func() {

@@ -113,6 +113,8 @@ func TestReviewAssignmentNeverOffersExcludedOrReleasingSession(t *testing.T) {
 		t.Fatalf("release should exclude the releasing reviewer: %+v, %v", released, err)
 	}
 	requireQueued("the reviewer released and only excluded sessions are idle")
+	reportAssignmentPresence(t, s, now, "workers", 3, reviewAssignmentAgent("tasks", reviewer.SessionID, "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "claude", "linux", now, true, false))
+	requireQueued("only the declining session is online with a new execution")
 }
 
 func TestEachOrdinaryAssignmentIsFollowedByAQueuedReview(t *testing.T) {

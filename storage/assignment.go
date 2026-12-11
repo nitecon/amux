@@ -299,6 +299,9 @@ func queuedAssignmentTasks(ctx context.Context, q queryer, project, session stri
 }
 
 func assignmentEligible(ctx context.Context, q queryer, task Task, candidate assignmentCandidate) (bool, error) {
+	if hasLabel(task.Labels, "review-declined:"+candidate.origin.SessionID) {
+		return false, nil
+	}
 	if task.Status != "todo" ||
 		(task.OwnerAgentID != nil && task.OwnerOrigin == nil) ||
 		task.Routing == nil || !json.Valid(task.Routing) {

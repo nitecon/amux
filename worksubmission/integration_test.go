@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/cgi"
 	"net/http/httptest"
 	"os"
@@ -454,5 +455,126 @@ func TestGatewayLargeCheckoutSubmitsAndIntegratesOnDefaultBranch(t *testing.T) {
 	}
 	if data, err := os.ReadFile(calls); !os.IsNotExist(err) {
 		t.Fatalf("unexpected GitHub CLI invocation: %q %v", data, err)
+	}
+}
+
+func TestExternalIntegrationEvaluatedOnce(t *testing.T) {
+	for _, reopen := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reopened=%v", reopen), func(t *testing.T) {
+			ctx := t.Context()
+			f := newFixture(t)
+			store, client, repository, _ := integrationGateway(t, f)
+			if err := store.SetPluginEnabled(ctx, "review", true); err != nil {
+				t.Fatal(err)
+			}
+			author := agent.Origin{SessionID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", InstanceID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", Provider: "codex", OS: "linux"}
+			task, err := store.InsertTask(ctx, storage.TaskInsert{Project: "demo", Title: "Externally integrated", Reporter: "test"}, &author)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = store.TransitionTask(ctx, "demo", task.ID, "in_progress", &author); err != nil {
+				t.Fatal(err)
+			}
+			branch := "amux/" + task.ID
+			f.git(t, f.root, "checkout", "-b", branch)
+			f.git(t, f.root, "push", "-u", "origin", branch)
+			if _, err = store.BindTaskCheckout(ctx, "demo", task.ID, storage.TaskCheckoutBinding{Repository: repository, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true}, &author); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(f.root, "task.txt"), "submitted\n")
+			submitted, err := SubmitTask(ctx, client, Input{Project: "demo", TaskID: task.ID, Root: f.root, Message: "Submit task", Paths: []string{"task.txt"}, Origin: &author}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			children, err := store.TaskReviewChildren(ctx, "demo", task.ID)
+			if err != nil || len(children) != 1 {
+				t.Fatalf("submission review: %+v %v", children, err)
+			}
+			reviewID := children[0].ID
+			conversation, err := store.CreateConversation(ctx, "demo", reviewID, &author)
+			if err != nil {
+				t.Fatal(err)
+			}
+			invoke := func(name string, fields map[string]any) storage.ToolResult {
+				t.Helper()
+				fields["id"] = reviewID
+				args, err := json.Marshal(fields)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, err := client.CallTaskTool(ctx, "demo", conversation.ID, author, name, args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return result
+			}
+			if result := invoke("task_claim", map[string]any{}); result.IsError {
+				t.Fatal(result)
+			}
+			if result := invoke("task_done", map[string]any{"changeset": nil}); !result.IsError || !strings.Contains(result.Content[0].Text, "task_release") {
+				t.Fatalf("expected decline guidance: %+v", result)
+			}
+			if result := invoke("task_release", map[string]any{"reason": "I authored the submission"}); result.IsError {
+				t.Fatal(result)
+			}
+			if result := invoke("task_claim", map[string]any{}); !result.IsError {
+				t.Fatal("declining session reclaimed the submission review")
+			}
+
+			if reopen {
+				if _, err := client.ResumeTask(ctx, "demo", task.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := ReconcileExternalIntegrations(ctx, client, "demo", f.root); err != nil {
+				t.Fatal(err)
+			}
+			beforeMerge, err := client.Task(ctx, "demo", task.ID)
+			if err != nil || beforeMerge.MergePending || beforeMerge.MergedCommit != "" || (reopen && beforeMerge.Submission != nil) {
+				t.Fatalf("unmerged submission became actionable: %+v %v", beforeMerge, err)
+			}
+
+			write(t, filepath.Join(f.root, "other.txt"), "follow-up\n")
+			f.git(t, f.root, "add", "other.txt")
+			f.git(t, f.root, "commit", "-m", "External follow-up")
+			f.git(t, f.root, "push", "origin", "HEAD:refs/heads/main")
+			tip := f.head(t)
+			if tip == submitted.Reference {
+				t.Fatal("fixture needs a descendant")
+			}
+			for range 2 {
+				if err := ReconcileExternalIntegrations(ctx, client, "demo", f.root); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reviews, err := store.TaskReviewChildren(ctx, "demo", task.ID)
+			if err != nil || len(reviews) != 2 {
+				t.Fatalf("expected retired review and one evaluation: %+v %v", reviews, err)
+			}
+			var evaluation storage.Task
+			for _, r := range reviews {
+				if r.IntegrationEvaluation {
+					evaluation = r
+				} else if r.Status != "done" {
+					t.Fatalf("orphaned review %s: %s", r.ID, r.Status)
+				}
+			}
+			if evaluation.CheckoutCommit != tip {
+				t.Fatalf("evaluation pin %s, expected %s", evaluation.CheckoutCommit, tip)
+			}
+			peer := author
+			peer.SessionID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+			peer.Provider = "claude"
+			if _, err := store.TransitionTask(ctx, "demo", evaluation.ID, "in_progress", &peer); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.FinishSubmissionReview(ctx, "demo", evaluation.ID, "approved", "Verified merged result", nil, &peer); err != nil {
+				t.Fatal(err)
+			}
+			source, err := client.Task(ctx, "demo", task.ID)
+			if err != nil || source.Status != "done" {
+				t.Fatalf("source %+v, %v", source, err)
+			}
+		})
 	}
 }
