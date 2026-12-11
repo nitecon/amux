@@ -14,10 +14,11 @@ No legacy installation has been cleaned up.
 - Git history is the durable version history. A checkout index is a derived,
   replaceable view of source positions and relationships for that exact
   checkout; it is not the owner of knowledge bodies or history.
-- Retrieval ranks the bound project first, global memory second, then other
-  projects only when the authenticated caller is authorized to read them.
-  Enrolled sessions on different machines share the same authorized project
-  corpus.
+- Retrieval boosts bound-project results by 1.5 and global memory by 1.25 over
+  other projects, which are searched only when the authenticated caller is
+  authorized to read them. The boost multiplies scores, so a stronger match
+  from another project can rank above a bound-project result. Enrolled sessions
+  on different machines share the same authorized project corpus.
 - A resumable legacy import followed by cleanup is approved. Source data must
   remain unchanged until destination verification succeeds. Any mutation in an
   external project or source application is delegated to that project's owner.

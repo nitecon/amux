@@ -11,9 +11,11 @@ the local native execution checklist tracked outside the repository.
 These policy decisions supersede any initial-baseline “pending” wording below;
 they do not claim implementation or acceptance is complete.
 
-- Retrieval will rank the bound project first, global memory second, and other
-  projects only when the caller is authorized. Enrolled sessions across
-  machines share project-wide access.
+- Retrieval will boost bound-project results by 1.5 and global memory by 1.25
+  over other projects, which are searched only when the caller is authorized.
+  The boost multiplies scores, so a stronger match from another project can
+  rank above a bound-project result. Enrolled sessions across machines share
+  project-wide access.
 - Repository-backed knowledge and version history use Git. Do not add
   canonical resource/version/history database tables. Derived code and search
   indexes remain rebuildable.
