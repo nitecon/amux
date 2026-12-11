@@ -12,6 +12,8 @@ func TestSplitToolsShortValues(t *testing.T) {
 		{"amux tools grep -iC1 needle", "amux tools grep -iC 1 needle"},
 		{"amux tools grep -il needle", "amux tools grep -il needle"},
 		{"amux tools refs -l5 Area", "amux tools refs -l 5 Area"},
+		{"amux tools tree -d1 -m5", "amux tools tree -d 1 -m 5"},
+		{"amux tools graph -dout -D2 Area", "amux tools graph -d out -D 2 Area"},
 		{"amux tools symbol -fshape.go Area", "amux tools symbol -f shape.go Area"},
 		{"amux tools tree -depth 2", "amux tools tree -depth 2"},
 		{"amux tools sed -n 5,10p file", "amux tools sed -n 5,10p file"},

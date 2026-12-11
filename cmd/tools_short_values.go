@@ -15,7 +15,10 @@ func splitToolsShortValues(root *cli.Command, args []string) []string {
 	}
 	lineage := []*cli.Command{root}
 	lookup := func(name string) cli.Flag {
-		for _, command := range lineage {
+		// The selected command's aliases shadow inherited flags (for
+		// example tree's depth -d shadows the root debug -d).
+		for i := len(lineage) - 1; i >= 0; i-- {
+			command := lineage[i]
 			for _, flag := range command.Flags {
 				for _, candidate := range flag.Names() {
 					if candidate == name {

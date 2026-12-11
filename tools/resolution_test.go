@@ -201,6 +201,18 @@ WHERE e.extractor='tree-sitter/1'`)
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
+	// Native Go type extraction now finds both Twin declarations. The
+	// pinned parser omits them, leaving this call extracted rather than
+	// ambiguous. Keep every other edge field and relationship comparable.
+	for i := range reference {
+		edge := &reference[i]
+		if edge.path == "app/caller.go" && edge.kind == "calls" && edge.target == "Twin" {
+			if edge.confidence != "extracted" {
+				t.Fatalf("unexpected pinned Twin confidence: %+v", edge)
+			}
+			edge.confidence = "ambiguous"
+		}
+	}
 	var snapshots []relationshipSnapshot
 	for name := range fixtures {
 		parsed, err := parseSyntax(context.Background(), dir, name, true)

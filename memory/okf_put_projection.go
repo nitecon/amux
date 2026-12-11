@@ -109,11 +109,19 @@ func projectOKFPut(snapshot *LegacySnapshot, concept *semanticConcept, records [
 	fields["okf"] = appendLegacyOrderedObject(nil, oldOKF, legacyOKFFieldOrder)
 	sources := []json.RawMessage{}
 	sourceKeys := map[string]bool{}
+	explicitKeys := map[string]bool{}
+	for _, value := range concept.fields["sources"].([]any) {
+		if key, ok := value.(map[string]any)["id"].(string); ok {
+			explicitKeys[key] = true
+		}
+	}
 	for i, value := range concept.fields["sources"].([]any) {
 		source := value.(map[string]any)
 		key, ok := source["id"].(string)
-		if !ok {
-			key = fmt.Sprintf("source-%d", i)
+		// A generated key must not take an ID the document gives another source.
+		for n := i; !ok; n++ {
+			key = fmt.Sprintf("source-%d", n)
+			ok = !explicitKeys[key] && !sourceKeys[key]
 		}
 		if sourceKeys[key] {
 			return nil, fmt.Errorf("duplicate OKF source ID %q", key)

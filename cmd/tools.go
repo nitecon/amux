@@ -295,7 +295,13 @@ func configuredGateway() (*gatewayclient.Client, error) {
 	if err := config.LoadClient(path); err != nil {
 		return nil, err
 	}
-	return gatewayclient.FromConfig()
+	client, err := gatewayclient.FromConfig()
+	if err != nil {
+		return nil, err
+	}
+	// Every gateway command carries the caller: the bound worker when there
+	// is one, otherwise the human caller of this enrolled device.
+	return client.WithCaller(tools.BoundCaller()), nil
 }
 
 func exactArguments(cmd *cli.Command, count int) error {

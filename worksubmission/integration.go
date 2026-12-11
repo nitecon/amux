@@ -147,7 +147,7 @@ func integrateTask(ctx context.Context, client *gatewayclient.Client, input Inpu
 	}
 	commit, err := repository.publishBoundIntegration(ctx, binding, *submission, preferPR)
 	if err != nil {
-		if !errors.Is(err, errIntegrationTargetMoved) && !task.WaitingOnUser && ctx.Err() == nil {
+		if !errors.Is(err, errIntegrationTargetMoved) && !errors.Is(err, errPackagingPending) && !task.WaitingOnUser && ctx.Err() == nil {
 			question := fmt.Sprintf("Integration into %s is blocked. How should this task proceed? %v", submission.Target, err)
 			if _, askErr := client.AskTaskQuestion(ctx, input.Project, task.ID, question, nil, input.Origin); askErr != nil {
 				return receipt, errors.Join(err, fmt.Errorf("record blocked task question: %w", askErr))
@@ -180,7 +180,7 @@ func (r *repo) publishBoundIntegration(ctx context.Context, binding *storage.Tas
 
 var errIntegrationTargetMoved = errors.New("integration target moved")
 
-func (r *repo) publishIntegration(ctx context.Context, repository string, submission storage.TaskSubmission, preferPR bool) (string, error) {
+func (r *repo) publishIntegration(ctx context.Context, repository string, submission storage.TaskSubmission, preferPR bool) (commit string, resultErr error) {
 	status, err := r.git(ctx, "status", "--porcelain=v1", "--untracked-files=all")
 	if err != nil {
 		return "", err
@@ -198,6 +198,23 @@ func (r *repo) publishIntegration(ctx context.Context, repository string, submis
 		}
 		return target, nil
 	}
+
+	head, err := r.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return "", err
+	}
+	checkout := worktrees.New(r.root)
+	candidateRef := ""
+	if head != submission.Commit && requiresPackaging(repository, submission.Branch) {
+		candidateRef = "refs/heads/amux/integration/" + strings.TrimPrefix(submission.Branch, "amux/") + "/" + head
+		defer func() {
+			if resultErr == nil || errors.Is(resultErr, errIntegrationTargetMoved) {
+				if cleanupErr := r.removeCandidate(ctx, submission.Remote, candidateRef, head); cleanupErr != nil {
+					resultErr = errors.Join(resultErr, fmt.Errorf("retire integration candidate %s: %w", candidateRef, cleanupErr))
+				}
+			}
+		}()
+	}
 	if err := r.verifyPublished(ctx, submission.Remote, submission.Branch, submission.Commit, true); err != nil {
 		// Hosting can delete the source branch when a pull request merges.
 		if merged, inspectErr := r.integratePullRequest(ctx, repository, submission, false); inspectErr == nil && merged != "" {
@@ -205,11 +222,6 @@ func (r *repo) publishIntegration(ctx context.Context, repository string, submis
 		}
 		return "", err
 	}
-	head, err := r.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
-	if err != nil {
-		return "", err
-	}
-	checkout := worktrees.New(r.root)
 	if r.isAncestor(ctx, submission.Commit, target) {
 		// A previous push may have succeeded before the task state was recorded.
 		if head != submission.Commit && r.isAncestor(ctx, head, target) &&
@@ -228,6 +240,19 @@ func (r *repo) publishIntegration(ctx context.Context, repository string, submis
 		}
 		return "", fmt.Errorf("%w: merge the current %s tip %s into the approved submission and verify again", errIntegrationTargetMoved, submission.Target, target)
 	}
+	if requiresPackaging(repository, submission.Branch) {
+		if err := requireSuccessfulPackaging(ctx, r.root, submission.Commit, submission.Branch); err != nil {
+			return "", err
+		}
+		if candidateRef != "" {
+			if _, err := r.git(ctx, "push", "--", submission.Remote, head+":"+candidateRef); err != nil {
+				return "", err
+			}
+			if err := requireSuccessfulPackaging(ctx, r.root, head, strings.TrimPrefix(candidateRef, "refs/heads/")); err != nil {
+				return "", err
+			}
+		}
+	}
 	if preferPR {
 		return r.integratePullRequest(ctx, repository, submission, true)
 	}
@@ -245,6 +270,17 @@ func (r *repo) publishIntegration(ctx context.Context, repository string, submis
 		return "", err
 	}
 	return head, nil
+}
+
+// Keep pending candidates available for retries. Retire only the ref still
+// pointing at the candidate we verified, including after a settlement retry.
+func (r *repo) removeCandidate(ctx context.Context, remote, ref, head string) error {
+	tip, err := r.git(ctx, "ls-remote", "--refs", "--", remote, ref)
+	if err != nil || tip == "" {
+		return err
+	}
+	_, err = r.git(ctx, "push", "--force-with-lease="+ref+":"+head, "--", remote, ":"+ref)
+	return err
 }
 
 func (r *repo) pushIntegrationRef(ctx context.Context, submission storage.TaskSubmission, head string) (string, error) {

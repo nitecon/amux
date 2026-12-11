@@ -220,12 +220,39 @@ repeating enrichment is a no-op. Superseded records and plain records without
 a verified snapshot are reported as skipped. Partial failures return completed
 item receipts, with no automatic retry. Global scope uses `--scope global`.
 
-Memory `list` and `recall` accept `--agent` to match the descriptive agent in
-a verified current snapshot or current plain-import metadata. Stale source
-metadata is ignored; conflicting current sources produce an error. An
-authenticated execution ID is separate from this descriptive field. MCP
-`memory_store` records the session's provider, such as `claude` or `codex`, as
-the descriptive agent when the call names none.
+Every memory request carries its caller. A bound worker or bound MCP session
+sends its native agent identity in the same `X-Agent-*` origin headers the task
+tools use; a plain terminal on an enrolled device sends none and is the human
+caller of that device. The gateway validates a write by a bound agent with the
+same execution check as a task mutation: the session must be registered by the
+calling enrolled machine and the exact instance must be live, so a stale
+instance cannot write. A session that runs in a conversation also sends
+`X-Agent-Conversation-Id` (the worker exports it as
+`AMUX_AGENT_CONVERSATION_ID`), and the execution must then be that
+conversation's current, unrevoked owner, as task tools require; a fleet chat
+whose provider instance was rotated writes through it. The check runs again
+inside the write transaction, so an execution that loses its conversation
+after the request was admitted cannot commit. The writer is recorded in `source_agent_id`: the
+agent ID that `agent_identity` reports, or `user` for the human caller, with
+the machine name in `source_hostname`. A store, update, forget, OKF write,
+copy, move, or an import that creates or changes a record, records its caller;
+previews and unchanged retries record nothing. Reads carry the caller, record
+nothing and are not subject to the write check. On an enrolled gateway every
+request that names an instance is refused with 403 when that instance belongs
+to another enrolled node; this existing rule now also covers memory and tools
+reads sent with a binding copied from another machine. The gateway-backed `amux tools` commands
+(`session --peers`, `comms list`, `patterns publish/check/use`, `sync`, and the
+index, knowledge and OKF commands when they reach the gateway) attach the
+caller the same way.
+
+Memory `list` and `recall` accept `--agent` to match either that recorded
+writer (`--agent <agent ID>`, or `--agent user`) or the descriptive agent in a
+verified current snapshot or current plain-import metadata. Records written
+before the gateway recorded callers have no `source_agent_id`, so they match
+only by descriptive agent. Stale source metadata is ignored; conflicting
+current sources produce an error. MCP `memory_store` records the session's
+provider, such as `claude` or `codex`, as the descriptive agent when the call
+names none.
 
 Native `memory store` creates a fresh structured record and a known zero
 access baseline in one transaction, including deterministic title, description
@@ -717,13 +744,13 @@ retirement. The MCP memory tools still launch the pinned helper. The project
 store defaults to `user`; global store requires explicit gateway type
 (`global`, `preference`, or `user_preference`). The legacy mapping from global
 user/reference memories to gateway global type is not yet implemented. Updating
-document-backed content, type, or tags is rejected until the OKF document can
-be edited coherently; no-op updates are allowed. Project IDs select the
+document-backed content, type, or tags rewrites the stored OKF document in the
+same revision-checked write; no-op updates write nothing. Project IDs select the
 gateway route; a valid gateway credential may explicitly select another
 existing project. Real gateway/SQLite tests cover pagination beyond 500
 records, interleaved revisions and tombstones across pages, concurrent revision
 conflicts, metadata retention, bad credentials, missing projects, and
-document-backed edit guards.
+document-backed edits.
 
 `amux memory okf validate FILE|-` validates standalone memory OKF documents
 without gateway configuration or models. It applies the pinned input and typed

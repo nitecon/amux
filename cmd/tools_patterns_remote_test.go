@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nitecon/amux/config"
@@ -17,6 +18,9 @@ import (
 )
 
 func TestStandalonePatternCommandsRealGateway(t *testing.T) {
+	clearWorkerBinding(t)
+	const boundSession, boundInstance, boundConversation = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	var bound atomic.Bool
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -37,9 +41,15 @@ func TestStandalonePatternCommandsRealGateway(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer private-key" {
 			t.Error("missing gateway credential")
 		}
-		for _, name := range []string{"X-Agent-Id", "X-Agent-Session-Id", "X-Agent-Instance-Id", "X-Agent-Provider", "X-Agent-OS"} {
-			if r.Header.Get(name) != "" {
-				t.Errorf("invented %s", name)
+		for name, value := range map[string]string{
+			"X-Agent-Id": boundSession, "X-Agent-Session-Id": boundSession, "X-Agent-Instance-Id": boundInstance,
+			"X-Agent-Provider": "claude", "X-Agent-OS": "linux", "X-Agent-Conversation-Id": boundConversation,
+		} {
+			if !bound.Load() {
+				value = ""
+			}
+			if r.Header.Get(name) != value {
+				t.Errorf("%s = %q, want %q", name, r.Header.Get(name), value)
 			}
 		}
 		handler.ServeHTTP(w, r)
@@ -89,5 +99,28 @@ func TestStandalonePatternCommandsRealGateway(t *testing.T) {
 	output, err = run("publish", "--file", "partial.json")
 	if err == nil || json.Unmarshal([]byte(output), &result) != nil || result.Created != 1 || !strings.Contains(err.Error(), "inspect") {
 		t.Fatalf("partial=%q %v", output, err)
+	}
+
+	// A bound worker carries its complete caller, conversation included, on
+	// every pattern request, and authors what it publishes.
+	for key, value := range map[string]string{
+		"AMUX_AGENT_SESSION_ID": boundSession, "AMUX_AGENT_INSTANCE_ID": boundInstance, "AMUX_AGENT_PROVIDER": "claude",
+		"AMUX_AGENT_OS": "linux", "AMUX_AGENT_CONVERSATION_ID": boundConversation,
+	} {
+		t.Setenv(key, value)
+	}
+	bound.Store(true)
+	if err = os.WriteFile(filepath.Join(dir, "bound.json"), []byte(`[{"title":"Bound","slug":"bound","body":"three"}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	output, err = run("publish", "--file", "bound.json")
+	if err != nil || json.Unmarshal([]byte(output), &result) != nil || result.Created != 1 || result.Items[0].Pattern.Author != boundSession {
+		t.Fatalf("bound publish=%q %v", output, err)
+	}
+	if _, err = run("use", "bound"); err != nil {
+		t.Fatalf("bound use: %v", err)
+	}
+	if _, err = run("check"); err != nil {
+		t.Fatalf("bound check: %v", err)
 	}
 }

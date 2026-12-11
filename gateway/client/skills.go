@@ -24,7 +24,7 @@ func (c *Client) skillRequest(ctx context.Context, method, path, kind string, bo
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid gateway request")
 	}
-	req.Header = c.headers(nil)
+	req.Header = c.headers(nil) // nil selects the client caller, when bound
 	if method == http.MethodPut {
 		req.Header.Set("X-Kind", kind)
 		if kind == "skill" {
