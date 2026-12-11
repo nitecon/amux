@@ -482,13 +482,12 @@ separate unresolved replacement decision. Presence and adoption API details are
 recorded in `docs/go-parity.json`.
 
 CLI workers register an `amux` MCP stdio server with their native provider. The
-available native and helper-backed tools depend on configuration and bundled
-helper availability; see [native-capabilities.md](native-capabilities.md) for
+available native tools depend on configuration; see
+[native-capabilities.md](native-capabilities.md) for
 the current inventory and remaining gaps. `project_message_thread` reads a
 message thread, and `submit_work` runs Git on the worker checkout. Tool
 mutations recheck the current conversation instance inside the SQLite
-transaction. Credentials remain in the inherited environment; helper launch
-arguments contain the credential variable name.
+transaction. Credentials remain in the inherited environment.
 
 Managed submissions record an exact published commit. Review approval, or a
 Done request when automatic review is disabled, queues integration for the
