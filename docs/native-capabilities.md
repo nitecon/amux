@@ -169,8 +169,11 @@ gateway IDs and verified legacy aliases cannot silently override each other.
 Memory URIs must name the selected project or global scope. History/log/diff
 are excluded; Git and tasks retain their separate responsibilities.
 
-`amux memory okf put --file DOCUMENT MEMORY_ID` replaces a verified
-current structured document. `--expect-revision N` checks its semantic revision;
+`amux memory okf put --file DOCUMENT MEMORY_ID` replaces a current
+structured document. A document stored without a verified snapshot, such as
+one pushed by a sync client, gets its snapshot in the same write; if that
+stored document cannot be carried over, the put stops with the recovery steps
+and writes nothing. `--expect-revision N` checks its semantic revision;
 the write also checks the fetched gateway revision. `--dry-run` validates the
 same projection and size limits without writing. Sources and verifications
 follow the supplied document; relationships from other producers survive.
