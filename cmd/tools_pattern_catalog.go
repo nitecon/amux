@@ -22,7 +22,7 @@ func patternCatalogCommands() []*cli.Command {
 		flags := []cli.Flag{&cli.StringFlag{Name: "agent-id"}}
 		switch entry.name {
 		case "list", "search":
-			version, state := &cli.StringFlag{Name: "version"}, &cli.StringFlag{Name: "state"}
+			version, state := &cli.StringFlag{Name: "version", Usage: "Pattern version: draft, latest, or superseded"}, &cli.StringFlag{Name: "state", Usage: "Pattern state: active or archived"}
 			if entry.name == "list" {
 				version.Value = "latest"
 				state.Value = "active"
@@ -33,7 +33,7 @@ func patternCatalogCommands() []*cli.Command {
 			}
 		case "create", "update":
 			title, body := &cli.StringFlag{Name: "title"}, &cli.StringFlag{Name: "body-file"}
-			version, state := &cli.StringFlag{Name: "version"}, &cli.StringFlag{Name: "state"}
+			version, state := &cli.StringFlag{Name: "version", Usage: "Pattern version: draft, latest, or superseded"}, &cli.StringFlag{Name: "state", Usage: "Pattern state: active or archived"}
 			if entry.name == "create" {
 				title.Required = true
 				body.Required = true

@@ -1,11 +1,41 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/nitecon/amux/tools"
 )
+
+func TestReportAmbiguousResourceErrorPreservesWindowsURIs(t *testing.T) {
+	first := `symbol://\\?\C:\Users\fixture\scratch/a.go#Area:fn`
+	second := `symbol://\\?\C:\Users\fixture\scratch/b.go#Area:fn`
+	snapshot := &tools.KnowledgeSnapshot{Resources: []tools.KnowledgeResource{
+		{URI: first, Title: "Area", Kind: "symbol/fn"},
+		{URI: second, Title: "Area", Kind: "symbol/fn"},
+	}}
+	_, err := snapshot.Resolve("Area")
+	if err == nil {
+		t.Fatal("expected ambiguity")
+	}
+	var output bytes.Buffer
+	reportCommandError(&output, fmt.Errorf("refs: %w", err))
+	want := "refs: knowledge resource \"Area\" is ambiguous; candidates: " + first + " (symbol/fn), " + second + " (symbol/fn)\n"
+	if output.String() != want {
+		t.Fatalf("stderr = %q, want %q", output.String(), want)
+	}
+	for _, candidate := range strings.Split(strings.TrimSuffix(strings.SplitN(output.String(), "candidates: ", 2)[1], "\n"), ", ") {
+		uri := strings.TrimSuffix(candidate, " (symbol/fn)")
+		resource, err := snapshot.Resolve(uri)
+		if err != nil || resource == nil || resource.URI != uri {
+			t.Fatalf("copied URI %q did not resolve: %v %v", uri, resource, err)
+		}
+	}
+}
 
 func TestLegacyEntryPointsAreRejected(t *testing.T) {
 	for _, args := range [][]string{

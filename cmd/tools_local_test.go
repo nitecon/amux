@@ -1,12 +1,46 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestToolsLocalAmbiguityCandidatesCanBeReused(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, name := range []string{"a.go", "b.go"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("package local\nfunc Area() {}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, command := range [][]string{{"refs"}, {"knowledge", "get"}} {
+		args := append([]string{"tools", "--directory", root}, command...)
+		_, _, err := runTextCommand(t, append(args, "Area"), "")
+		if err == nil {
+			t.Fatalf("%v accepted ambiguous name", command)
+		}
+		var stderr bytes.Buffer
+		reportCommandError(&stderr, err)
+		_, candidates, found := strings.Cut(strings.TrimSpace(stderr.String()), "candidates: ")
+		if !found {
+			t.Fatalf("missing candidates: %s", stderr.String())
+		}
+		for _, candidate := range strings.Split(candidates, ", ") {
+			uri, _, _ := strings.Cut(candidate, " (")
+			for _, lookup := range [][]string{{"refs"}, {"knowledge", "get"}} {
+				lookupArgs := append([]string{"tools", "--directory", root}, lookup...)
+				if _, _, err := runTextCommand(t, append(lookupArgs, uri), ""); err != nil {
+					t.Fatalf("%v with copied URI %q: %v", lookup, uri, err)
+				}
+			}
+		}
+	}
+}
 
 func TestToolsLocalCLIWithoutGatewayOrHelpers(t *testing.T) {
 	home, root, helpers := t.TempDir(), t.TempDir(), t.TempDir()

@@ -41,6 +41,16 @@ type KnowledgeSnapshot struct {
 	access    KnowledgeAccessGateway
 }
 
+// AmbiguousResourceError lists the URIs that can disambiguate a resource query.
+type AmbiguousResourceError struct {
+	Query      string
+	Candidates []string
+}
+
+func (err *AmbiguousResourceError) Error() string {
+	return fmt.Sprintf("knowledge resource %q is ambiguous; candidates: %s", err.Query, strings.Join(err.Candidates, ", "))
+}
+
 // LoadKnowledgeSnapshot composes the current selected checkout. A nil roots
 // slice discovers tracked imports; a non-nil slice selects explicit roots.
 func LoadKnowledgeSnapshot(ctx context.Context, gateway IndexGateway, project, directory string, roots []string) (*KnowledgeSnapshot, error) {
@@ -615,7 +625,7 @@ func (snapshot *KnowledgeSnapshot) Resolve(query string) (*KnowledgeResource, er
 		for i, item := range matches {
 			candidates[i] = fmt.Sprintf("%s (%s)", item.URI, item.Kind)
 		}
-		return nil, fmt.Errorf("knowledge resource %q is ambiguous; candidates: %s", query, strings.Join(candidates, ", "))
+		return nil, &AmbiguousResourceError{Query: query, Candidates: candidates}
 	}
 	return matches[0], nil
 }
