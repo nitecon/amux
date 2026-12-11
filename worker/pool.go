@@ -482,6 +482,9 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 					}
 					return err
 				}
+				if config.startupBlocked {
+					continue
+				}
 				activeCtx, stop := context.WithCancel(ctx)
 				activeCancel = stop
 				activeDone = make(chan error, 1)

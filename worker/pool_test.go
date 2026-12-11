@@ -33,6 +33,91 @@ type poolFixtureSession struct {
 	promptCount atomic.Int32
 }
 
+// Models a dispatch authority retaining the task after acknowledging startup failure.
+type retainedTaskFailureTransport struct {
+	reports atomic.Int32
+}
+
+func (t *retainedTaskFailureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/provider-start-failed") {
+		t.reports.Add(1)
+		return &http.Response{StatusCode: http.StatusNoContent, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func TestQuarantinedPoolSlotKeepsRetainedTaskPausedAfterRestart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	transport := &retainedTaskFailureTransport{}
+	remote, local, client, _, pool, slot := poolRegistrationFixture(t, ctx, "", false, transport)
+	config := PoolConfig{Store: local, Client: client, PoolID: pool.ID, PollInterval: time.Millisecond, HeartbeatInterval: time.Millisecond}
+	if err := poolPresence(ctx, config, *pool, slot, false); err != nil {
+		t.Fatal(err)
+	}
+	task, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "Retained task", Reporter: "test"}, &slot.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignment, err := remote.AdoptWorkerTask(ctx, pool.Project, task.ID, &slot.Owner, nil, "")
+	if err != nil || assignment == nil {
+		t.Fatalf("adopt task: %+v, %v", assignment, err)
+	}
+	run := storage.WorkerRun{ID: assignment.RunID, Server: pool.Server, Project: pool.Project, ConversationID: assignment.Conversation.ID, Directory: pool.Directory, Owner: slot.Owner}
+	if err := local.AttachWorkerPoolRun(ctx, pool.ID, slot.ID, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := local.SetWorkerSlotStartFailure(ctx, slot.ID, "executable not found"); err != nil {
+		t.Fatal(err)
+	}
+	var attempts atomic.Int32
+	config.Open = func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
+		attempts.Add(1)
+		return nil, errors.New("executable not found")
+	}
+	// Freeze the probe clock: each restarted slot may probe once, then must wait.
+	now := time.Now()
+	for restart := range 2 {
+		slotCtx, stop := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() { done <- runPoolSlot(slotCtx, config, *pool, slot, func() time.Time { return now }) }()
+		for {
+			slots, err := local.WorkerPoolSlots(ctx, pool.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if attempts.Load() >= int32(restart+1) && slots[0].ReportSequence >= slot.ReportSequence+10 {
+				slot = slots[0]
+				break
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("quarantined slot exited: %v", err)
+			default:
+			}
+			if err := pause(ctx, time.Millisecond); err != nil {
+				stop()
+				<-done
+				t.Fatal(err)
+			}
+		}
+		stop()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if got := attempts.Load(); got != int32(restart+1) {
+			t.Fatalf("provider starts = %d, want only %d health probes", got, restart+1)
+		}
+	}
+	if transport.reports.Load() != 2 {
+		t.Fatalf("failure reports = %d, want one per restart", transport.reports.Load())
+	}
+	detail, err := remote.Task(ctx, pool.Project, task.ID)
+	if err != nil || detail.Task.OwnerOrigin == nil || *detail.Task.OwnerOrigin != run.Owner || detail.Task.Status != "in_progress" {
+		t.Fatalf("retained task changed: %+v, %v", detail, err)
+	}
+}
+
 func TestPoolProviderStartupFailureIsBounded(t *testing.T) {
 	remote, local, client, host, pool, _ := poolRegistrationFixture(t, t.Context(), "", false, http.DefaultTransport)
 	defer remote.Close()

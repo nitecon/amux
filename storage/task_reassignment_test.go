@@ -113,6 +113,43 @@ func TestReassignTaskRejectsManagedDispatchAndOSMismatch(t *testing.T) {
 	}
 }
 
+func TestProviderStartFailurePreservesAdoptedManagedDispatch(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now().UTC()
+	s, task, owner, _ := reassignmentFixture(t, nil, now)
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", &owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE task_dispatches(task_id TEXT PRIMARY KEY); INSERT INTO task_dispatches VALUES(?)`, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	assignment, err := s.AdoptWorkerTask(ctx, "tasks", task.ID, &owner, nil, "")
+	if err != nil || assignment == nil {
+		t.Fatalf("adopt managed task: %+v, %v", assignment, err)
+	}
+	before, err := s.Task(ctx, "tasks", task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := owner
+	foreign.InstanceID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+	if err := s.FailTaskProviderStart(ctx, "tasks", task.ID, foreign, "executable not found", now); !errors.Is(err, ErrTaskOwnership) {
+		t.Fatalf("foreign failure report: %v", err)
+	}
+	for range 2 { // Includes replay after a quarantined slot restarts.
+		if err := s.FailTaskProviderStart(ctx, "tasks", task.ID, owner, "executable not found", now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, err := s.Task(ctx, "tasks", task.ID)
+	if err != nil || after.Task.OwnerOrigin == nil || *after.Task.OwnerOrigin != owner || after.Task.Status != before.Task.Status || after.Task.Revision != before.Task.Revision || after.Task.Handoff != nil {
+		t.Fatalf("dispatch task changed: %+v, %v", after, err)
+	}
+	assertReclaimValue(t, s, "SELECT COUNT(*) FROM task_dispatches WHERE task_id=?", int64(1), task.ID)
+	assertReclaimValue(t, s, "SELECT COUNT(*) FROM thread_revoked WHERE conversation_id=?", int64(0), assignment.Conversation.ID)
+	assertReclaimValue(t, s, "SELECT COUNT(*) FROM task_recovery_sessions WHERE task_id=?", int64(0), task.ID)
+}
+
 func TestUserReviewCommentRequeuesForLivePreviousAgent(t *testing.T) {
 	ctx := context.Background()
 	for _, live := range []bool{true, false} {

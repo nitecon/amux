@@ -212,7 +212,8 @@ func previousProviderStartFailure(ctx context.Context, q queryer, taskID, sessio
 	return failed, err
 }
 
-// FailTaskProviderStart fences the exact worker and applies normal task recovery.
+// FailTaskProviderStart validates the exact worker and applies normal task recovery.
+// Managed dispatches retain their ownership while the worker quarantines its slot.
 func (s *Store) FailTaskProviderStart(ctx context.Context, project, id string, owner agent.Origin, reason string, at time.Time) error {
 	if strings.TrimSpace(reason) == "" || len(reason) > 4096 {
 		return fmt.Errorf("%w: invalid provider startup failure reason", ErrTaskMetadataInput)
@@ -232,6 +233,10 @@ func (s *Store) FailTaskProviderStart(ctx context.Context, project, id string, o
 			return ErrTaskOwnership
 		}
 		if err := ensureTaskNotManagedDispatch(ctx, tx, id); err != nil {
+			if errors.Is(err, ErrTaskConflict) {
+				// Dispatch retains ownership; the worker keeps its slot quarantined.
+				return nil
+			}
 			return err
 		}
 		agents, now, err := livePresenceSnapshot(ctx, tx, at.UnixMilli())
