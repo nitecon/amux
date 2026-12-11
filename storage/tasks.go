@@ -141,27 +141,8 @@ func (s *Store) taskMutation(ctx context.Context, origin *agent.Origin, mutate f
 		return err
 	}
 	defer tx.Rollback()
-	if fence, ok := ctx.Value(conversationFenceKey{}).(conversationFence); ok {
-		if origin == nil {
-			return ErrTaskOwnership
-		}
-		conversation, err := readConversation(ctx, tx, fence.project, fence.conversation)
-		if err != nil {
-			if errors.Is(err, ErrConversationNotFound) {
-				return ErrTaskOwnership
-			}
-			return err
-		}
-		if conversation.Owner != *origin {
-			return ErrTaskOwnership
-		}
-		revoked, err := conversationRevoked(ctx, tx, conversation.ID)
-		if err != nil {
-			return err
-		}
-		if revoked {
-			return ErrTaskOwnership
-		}
+	if err := validateConversationOwner(ctx, tx, origin); err != nil {
+		return err
 	}
 	var raw any
 	if origin != nil {

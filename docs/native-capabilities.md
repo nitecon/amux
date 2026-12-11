@@ -226,9 +226,11 @@ same execution check as a task mutation: the session must be registered by the
 calling enrolled machine and the exact instance must be live, so a stale
 instance cannot write. A session that runs in a conversation also sends
 `X-Agent-Conversation-Id` (the worker exports it as
-`AMUX_AGENT_CONVERSATION_ID`), which fences the check to that conversation's
-current owner as task tools do; a fleet chat whose provider instance was
-rotated writes through it. The writer is recorded in `source_agent_id`: the
+`AMUX_AGENT_CONVERSATION_ID`), and the execution must then be that
+conversation's current, unrevoked owner, as task tools require; a fleet chat
+whose provider instance was rotated writes through it. The check runs again
+inside the write transaction, so an execution that loses its conversation
+after the request was admitted cannot commit. The writer is recorded in `source_agent_id`: the
 agent ID that `agent_identity` reports, or `user` for the human caller, with
 the machine name in `source_hostname`. A store, update, forget, OKF write,
 copy, move, or an import that creates or changes a record, records its caller;

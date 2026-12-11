@@ -93,20 +93,11 @@ func readAgentAttribution(ctx context.Context, q queryer, project string, origin
 
 // AgentForAction validates a mutation by a native execution outside the task
 // routes with the check task mutations use, in the project which registered
-// the session. A conversation, when the execution names one, fences the check
-// to that conversation's current owner as task tools do. It returns nil for an
+// the session. A conversation, when the execution names one, must be owned by
+// it, as task tools require. It returns nil for an
 // unregistered session on an unenrolled connection.
 func (s *Store) AgentForAction(ctx context.Context, origin agent.Origin, conversation string) (*agent.Attribution, error) {
-	if conversation != "" {
-		identity, err := readSessionAgent(ctx, s.db, origin)
-		if err != nil {
-			return nil, err
-		}
-		if identity != nil {
-			ctx = WithConversationFence(ctx, identity.Project, conversation)
-		}
-	}
-	return readActionAttribution(ctx, s.db, origin)
+	return validateActionOwner(ctx, s.db, origin, conversation)
 }
 
 func readSessionAgent(ctx context.Context, q queryer, origin agent.Origin) (*agent.Registered, error) {

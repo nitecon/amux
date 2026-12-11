@@ -340,7 +340,7 @@ func runMemoryCLI(ctx context.Context, args ...string) (string, error) {
 // process itself was started by a bound worker.
 func clearWorkerBinding(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"AMUX_AGENT_SESSION_ID", "AMUX_AGENT_INSTANCE_ID", "AMUX_AGENT_PROVIDER", "AMUX_AGENT_OS"} {
+	for _, key := range []string{"AMUX_AGENT_SESSION_ID", "AMUX_AGENT_INSTANCE_ID", "AMUX_AGENT_PROVIDER", "AMUX_AGENT_OS", "AMUX_AGENT_CONVERSATION_ID"} {
 		t.Setenv(key, "")
 	}
 }

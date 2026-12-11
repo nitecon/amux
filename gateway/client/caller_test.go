@@ -22,6 +22,9 @@ func TestWithCallerAttachesTheBoundOriginToUnattributedCalls(t *testing.T) {
 		sessions = append(sessions, session+r.Header.Get("X-Agent-Conversation-Id"))
 		switch r.URL.Path {
 		case "/v1/patterns":
+			if want := map[bool]string{true: "cccccccc-cccc-4ccc-8ccc-cccccccccccc"}[session != ""]; r.Header.Get("X-Agent-Conversation-Id") != want {
+				t.Errorf("pattern conversation = %q, want %q", r.Header.Get("X-Agent-Conversation-Id"), want)
+			}
 			author := "user"
 			if id := r.Header.Get("X-Agent-Id"); id != "" {
 				author = id

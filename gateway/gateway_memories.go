@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/memory"
+	"github.com/nitecon/amux/storage"
 )
 
 const gatewayMemoryOKFCapability = "okf-markdown-v1"
@@ -66,7 +68,7 @@ func (a *Gateway) pushGatewayMemories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ident := projectid.NormalizeIdent(r.PathValue("ident"))
-	source, ok := a.memoryCaller(w, r)
+	r, source, ok := a.memoryCaller(w, r)
 	if !ok {
 		return
 	}
@@ -76,6 +78,9 @@ func (a *Gateway) pushGatewayMemories(w http.ResponseWriter, r *http.Request) {
 	}
 	response, err := memory.Push(r.Context(), a.store, ident, source, request.Memories)
 	if err != nil {
+		if memoryCallerRejected(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "memory push failed")
 		return
 	}
@@ -86,34 +91,46 @@ func (a *Gateway) pushGatewayMemories(w http.ResponseWriter, r *http.Request) {
 // a bound agent, validated like a task mutation and resolved to its registered
 // identity; X-Agent-Conversation-Id names the conversation that fences it. A
 // request without an origin comes from the human caller, recorded as "user"
-// like human task comments.
-func (a *Gateway) memoryCaller(w http.ResponseWriter, r *http.Request) (memory.PushSource, bool) {
+// like human task comments. The returned request carries the execution, so the
+// memory transaction validates it again before writing.
+func (a *Gateway) memoryCaller(w http.ResponseWriter, r *http.Request) (*http.Request, memory.PushSource, bool) {
 	origin, err := agentOrigin(r.Header)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
-		return memory.PushSource{}, false
+		return r, memory.PushSource{}, false
 	}
 	id := "user"
 	if origin != nil {
 		conversation := strings.TrimSpace(r.Header.Get(conversationHeader))
 		if conversation != "" && uuid.Validate(conversation) != nil {
 			writeError(w, http.StatusBadRequest, "invalid "+conversationHeader)
-			return memory.PushSource{}, false
+			return r, memory.PushSource{}, false
 		}
 		attribution, err := a.store.AgentForAction(r.Context(), *origin, conversation)
 		if err != nil {
 			taskError(w, err)
-			return memory.PushSource{}, false
+			return r, memory.PushSource{}, false
 		}
 		id = origin.SessionID
 		if attribution != nil {
 			id = attribution.AgentID
 		}
+		r = r.WithContext(storage.WithActionExecution(r.Context(), *origin, conversation))
 	}
-	return memory.PushSource{
+	return r, memory.PushSource{
 		AgentID: &id, Hostname: optionalMemoryHeader(r, "X-Agent-Hostname"),
 		ClientID: optionalMemoryHeader(r, "X-Memory-Client-ID"), ClientVersion: optionalMemoryHeader(r, "X-Memory-Client-Version"),
 	}, true
+}
+
+// memoryCallerRejected answers a write whose execution was refused by the
+// in-transaction check.
+func memoryCallerRejected(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, storage.ErrTaskOwnership) {
+		return false
+	}
+	taskError(w, err)
+	return true
 }
 
 // memoryRead rejects malformed caller identity before a read. Reads record no

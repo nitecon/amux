@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -150,6 +151,28 @@ func TestGatewayMemoryWritesRecordTheCaller(t *testing.T) {
 	}
 	if code := push("owner-node", &stale, chat.ID, "stale in the chat"); code != http.StatusConflict {
 		t.Fatalf("stale instance naming the chat: %d", code)
+	}
+	// Live presence does not make an execution the owner of a conversation.
+	if code := push("owner-node", actor, chat.ID, "present but not the chat owner"); code != http.StatusConflict {
+		t.Fatalf("present non-owner naming the chat: %d", code)
+	}
+	// An admitted execution is validated again in the write transaction: once
+	// the chat rotates, the previous owner can no longer commit.
+	admitted := storage.WithActionExecution(auth.WithEnrolledMachine(t.Context(), "owner-node"), rotated, chat.ID)
+	write := func() error {
+		return store.WithGatewayMemoryTx(admitted, func(*storage.GatewayMemoryTx) error { return nil })
+	}
+	if err := write(); err != nil {
+		t.Fatalf("current chat owner: %v", err)
+	}
+	if w := request(http.MethodPost, reset, "owner-node", nil, "", fmt.Sprintf(`{"generation":%d}`, chat.Generation)); w.Code != http.StatusNoContent {
+		t.Fatalf("rotate chat again: %d %s", w.Code, w.Body)
+	}
+	if err := write(); !errors.Is(err, storage.ErrTaskOwnership) {
+		t.Fatalf("previous chat owner after rotation: %v", err)
+	}
+	if code := push("owner-node", &rotated, chat.ID, "after the chat rotated"); code != http.StatusConflict {
+		t.Fatalf("previous chat owner push: %d", code)
 	}
 	if w := request(http.MethodPost, "/v1/projects/tasks/memories/push", "owner-node", &rotated, "not-a-uuid", `{"memories":[]}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("malformed conversation: %d %s", w.Code, w.Body)

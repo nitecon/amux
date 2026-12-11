@@ -16,11 +16,14 @@ func (a *Gateway) importCurrentMemories(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if request.Source, ok = a.memoryCaller(w, r); !ok {
+	if r, request.Source, ok = a.memoryCaller(w, r); !ok {
 		return
 	}
 	response, err := memory.ImportCurrent(r.Context(), a.store, project, request)
 	if err != nil {
+		if memoryCallerRejected(w, err) {
+			return
+		}
 		if errors.Is(err, memory.ErrImportRequest) {
 			writeError(w, http.StatusBadRequest, "invalid memory import request")
 		} else {

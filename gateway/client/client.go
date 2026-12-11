@@ -136,9 +136,10 @@ func (c *Client) headers(origin *agent.Origin) http.Header {
 	}
 	if origin == nil {
 		origin = c.caller
-		if c.conversation != "" {
-			h.Set("X-Agent-Conversation-Id", c.conversation)
-		}
+	}
+	// The caller keeps its conversation when a call passes it explicitly.
+	if origin != nil && c.caller != nil && *origin == *c.caller && c.conversation != "" {
+		h.Set("X-Agent-Conversation-Id", c.conversation)
 	}
 	if origin != nil {
 		h.Set("X-Agent-Session-Id", origin.SessionID)
