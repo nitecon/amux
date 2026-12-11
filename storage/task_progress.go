@@ -125,7 +125,7 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 					}
 				}
 			} else if pingAt == 0 || now-pingAt >= taskQuietMS {
-				if pings >= 3 && now-last >= 4*taskQuietMS {
+				if pings >= 2 && now-last >= 3*taskQuietMS {
 					target, err := recoveryTarget(ctx, tx, task, *owner, agents, now)
 					if err != nil {
 						return err
@@ -146,10 +146,10 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 					return err
 				}
 				heading := "Stalled task: progress requested"
-				instructions := fmt.Sprintf("No agent action has been observed for five minutes. Recovery nudge %d of 3. Continue task %s or ask with task_ask if you need a user decision. With no new activity the task will be reassigned after the third nudge.", pings+1, task.ID)
+				instructions := fmt.Sprintf("No agent action has been observed for five minutes. Recovery nudge %d of 2. Continue task %s or ask with task_ask if you need a user decision. With no new activity the task will be reassigned five minutes after the second nudge.", pings+1, task.ID)
 				if task.Status == "todo" {
 					heading = "Queued task reservation"
-					instructions = fmt.Sprintf("Task %s is reserved to you but has not started. Reservation reminder %d of 3. Claim the task or release the reservation so an available agent can take it.", task.ID, pings+1)
+					instructions = fmt.Sprintf("Task %s is reserved to you but has not started. Reservation reminder %d of 2. Claim the task or release the reservation so an available agent can take it.", task.ID, pings+1)
 				}
 				payload, err := json.Marshal(map[string]any{
 					"target": owner.SessionID, "project": task.ProjectIdent, "mode": "assigned", "require_idle": false,
@@ -165,7 +165,7 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 						return err
 					}
 				} else {
-					if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", fmt.Sprintf("Stalled task recovery nudge %d of 3. The prior owner has no routable execution identity.", pings+1), nil, nil); err != nil {
+					if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", fmt.Sprintf("Stalled task recovery nudge %d of 2. The prior owner has no routable execution identity.", pings+1), nil, nil); err != nil {
 						return err
 					}
 					// The system's own recovery message is not agent progress.
@@ -197,9 +197,9 @@ func requeueStalledTask(ctx context.Context, tx *sql.Tx, task *Task, owner agent
 	if err := commitTaskOwnerTransfer(ctx, tx, task, target, now); err != nil {
 		return err
 	}
-	reason := "No agent action followed three recovery nudges. The previous execution is fenced. This task is waiting for another eligible worker."
+	reason := "No agent action followed two recovery nudges. The previous execution is fenced. This task is waiting for another eligible worker."
 	if target != nil {
-		reason = fmt.Sprintf("No agent action followed three recovery nudges. The task was reassigned to session %s. Continue from published work.", target.Origin.SessionID)
+		reason = fmt.Sprintf("No agent action followed two recovery nudges. The task was reassigned to session %s. Continue from published work.", target.Origin.SessionID)
 	}
 	if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", reason, nil, nil); err != nil {
 		return err

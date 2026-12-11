@@ -262,7 +262,7 @@ Build the standalone server image from the repository root:
 docker build -t amux-server:local .
 ```
 
-The image uses Go 1.26.11 to build `./cmd` with `CGO_ENABLED=0`, then copies the binary into a `scratch` runtime. It runs as UID/GID 65532 and keeps SQLite state under `/data`. The Go base image is version tagged; no immutable digest or security audit is claimed here.
+The image uses Go 1.26.11 and a C compiler to build a statically linked `./cmd` with CGO enabled, then copies the binary into a `scratch` runtime. It runs as UID/GID 65532, keeps SQLite state under `/data`, and includes license notices at `/usr/share/licenses/amux/LICENSE`. The Go base image is version tagged; no immutable digest or security audit is claimed here.
 
 Create a private environment file on the host (outside the build context) containing `GATEWAY_API_KEY=<strong-secret>`, then start a loopback-only instance on a Linux host:
 
@@ -305,7 +305,7 @@ The command rejects a non-loopback listener without both TLS options, and startu
 
 These commands install the repository-provided service on a Linux systemd host. Run them as an administrator; they are instructions only and are not run by the repository build.
 
-Build and install the binary and service definition:
+Build and install the binary and service definition. Building the CLI requires Go and a C compiler on the build host:
 
 ```sh
 make cli
@@ -381,6 +381,25 @@ Install [amux-client.service](amux-client.service) under
 `journalctl -u amux-client` for the reload result.
 The project’s Alerts tab shows which hosts last reported an unavailable checkout.
 Keep one client per service account and machine for checkout reporting.
+
+### Recurring work on headless hosts
+
+To run recurring agent work, such as an hourly loop, save it as a
+[scheduled task](../docs/Operations.md#scheduled-tasks) instead of starting
+agents from the host's crontab. The server starts a new task at each cron
+occurrence and the headless client's worker pool for that project picks it up
+like any queued task. The pool must stay running under the service, and the
+project must be listed in `device.yaml`.
+
+```sh
+amux schedule add --project example --name hourly-loop --cron "0 * * * *" \
+  --timezone UTC --title "Hourly loop" --specification-file /srv/repos/example/loop.md
+amux schedule runs --project example --name hourly-loop
+```
+
+Run these as the enrolled service account so the command reads that account's
+`~/.amux/config.yaml`. Outcomes appear in `schedule runs` and in the server
+log; each run's work is in its task and conversation transcript.
 
 ### Agent tools on desktop and headless hosts
 

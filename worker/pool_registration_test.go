@@ -45,24 +45,24 @@ func (t *loseRegistrationAck) RoundTrip(request *http.Request) (*http.Response, 
 		SessionID: request.Header.Get("X-Agent-Session-Id"), InstanceID: request.Header.Get("X-Agent-Instance-Id"),
 		Provider: request.Header.Get("X-Agent-Provider"), OS: request.Header.Get("X-Agent-OS"),
 	}
-	if request.GetBody != nil {
-		body, err := request.GetBody()
+	if request.Method == http.MethodPost && (strings.HasSuffix(trace.path, "/task-targets") || strings.HasSuffix(trace.path, "/worker-presence")) {
+		forward, body, err := captureRequestBody(request)
 		if err != nil {
 			return nil, err
 		}
-		defer body.Close()
 		if strings.HasSuffix(trace.path, "/task-targets") {
-			err = json.NewDecoder(body).Decode(&trace.registration)
+			err = json.Unmarshal(body, &trace.registration)
 		} else if strings.HasSuffix(trace.path, "/worker-presence") {
-			err = json.NewDecoder(body).Decode(&trace.report)
+			err = json.Unmarshal(body, &trace.report)
 		}
 		if err != nil {
 			return nil, err
 		}
+		request = forward
 	}
 	t.trace <- trace
 	response, err := t.base.RoundTrip(request)
-	if err == nil && strings.HasSuffix(trace.path, "/task-targets") && t.calls.Add(1) == 1 {
+	if err == nil && request.Method == http.MethodPost && strings.HasSuffix(trace.path, "/task-targets") && t.calls.Add(1) == 1 {
 		response.Body.Close()
 		return nil, errors.New("registration acknowledgement lost")
 	}
@@ -79,9 +79,9 @@ func TestPoolPresenceRegistersAdHocAndMatchingRepositoryTargets(t *testing.T) {
 		{name: "matching repository", withGit: true, canonical: "github.com/example/native-pool"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), test.canonical, test.withGit, nil)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, test.canonical, test.withGit, nil)
 			defer remote.Close()
 			defer local.Close()
 			defer host.Close()
@@ -115,10 +115,10 @@ func TestPoolPresenceRegistersAdHocAndMatchingRepositoryTargets(t *testing.T) {
 }
 
 func TestPoolPresenceRejectsWrongLocalRepositoryBeforeAdvertising(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	const serverRemote = "github.com/example/server-repository"
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, serverRemote, true, nil)
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), serverRemote, true, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
@@ -142,8 +142,8 @@ func TestPoolPresenceRejectsWrongLocalRepositoryBeforeAdvertising(t *testing.T) 
 }
 
 func TestPoolPresenceRetriesLostRegistrationAckWithCurrentOwnerAndStableLifetime(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	setupStarted := time.Now()
+	ctx := t.Context()
 	trace := make(chan registrationTrace, 8)
 	transport := &loseRegistrationAck{base: http.DefaultTransport, trace: trace}
 	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "", false, transport)
@@ -181,8 +181,12 @@ func TestPoolPresenceRetriesLostRegistrationAckWithCurrentOwnerAndStableLifetime
 	}
 	currentOwner := currentRun.Owner
 	clientRun := uuid.NewString()
+	setupElapsed := time.Since(setupStarted)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	executionStarted := time.Now()
 	if err := poolPresence(ctx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, ClientRun: clientRun}, *pool, current, true); err != nil {
-		t.Fatal(err)
+		t.Fatalf("registration after setup %s and execution %s: %v", setupElapsed, time.Since(executionStarted), err)
 	}
 	if transport.calls.Load() != 2 {
 		t.Fatalf("registration attempts=%d, want lost acknowledgement and idempotent retry", transport.calls.Load())
@@ -225,12 +229,50 @@ func TestPoolPresenceRetriesLostRegistrationAckWithCurrentOwnerAndStableLifetime
 	}
 }
 
+func TestPoolRegistrationFixtureClosesResourcesAtSubtestEnd(t *testing.T) {
+	var remote, local *storage.Store
+	var host *httptest.Server
+	defer func() {
+		if remote != nil {
+			_ = remote.Close()
+		}
+		if local != nil {
+			_ = local.Close()
+		}
+		if host != nil {
+			host.Close()
+		}
+	}()
+	if !t.Run("fixture", func(t *testing.T) {
+		remote, local, _, host, _, _ = poolRegistrationFixture(t, t.Context(), "", false, http.DefaultTransport)
+	}) {
+		t.Fatal("fixture failed")
+	}
+	if _, err := remote.Project(t.Context(), "pool-registration"); err == nil {
+		t.Error("remote store remains open")
+	}
+	if _, err := local.WorkerPools(t.Context(), ""); err == nil {
+		t.Error("local store remains open")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, host.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response, err := host.Client().Do(req); err == nil {
+		response.Body.Close()
+		t.Error("fixture server remains reachable")
+	}
+}
+
 func poolRegistrationFixture(t *testing.T, ctx context.Context, boundRemote string, localRepo bool, transport http.RoundTripper) (*storage.Store, *storage.Store, *gatewayclient.Client, *httptest.Server, *storage.WorkerPool, storage.WorkerPoolSlot) {
 	t.Helper()
 	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = remote.Close() })
 	project := storage.Project{Ident: "pool-registration", ChannelName: "pool-registration", Kind: "adhoc"}
 	if boundRemote != "" {
 		project.Kind = "repo"
@@ -244,6 +286,10 @@ func poolRegistrationFixture(t *testing.T, ctx context.Context, boundRemote stri
 		t.Fatal(err)
 	}
 	host := httptest.NewServer(handler)
+	t.Cleanup(host.Close)
+	t.Cleanup(func() {
+		_ = handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	})
 	client, err := gatewayclient.New(host.URL, "pool-registration-secret", &http.Client{Transport: transport})
 	if err != nil {
 		t.Fatal(err)
@@ -252,6 +298,7 @@ func poolRegistrationFixture(t *testing.T, ctx context.Context, boundRemote stri
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = local.Close() })
 	directory := t.TempDir()
 	if localRepo {
 		runGit(t, directory, "init", "-q")

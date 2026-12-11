@@ -19,7 +19,7 @@ binaries:
 	GO="$(GO)" ./scripts/build-binaries.sh
 
 cli: | bin
-	CGO_ENABLED=0 $(GO) build -trimpath -o bin/amux$(EXE) ./cmd
+	CGO_ENABLED=1 $(GO) build -trimpath -o bin/amux$(EXE) ./cmd
 
 desktop: $(if $(TOOL_TARGET),tools) | bin
 	CGO_ENABLED=1 $(GO) build -trimpath -tags desktop -o bin/amux$(EXE) ./cmd
@@ -29,7 +29,7 @@ tools: | bin
 	@test -n "$(TOOL_TARGET)" || { echo "No pinned MCP tool bundle for this platform"; exit 1; }
 	@if [ ! -x bin/agent-tools$(EXE) ] || [ ! -x bin/memory$(EXE) ] || \
 		[ ! -f bin/.bundled-tools-$(TOOL_TARGET) ] || [ packaging/bundled-tools.json -nt bin/.bundled-tools-$(TOOL_TARGET) ]; then \
-		$(GO) run ./tools/amux-release tools --target $(TOOL_TARGET) --output bin && \
+		$(GO) run ./cmd/amux-release tools --target $(TOOL_TARGET) --output bin && \
 		touch bin/.bundled-tools-$(TOOL_TARGET); \
 	fi
 

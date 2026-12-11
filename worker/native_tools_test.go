@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -10,6 +11,51 @@ import (
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
 )
+
+type identityPromptSession struct {
+	waitingPresenceSession
+	prompts []string
+}
+
+func (s *identityPromptSession) Prompt(_ context.Context, text string) (string, error) {
+	s.prompts = append(s.prompts, text)
+	return "done", nil
+}
+
+func TestIdentitySessionIncludesCurrentFactsForArbitraryFirstPrompt(t *testing.T) {
+	provider := &identityPromptSession{}
+	session := &identitySession{Session: provider, identity: `{"session_id":"current-session","instance_id":"current-instance"}`}
+	if _, err := session.Prompt(t.Context(), "Explain the checkout policy"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), "Explain the follow-up policy"); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.prompts) != 2 || !strings.HasPrefix(provider.prompts[0], "[Current Amux worker identity]") ||
+		!strings.Contains(provider.prompts[0], "current-instance") || !strings.HasSuffix(provider.prompts[0], "Explain the checkout policy") ||
+		provider.prompts[1] != "Explain the follow-up policy" {
+		t.Fatalf("provider prompts: %+v", provider.prompts)
+	}
+}
+
+func TestIdentitySessionKeepsFactsUntilNonblankLivePrompt(t *testing.T) {
+	provider := &identityPromptSession{}
+	session := &identitySession{Session: provider, identity: `{"instance_id":"current-instance"}`}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, input := range []struct {
+		ctx  context.Context
+		text string
+	}{{t.Context(), " \n"}, {ctx, "canceled prompt"}, {t.Context(), "live prompt"}} {
+		if _, err := session.Prompt(input.ctx, input.text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if provider.prompts[0] != " \n" || provider.prompts[1] != "canceled prompt" ||
+		!strings.Contains(provider.prompts[2], "current-instance") || !strings.HasSuffix(provider.prompts[2], "live prompt") {
+		t.Fatalf("provider prompts: %+v", provider.prompts)
+	}
+}
 
 func TestNativeMCPArgsUseSavedRunIdentity(t *testing.T) {
 	config := NativeToolsConfig{Executable: "/opt/amux path/amux", Server: "https://gateway.example/path with space", APIKeyEnv: "AMUX_API_KEY", WorkPreferencesPath: "/saved/config/work-preferences.json"}

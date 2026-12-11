@@ -662,7 +662,7 @@ func (a *Gateway) executeTaskTool(ctx context.Context, project string, actor *ag
 		if e != nil {
 			return nil, "", e
 		}
-		return nil, fmt.Sprintf("Task mutation confirmed; the task has not moved. Submit every modified, added or deleted path using `amux set-changeset %s '[\"path/to/file\"]'` (MCP `task_set_changeset`).", id), nil
+		return nil, fmt.Sprintf("Task mutation confirmed; the task has not moved. Call `task_set_changeset` with `id: %s` and `changeset: [every modified, added or deleted path]`.", id), nil
 	case "task_set_changeset":
 		rawChanges, ok := fields["changeset"]
 		if !ok {

@@ -28,6 +28,9 @@ type Config struct {
 	CancelTimeout       time.Duration
 }
 
+// ErrMissingSession identifies a failed resume of the requested native session.
+var ErrMissingSession = errors.New("Claude native session is missing")
+
 const sessionSettings = `{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false,"permissions":{"allow":["mcp__amux__*"],"deny":["TaskCreate","TaskGet","TaskList","TaskUpdate","TodoWrite"]}}`
 
 type controlRequest struct {
@@ -59,6 +62,7 @@ type Session struct {
 	eventMu       sync.Mutex
 	writeGate     chan struct{}
 	id            string
+	resumeID      string
 	active        *turn
 	pending       map[string]controlRequest
 	closed        bool
@@ -68,7 +72,6 @@ type Session struct {
 	readerErr     error
 	readerDone    chan struct{}
 	messageID     string
-	toolByBlock   map[int]string
 	openTimeout   time.Duration
 	cancelTimeout time.Duration
 	requestSeq    uint64
@@ -95,6 +98,7 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 	}
 	command = appendMCPConfig(command, config.MCP)
 	command = append(command, "--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host")
+	resumeID := config.ResumeID
 	if config.ResumeID != "" {
 		command = append(command, "--resume", config.ResumeID)
 	} else {
@@ -109,7 +113,8 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 	}
 	writeGate := make(chan struct{}, 1)
 	writeGate <- struct{}{}
-	s := &Session{ctx: sessionCtx, cancel: sessionCancel, process: child, sink: sink, id: config.ResumeID, pending: map[string]controlRequest{}, readerDone: make(chan struct{}), writeGate: writeGate, toolByBlock: map[int]string{}, openTimeout: config.OpenTimeout, cancelTimeout: config.CancelTimeout}
+	s := &Session{ctx: sessionCtx, cancel: sessionCancel, process: child, sink: sink, id: config.ResumeID, pending: map[string]controlRequest{}, readerDone: make(chan struct{}), writeGate: writeGate, openTimeout: config.OpenTimeout, cancelTimeout: config.CancelTimeout}
+	s.resumeID = resumeID
 	if s.openTimeout <= 0 {
 		s.openTimeout = 15 * time.Second
 	}
@@ -117,7 +122,7 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 		s.cancelTimeout = 5 * time.Second
 	}
 	go s.readLoop()
-	fail := func(err error) (*Session, error) { s.Close(); return nil, err }
+	fail := func(err error) (*Session, error) { s.Close(); return nil, child.Diagnostics(err) }
 	openCtx, cancel := context.WithTimeout(sessionCtx, s.openTimeout)
 	defer cancel()
 	if _, err = s.requestControl(openCtx, map[string]any{"subtype": "initialize"}); err != nil {
@@ -399,6 +404,7 @@ func (s *Session) readLoop() {
 	if processErr := s.process.Close(); readErr == nil && processErr != nil {
 		readErr = processErr
 	}
+	readErr = s.process.Diagnostics(readErr)
 	s.mu.Lock()
 	s.readerErr = readErr
 	for id, request := range s.pending {
@@ -424,17 +430,18 @@ func readErrOrClosed(err error) error {
 
 func (s *Session) handleLine(line []byte) error {
 	var message struct {
-		Type      string          `json:"type"`
-		Subtype   string          `json:"subtype"`
-		SessionID string          `json:"session_id"`
-		UUID      string          `json:"uuid"`
-		RequestID string          `json:"request_id"`
-		Request   json.RawMessage `json:"request"`
-		Response  json.RawMessage `json:"response"`
-		Event     json.RawMessage `json:"event"`
-		Message   json.RawMessage `json:"message"`
-		Result    string          `json:"result"`
-		IsError   bool            `json:"is_error"`
+		Type                 string          `json:"type"`
+		Subtype              string          `json:"subtype"`
+		SessionID            string          `json:"session_id"`
+		UUID                 string          `json:"uuid"`
+		RequestID            string          `json:"request_id"`
+		Request              json.RawMessage `json:"request"`
+		Response             json.RawMessage `json:"response"`
+		Event                json.RawMessage `json:"event"`
+		Message              json.RawMessage `json:"message"`
+		Result               string          `json:"result"`
+		IsError              bool            `json:"is_error"`
+		StartupFailureReason string          `json:"startup_failure_reason"`
 	}
 	if err := json.Unmarshal(line, &message); err != nil {
 		return fmt.Errorf("invalid Claude stream-json frame: %w", err)
@@ -495,6 +502,9 @@ func (s *Session) handleLine(line []byte) error {
 	case "user":
 		return s.handleUser(message.SessionID, message.Message)
 	case "result":
+		if s.resumeID != "" && message.SessionID == s.resumeID && message.IsError && message.StartupFailureReason == "resume_target_not_found" {
+			return fmt.Errorf("%w: %s", ErrMissingSession, s.resumeID)
+		}
 		if message.SessionID == "" || message.SessionID != s.ID() {
 			return fmt.Errorf("Claude result belongs to a different session")
 		}
@@ -611,9 +621,8 @@ func (s *Session) handleStreamEvent(sessionID, uuid string, raw json.RawMessage)
 			Text string `json:"text"`
 		} `json:"content_block"`
 		Delta struct {
-			Type        string `json:"type"`
-			Text        string `json:"text"`
-			PartialJSON string `json:"partial_json"`
+			Type string `json:"type"`
+			Text string `json:"text"`
 		} `json:"delta"`
 	}
 	if json.Unmarshal(raw, &stream) != nil || stream.Type == "" {
@@ -627,7 +636,6 @@ func (s *Session) handleStreamEvent(sessionID, uuid string, raw json.RawMessage)
 	}
 	if stream.Type == "message_start" && stream.Message.ID != "" {
 		s.messageID = stream.Message.ID
-		s.toolByBlock = map[int]string{}
 	}
 	data, err := json.Marshal(struct {
 		UUID  string          `json:"uuid"`
@@ -643,18 +651,13 @@ func (s *Session) handleStreamEvent(sessionID, uuid string, raw json.RawMessage)
 			event.Kind = "tool_call"
 			event.ToolCallID = stream.ContentBlock.ID
 			event.Title = stream.ContentBlock.Name
-			s.toolByBlock[stream.Index] = stream.ContentBlock.ID
 		}
 	case "content_block_delta":
+		// Tool input fragments (input_json_delta) are not journaled: the
+		// assistant message that follows carries the complete input once.
 		if stream.Delta.Type == "text_delta" {
 			event.Kind = "text_delta"
 			event.Text = stream.Delta.Text
-		} else if stream.Delta.Type == "input_json_delta" {
-			event.Kind = "tool_update"
-			event.ToolCallID = s.toolByBlock[stream.Index]
-			if event.ToolCallID == "" {
-				return fmt.Errorf("Claude tool input delta has no matching tool block")
-			}
 		}
 	case "content_block_stop":
 		return nil
@@ -663,7 +666,6 @@ func (s *Session) handleStreamEvent(sessionID, uuid string, raw json.RawMessage)
 		event.Status = stream.Type
 		if stream.Type == "message_stop" {
 			s.messageID = ""
-			s.toolByBlock = map[int]string{}
 		}
 	default:
 		event.Kind = "state"

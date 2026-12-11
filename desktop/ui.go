@@ -298,7 +298,8 @@ func (u *UI) consume(frame gatewayclient.Frame) error {
 		}
 		u.mu.Lock()
 		u.cursor.Events = frame.Event.Sequence
-		if frame.Event.Event.Kind == "turn_completed" || frame.Event.Event.Kind == "owner_handoff" {
+		event := frame.Event.Event
+		if event.Kind == "turn_completed" || event.Kind == "owner_handoff" || (conversation.IsWorkerLifecycle(event) && (event.Status == "worker_failed" || event.Status == "worker_stopped")) {
 			u.activePrompt = ""
 		}
 		u.mu.Unlock()

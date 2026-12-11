@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -204,6 +205,39 @@ func TestClearPermissionsDoesNotAdvanceSequenceAndHandoffRetiresReplay(t *testin
 	}
 	if got := m.Snapshot(); got.Sequence != 8 || len(got.Permissions) != 0 {
 		t.Fatalf("durable handoff did not retire permissions: %+v", got)
+	}
+}
+
+func TestWorkerLifecycleClearsPermissionsWithoutTreatingProviderRetryAsTerminal(t *testing.T) {
+	for _, terminal := range []conversation.Event{
+		{Kind: "local_error", Status: "worker_failed", Text: "checkout failed"},
+		{Kind: "state", Status: "worker_stopped", Text: "worker stopped"},
+	} {
+		t.Run(terminal.Status, func(t *testing.T) {
+			m := New()
+			events := []conversation.Event{
+				{Kind: "state", Status: "worker_starting", Text: "starting"},
+				{Kind: "permission", SessionID: "native", RequestID: "request", Title: "allow"},
+				{Kind: "local_error", SessionID: "native", Status: "retrying", Text: "provider retrying"},
+				terminal,
+			}
+			for i, event := range events {
+				if err := m.Apply(storage.ConversationEvent{ID: fmt.Sprintf("event-%d", i), ConversationID: "conversation", Sequence: int64(i + 1), Event: event}); err != nil {
+					t.Fatal(err)
+				}
+				got := m.Snapshot()
+				if i == 2 && len(got.Permissions) != 1 {
+					t.Fatalf("provider retry cleared permission: %+v", got)
+				}
+				if i == 3 && (len(got.Permissions) != 0 || len(got.Items) == 0 || got.Items[len(got.Items)-1].Text != terminal.Text) {
+					t.Fatalf("terminal lifecycle projection: %+v", got)
+				}
+			}
+		})
+	}
+	m := New()
+	if err := m.Apply(storage.ConversationEvent{ID: "invalid", ConversationID: "conversation", Sequence: 1, Event: conversation.Event{Kind: "local_error", Status: "retrying"}}); err == nil {
+		t.Fatal("ordinary event without native session accepted")
 	}
 }
 

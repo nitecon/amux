@@ -1,0 +1,79 @@
+name: Native inference proof
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'memory/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'scripts/inference-proof-scratch.sh'
+      - 'scripts/inference-proof-production-image.sh'
+      - 'Dockerfile'
+      - 'packaging/**'
+      - '.github/workflows/native-inference-proof.yml'
+  push:
+    branches: [main, go-rebuild, 'mvp/**']
+    paths:
+      - 'memory/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'scripts/inference-proof-scratch.sh'
+      - 'scripts/inference-proof-production-image.sh'
+      - 'Dockerfile'
+      - 'packaging/**'
+      - '.github/workflows/native-inference-proof.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CGO_ENABLED: '1'
+      AMUX_INFERENCE_PROOF_CACHE: ${{ github.workspace }}/target/inference-proof-assets
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install Windows C compiler
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+          update: false
+      - name: Add Windows C compiler to PATH
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $mingw = Join-Path $env:MSYS2_LOCATION 'ucrt64\bin'
+          if (-not (Test-Path "$mingw\gcc.exe")) { throw "UCRT64 GCC is missing from $mingw" }
+          Add-Content -Path $env:GITHUB_PATH -Value $mingw
+      - name: Run isolated inference proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target
+          cp go.mod target/proof.mod
+          cp go.sum target/proof.sum
+          go mod edit -modfile=target/proof.mod -require=github.com/yalue/onnxruntime_go@v1.11.0 -require=github.com/sugarme/tokenizer@v0.3.0
+          go test -modfile=target/proof.mod -mod=mod -tags inferenceproof -timeout 30m ./memory -run '^TestInference(Proof|Runtime)$' -v
+      - name: Run inference proof in an offline scratch image
+        if: runner.os == 'Linux'
+        shell: bash
+        run: scripts/inference-proof-scratch.sh
+      - name: Run verified inference assets in the production image
+        if: runner.os == 'Linux'
+        shell: bash
+        run: scripts/inference-proof-production-image.sh

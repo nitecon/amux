@@ -1,10 +1,8 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,42 +14,23 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func TestPinnedBundledMemoryUpdateRetainsTombstoneThroughMCP(t *testing.T) {
+func TestPinnedBundledMemoryUpdateRetainsTombstone(t *testing.T) {
 	directory := pinnedBundleContractDirectory(t)
 	root, conn, memoryDirectory := isolatedPinnedMemoryContract(t, directory)
 	defer conn.Close()
 	id := "aaaaaaaa-0000-1111-2222-000000000901"
 	insertPinnedTombstone(t, conn, id, "amux")
 
-	request := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_update","arguments":{"id":"` + id + `","content":"replacement lesson","tags":"transactions"}}}`
-	output := runPinnedBundledMCPStdio(t, directory, root, []string{
-		"AGENT_MEMORY_DIR=" + memoryDirectory,
-		"AGENT_MEMORY_GATEWAY_AUTO_SYNC=false",
-	},
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
-		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
-		request,
-		"",
-	)
-	lines := bytes.Split(bytes.TrimSpace(output), []byte("\n"))
-	if len(lines) != 2 {
-		t.Fatalf("pinned memory_update responses=%d, want initialize and one tool response: %s", len(lines), output)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, filepath.Join(directory, bundledtools.FileName("memory")), "update", "--content=replacement lesson", "--tags=transactions", "--", id)
+	command.Dir = root
+	command.Env = append(pinnedBundleContractEnvironment(t.TempDir()), "AGENT_MEMORY_DIR="+memoryDirectory, "AGENT_MEMORY_GATEWAY_AUTO_SYNC=false")
+	output, err := command.CombinedOutput()
+	if err == nil {
+		t.Fatalf("pinned update unexpectedly succeeded: %s", output)
 	}
-	var response struct {
-		Result struct {
-			IsError bool `json:"isError"`
-			Content []struct {
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(lines[1], &response); err != nil {
-		t.Fatal(err)
-	}
-	if !response.Result.IsError || len(response.Result.Content) != 1 {
-		t.Fatalf("memory_update response=%s, want one MCP tool error", lines[1])
-	}
-	text := response.Result.Content[0].Text
+	text := string(output)
 	if !strings.Contains(text, "tombstoned gateway identity") || !strings.Contains(text, "memory copy --id") || strings.Contains(text, `status="updated"`) {
 		t.Fatalf("memory_update recovery response=%q", text)
 	}

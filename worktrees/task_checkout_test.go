@@ -90,13 +90,23 @@ func TestRepositoryLimitIncludesExternalLFSAndExcludesCheckout(t *testing.T) {
 	}
 }
 
-func TestCheckoutDiscardsUnpublishedManagedWorkOnceAfterForcedHandoff(t *testing.T) {
+func TestHandoffPreservesUnpublishedWork(t *testing.T) {
+	t.Run("forced receipt has no pinned commit", func(t *testing.T) { testHandoffPreservesUnpublishedWork(t, false) })
+	t.Run("voluntary receipt pins the verified commit", func(t *testing.T) { testHandoffPreservesUnpublishedWork(t, true) })
+}
+
+func testHandoffPreservesUnpublishedWork(t *testing.T, pinned bool) {
+	t.Helper()
 	ctx := t.Context()
 	origin, directory := t.TempDir(), t.TempDir()
 	fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
 	fixtureGit(t, directory, "init", "--initial-branch=main")
 	fixtureGit(t, directory, "remote", "add", "origin", origin)
-	fixtureGit(t, directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "base")
+	if err := os.WriteFile(filepath.Join(directory, "tracked"), []byte("base\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, directory, "add", "tracked")
+	fixtureGit(t, directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "base")
 	fixtureGit(t, directory, "push", "origin", "main")
 	path, err := TaskWorktreePath(t.TempDir(), "demo", uuid.NewString())
 	if err != nil {
@@ -109,32 +119,74 @@ func TestCheckoutDiscardsUnpublishedManagedWorkOnceAfterForcedHandoff(t *testing
 	}
 	request.Published = true
 	request.HandoffID = uuid.NewString()
-	request.ForcedHandoff = true
-	unpublished := filepath.Join(path, "unpublished")
-	if err := os.WriteFile(unpublished, []byte("work from the fenced writer"), 0600); err != nil {
+	if pinned {
+		request.HandoffCommit, err = gitValue(ctx, path, "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	tracked, unpublished := filepath.Join(path, "tracked"), filepath.Join(path, "unpublished")
+	if err := os.WriteFile(tracked, []byte("staged\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, path, "add", "tracked")
+	if err := os.WriteFile(tracked, []byte("unstaged\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unpublished, []byte("untracked\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil {
 		t.Fatal("handoff reached a worktree while its original writer still held the lease")
 	}
 	lease.Close()
-	lease, err = New(directory).EnsureTaskCheckout(ctx, request)
+	for i := 0; i < 2; i++ {
+		if _, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "pending changes") {
+			t.Fatalf("dirty handoff attempt %d: %v", i, err)
+		}
+		if content, err := os.ReadFile(tracked); err != nil || string(content) != "unstaged\n" {
+			t.Fatalf("unstaged work lost: %q %v", content, err)
+		}
+		if content, err := os.ReadFile(unpublished); err != nil || string(content) != "untracked\n" {
+			t.Fatalf("untracked work lost: %q %v", content, err)
+		}
+		if staged, err := gitValue(ctx, path, "show", ":tracked"); err != nil || staged != "staged" {
+			t.Fatalf("staged work lost: %q %v", staged, err)
+		}
+	}
+	// Reconcile the fixture's local work explicitly, then show an unpushed
+	// commit remains intact and blocks handoff as well.
+	fixtureGit(t, path, "add", "tracked", "unpublished")
+	fixtureGit(t, path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "local work")
+	local, err := gitValue(ctx, path, "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease.Close()
-	if _, err := os.Stat(unpublished); !os.IsNotExist(err) {
-		t.Fatalf("forced checkout retained unpublished work: %v", err)
+	if _, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "unpublished or divergent commits") {
+		t.Fatalf("unpushed commit did not block handoff: %v", err)
 	}
-	if err := os.WriteFile(unpublished, []byte("work from the successor"), 0600); err != nil {
-		t.Fatal(err)
+	if head, err := gitValue(ctx, path, "rev-parse", "HEAD"); err != nil || head != local {
+		t.Fatalf("local commit lost: %s %v", head, err)
 	}
-	if _, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "pending changes") {
-		t.Fatalf("a retry of the same handoff erased successor changes: %v", err)
+	// Publishing is the user's explicit reconciliation. A forced receipt has
+	// no commit to pin; a voluntary receipt still fences its verified commit.
+	fixtureGit(t, path, "push", "origin", request.Branch)
+	if pinned {
+		if _, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "does not match handoff commit") {
+			t.Fatalf("stale handoff receipt accepted an advanced branch: %v", err)
+		}
+		request.HandoffID = uuid.NewString()
+		request.HandoffCommit = local // Model a separate receipt for the reconciled branch.
 	}
-	content, err := os.ReadFile(unpublished)
-	if err != nil || string(content) != "work from the successor" {
-		t.Fatalf("successor changes were lost: %q %v", content, err)
+	for i := 0; i < 2; i++ {
+		lease, err := New(directory).EnsureTaskCheckout(ctx, request)
+		if err != nil {
+			t.Fatalf("clean handoff attempt %d: %v", i, err)
+		}
+		lease.Close()
+		if head, err := gitValue(ctx, path, "rev-parse", "HEAD"); err != nil || head != local {
+			t.Fatalf("clean handoff changed head: %s %v", head, err)
+		}
 	}
 }
 
@@ -211,5 +263,82 @@ func TestPublishedTaskCheckoutOnlyRecreatesMissingRefWithRemoteEvidence(t *testi
 	lease.Close()
 	if tip, err := remoteBranchTip(ctx, directory, request.Branch); err != nil || tip != submitted {
 		t.Fatalf("recovered tip = %s, want %s, error=%v", tip, submitted, err)
+	}
+}
+
+func TestMissingWorktreeRetainsPublishedAncestorAndRejectsUnpublishedCommits(t *testing.T) {
+	for _, mode := range []string{"published ancestor", "unpublished descendant", "divergent"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			origin, directory := t.TempDir(), t.TempDir()
+			fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
+			fixtureGit(t, directory, "init", "--initial-branch=main")
+			fixtureGit(t, directory, "remote", "add", "origin", origin)
+			fixtureGit(t, directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "base")
+			fixtureGit(t, directory, "push", "origin", "main")
+			path, err := TaskWorktreePath(t.TempDir(), "demo", uuid.NewString())
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := TaskCheckoutRequest{Path: path, Branch: "amux/" + filepath.Base(path), BaseBranch: "main"}
+			lease, err := New(directory).EnsureTaskCheckout(ctx, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := lease.Close(); err != nil {
+				t.Fatal(err)
+			}
+			fixtureGit(t, directory, "worktree", "remove", path)
+			other := filepath.Join(t.TempDir(), "clone")
+			fixtureGit(t, filepath.Dir(other), "clone", origin, other)
+			fixtureGit(t, other, "checkout", "-b", request.Branch, "--track", "origin/"+request.Branch)
+			fixtureGit(t, other, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "published")
+			fixtureGit(t, other, "push", "origin", request.Branch)
+			published, err := gitValue(ctx, other, "rev-parse", "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode != "published ancestor" {
+				if mode == "unpublished descendant" {
+					fixtureGit(t, directory, "fetch", "origin", request.Branch)
+					fixtureGit(t, directory, "branch", "-f", request.Branch, "FETCH_HEAD")
+				}
+				localPath := filepath.Join(t.TempDir(), "local")
+				fixtureGit(t, directory, "worktree", "add", localPath, request.Branch)
+				fixtureGit(t, localPath, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "unpublished")
+				fixtureGit(t, directory, "worktree", "remove", localPath)
+			}
+			before, err := gitValue(ctx, directory, "rev-parse", "refs/heads/"+request.Branch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Published = true
+			lease, err = New(directory).EnsureTaskCheckout(ctx, request)
+			if mode == "published ancestor" {
+				if err != nil {
+					t.Fatalf("published ancestor rejected: %v", err)
+				}
+				defer lease.Close()
+				head, err := gitValue(ctx, path, "rev-parse", "HEAD")
+				if err != nil || head != published {
+					t.Fatalf("head=%s published=%s err=%v", head, published, err)
+				}
+			} else {
+				if err == nil {
+					lease.Close()
+					t.Fatal("accepted unpublished work")
+				}
+				if !strings.Contains(err.Error(), "has unpublished commits") {
+					t.Fatalf("unexpected rejection: %v", err)
+				}
+				after, readErr := gitValue(ctx, directory, "rev-parse", "refs/heads/"+request.Branch)
+				if readErr != nil || after != before {
+					t.Fatalf("unpublished branch changed from %s to %s: %v", before, after, readErr)
+				}
+				if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+					t.Fatalf("unexpected checkout path: %v", statErr)
+				}
+			}
+		})
 	}
 }

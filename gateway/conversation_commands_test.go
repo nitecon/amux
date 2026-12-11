@@ -106,6 +106,79 @@ func TestConversationCommandsHTTPAndStreamShareDurableState(t *testing.T) {
 
 }
 
+func TestConversationStreamCoalescesCommandReplayAndRetainsRESTHistory(t *testing.T) {
+	s, handler := taskAPI(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	task, err := s.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Replay", Reporter: "user"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := apiActor()
+	thread, err := s.CreateConversation(ctx, "tasks", task.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := s.EnqueueConversationCommand(ctx, "tasks", thread.ID, uuid.NewString(), conversation.Command{Kind: "prompt", Text: "Inspect"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimConversationCommand(ctx, "tasks", thread.ID, command.ID, actor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishConversationCommand(ctx, "tasks", thread.ID, command.ID, "done", actor); err != nil {
+		t.Fatal(err)
+	}
+	path := "/v1/projects/tasks/conversations/" + thread.ID
+	response := taskRequest(handler, "GET", path+"/commands/changes?after=0&limit=10", "", nil)
+	var history []storage.ConversationCommand
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &history) != nil || len(history) != 3 {
+		t.Fatalf("REST change history: %d %s", response.Code, response.Body)
+	}
+	latest := history[2].Revision
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	defer handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(ctx)
+	connect := func(after int64) *websocket.Conn {
+		t.Helper()
+		conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+path+"/stream?after_commands="+strconv.FormatInt(after, 10), &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer task-key"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		if frame := readStream(t, conn); frameType(frame) != "ready" {
+			t.Fatalf("ready frame: %v", frame)
+		}
+		return conn
+	}
+	conn := connect(0)
+	frame := readStream(t, conn)
+	var snapshot storage.ConversationCommand
+	if frameType(frame) != "command" || json.Unmarshal(frame["command"], &snapshot) != nil || snapshot.ID != command.ID || snapshot.State != "done" || snapshot.Revision != latest {
+		t.Fatalf("reconnect did not start at current snapshot: %v (latest revision %d)", frame, latest)
+	}
+	next, err := s.EnqueueConversationCommand(ctx, "tasks", thread.ID, uuid.NewString(), conversation.Command{Kind: "prompt", Text: "Next"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame = readStream(t, conn)
+	if frameType(frame) != "command" || json.Unmarshal(frame["command"], &snapshot) != nil || snapshot.ID != next.ID || snapshot.Revision <= latest {
+		t.Fatalf("historical duplicates delayed new work: %v", frame)
+	}
+	latest = snapshot.Revision
+	conn.CloseNow()
+	resumed := connect(latest)
+	last, err := s.EnqueueConversationCommand(ctx, "tasks", thread.ID, uuid.NewString(), conversation.Command{Kind: "prompt", Text: "Last"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame = readStream(t, resumed)
+	if frameType(frame) != "command" || json.Unmarshal(frame["command"], &snapshot) != nil || snapshot.ID != last.ID || snapshot.Revision <= latest {
+		t.Fatalf("cursor skipped or repeated work: %v", frame)
+	}
+	resumed.CloseNow()
+}
+
 func TestConversationCommandAPIRequiresWorkerForClaimAndResult(t *testing.T) {
 	s, h := taskAPI(t)
 	ctx := context.Background()
