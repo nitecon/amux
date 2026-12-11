@@ -11,9 +11,11 @@ the local native execution checklist tracked outside the repository.
 These policy decisions supersede any initial-baseline “pending” wording below;
 they do not claim implementation or acceptance is complete.
 
-- Retrieval will rank the bound project first, global memory second, and other
-  projects only when the caller is authorized. Enrolled sessions across
-  machines share project-wide access.
+- Retrieval will boost bound-project results by 1.5 and global memory by 1.25
+  over other projects, which are searched only when the caller is authorized.
+  The boost multiplies scores, so a stronger match from another project can
+  rank above a bound-project result. Enrolled sessions across machines share
+  project-wide access.
 - Repository-backed knowledge and version history use Git. Do not add
   canonical resource/version/history database tables. Derived code and search
   indexes remain rebuildable.
@@ -38,6 +40,13 @@ name and the Git remote are never read for this. From any other directory the
 command fails and names these three ways to select a project. Resolution
 selects the project only; commands that require a worker identity still
 require it.
+
+`amux tools knowledge get` and `knowledge graph` use the same order but treat a
+failed resolution as local mode: they read through the gateway whenever a
+project resolves and from a fresh local snapshot when none does. The other
+checkout commands (`index`, `search`, name-only `symbol`, standalone
+`tools graph`) do not use the resolver; they reach the gateway only when
+`--project ID` is passed.
 
 `amux memory search` and bound MCP `memory_search` use the same
 gateway hybrid retrieval path as provider startup recall. Search retains the
@@ -64,8 +73,12 @@ search keeps ten. Both use the same request validation and retrieval path.
 Managed task dispatch recalls against the original accepted prompt and stable
 gateway project binding, with five results, a five-second deadline and a
 10,000-byte UTF-8 output limit. It leaves the durable user message unchanged.
-Managed startup avoids a duplicate query; standalone startup retains initial
-project recall. Retrieval failure preserves ordinary guidance and task dispatch.
+The same recall applies to an Amux-managed own conversation when it is bound to
+a project. Managed startup runs no recall query; it only names the
+`memory_search`, `memory_context` and `memory_get` tools for further lookup.
+Independently launched Claude and Codex sessions get no Amux MCP server and no
+automatic memory context; they can run `amux memory search`, `context` or `get`
+explicitly. Retrieval failure preserves ordinary guidance and task dispatch.
 It no longer launches the memory helper. Bound MCP search/store/get/update use gateway records, even
 with the helper absent. Get resolves current full IDs and prefixes across
 authorized scopes, reports ambiguous/missing inputs per item, and accepts
@@ -496,12 +509,19 @@ until that platform runs it. Bound and unbound knowledge and all searches use
 the composed native current corpus described below. An unbound checkout may
 read a verified tracked import's recorded destination scope as local data;
 inconsistent import scopes are rejected and never become gateway authority.
-CLI index, search, name-only symbol, knowledge and graph commands also use a
-fresh local snapshot when `--project` is omitted. Supplying a project selects
-the authenticated gateway path; an explicitly empty project is rejected.
-`knowledge get` and `knowledge graph` instead resolve the project as described
-under "Current native retrieval and peers" and use a local snapshot only when
-no project can be resolved. The
+CLI `index`, `search`, name-only `symbol` and standalone `tools graph` commands
+use a fresh local snapshot when `--project` is omitted. Supplying a project
+selects the authenticated gateway path; an explicitly empty project is rejected.
+`knowledge get` and `knowledge graph` are selected differently: they resolve
+the project as described under "Current native retrieval and peers" (explicit
+`knowledge --project ID`, the bound worker, then the Amux-owned checkout) and
+use the gateway whenever that succeeds, including with no flag inside a worker
+or an Amux-owned checkout. They use a local snapshot only when no project
+resolves; an explicitly empty `--project` is still rejected. The checkout
+fallback reads the current working directory, while `tools --directory PATH`
+only selects the checkout whose knowledge is read, so running from an owned
+checkout with `--directory` elsewhere still selects the owned checkout's
+project. The
 explicit `knowledge --import-directory` view reads only that local import and
 uses a supplied project solely to check its recorded scope.
 

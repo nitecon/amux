@@ -83,25 +83,49 @@ visible. A warm gateway search is expected to finish within half of the
 deadline: the gateway keeps each unchanged record's derived search state and the
 corpus graph edges in process, and derives them again only for records whose
 stored fields changed.
-The durable user message stays unchanged. Managed startup skips its duplicate
-fixed-query recall while retaining tool guidance; standalone startup can still
-retrieve its initial project context. Recovery can perform recall again for a
-new dispatch attempt; this is not an exactly-once access-count guarantee.
+The durable user message stays unchanged. Recovery can perform recall again for
+a new dispatch attempt; this is not an exactly-once access-count guarantee.
+
+This per-turn recall is the only automatic memory context. It applies to every
+Amux-managed turn with a bound project, including an Amux-managed own
+conversation; an unbound conversation gets none. Managed startup performs no
+fixed-query recall. It supplies lookup guidance only: when memory tools are
+registered, the session is told to use `memory_search`, `memory_context` for a
+short digest and `memory_get` for a full record. Claude receives this as MCP
+server instructions and Codex as developer instructions; a Codex configuration
+that already sets developer instructions is kept and receives no Amux guidance.
+
+Amux serves its MCP tools only to providers it launches. A Claude or Codex
+session started independently of Amux gets no Amux MCP server, startup guidance
+or automatic memory context. There, memory is available only through explicit
+`amux memory` commands such as `search`, `context` and `get`, with the project
+selected as those commands require.
 
 `amux memory get` accepts one to 100 IDs or prefixes of at least four
-characters within the explicitly selected project or global scope. A single
-canonical ID keeps the direct counted GET and existing JSON record shape.
+characters. Without `--project` or `--scope` it looks in every scope the caller
+is authorized to read and needs no resolvable project. With either flag the
+selected scope is preferred: it is searched first and decides a prefix shared
+across scopes, and an ID or prefix missing there is then looked up in the
+other readable scopes. `--scope project` without `--project` resolves the
+project from the bound worker or the Amux-owned checkout; `--scope global`
+rejects `--project`. A single
+canonical ID found in the preferred scope keeps the direct counted GET and
+existing JSON record shape.
 A unique single prefix also emits a record; batches emit ordered per-input
 results with explicit misses and ambiguities. Repeated aliases count one read.
 Valid-length lookup misses do not fail the batch; invalid short inputs and
-transport failures return errors. Bound MCP lookup continues to resolve IDs
+transport failures return errors. Bound MCP lookup likewise resolves IDs
 across the caller's authorized scopes.
 
 `amux memory recall` and `list` support `--memory-type`, all requested
 comma-separated `--tags`, and `--limit`. Recall defaults to ten records; list
 remains unbounded by default, and zero means all. Both order by canonical update
 time with an ID tie breaker, and neither increments access counts. They read
-one explicit scope. The legacy `--agent` filter remains unavailable until its
+one scope: the project given by `--project`, otherwise the bound worker's
+project, otherwise the project of the Amux-owned checkout containing the
+working directory; from any other directory they fail and name these options.
+`--scope global` reads the global scope instead and rejects `--project`. The
+legacy `--agent` filter remains unavailable until its
 descriptive source field is mapped separately from gateway source attribution.
 
 Imported structured memories can be edited when their complete current

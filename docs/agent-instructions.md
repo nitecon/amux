@@ -31,7 +31,12 @@ Session start/resume and explicit `/clear` receive current task-policy and tool
 hints plus relevant durable memories. Desktop guidance waits for an idle agent
 with an empty composer and uses the same native process verification and fenced
 terminal queue as task notifications. A changed draft cancels background guidance.
-Standalone MCP launches retain their existing startup instruction mechanism;
+Amux serves its MCP tools, and the startup instructions that accompany them,
+only to provider sessions it launches. Those instructions carry tool guidance
+without recalled memories; bound managed turns, including bound own
+conversations, receive memory recall with each prompt instead. Claude or Codex
+sessions started independently of Amux receive no Amux startup instructions or
+automatic memory context, and can look memory up with the `amux memory` CLI.
 Codex's configured developer instructions are preserved.
 
 Task assignments receive task identity, concise workflow hints and durable recall
