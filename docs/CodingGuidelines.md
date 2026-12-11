@@ -45,13 +45,10 @@ Replace embedded terminals and terminal injection with structured provider integ
 - Persist conversation events with ordering and stable identities. Retries must not create duplicate messages or execute a task twice.
 - Do not log provider credentials, authorization headers, or secrets in tool payloads.
 
-The native MCP surface currently has 16 tools: 15 server task/message tools
-(including `project_message_thread`) and local `submit_work`. A separate
-bundled catalog contains 12 non-task tools backed by pinned `agent-tools` and
-`memory` executables. Keep those counts and their boundaries explicit when
-documenting parity. The stdio transport limits inbound frames to 4 MiB;
-ordinary trusted local tool results must retain full source-compatible output,
-with no 5 MiB output cap. The inbound guard remains in force.
+The MCP adapters expose native code and documentation operations from `tools/`
+and memory operations from `memory/`. The stdio transport limits inbound
+frames to 4 MiB. Ordinary trusted local tool results must retain full
+source-compatible output, with no 5 MiB output cap. The inbound guard remains in force.
 
 Prefer an official SDK when it implements the required provider protocol and meets dependency review. Otherwise use the documented protocol with the standard library. Do not introduce unrelated cloud SDKs merely because they exist.
 
