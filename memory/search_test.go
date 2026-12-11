@@ -497,3 +497,40 @@ func TestCachedGraphEdgesFollowTheCorpus(t *testing.T) {
 		t.Fatalf("changed corpus reused edges: %+v", other)
 	}
 }
+
+// A pushed OKF document that search could not parse is rejected, so the search
+// that follows still ranks the project's accepted records.
+func TestSearchAnswersAfterPushRejectsUntypedOKFDocument(t *testing.T) {
+	store := searchFixtureStore(t)
+	hash := strings.Repeat("a", 64)
+	push := func(local, document string) PushResult {
+		t.Helper()
+		envelope, err := json.Marshal(map[string]any{"version": 1, "format": "okf-markdown", "revision": 1, "semantic_hash": hash, "document": document})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := Push(t.Context(), store, "alpha", PushSource{ClientID: strPtr("client")},
+			[]PushItem{{LocalMemoryID: &local, Content: strPtr("canine reference"), MemoryType: strPtr("project"), ConceptHash: &hash, OKF: envelope}})
+		if err != nil || len(response.Results) != 1 {
+			t.Fatalf("push %s=%+v %v", local, response, err)
+		}
+		return response.Results[0]
+	}
+	if result := push("typed", "---\ntype: Reference\n---\ncanine reference"); result.Action != "created" {
+		t.Fatalf("typed document=%+v", result)
+	}
+	model := &searchFixtureModel{}
+	if _, err := rebuildSearchWithModel(t.Context(), store, "alpha", model); err != nil {
+		t.Fatal(err)
+	}
+	for _, document := range []string{"canine reference", "---\ntitle: Untyped\n---\ncanine reference"} {
+		result := push("untyped", document)
+		if result.Action != "rejected" || result.Error == nil || !strings.Contains(*result.Error, "invalid okf document") {
+			t.Fatalf("untyped document %q=%+v", document, result)
+		}
+		response, err := hybridSearchWithModel(t.Context(), store, "alpha", searchFixtureRequest("canine"), model)
+		if err != nil || len(response.Results) != 1 {
+			t.Fatalf("search after rejecting %q=%+v %v", document, response, err)
+		}
+	}
+}

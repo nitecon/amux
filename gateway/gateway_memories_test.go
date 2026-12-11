@@ -282,7 +282,7 @@ func TestGatewayMemoryOKFRoundTripAndValidation(t *testing.T) {
 	hash := strings.Repeat("a", 64)
 	envelope := map[string]any{
 		"version": 1, "format": "okf-markdown", "revision": 1,
-		"semantic_hash": hash, "document": "# Synthetic memory\n",
+		"semantic_hash": hash, "document": "---\ntype: Reference\n---\n# Synthetic memory\n",
 		"future_extension": map[string]any{"large": json.Number("123456789012345678901234567890")},
 	}
 	item := map[string]any{
@@ -302,6 +302,16 @@ func TestGatewayMemoryOKFRoundTripAndValidation(t *testing.T) {
 	if accepted.Code != http.StatusOK || json.Unmarshal(accepted.Body.Bytes(), &pushed) != nil ||
 		pushed.ServerRevision != 1 || len(pushed.Results) != 1 || pushed.Results[0].Action != "created" {
 		t.Fatalf("valid OKF should create a memory: %d %s", accepted.Code, accepted.Body.String())
+	}
+	// A document search could not parse is refused.
+	untyped := map[string]any{"version": 1, "format": "okf-markdown", "revision": 1, "semantic_hash": hash, "document": "# Synthetic memory\n"}
+	untypedPush := artifactWriteRequest(handler, http.MethodPost, path+"/push", map[string]any{"memories": []any{map[string]any{
+		"local_memory_id": "okf-untyped", "memory_type": "project", "content": "Synthetic memory", "concept_hash": hash, "okf": untyped,
+	}}}, nil)
+	var untypedResult memorydomain.PushResponse
+	if untypedPush.Code != http.StatusOK || json.Unmarshal(untypedPush.Body.Bytes(), &untypedResult) != nil || untypedResult.ServerRevision != 1 ||
+		len(untypedResult.Results) != 1 || untypedResult.Results[0].Action != "rejected" || untypedResult.Results[0].Error == nil || !strings.Contains(*untypedResult.Results[0].Error, "invalid okf document") {
+		t.Fatalf("untyped OKF document should be rejected: %d %s", untypedPush.Code, untypedPush.Body.String())
 	}
 	pull := func(headers map[string]string) storage.GatewayMemory {
 		t.Helper()

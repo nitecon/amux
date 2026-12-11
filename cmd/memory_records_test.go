@@ -150,7 +150,7 @@ func TestMemoryRecordCommandsUseAuthenticatedGatewayAndEmitJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	document := "---\r\nx-unknown: preserved\r\nx-agent-memory:\r\n  id: source-local-id\r\n  project: source-project\r\n  scope: project\r\n  edges:\r\n    - target: source-other-id\r\n      relation: cites\r\n---\r\nDocument body without final newline"
+	document := "---\r\ntype: Reference\r\nx-unknown: preserved\r\nx-agent-memory:\r\n  id: source-local-id\r\n  project: source-project\r\n  scope: project\r\n  edges:\r\n    - target: source-other-id\r\n      relation: cites\r\n---\r\nDocument body without final newline"
 	conceptHash := strings.Repeat("a", 64)
 	envelope, err := json.Marshal(map[string]any{"version": 1, "format": "okf-markdown", "revision": 5, "semantic_hash": conceptHash, "document": document})
 	if err != nil {

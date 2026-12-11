@@ -69,7 +69,7 @@ func TestEnrolledMemoryRecordsAcrossTwoProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	docText := "---\ntitle: Route\n---\nOriginal document.\n"
+	docText := "---\ntype: Runbook\ntitle: Route\n---\nOriginal document.\n"
 	hash := strings.Repeat("a", 64)
 	docContent, docType := "document record", "reference"
 	okf, err := json.Marshal(map[string]any{"version": 1, "format": "okf-markdown", "revision": 1, "semantic_hash": hash, "document": docText})

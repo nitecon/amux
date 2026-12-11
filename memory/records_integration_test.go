@@ -480,13 +480,11 @@ func TestCurrentMemoryUpdateKeepsSyncedDocumentSourcesAndLinks(t *testing.T) {
 		}
 	}
 
-	// A stored document that cannot be carried over, or whose revision cannot
-	// be read or advanced, stops the update with nothing written.
+	// A stored document whose revision cannot be read or advanced stops the update with nothing written.
 	valid := "---\ntype: Runbook\ntitle: Kept\n---\n"
 	for _, rejection := range []struct {
 		name, hash, document, revision, reason string
 	}{
-		{"two sources claim one ID", strings.Repeat("b", 64), "---\ntype: Runbook\ntitle: Broken\nsources:\n- id: source-7\n  resource: https://a.example/guide\n- id: source-7\n  resource: https://b.example/guide\n---\n", "1", "memory okf get"},
 		{"revision beyond the signed range", strings.Repeat("c", 64), valid, "9223372036854775808", "memory okf get"},
 		{"revision that cannot advance", strings.Repeat("d", 64), valid, "9223372036854775807", "semantic revision overflow"},
 	} {

@@ -478,6 +478,10 @@ func validateGatewayMemoryOKF(item PushItem) error {
 	if len(document) > OKFMaxDocumentBytes {
 		return fmt.Errorf("okf document exceeds byte limit")
 	}
+	// Search parses every ranked document, so one it cannot parse must never be stored.
+	if _, err := semanticParseConcept(document); err != nil {
+		return fmt.Errorf("invalid okf document: %w", err)
+	}
 	return nil
 }
 
