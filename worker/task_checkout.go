@@ -236,7 +236,7 @@ func waitForRecoveredTaskCheckout(ctx context.Context, client *gatewayclient.Cli
 				reserved = nil
 				continue
 			}
-			run.Directory, run.LargeRepository = attempt.Directory, attempt.LargeRepository
+			run.Directory, run.LargeRepository, run.IntegrationTarget = attempt.Directory, attempt.LargeRepository, attempt.IntegrationTarget
 			return lease, nil
 		}
 		if ctx.Err() != nil {
@@ -405,5 +405,6 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 	}
 	run.Directory = request.Path
 	run.LargeRepository = binding.LargeRepository
+	run.IntegrationTarget = binding.IntegrationTarget
 	return lease, nil
 }

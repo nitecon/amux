@@ -23,13 +23,28 @@ var (
 // so an unattended task shows that it waits on the user. It returns the option
 // the user's answer selects: the named option, or the request's rejection for
 // any other answer. It returns "" when the conversation has no task, the
-// request was settled elsewhere (pending reports false), or ctx ends.
+// gateway refuses the question, ctx ends, or the request was settled elsewhere
+// (pending reports false); in the last case it withdraws its question.
+// Gateway outages are retried for as long as the request is pending.
 func askApproval(ctx context.Context, client *gatewayclient.Client, run storage.WorkerRun, event conversation.Event, pending func() bool) string {
 	if !waitContext(ctx, approvalQuestionDelay) || !pending() {
 		return ""
 	}
-	thread, err := client.Conversation(ctx, run.Project, run.ConversationID)
-	if err != nil || thread.TaskID == "" {
+	// retry repeats a gateway call through outages and reports whether it
+	// succeeded while the request was still pending.
+	retry := func(call func() error) bool {
+		for {
+			err := call()
+			if err == nil {
+				return pending()
+			}
+			if !gatewayclient.Retryable(err) || !waitContext(ctx, approvalAnswerPoll) || !pending() {
+				return false
+			}
+		}
+	}
+	var thread *storage.Conversation
+	if !retry(func() (err error) { thread, err = client.Conversation(ctx, run.Project, run.ConversationID); return }) || thread.TaskID == "" {
 		return ""
 	}
 	title := strings.TrimSpace(event.Title)
@@ -40,14 +55,20 @@ func askApproval(ctx context.Context, client *gatewayclient.Client, run storage.
 	for _, option := range event.Options {
 		names = append(names, option.Name)
 	}
-	raw, err := client.AskTaskQuestion(ctx, run.Project, thread.TaskID,
-		"I need approval to continue: "+title+"\n\nAnswer with one of the options, or decide it in this task's conversation. Any other answer denies the request.", names, &run.Owner)
 	var question storage.TaskQuestion
-	if err != nil || json.Unmarshal(raw, &question) != nil || question.Question == "" {
+	asked := retry(func() error {
+		raw, err := client.AskTaskQuestion(ctx, run.Project, thread.TaskID,
+			"I need approval to continue: "+title+"\n\nAnswer with one of the options, or decide it in this task's conversation. Any other answer denies the request.", names, &run.Owner)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, &question)
+	})
+	if question.ID == "" {
 		return ""
 	}
 	prefix := storage.TaskAnswerComment(question.Question, "")
-	for waitContext(ctx, approvalAnswerPoll) && pending() {
+	for asked && waitContext(ctx, approvalAnswerPoll) && pending() {
 		detail, err := client.TaskDetail(ctx, run.Project, thread.TaskID)
 		if err != nil {
 			continue
@@ -69,7 +90,39 @@ func askApproval(ctx context.Context, client *gatewayclient.Client, run storage.
 			return reject
 		}
 	}
-	return ""
+	// The request was decided in the conversation or the worker is stopping,
+	// so nobody will act on an answer.
+	withdraw, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	for {
+		if err := client.WithdrawTaskQuestion(withdraw, run.Project, thread.TaskID, question.ID, &run.Owner); !gatewayclient.Retryable(err) || !waitContext(withdraw, approvalAnswerPoll) {
+			return ""
+		}
+	}
+}
+
+// approvalRequest is one pending permission request as the worker tracks it.
+type approvalRequest struct {
+	pending func() bool        // The request still waits for a decision.
+	claim   func() bool        // Take the request if it still waits.
+	restore func()             // Return a claimed request the provider did not accept.
+	resolve func(string) error // Send the selected option to the provider.
+}
+
+// answerApproval asks on the task until the provider accepts an answer and
+// reports whether it did. A request the provider refuses stays pending and is
+// asked again, so a provider error never loses it.
+func answerApproval(ctx context.Context, client *gatewayclient.Client, run storage.WorkerRun, event conversation.Event, request approvalRequest) bool {
+	for {
+		option := askApproval(ctx, client, run, event, request.pending)
+		if option == "" || !request.claim() {
+			return false
+		}
+		if request.resolve(option) == nil {
+			return true
+		}
+		request.restore()
+	}
 }
 
 func waitContext(ctx context.Context, duration time.Duration) bool {

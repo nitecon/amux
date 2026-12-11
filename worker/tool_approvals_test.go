@@ -146,55 +146,99 @@ func TestToolApprovalsAllowAmuxByDefaultAndInheritMainCheckoutRules(t *testing.T
 		t.Fatal(err)
 	}
 	task := filepath.Join(filepath.Dir(main), "task")
+	other := filepath.Join(filepath.Dir(main), "other")
 	runGit(t, main, "worktree", "add", "-q", "-b", "task", task)
+	runGit(t, main, "worktree", "add", "-q", "-b", "other", other)
+	// Amux marks the worktrees it creates for a task; "other" is the user's own.
+	if err := os.WriteFile(filepath.Join(main, ".git", "worktrees", "task", "amux-managed-worktree"), []byte("managed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	// The desktop saves a rule for the main checkout; no rule names Amux.
 	path := filepath.Join(t.TempDir(), "work-preferences.json")
 	if err := worksubmission.AddDirectoryToolApproval(path, main, "go test *"); err != nil {
 		t.Fatal(err)
 	}
-	var forwarded []string
-	approvals := &toolApprovals{path: path, directory: task}
-	sink := approvals.sink(func(_ context.Context, event conversation.Event) error {
-		forwarded = append(forwarded, event.RequestID)
-		return nil
-	})
-	session := &approvalRecorder{}
-	var opened providers.Session = session
-	approvals.session.Store(&opened)
 	options := []conversation.PermissionOption{{ID: "allow", Kind: "allow_once"}, {ID: "deny", Kind: "reject_once"}}
-	for id, data := range map[string]map[string]any{
-		"mcp":           {"tool_name": "mcp__amux__task_comment", "input": map[string]string{"id": "t"}},
-		"cli":           {"tool_name": "Bash", "input": map[string]string{"command": "amux tools grep TODO"}},
-		"merge":         {"command": "git merge --no-edit origin/main", "cwd": task},
-		"saved":         {"command": "go test ./...", "cwd": task},
-		"cli-elsewhere": {"command": "amux tools grep TODO", "cwd": t.TempDir()},
-		"unmatched":     {"command": "rm -rf build", "cwd": task},
-	} {
-		raw, err := json.Marshal(data)
-		if err != nil {
+	// decide opens a session for run and returns what it resolved and forwarded.
+	decide := func(run storage.WorkerRun, requests map[string]map[string]any) (resolved, forwarded []string) {
+		t.Helper()
+		var sink conversation.Sink
+		session := &approvalRecorder{}
+		open := OpenWithToolApprovals(func(_ context.Context, _ storage.WorkerRun, got conversation.Sink) (providers.Session, error) {
+			sink = got
+			return session, nil
+		}, path)
+		if _, err := open(context.Background(), run, func(_ context.Context, event conversation.Event) error {
+			forwarded = append(forwarded, event.RequestID)
+			return nil
+		}); err != nil {
 			t.Fatal(err)
 		}
-		if err := sink(context.Background(), conversation.Event{Kind: "permission", RequestID: id, Data: raw, Options: options}); err != nil {
-			t.Fatal(err)
+		for id, data := range requests {
+			raw, err := json.Marshal(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := sink(context.Background(), conversation.Event{Kind: "permission", RequestID: id, Data: raw, Options: options}); err != nil {
+				t.Fatal(err)
+			}
 		}
+		slices.Sort(session.resolved)
+		slices.Sort(forwarded)
+		return session.resolved, forwarded
 	}
-	slices.Sort(session.resolved)
-	slices.Sort(forwarded)
-	if want := []string{"cli/allow", "mcp/allow", "merge/allow", "saved/allow"}; !slices.Equal(session.resolved, want) {
-		t.Fatalf("resolved = %q, want %q", session.resolved, want)
+	bash := func(command string) map[string]any {
+		return map[string]any{"tool_name": "Bash", "input": map[string]string{"command": command}}
 	}
-	if want := []string{"cli-elsewhere", "unmatched"}; !slices.Equal(forwarded, want) {
-		t.Fatalf("forwarded = %q, want %q", forwarded, want)
+	requests := map[string]map[string]any{
+		"mcp":             {"tool_name": "mcp__amux__task_comment", "input": map[string]string{"id": "t"}},
+		"cli":             bash("amux tools grep TODO"),
+		"fetch":           {"command": "/bin/bash -lc 'git fetch origin'", "cwd": task},
+		"merge":           {"command": "/bin/bash -lc 'git merge --no-edit origin/main'", "cwd": task},
+		"add":             bash("git add -A"),
+		"commit":          bash("git commit --no-edit"),
+		"saved":           {"command": "go test ./...", "cwd": task},
+		"cli-elsewhere":   {"command": "amux tools grep TODO", "cwd": t.TempDir()},
+		"merge-elsewhere": {"command": "git merge --no-edit origin/main", "cwd": main},
+		"merge-other":     bash("git merge --no-edit origin/release"),
+		"merge-extra":     bash("git merge --no-edit origin/main --strategy=ours"),
+		"push":            bash("git push origin HEAD"),
+		"unmatched":       {"command": "rm -rf build", "cwd": task},
+	}
+	denied := []string{"cli-elsewhere", "merge-elsewhere", "merge-extra", "merge-other", "push", "unmatched"}
+	claude := storage.WorkerRun{Directory: task, IntegrationTarget: "main"}
+	claude.Owner.Provider = "claude"
+	resolved, forwarded := decide(claude, requests)
+	if want := []string{"add/allow", "cli/allow", "commit/allow", "fetch/allow", "mcp/allow", "merge/allow", "saved/allow"}; !slices.Equal(resolved, want) {
+		t.Fatalf("claude task resolved = %q, want %q", resolved, want)
+	}
+	if !slices.Equal(forwarded, denied) {
+		t.Fatalf("claude task forwarded = %q, want %q", forwarded, denied)
+	}
+	// Codex commits inside its sandbox, so add and commit are not approved for it.
+	codex := claude
+	codex.Owner.Provider = "codex"
+	if resolved, _ := decide(codex, requests); !slices.Equal(resolved, []string{"cli/allow", "fetch/allow", "mcp/allow", "merge/allow", "saved/allow"}) {
+		t.Fatalf("codex task resolved = %q", resolved)
+	}
+	// A worktree Amux does not manage gets the Amux surface but no Git rule.
+	unmanaged := claude
+	unmanaged.Directory = other
+	if resolved, _ := decide(unmanaged, requests); !slices.Equal(resolved, []string{"cli/allow", "mcp/allow", "saved/allow"}) {
+		t.Fatalf("unmanaged worktree resolved = %q", resolved)
+	}
+	// A standalone conversation in the task worktree gets only the Amux tools
+	// and the rules the user saved.
+	standalone := claude
+	standalone.Standalone = true
+	if resolved, _ := decide(standalone, requests); !slices.Equal(resolved, []string{"mcp/allow", "saved/allow"}) {
+		t.Fatalf("standalone resolved = %q", resolved)
 	}
 	// Built-in rules do not depend on a readable preferences file.
 	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := sink(context.Background(), conversation.Event{Kind: "permission", RequestID: "broken-file", Options: options,
-		Data: json.RawMessage(`{"tool_name":"mcp__amux__task_get","input":{}}`)}); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(session.resolved, "broken-file/allow") {
-		t.Fatalf("built-in rule needed the preferences file: %q", session.resolved)
+	if resolved, _ := decide(claude, map[string]map[string]any{"mcp": requests["mcp"], "saved": requests["saved"]}); !slices.Equal(resolved, []string{"mcp/allow"}) {
+		t.Fatalf("with a broken preferences file resolved = %q", resolved)
 	}
 }

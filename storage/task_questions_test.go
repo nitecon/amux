@@ -225,3 +225,35 @@ func TestOpenTaskQuestionsSkipFinishedTasksNewestFirst(t *testing.T) {
 		t.Fatalf("cancelled task still waiting on user: %+v, %v", detail, err)
 	}
 }
+
+func TestWithdrawTaskQuestionClosesOnlyTheAskingSessionsQuestion(t *testing.T) {
+	s := taskStore(t)
+	ctx := context.Background()
+	actor := taskActor()
+	task := makeTask(t, s, nil)
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", actor); err != nil {
+		t.Fatal(err)
+	}
+	question, err := s.AskTaskQuestion(ctx, "tasks", task.ID, "Approve the command?", []string{"Allow once", "Deny"}, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := *actor
+	other.SessionID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	// Another session's request is refused or changes nothing.
+	_ = s.WithdrawTaskQuestion(ctx, "tasks", task.ID, question.ID, &other)
+	if open, err := s.OpenTaskQuestions(ctx, "tasks"); err != nil || len(open) != 1 {
+		t.Fatalf("another session withdrew the question: %+v, %v", open, err)
+	}
+	for range 2 { // Withdrawing twice is harmless.
+		if err := s.WithdrawTaskQuestion(ctx, "tasks", task.ID, question.ID, actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if open, err := s.OpenTaskQuestions(ctx, "tasks"); err != nil || len(open) != 0 {
+		t.Fatalf("question stayed open: %+v, %v", open, err)
+	}
+	if detail, err := s.Task(ctx, "tasks", task.ID); err != nil || detail.Task.WaitingOnUser {
+		t.Fatalf("task still waits on the user: %+v, %v", detail, err)
+	}
+}

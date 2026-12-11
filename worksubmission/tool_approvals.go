@@ -32,22 +32,52 @@ const shellControl = ";&|<>`$\n\r"
 // session. Claude names its tools "mcp__amux__<tool>".
 var amuxToolApprovals = []string{"mcp__amux__*"}
 
-// checkoutToolApprovals allows the agent-facing amux CLI and the Git steps a
-// task requires. They apply only to requests made in the session's checkout.
+// checkoutToolApprovals allows the agent-facing amux CLI. It applies only to
+// requests a task session makes in its own checkout.
 var checkoutToolApprovals = []string{
 	"amux --help", "amux --version", "amux tools *", "amux memory *", "amux conversation *",
-	"git fetch", "git fetch *", "git merge *", "git add *", "git commit *",
 }
 
-// BuiltinToolApprovals returns the rules every managed session has without a
-// saved rule. inCheckout reports that the request runs in the session's own
-// checkout. Callers evaluate them with the saved rules through
+// TaskApprovalScope describes where a permission request was made, for the
+// built-in rules that apply only to a task's own checkout.
+type TaskApprovalScope struct {
+	// InCheckout reports that a task session made the request in its own
+	// checkout.
+	InCheckout bool
+	// ManagedWorktree reports that the checkout is the Amux-managed worktree
+	// of the session's task.
+	ManagedWorktree bool
+	// IntegrationTarget is the branch the task merges from origin.
+	IntegrationTarget string
+	// Provider is the session's native provider.
+	Provider string
+}
+
+// BuiltinToolApprovals returns the rules a managed session has without a
+// saved rule. Callers evaluate them with the saved rules through
 // ToolApprovalOption.
-func BuiltinToolApprovals(inCheckout bool) []string {
-	if !inCheckout {
-		return amuxToolApprovals
+//
+// The Git rules are exact commands with no wildcard: integrating the task's
+// target branch and nothing else. Codex writes Git data inside its sandbox, so
+// only Claude, which asks for every command, gets the two commands that finish
+// a conflicted merge.
+func BuiltinToolApprovals(scope TaskApprovalScope) []string {
+	rules := slices.Clone(amuxToolApprovals)
+	if !scope.InCheckout {
+		return rules
 	}
-	return append(slices.Clone(amuxToolApprovals), checkoutToolApprovals...)
+	rules = append(rules, checkoutToolApprovals...)
+	if !scope.ManagedWorktree {
+		return rules
+	}
+	rules = append(rules, "git fetch origin")
+	if scope.IntegrationTarget != "" {
+		rules = append(rules, "git merge --no-edit origin/"+ToolApprovalRuleDraft(scope.IntegrationTarget))
+	}
+	if scope.Provider == "claude" {
+		rules = append(rules, "git add -A", "git commit --no-edit")
+	}
+	return rules
 }
 
 // LoadToolApprovals reads the saved tool approval rules. A missing file or key

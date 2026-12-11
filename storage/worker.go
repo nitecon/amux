@@ -24,6 +24,7 @@ type WorkerRun struct {
 	Project           string       `json:"project"`
 	ConversationID    string       `json:"conversation_id"`
 	LargeRepository   bool         `json:"-"` // True for an execution on the shared default-branch checkout.
+	IntegrationTarget string       `json:"-"` // Branch the task merges from origin; set with the task checkout.
 	Directory         string       `json:"directory"`
 	Command           []string     `json:"command,omitempty"`
 	Owner             agent.Origin `json:"owner"`

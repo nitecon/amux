@@ -27,6 +27,10 @@ type StartOptions struct {
 	ResumeID  string
 	Env       []string
 	MCP       *process.MCPConfig
+	// WritableDirectories are the directories outside Directory that the
+	// provider sandbox must let the session write, such as the Git
+	// directories of a task worktree.
+	WritableDirectories []string
 }
 
 // Preferences are optional provider-specific launch preferences.

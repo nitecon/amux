@@ -734,3 +734,22 @@ func MainCheckout(ctx context.Context, directory string) string {
 	}
 	return filepath.Dir(common)
 }
+
+// TaskGitDirectories returns the Git directories an Amux-managed task worktree
+// writes outside its own tree: the common directory that holds objects and
+// refs, and the worktree's private directory that holds its index and HEAD.
+// Any other directory returns nil.
+func (w *Worktrees) TaskGitDirectories(ctx context.Context) []string {
+	if !w.IsManagedWorktree(ctx) {
+		return nil
+	}
+	private, err := gitValue(ctx, w.directory, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return nil
+	}
+	common, err := commonGitDirectory(ctx, w.directory)
+	if err != nil {
+		return nil
+	}
+	return []string{common, private}
+}

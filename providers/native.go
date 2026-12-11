@@ -83,6 +83,7 @@ func startClaude(ctx context.Context, options StartOptions, sink conversation.Si
 func startCodex(ctx context.Context, options StartOptions, sink conversation.Sink) (Session, error) {
 	config := codex.Config{
 		Command: options.Command, Directory: options.Directory, ResumeID: options.ResumeID, Env: options.Env, MCP: options.MCP,
+		WritableRoots: options.WritableDirectories,
 	}
 	config.DeveloperInstructions = codexInstructions(ctx, options)
 	session, err := codex.Start(ctx, config, sink)

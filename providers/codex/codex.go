@@ -22,11 +22,13 @@ import (
 var ErrMissingThread = errors.New("Codex native thread is missing")
 
 type Config struct {
-	Command                    []string
-	Directory, ResumeID        string
-	Env                        []string
-	DeveloperInstructions      string
-	MCP                        *process.MCPConfig
+	Command               []string
+	Directory, ResumeID   string
+	Env                   []string
+	DeveloperInstructions string
+	MCP                   *process.MCPConfig
+	// WritableRoots extends the workspace-write sandbox beyond Directory.
+	WritableRoots              []string
 	OpenTimeout, CancelTimeout time.Duration
 }
 type turn struct {
@@ -76,6 +78,7 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 		command = []string{"codex", "app-server", "--listen", "stdio://"}
 	}
 	command = appendMCPConfig(command, config.MCP)
+	command = appendWritableRoots(command, config.WritableRoots)
 	command = appendDeveloperInstructions(command, config.DeveloperInstructions)
 	child, err := process.Start(ctx, process.Options{Command: command, Directory: directory, Env: config.Env})
 	if err != nil {
@@ -466,4 +469,18 @@ func (s *Session) ResolvePermission(ctx context.Context, requestID, optionID str
 		return err
 	}
 	return nil
+}
+
+// appendWritableRoots lets the workspace-write sandbox write roots besides the
+// session directory. A command that already sets the roots keeps its own.
+func appendWritableRoots(command, roots []string) []string {
+	const key = "sandbox_workspace_write.writable_roots"
+	if len(roots) == 0 || hasConfigOverride(command, key) {
+		return command
+	}
+	quoted := make([]string, len(roots))
+	for i, root := range roots {
+		quoted[i] = tomlString(root)
+	}
+	return append(command, "--config", key+"=["+strings.Join(quoted, ",")+"]")
 }

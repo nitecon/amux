@@ -140,6 +140,7 @@ func (a *Gateway) registerTaskRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/assign", a.assignTask)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/comments", a.commentTask)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/questions", a.askTaskQuestion)
+	mux.HandleFunc("DELETE /v1/projects/{ident}/tasks/{id}/questions/{question}", a.withdrawTaskQuestion)
 	mux.HandleFunc("GET /v1/questions", a.openTaskQuestions)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/confirmation", a.confirmTask)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/review", a.enqueueReviews)
@@ -551,6 +552,19 @@ func (a *Gateway) askTaskQuestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, question)
+}
+
+// withdrawTaskQuestion closes a question its asking agent no longer needs.
+func (a *Gateway) withdrawTaskQuestion(w http.ResponseWriter, r *http.Request) {
+	origin, ok := requestActor(w, r)
+	if !ok {
+		return
+	}
+	if err := a.store.WithdrawTaskQuestion(r.Context(), r.PathValue("ident"), r.PathValue("id"), r.PathValue("question"), origin); err != nil {
+		taskError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // openTaskQuestions lists unanswered questions, optionally for one project.

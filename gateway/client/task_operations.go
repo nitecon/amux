@@ -285,6 +285,12 @@ func (c *Client) AskTaskQuestion(ctx context.Context, project, id, question stri
 	return result, err
 }
 
+// WithdrawTaskQuestion closes a question the asking agent no longer needs
+// answered.
+func (c *Client) WithdrawTaskQuestion(ctx context.Context, project, id, questionID string, origin *agent.Origin) error {
+	return c.do(ctx, "DELETE", taskPath(project)+"/"+url.PathEscape(id)+"/questions/"+url.PathEscape(questionID), nil, origin, nil)
+}
+
 // OpenTaskQuestions lists unanswered agent questions across all projects.
 func (c *Client) OpenTaskQuestions(ctx context.Context) ([]storage.TaskQuestion, error) {
 	return c.OpenProjectTaskQuestions(ctx, "")

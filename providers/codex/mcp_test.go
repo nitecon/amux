@@ -105,3 +105,19 @@ func TestDeveloperInstructionsPreserveExplicitCommandLineOverride(t *testing.T) 
 		t.Fatalf("missing Amux developer instruction config: %q", got)
 	}
 }
+
+func TestAppendWritableRootsGrantsExactDirectoriesUnlessTheCommandSetsThem(t *testing.T) {
+	command := []string{"codex", "app-server"}
+	got := appendWritableRoots(command, []string{"/repo/.git", `/repo/.git/worktrees/a "b"`})
+	want := []string{"codex", "app-server", "--config", `sandbox_workspace_write.writable_roots=["/repo/.git","/repo/.git/worktrees/a \"b\""]`}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("command = %q", got)
+	}
+	if got := appendWritableRoots(command, nil); !reflect.DeepEqual(got, command) {
+		t.Fatalf("no roots changed the command: %q", got)
+	}
+	own := append(command, "-c", `sandbox_workspace_write.writable_roots=["/mine"]`)
+	if got := appendWritableRoots(own, []string{"/repo/.git"}); !reflect.DeepEqual(got, own) {
+		t.Fatalf("user roots were overridden: %q", got)
+	}
+}

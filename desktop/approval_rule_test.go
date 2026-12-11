@@ -14,6 +14,9 @@ import (
 	"github.com/nitecon/amux/chat"
 	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
+	"github.com/nitecon/amux/providers"
+	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker"
 	"github.com/nitecon/amux/worksubmission"
 )
 
@@ -85,4 +88,42 @@ func TestAlwaysAllowEditsSavesDirectoryRuleAndApprovesPendingRequest(t *testing.
 	if command.Kind != "permission" || command.PermissionEventID != permission.EventID || command.OptionID != "accept" {
 		t.Fatalf("wrong approval response: %#v", command)
 	}
+	// The rule the desktop just saved resolves the next matching request of a
+	// worker in another task worktree of the same checkout, without a restart.
+	next := filepath.Join(t.TempDir(), "next-task")
+	if output, err := exec.Command("git", "-C", directory, "worktree", "add", "-q", "-b", "next-task", next).CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add: %v: %s", err, output)
+	}
+	var sink conversation.Sink
+	session := &ruleSession{}
+	forwarded := 0
+	open := worker.OpenWithToolApprovals(func(_ context.Context, _ storage.WorkerRun, got conversation.Sink) (providers.Session, error) {
+		sink = got
+		return session, nil
+	}, path)
+	if _, err := open(context.Background(), storage.WorkerRun{Directory: next}, func(context.Context, conversation.Event) error { forwarded++; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	options := []conversation.PermissionOption{{ID: "accept", Kind: "allow_once"}, {ID: "cancel", Kind: "reject_once"}}
+	for id, data := range map[string]string{
+		"matching": `{"command":"/bin/bash -lc 'git log --stat'","cwd":"` + next + `"}`,
+		"other":    `{"command":"/bin/bash -lc 'git push'","cwd":"` + next + `"}`,
+	} {
+		if err := sink(context.Background(), conversation.Event{Kind: "permission", RequestID: id, Data: json.RawMessage(data), Options: options}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(session.resolved) != 1 || session.resolved[0] != "matching/accept" || forwarded != 1 {
+		t.Fatalf("worker resolved %q and forwarded %d", session.resolved, forwarded)
+	}
+}
+
+type ruleSession struct {
+	providers.Session
+	resolved []string
+}
+
+func (s *ruleSession) ResolvePermission(_ context.Context, requestID, optionID string) error {
+	s.resolved = append(s.resolved, requestID+"/"+optionID)
+	return nil
 }

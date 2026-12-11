@@ -408,23 +408,36 @@ func Run(parent context.Context, config Config) (runErr error) {
 	// A request nobody decides in the conversation becomes a task question, and
 	// the answer resolves it like a decision made in the conversation.
 	answerFromTask := func(id string, event conversation.Event) {
-		owned := func() bool {
-			mu.Lock()
-			defer mu.Unlock()
-			return pending[id] == event.RequestID
+		answered := answerApproval(ctx, config.Client, *r, event, approvalRequest{
+			pending: func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return pending[id] == event.RequestID
+			},
+			claim: func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				if session == nil || pending[id] != event.RequestID {
+					return false
+				}
+				delete(pending, id)
+				return true
+			},
+			restore: func() {
+				mu.Lock()
+				defer mu.Unlock()
+				pending[id] = event.RequestID
+			},
+			resolve: func(option string) error {
+				mu.Lock()
+				provider := session
+				mu.Unlock()
+				return provider.ResolvePermission(ctx, event.RequestID, option)
+			},
+		})
+		if answered {
+			_ = sink(ctx, conversation.Event{Kind: "permission_resolved", SessionID: event.SessionID, RequestID: event.RequestID, Status: "resolved"})
 		}
-		option := askApproval(ctx, config.Client, *r, event, owned)
-		mu.Lock()
-		provider := session
-		settled := option == "" || provider == nil || pending[id] != event.RequestID
-		if !settled {
-			delete(pending, id)
-		}
-		mu.Unlock()
-		if settled || provider.ResolvePermission(ctx, event.RequestID, option) != nil {
-			return
-		}
-		_ = sink(ctx, conversation.Event{Kind: "permission_resolved", SessionID: event.SessionID, RequestID: event.RequestID, Status: "resolved"})
 	}
 	sink = func(_ context.Context, event conversation.Event) error {
 		// Local commits remain available during network loss and bounded shutdown.

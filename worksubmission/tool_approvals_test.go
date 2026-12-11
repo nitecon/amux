@@ -353,26 +353,61 @@ func TestReplaceToolApprovalEditsAndRemovesGlobalAndDirectoryRules(t *testing.T)
 
 func TestBuiltinToolApprovalsAllowAmuxSurfaceThroughTheSharedMatcher(t *testing.T) {
 	options := []conversation.PermissionOption{{ID: "allow", Kind: "allow_once"}, {ID: "deny", Kind: "reject_once"}}
+	elsewhere := TaskApprovalScope{ManagedWorktree: true, IntegrationTarget: "main", Provider: "claude"}
+	checkout := TaskApprovalScope{InCheckout: true}
+	codex := TaskApprovalScope{InCheckout: true, ManagedWorktree: true, IntegrationTarget: "main", Provider: "codex"}
+	claude := TaskApprovalScope{InCheckout: true, ManagedWorktree: true, IntegrationTarget: "release/1.x", Provider: "claude"}
+	bash := func(command string) string {
+		raw, _ := json.Marshal(map[string]any{"tool_name": "Bash", "input": map[string]string{"command": command}})
+		return string(raw)
+	}
 	for name, test := range map[string]struct {
-		data       string
-		inCheckout bool
-		want       string
+		data  string
+		scope TaskApprovalScope
+		want  string
 	}{
-		"amux mcp tool":           {`{"tool_name":"mcp__amux__task_get","input":{"id":"t"}}`, false, "allow"},
-		"amux mcp submit":         {`{"tool_name":"mcp__amux__submit_work","input":{}}`, false, "allow"},
-		"other mcp server":        {`{"tool_name":"mcp__other__task_get","input":{}}`, true, ""},
-		"amux cli in checkout":    {`{"tool_name":"Bash","input":{"command":"amux tools grep TODO"}}`, true, "allow"},
-		"amux cli elsewhere":      {`{"tool_name":"Bash","input":{"command":"amux tools grep TODO"}}`, false, ""},
-		"amux update":             {`{"tool_name":"Bash","input":{"command":"amux update"}}`, true, ""},
-		"amux chained":            {`{"tool_name":"Bash","input":{"command":"amux tools grep x; rm -rf ~"}}`, true, ""},
-		"git merge in checkout":   {`{"command":"git merge --no-edit origin/main"}`, true, "allow"},
-		"git fetch in checkout":   {`{"command":"git fetch"}`, true, "allow"},
-		"git merge elsewhere":     {`{"command":"git merge --no-edit origin/main"}`, false, ""},
-		"git push needs the user": {`{"command":"git push --force"}`, true, ""},
-		"unrelated command":       {`{"tool_name":"Bash","input":{"command":"rm -rf build"}}`, true, ""},
+		"amux mcp tool":        {`{"tool_name":"mcp__amux__task_get","input":{"id":"t"}}`, elsewhere, "allow"},
+		"amux mcp submit":      {`{"tool_name":"mcp__amux__submit_work","input":{}}`, TaskApprovalScope{}, "allow"},
+		"other mcp server":     {`{"tool_name":"mcp__other__task_get","input":{}}`, claude, ""},
+		"amux cli in checkout": {bash("amux tools grep TODO"), checkout, "allow"},
+		"amux cli elsewhere":   {bash("amux tools grep TODO"), elsewhere, ""},
+		"amux update":          {bash("amux update"), claude, ""},
+		"amux chained":         {bash("amux tools grep x; rm -rf ~"), claude, ""},
+		"unrelated command":    {bash("rm -rf build"), claude, ""},
+
+		"fetch in task worktree":         {`{"command":"/bin/bash -lc 'git fetch origin'"}`, codex, "allow"},
+		"merge target in task worktree":  {`{"command":"/bin/bash -lc 'git merge --no-edit origin/main'"}`, codex, "allow"},
+		"claude merge of its target":     {bash("git merge --no-edit origin/release/1.x"), claude, "allow"},
+		"claude finishes merge: add":     {bash("git add -A"), claude, "allow"},
+		"claude finishes merge: commit":  {bash("git commit --no-edit"), claude, "allow"},
+		"codex add stays in its sandbox": {`{"command":"git add -A"}`, codex, ""},
+		"codex commit is not approved":   {`{"command":"git commit --no-edit"}`, codex, ""},
+
+		"fetch outside the task worktree":  {bash("git fetch origin"), elsewhere, ""},
+		"merge outside the task worktree":  {bash("git merge --no-edit origin/main"), elsewhere, ""},
+		"fetch in an unmanaged checkout":   {bash("git fetch origin"), checkout, ""},
+		"merge in an unmanaged checkout":   {bash("git merge --no-edit origin/main"), checkout, ""},
+		"commit in an unmanaged checkout":  {bash("git commit --no-edit"), TaskApprovalScope{InCheckout: true, Provider: "claude"}, ""},
+		"fetch with extra arguments":       {bash("git fetch origin --upload-pack=evil"), claude, ""},
+		"fetch of another remote":          {bash("git fetch upstream"), claude, ""},
+		"bare fetch":                       {bash("git fetch"), claude, ""},
+		"merge of a different branch":      {bash("git merge --no-edit origin/main"), claude, ""},
+		"merge of a longer branch name":    {bash("git merge --no-edit origin/release/1.x-evil"), claude, ""},
+		"merge with extra arguments":       {bash("git merge --no-edit origin/release/1.x -X theirs"), claude, ""},
+		"merge without --no-edit":          {bash("git merge origin/release/1.x"), claude, ""},
+		"merge with an unknown target":     {bash("git merge --no-edit origin/"), TaskApprovalScope{InCheckout: true, ManagedWorktree: true, Provider: "claude"}, ""},
+		"add of chosen paths":              {bash("git add -A ../other"), claude, ""},
+		"commit with a message":            {bash("git commit --no-edit --amend"), claude, ""},
+		"push":                             {bash("git push origin HEAD"), claude, ""},
+		"force push":                       {bash("git push --force"), claude, ""},
+		"reset":                            {bash("git reset --hard origin/release/1.x"), claude, ""},
+		"clean":                            {bash("git clean -fdx"), claude, ""},
+		"rebase":                           {bash("git rebase origin/release/1.x"), claude, ""},
+		"git in another checkout":          {bash("git -C /other merge --no-edit origin/release/1.x"), claude, ""},
+		"wildcard branch is not a pattern": {bash("git merge --no-edit origin/anything"), TaskApprovalScope{InCheckout: true, ManagedWorktree: true, IntegrationTarget: "*", Provider: "claude"}, ""},
 	} {
 		event := conversation.Event{Kind: "permission", Data: json.RawMessage(test.data), Options: options}
-		if got := ToolApprovalOption(BuiltinToolApprovals(test.inCheckout), event); got != test.want {
+		if got := ToolApprovalOption(BuiltinToolApprovals(test.scope), event); got != test.want {
 			t.Errorf("%s: option = %q, want %q", name, got, test.want)
 		}
 	}

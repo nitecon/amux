@@ -68,9 +68,16 @@ func OpenWithNativeTools(config NativeToolsConfig) Open {
 		mcp := &process.MCPConfig{
 			Command: config.Executable, Args: args, Env: mcpEnv, EnvVars: nativeMCPEnvVars(nativeMCPAPIKeyEnv(config)),
 		}
-		session, err := provider.Start(ctx, providers.StartOptions{
+		options := providers.StartOptions{
 			Command: run.Command, Directory: run.Directory, ResumeID: run.NativeSessionID, Env: env, MCP: mcp,
-		}, sink)
+		}
+		// A task worktree keeps its index, objects and refs in the main
+		// checkout. Committing and merging need exactly those directories
+		// besides the worktree itself.
+		if !run.Standalone {
+			options.WritableDirectories = worktrees.New(run.Directory).TaskGitDirectories(ctx)
+		}
+		session, err := provider.Start(ctx, options, sink)
 		if err != nil {
 			return nil, err
 		}
@@ -91,6 +98,8 @@ func OpenWithNativeTools(config NativeToolsConfig) Open {
 type toolApprovals struct {
 	path      string
 	directory string
+	task      bool                             // The session works on a task, not a standalone conversation.
+	scope     worksubmission.TaskApprovalScope // Without InCheckout, which each request decides.
 	session   atomic.Pointer[providers.Session]
 }
 
@@ -100,7 +109,9 @@ type toolApprovals struct {
 // approve nothing.
 func (a *toolApprovals) rules(ctx context.Context, directory string) []string {
 	session := worksubmission.ToolApprovalDirectory(conversation.Event{}, a.directory)
-	rules := worksubmission.BuiltinToolApprovals(directory != "" && directory == session)
+	scope := a.scope
+	scope.InCheckout = a.task && directory != "" && directory == session
+	rules := worksubmission.BuiltinToolApprovals(scope)
 	saved, err := worksubmission.LoadDirectoryToolApprovals(a.path, directory)
 	if main := worktrees.MainCheckout(ctx, directory); err == nil && directory != "" && main != directory {
 		var inherited []string
@@ -136,7 +147,10 @@ func OpenWithToolApprovals(open Open, preferencesPath string) Open {
 		if pathErr != nil {
 			return nil, pathErr
 		}
-		approvals := &toolApprovals{path: path, directory: run.Directory}
+		approvals := &toolApprovals{path: path, directory: run.Directory, task: !run.Standalone, scope: worksubmission.TaskApprovalScope{
+			ManagedWorktree:   !run.Standalone && worktrees.New(run.Directory).IsManagedWorktree(ctx),
+			IntegrationTarget: run.IntegrationTarget, Provider: run.Owner.Provider,
+		}}
 		session, err := open(ctx, run, approvals.sink(sink))
 		if err != nil {
 			return nil, err

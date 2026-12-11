@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/identity/agent"
@@ -193,4 +194,25 @@ func (s *Store) OpenTaskQuestions(ctx context.Context, project string) ([]TaskQu
 		result = append(result, question)
 	}
 	return result, rows.Err()
+}
+
+// WithdrawTaskQuestion closes an open question that the agent session which
+// asked it no longer needs answered. A question that is already closed is left
+// as it is.
+func (s *Store) WithdrawTaskQuestion(ctx context.Context, project, taskID, questionID string, origin *agent.Origin) error {
+	if origin == nil {
+		return ErrTaskOwnership
+	}
+	return s.taskMutation(ctx, origin, func(tx *sql.Tx, actor *agent.Origin) error {
+		t, err := readTask(ctx, tx, project, taskID)
+		if err != nil {
+			return err
+		}
+		if t == nil {
+			return ErrTaskNotFound
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE task_questions SET answered_at=? WHERE id=? AND task_id=? AND answered_at IS NULL
+ AND json_extract(origin_json,'$.session_id')=?`, time.Now().UnixMilli(), questionID, taskID, actor.SessionID)
+		return err
+	})
 }
