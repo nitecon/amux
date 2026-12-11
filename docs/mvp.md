@@ -29,7 +29,12 @@ truth for live status; the status lines here were written on October 22, 2026.
 
 ## Command line
 
-The shipped `amux` binary works without agent-tools installed:
+This section records the historical Rust/Iced MVP candidate CLI, which worked
+without agent-tools installed. These commands and environment settings are not
+current usage instructions. In particular, the old top-level `amux agents` and
+agent task commands below are retired. Current human commands use
+`amux tasks`, including `amux tasks agents`; agents use native MCP tools such as
+`task_agents`. See [current task workflows](gateway-cli.md).
 
 | Command | Purpose |
 | --- | --- |
@@ -42,8 +47,7 @@ The shipped `amux` binary works without agent-tools installed:
 
 Gateway access uses `AMUX_GATEWAY_URL`, `AMUX_GATEWAY_PROJECT` and
 `AMUX_GATEWAY_KEY`. Mutations must come from an amux-launched agent in its
-original project directory. Details are in [gateway-cli.md](gateway-cli.md).
-Task cancellation is not available until the gateway supports it.
+original project directory. Task cancellation was unavailable in this candidate.
 
 ## Milestones
 

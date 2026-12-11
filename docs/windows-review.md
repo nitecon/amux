@@ -1,5 +1,12 @@
 # Native candidate review
 
+This guide records review instructions for the historical Rust/Iced M1 candidate.
+Its commands, configuration and acceptance findings apply to that candidate,
+not the current Go implementation. The old top-level `amux agents` and agent
+task CLI below are retired. For current project agent discovery, humans use
+`amux tasks agents` and agents use the native MCP `task_agents` tool; see
+[current task workflows](gateway-cli.md).
+
 This is the M1 implementation candidate, not the completed MVP or a release.
 Rust/Iced with the Alacritty-backed iced_term widget is provisional. Automatic
 gateway reminders are disabled; there is no claim of Ghostty or complete CMUX

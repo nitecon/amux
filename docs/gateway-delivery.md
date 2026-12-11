@@ -361,9 +361,11 @@ exact requesting execution, as described above. Broadcast routing cannot
 override a current owner. Explicit queue-only creation still sends no notification. Named-goal events still require an
 explicit matching goal and are skipped when no goal is bound.
 
-The existing credential-bound `amux dispatch` CLI is a separate gateway protocol
-and retains its documented administrator-issued machine credentials. Those
-credentials are not used by desktop lifecycle notifications.
+The retired credential-bound `amux dispatch` CLI used a separate gateway protocol
+with administrator-issued machine credentials. Those credentials are not used
+by desktop lifecycle notifications. For current task operations, see
+[human CLI commands](gateway-cli.md#tasks-from-the-command-line) and
+[agent MCP tools](gateway-cli.md#tasks-and-routing).
 
 ## Verification
 
