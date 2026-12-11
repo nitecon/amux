@@ -689,6 +689,12 @@ has been saved. Choose projects and conversations in the browser.
 
 ### Tool approval rules
 
+Managed approval routing applies to every project. Claude sends permission
+requests to Amux, and Codex requests offering a mix of plain choices and saved
+policy amendments expose only supported plain choices. Amux does not offer
+structured Codex policy amendments or change the provider's sandbox settings.
+Provider permission policies still determine which operations request approval.
+
 In desktop browser mode, a permission card offers **Always allow…** for local
 fleet conversations running on this machine, when the request names a shell
 command or tool and offers an `allow_once` option. Choosing **Always allow…**
@@ -744,6 +750,14 @@ notifications are unavailable or suppressed. If the local client's approval
 stream fails, the banner shows “Approval notifications unavailable. Reconnecting
 to the local client…” while the desktop retries.
 
+Task-linked approvals also appear in **Questions**, including requests from
+unattended and remote headless workers. Choose an offered approval button there
+or open the conversation to review it. These buttons answer the pending provider
+request; ordinary task questions still accept text answers as task comments.
+Saved rules are checked first. Unmatched requests wait for the user; Amux does
+not deny them on an unattended timeout. Cancellation, completion, and execution
+handoff retire stale requests through the normal conversation approval flow.
+
 ### Privileged (sudo) execution
 
 Agents cannot run `sudo` by default. An operator can permit it for named
@@ -786,13 +800,9 @@ its list. A device that lists a project requires a gateway that serves
 fails, so startup stops with that error and a reload keeps the previous
 settings.
 
-For an enabled project on an opted-in device, Amux changes three things when it
-starts a provider session, and nothing else.
+For an enabled project on an opted-in device, Amux adds the following behavior
+to the managed approval routing available to every project.
 
-- It asks the provider to send approval requests to Amux. Claude is started
-  with `--permission-prompt-tool stdio`; for Codex, Amux answers approval
-  requests that also offer a structured decision such as a saved policy
-  amendment (it never selects that decision).
 - It approves, once per request, a Claude `Bash` call or a Codex command
   execution that runs a single command of the form `sudo -n COMMAND`. For
   Codex this includes its `/bin/bash -lc 'sudo -n COMMAND'` wrapper when the
@@ -807,8 +817,9 @@ starts a provider session, and nothing else.
 
 Every other approval request in that session follows the saved
 [tool approval rules](#tool-approval-rules) or waits for the user. Sessions for
-any other project, and all sessions on a device without the opt-in, start
-exactly as before. The setting is read when a provider session starts, and the
+any other project, and all sessions on a device without the opt-in, use ordinary
+approval routing and saved rules without this sudo auto-approval. The setting
+is read when a provider session starts, and the
 approval is checked against the current settings for each request, so removing
 a project stops approvals at the next reload.
 

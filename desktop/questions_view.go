@@ -90,7 +90,7 @@ func (b *Browser) applyQuestionsButton() {
 	if button == nil || b.questions == nil {
 		return
 	}
-	count := len(b.questions.items)
+	count := len(b.questions.items) + b.taskApprovalCount()
 	button.SetText(questionsButtonLabel(count))
 	if count > 0 && b.mainView != "Questions" {
 		button.Importance = widget.WarningImportance
@@ -102,18 +102,34 @@ func (b *Browser) applyQuestionsButton() {
 	button.Refresh()
 }
 
+func (b *Browser) taskApprovalCount() int {
+	count := 0
+	for _, notice := range b.approvalNotices {
+		if notice.taskID != "" {
+			count++
+		}
+	}
+	return count
+}
+
 func (b *Browser) renderQuestions() {
 	view := b.questions
-	switch len(view.items) {
+	count := len(view.items) + b.taskApprovalCount()
+	switch count {
 	case 0:
 		view.status.SetText("No agent is waiting on you.")
 	case 1:
-		view.status.SetText("1 open question. Answering posts your reply as a task comment and resumes the agent.")
+		view.status.SetText("1 decision needs your answer. Approvals resume the pending tool; question answers post a task comment.")
 	default:
-		view.status.SetText(fmt.Sprintf("%d open questions, newest first. Answering posts your reply as a task comment and resumes the agent.", len(view.items)))
+		view.status.SetText(fmt.Sprintf("%d decisions need your answer. Approvals resume the pending tool; question answers post a task comment.", count))
 	}
 	cards := make(map[string]*questionCard, len(view.items))
 	rows := make([]fyne.CanvasObject, 0, len(view.items))
+	for key, notice := range b.approvalNotices {
+		if notice.taskID != "" {
+			rows = append(rows, b.approvalRow(key, notice))
+		}
+	}
 	for _, item := range view.items {
 		card := view.cards[item.ID]
 		if card == nil {

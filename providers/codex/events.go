@@ -258,11 +258,8 @@ func (s *Session) request(ctx context.Context, p *rpc.Peer, message rpc.Message)
 			var decision string
 			if json.Unmarshal(raw, &decision) != nil {
 				// Structured decisions such as acceptWithExecpolicyAmendment also change
-				// saved Codex policy. Amux never offers them; a privileged project keeps
-				// the plain choices so its escalation request can still be answered.
-				if !s.privileged {
-					return unsupported()
-				}
+				// saved Codex policy. Amux never offers them; keep supported plain
+				// choices so the request can still be answered.
 				continue
 			}
 			var name, kind string

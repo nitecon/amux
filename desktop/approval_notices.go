@@ -18,6 +18,7 @@ import (
 
 type approvalNotice struct {
 	run     storage.WorkerRun
+	taskID  string
 	title   string
 	local   *storage.Conversation
 	options []conversation.PermissionOption
@@ -125,6 +126,12 @@ func (s *approvalSession) Close() error {
 }
 
 func (b *Browser) refreshApprovalNotices() {
+	if b.questions != nil {
+		b.applyQuestionsButton()
+		if b.mainView == "Questions" {
+			b.renderQuestions()
+		}
+	}
 	if b.mainViewButtons["Events"] != nil {
 		label := "Events"
 		if len(b.approvalNotices) > 0 {
@@ -187,21 +194,31 @@ func (b *Browser) refreshApprovalNotices() {
 	}
 	b.approvalRows.Add(browserSectionHeading("NEEDS APPROVAL"))
 	for key, notice := range b.approvalNotices {
-		label := widget.NewLabel(notice.run.Project + " · " + providerConversationLabel(notice.run.Owner.Provider) + " · " + notice.title)
-		label.Wrapping = fyne.TextWrapWord
-		open := widget.NewButton("Open conversation", func() { b.openApprovalConversation(notice) })
-		actions := container.NewHBox(open)
-		for _, option := range notice.options {
-			actions.Add(widget.NewButton(option.Name, func() {
-				b.launch(func(ctx context.Context) {
-					if err := notice.resolve(ctx, key.request, option.ID); err != nil {
-						b.dispatch(func() { b.browserStatus.SetText("Approval response failed: " + err.Error()) })
-					}
-				})
-			}))
-		}
-		b.approvalRows.Add(container.NewBorder(nil, nil, nil, actions, label))
+		b.approvalRows.Add(b.approvalRow(key, notice))
 	}
+}
+
+func (b *Browser) approvalRow(key approvalKey, notice approvalNotice) fyne.CanvasObject {
+	label := widget.NewLabel(notice.run.Project + " · " + providerConversationLabel(notice.run.Owner.Provider) + " · " + notice.title)
+	label.Wrapping = fyne.TextWrapWord
+	open := widget.NewButton("Open conversation", func() { b.openApprovalConversation(notice) })
+	actions := container.NewHBox(open)
+	for _, option := range notice.options {
+		actions.Add(widget.NewButton(option.Name, func() {
+			b.launch(func(ctx context.Context) {
+				if err := notice.resolve(ctx, key.request, option.ID); err != nil {
+					b.dispatch(func() {
+						message := "Approval response failed: " + err.Error()
+						b.browserStatus.SetText(message)
+						if b.questions != nil {
+							b.questions.status.SetText(message)
+						}
+					})
+				}
+			})
+		}))
+	}
+	return container.NewBorder(nil, nil, nil, actions, label)
 }
 
 func (b *Browser) openApprovalConversation(notice approvalNotice) {
@@ -289,8 +306,9 @@ func (b *Browser) applyServerApprovals(pending []storage.ConversationApproval, e
 				title = "Agent requests approval"
 			}
 			b.approvalNotices[key] = approvalNotice{
-				run:   storage.WorkerRun{Project: approval.Project, ConversationID: event.ConversationID, Owner: approval.Owner},
-				title: title, options: event.Event.Options,
+				taskID: approval.TaskID,
+				run:    storage.WorkerRun{Project: approval.Project, ConversationID: event.ConversationID, Owner: approval.Owner},
+				title:  title, options: event.Event.Options,
 				resolve: func(ctx context.Context, _, option string) error {
 					return b.client.Enqueue(ctx, approval.Project, event.ConversationID, uuid.NewString(), conversation.Command{
 						Kind: "permission", PermissionEventID: event.ID, OptionID: option,

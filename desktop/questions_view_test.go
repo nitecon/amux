@@ -10,6 +10,8 @@ import (
 	"time"
 
 	fynetest "fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
+	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 )
@@ -26,6 +28,61 @@ func TestQuestionsViewNotifiesOnlyNewQuestionsAfterFirstLoad(t *testing.T) {
 	}
 	if fresh := view.newQuestionIDs(nil); len(fresh) != 0 || len(view.items) != 0 {
 		t.Fatalf("cleared list = %+v, %+v", fresh, view.items)
+	}
+}
+
+func TestTaskApprovalsAppearInQuestionsAndResolveProviderRequest(t *testing.T) {
+	app := fynetest.NewApp()
+	defer app.Quit()
+	posted := make(chan conversation.Command, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Command conversation.Command `json:"command"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		posted <- body.Command
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	client, err := gatewayclient.New(server.URL, "test-key", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	callbacks := newUICallbacks()
+	b := &Browser{ctx: context.Background(), client: client, dispatch: callbacks.dispatch,
+		mainView: "Questions", questions: newQuestionsView(), browserStatus: widget.NewLabel(""),
+		mainViewButtons: map[string]*widget.Button{"Questions": widget.NewButton("Questions", nil)}}
+	approval := storage.ConversationApproval{Project: "demo", TaskID: "task",
+		Event: storage.ConversationEvent{ID: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", ConversationID: "thread",
+			Event: conversation.Event{Kind: "permission", RequestID: "request", Title: "Run hostname",
+				Options: []conversation.PermissionOption{{ID: "accept", Name: "Allow once", Kind: "allow_once"}}}}}
+	standalone := approval
+	standalone.TaskID = ""
+	standalone.Event.ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+	b.applyServerApprovals([]storage.ConversationApproval{approval, standalone}, nil)
+	if b.mainViewButtons["Questions"].Text != "Questions · 1" || len(b.questions.rows.Objects) != 1 {
+		t.Fatal("task approval was not shown separately from standalone approval")
+	}
+	button := findSettingsButton(b.questions.rows, "Allow once")
+	if button == nil {
+		t.Fatal("Questions has no action for the pending tool")
+	}
+	button.OnTapped()
+	select {
+	case command := <-posted:
+		if command.Kind != "permission" || command.PermissionEventID != approval.Event.ID || command.OptionID != "accept" {
+			t.Fatalf("wrong approval command: %+v", command)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("approval was not sent")
+	}
+	b.wg.Wait()
+	callbacks.pump()
+	b.applyServerApprovals(nil, nil)
+	if b.mainViewButtons["Questions"].Text != "Questions" || len(b.questions.rows.Objects) != 0 {
+		t.Fatal("retired approval remained in Questions")
 	}
 }
 

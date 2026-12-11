@@ -561,19 +561,8 @@ func TestCodexMissingResumeFailsWithoutFreshThread(t *testing.T) {
 	}
 }
 
-func TestCodexPrivilegedApprovalOffersPlainChoicesBesideStructuredDecision(t *testing.T) {
+func TestCodexApprovalOffersPlainChoicesBesideStructuredDecision(t *testing.T) {
 	session, events := nativeSession(t, "")
-	go session.Prompt(context.Background(), "amendment offered")
-	for event := range events {
-		if event.Kind == "permission" {
-			t.Fatal("structured decision was accepted without privileged execution")
-		}
-		if event.Kind == "unsupported_request" {
-			break
-		}
-	}
-	session, events = nativeSession(t, "")
-	session.privileged = true
 	go session.Prompt(context.Background(), "amendment offered")
 	for {
 		select {
@@ -586,6 +575,9 @@ func TestCodexPrivilegedApprovalOffersPlainChoicesBesideStructuredDecision(t *te
 			}
 			if len(event.Options) != 2 || event.Options[0].ID != "accept" || event.Options[1].ID != "cancel" {
 				t.Fatalf("offered options = %+v", event.Options)
+			}
+			if err := session.ResolvePermission(context.Background(), event.RequestID, "acceptWithExecpolicyAmendment"); err == nil {
+				t.Fatal("unoffered policy amendment accepted")
 			}
 			if err := session.ResolvePermission(context.Background(), event.RequestID, "accept"); err != nil {
 				t.Fatal(err)

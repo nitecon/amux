@@ -53,7 +53,7 @@ func runFixture() int {
 		}
 		sessionID = rest[0]
 	}
-	if strings.Contains(args, "--permission-prompt-tool stdio") != (os.Getenv("AMUX_CLAUDE_PRIVILEGED") == "1") {
+	if !strings.Contains(args, "--permission-prompt-tool stdio") {
 		return 21
 	}
 	if os.Getenv("AMUX_CLAUDE_MISMATCH") == "1" {
@@ -454,11 +454,10 @@ func TestClaudeMissingResumeClassification(t *testing.T) {
 	}
 }
 
-func TestClaudeRoutesPermissionPromptsOnlyForPrivilegedProject(t *testing.T) {
-	// The fixture exits unless the prompt tool flag matches AMUX_CLAUDE_PRIVILEGED,
-	// so every other test also proves an ordinary launch omits it.
+func TestClaudeRoutesPermissionPromptsForPrivilegedProject(t *testing.T) {
+	// Ordinary launches use the same fixture, which requires stdio routing.
 	session, err := Start(t.Context(), Config{Directory: t.TempDir(), Privileged: true, Command: []string{os.Args[0], "--"},
-		Env: append(os.Environ(), "GORACE=atexit_sleep_ms=0", "AMUX_CLAUDE_FIXTURE=1", "AMUX_CLAUDE_PRIVILEGED=1")},
+		Env: append(os.Environ(), "GORACE=atexit_sleep_ms=0", "AMUX_CLAUDE_FIXTURE=1")},
 		func(context.Context, conversation.Event) error { return nil })
 	if err != nil {
 		t.Fatal(err)

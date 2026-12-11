@@ -128,7 +128,7 @@ func TestNativeCodexWorkerFixture(t *testing.T) {
 			send(map[string]any{"method": "turn/started", "params": map[string]any{"threadId": threadID, "turn": map[string]any{"id": "turn-1", "status": "inProgress", "items": []any{}}}})
 			respond(map[string]any{"turn": map[string]any{"id": "turn-1", "status": "inProgress", "items": []any{}}})
 			send(map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{"threadId": threadID, "turnId": "turn-1", "itemId": "message-1", "delta": "Headless Codex is ready"}})
-			send(map[string]any{"id": "command-approval", "method": "item/commandExecution/requestApproval", "params": map[string]any{"threadId": threadID, "turnId": "turn-1", "itemId": "command-1", "command": "git status", "availableDecisions": []string{"accept", "decline"}}})
+			send(map[string]any{"id": "command-approval", "method": "item/commandExecution/requestApproval", "params": map[string]any{"threadId": threadID, "turnId": "turn-1", "itemId": "command-1", "command": "git status", "availableDecisions": []any{"accept", map[string]any{"acceptWithExecpolicyAmendment": map[string]any{"execpolicy_amendment": []string{"git", "status"}}}, "decline"}}})
 		case "":
 			var decision struct {
 				Decision string `json:"decision"`
