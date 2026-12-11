@@ -23,6 +23,9 @@ func (a *Gateway) pruneGatewayMemories(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, ok = a.memoryCaller(w, r); !ok {
+		return
+	}
 	result, err := memory.Prune(r.Context(), a.store, project, req)
 	if err != nil {
 		if errors.Is(err, memory.ErrPruneRequest) {

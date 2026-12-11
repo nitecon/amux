@@ -141,7 +141,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	nativeRequested := client != nil
 	var indexGateway checkouttools.IndexGateway
 	if client != nil {
-		indexGateway = client
+		indexGateway = client.WithCaller(&origin)
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -218,7 +218,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	}
 	return toolCatalog{tools: tools, instructions: instructions, call: func(callCtx context.Context, name string, args json.RawMessage) (storage.ToolResult, error) {
 		if isNativeMemoryTool(name) || isMemoryExtra(name) || name == "memory_projects" {
-			memoryClient, memoryProject := client, project
+			memoryClient, memoryProject := client.WithCaller(&origin), project
 			if !nativeRequested {
 				var err error
 				if name == "memory_projects" || unboundGlobalMemoryCall(name, args) {

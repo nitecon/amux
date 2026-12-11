@@ -218,12 +218,28 @@ repeating enrichment is a no-op. Superseded records and plain records without
 a verified snapshot are reported as skipped. Partial failures return completed
 item receipts, with no automatic retry. Global scope uses `--scope global`.
 
-Memory `list` and `recall` accept `--agent` to match the descriptive agent in
-a verified current snapshot or current plain-import metadata. Stale source
-metadata is ignored; conflicting current sources produce an error. An
-authenticated execution ID is separate from this descriptive field. MCP
-`memory_store` records the session's provider, such as `claude` or `codex`, as
-the descriptive agent when the call names none.
+Every memory request carries its caller. A bound worker or bound MCP session
+sends its native agent identity in the same `X-Agent-*` origin headers the task
+tools use; a plain terminal on an enrolled device sends none and is the human
+caller of that device. The gateway resolves the origin to the registered agent
+(an enrolled machine may only name sessions it registered) and records the
+writer in `source_agent_id`: the agent ID that `agent_identity` reports, or
+`user` for the human caller, with the machine name in `source_hostname`. A
+store, update, forget, OKF write, copy or import records its caller; a move
+keeps the record's recorded writer. Reads carry the caller but record nothing,
+and are authorized exactly as before. The gateway-backed `amux tools` commands
+(`session --peers`, `comms list`, `patterns publish/check/use`, `sync`, and the
+index, knowledge and OKF commands when they reach the gateway) attach the
+caller the same way.
+
+Memory `list` and `recall` accept `--agent` to match either that recorded
+writer (`--agent <agent ID>`, or `--agent user`) or the descriptive agent in a
+verified current snapshot or current plain-import metadata. Records written
+before the gateway recorded callers have no `source_agent_id`, so they match
+only by descriptive agent. Stale source metadata is ignored; conflicting
+current sources produce an error. MCP `memory_store` records the session's
+provider, such as `claude` or `codex`, as the descriptive agent when the call
+names none.
 
 Native `memory store` creates a fresh structured record and a known zero
 access baseline in one transaction, including deterministic title, description

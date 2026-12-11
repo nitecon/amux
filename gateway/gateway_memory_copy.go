@@ -42,6 +42,9 @@ func (a *Gateway) copyGatewayMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.TargetProject = target
+	if req.Source, ok = a.memoryCaller(w, r); !ok {
+		return
+	}
 	result, err := memory.Copy(r.Context(), a.store, source, req)
 	if err != nil {
 		switch {

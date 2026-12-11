@@ -20,16 +20,16 @@ func (a *Gateway) registerGatewayMemoryReadRoutes(mux *http.ServeMux) {
 	a.registerGatewayMemoryMoveRoutes(mux)
 	a.registerGatewayMemoryCopyRoutes(mux)
 	a.registerGatewayMemoryOKFCreateRoutes(mux)
-	mux.HandleFunc("GET /v1/projects/{ident}/memories", a.listGatewayMemories)
-	mux.HandleFunc("GET /v1/projects/{ident}/memories/{id}", a.readGatewayMemory)
-	mux.HandleFunc("POST /v1/projects/{ident}/memories/pull", a.pullGatewayMemories)
-	mux.HandleFunc("POST /v1/projects/{ident}/memories/search", a.retrieveGatewayMemories)
-	mux.HandleFunc("POST /v1/projects/{ident}/memories/rebuild", a.rebuildGatewayMemorySearch)
+	mux.HandleFunc("GET /v1/projects/{ident}/memories", memoryRead(a.listGatewayMemories))
+	mux.HandleFunc("GET /v1/projects/{ident}/memories/{id}", memoryRead(a.readGatewayMemory))
+	mux.HandleFunc("POST /v1/projects/{ident}/memories/pull", memoryRead(a.pullGatewayMemories))
+	mux.HandleFunc("POST /v1/projects/{ident}/memories/search", memoryRead(a.retrieveGatewayMemories))
+	mux.HandleFunc("POST /v1/projects/{ident}/memories/rebuild", memoryRead(a.rebuildGatewayMemorySearch))
 	mux.HandleFunc("POST /v1/projects/{ident}/memories/prune", a.pruneGatewayMemories)
 	mux.HandleFunc("POST /v1/projects/{ident}/memories/import", a.importCurrentMemories)
 	mux.HandleFunc("POST /v1/projects/{ident}/memories", a.pushGatewayMemories)
 	mux.HandleFunc("POST /v1/projects/{ident}/memories/push", a.pushGatewayMemories)
-	mux.HandleFunc("GET /v1/memories/projects", a.discoverGatewayMemoryProjects)
+	mux.HandleFunc("GET /v1/memories/projects", memoryRead(a.discoverGatewayMemoryProjects))
 	mux.HandleFunc("GET /v1/memories/capabilities", gatewayMemoryCapabilities)
 }
 
@@ -61,12 +61,13 @@ func (a *Gateway) pushGatewayMemories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ident := projectid.NormalizeIdent(r.PathValue("ident"))
-	source := memory.PushSource{
-		AgentID: optionalMemoryHeader(r, "X-Agent-ID"), Hostname: optionalMemoryHeader(r, "X-Agent-Hostname"),
-		ClientID: optionalMemoryHeader(r, "X-Memory-Client-ID"), ClientVersion: optionalMemoryHeader(r, "X-Memory-Client-Version"),
+	source, ok := a.memoryCaller(w, r)
+	if !ok {
+		return
 	}
 	if source.ClientID == nil {
-		source.ClientID = source.AgentID
+		// Earlier clients named their link identity in this header.
+		source.ClientID = optionalMemoryHeader(r, "X-Agent-ID")
 	}
 	response, err := memory.Push(r.Context(), a.store, ident, source, request.Memories)
 	if err != nil {
@@ -74,6 +75,46 @@ func (a *Gateway) pushGatewayMemories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, response)
+}
+
+// memoryCaller attributes a memory request. Complete X-Agent origin headers
+// name a bound agent, resolved to its registered identity; an enrolled machine
+// may only name sessions it registered. A request without them comes from the
+// human caller, recorded as "user" like human task comments.
+func (a *Gateway) memoryCaller(w http.ResponseWriter, r *http.Request) (memory.PushSource, bool) {
+	origin, err := agentOrigin(r.Header)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return memory.PushSource{}, false
+	}
+	id := "user"
+	if origin != nil {
+		attribution, err := a.store.AgentForSession(r.Context(), *origin)
+		if err != nil {
+			taskError(w, err)
+			return memory.PushSource{}, false
+		}
+		id = origin.SessionID
+		if attribution != nil {
+			id = attribution.AgentID
+		}
+	}
+	return memory.PushSource{
+		AgentID: &id, Hostname: optionalMemoryHeader(r, "X-Agent-Hostname"),
+		ClientID: optionalMemoryHeader(r, "X-Memory-Client-ID"), ClientVersion: optionalMemoryHeader(r, "X-Memory-Client-Version"),
+	}, true
+}
+
+// memoryRead rejects malformed caller identity before a read. Reads record no
+// caller, so a well-formed request is served exactly as before.
+func memoryRead(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, err := agentOrigin(r.Header); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		next(w, r)
+	}
 }
 
 func optionalMemoryHeader(r *http.Request, name string) *string {

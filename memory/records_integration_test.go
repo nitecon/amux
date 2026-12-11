@@ -83,7 +83,7 @@ func TestCurrentMemoryCRUDPagesConflictsAndDeletes(t *testing.T) {
 	}
 	updatedRecord, err := memory.CurrentRecord(ctx, client, "records", id)
 	provenanceAfter, provenanceErr := json.Marshal(updatedRecord.Provenance)
-	if err != nil || provenanceErr != nil || updatedRecord.Content != updatedContent || updatedRecord.MemoryType != memoryType || fmt.Sprint(updatedRecord.Tags) != fmt.Sprint(tags) || updatedRecord.SourceAgentID == nil || *updatedRecord.SourceAgentID != *source.AgentID || updatedRecord.SourceClient == nil || *updatedRecord.SourceClient != *source.ClientID || string(provenanceAfter) != string(provenance) {
+	if err != nil || provenanceErr != nil || updatedRecord.Content != updatedContent || updatedRecord.MemoryType != memoryType || fmt.Sprint(updatedRecord.Tags) != fmt.Sprint(tags) || updatedRecord.SourceAgentID == nil || *updatedRecord.SourceAgentID != "user" || updatedRecord.SourceClient == nil || *updatedRecord.SourceClient != *source.ClientID || string(provenanceAfter) != string(provenance) {
 		t.Fatalf("update failed to preserve omitted metadata: record=%+v err=%v", updatedRecord, err)
 	}
 

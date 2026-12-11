@@ -91,11 +91,24 @@ func readAgentAttribution(ctx context.Context, q queryer, project string, origin
 	return checkedAttribution(ctx, identity, origin, err)
 }
 
+// AgentForSession resolves the durable identity of an agent session in whichever
+// project registered it. An enrolled request must come from the machine which
+// registered that session. It returns nil for an unregistered session on an
+// unenrolled connection.
+func (s *Store) AgentForSession(ctx context.Context, origin agent.Origin) (*agent.Attribution, error) {
+	identity, err := readSessionAgent(ctx, s.db, origin)
+	return checkedAttribution(ctx, identity, origin, err)
+}
+
+func readSessionAgent(ctx context.Context, q queryer, origin agent.Origin) (*agent.Registered, error) {
+	return scanRegisteredAgent(q.QueryRowContext(ctx, `SELECT `+agentIdentityColumns+` FROM amux_agents a
+ JOIN amux_agent_sessions s ON s.agent_id=a.id WHERE s.session_id=? AND a.provider=?
+ AND (?='' OR a.active_session_id=s.session_id)`, origin.SessionID, origin.Provider, auth.EnrolledMachineID(ctx)))
+}
+
 func readActionAttribution(ctx context.Context, q queryer, origin agent.Origin) (*agent.Attribution, error) {
 	machine := auth.EnrolledMachineID(ctx)
-	identity, err := scanRegisteredAgent(q.QueryRowContext(ctx, `SELECT `+agentIdentityColumns+` FROM amux_agents a
- JOIN amux_agent_sessions s ON s.agent_id=a.id WHERE s.session_id=? AND a.provider=?
- AND (?='' OR a.active_session_id=s.session_id)`, origin.SessionID, origin.Provider, machine))
+	identity, err := readSessionAgent(ctx, q, origin)
 	attribution, err := checkedAttribution(ctx, identity, origin, err)
 	if err != nil || machine == "" {
 		return attribution, err

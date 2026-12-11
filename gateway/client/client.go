@@ -49,6 +49,20 @@ type Client struct {
 	http      *http.Client
 	clusterID string
 	nodeID    string
+	// caller is the bound agent sent on requests that name no other origin.
+	caller *agent.Origin
+}
+
+// WithCaller returns a client whose requests carry origin as the caller
+// identity unless a call names its own. An absent or incomplete origin leaves
+// the caller unset, so the gateway attributes the request to the human caller.
+func (c *Client) WithCaller(origin *agent.Origin) *Client {
+	if c == nil {
+		return nil
+	}
+	copy := *c
+	copy.caller, _ = agent.NormalizeOrigin(origin)
+	return &copy
 }
 
 // UsesEnrollment reports whether this client authenticates as an enrolled machine.
@@ -112,6 +126,9 @@ func (c *Client) headers(origin *agent.Origin) http.Header {
 	h := make(http.Header)
 	if c.key != "" {
 		h.Set("Authorization", "Bearer "+c.key)
+	}
+	if origin == nil {
+		origin = c.caller
 	}
 	if origin != nil {
 		h.Set("X-Agent-Session-Id", origin.SessionID)

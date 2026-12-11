@@ -52,6 +52,9 @@ func (a *Gateway) moveGatewayMemoryScope(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "destination project not found")
 		return
 	}
+	if _, ok = a.memoryCaller(w, r); !ok {
+		return
+	}
 	request := memory.MoveScopeRequest{TargetProject: target, BaseRevision: *wire.BaseRevision, Apply: wire.Apply}
 	response, err := memory.MoveScope(r.Context(), a.store, source, request)
 	if err != nil {
@@ -100,6 +103,9 @@ func (a *Gateway) moveGatewayMemory(w http.ResponseWriter, r *http.Request) {
 	}
 	if !found {
 		writeError(w, http.StatusNotFound, "destination project not found")
+		return
+	}
+	if _, ok = a.memoryCaller(w, r); !ok {
 		return
 	}
 	response, err := memory.Move(r.Context(), a.store, source, memory.MoveRequest{

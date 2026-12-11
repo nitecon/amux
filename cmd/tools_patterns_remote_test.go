@@ -17,6 +17,7 @@ import (
 )
 
 func TestStandalonePatternCommandsRealGateway(t *testing.T) {
+	clearWorkerBinding(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)

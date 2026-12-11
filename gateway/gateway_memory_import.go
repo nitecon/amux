@@ -16,6 +16,9 @@ func (a *Gateway) importCurrentMemories(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if request.Source, ok = a.memoryCaller(w, r); !ok {
+		return
+	}
 	response, err := memory.ImportCurrent(r.Context(), a.store, project, request)
 	if err != nil {
 		if errors.Is(err, memory.ErrImportRequest) {

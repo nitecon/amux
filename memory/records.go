@@ -373,15 +373,11 @@ func ForgetCurrent(ctx context.Context, gateway RecordTransport, project, id str
 	})
 }
 
-// recordPushSource forwards the record's existing gateway source metadata on
-// mutation because this command has no new authenticated agent attribution.
-// It preserves the recorded origin; it does not claim that origin edited the
-// record again.
+// recordPushSource forwards the record's existing client link fields on
+// mutation. The gateway records the authenticated caller of the mutation as
+// the source agent, so the previous agent and hostname are not forwarded.
 func recordPushSource(record storage.GatewayMemory) PushSource {
-	return PushSource{
-		AgentID: record.SourceAgentID, Hostname: record.SourceHostname,
-		ClientID: record.SourceClient, ClientVersion: record.SourceClientVersion,
-	}
+	return PushSource{ClientID: record.SourceClient, ClientVersion: record.SourceClientVersion}
 }
 
 func gatewayMemoryProvenance(value any) json.RawMessage {

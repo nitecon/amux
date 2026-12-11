@@ -20,6 +20,9 @@ type OKFCreateRequest struct {
 	Enrich          bool    `json:"enrich,omitempty"`
 	Agent           *string `json:"agent,omitempty"`
 	SourceFile      *string `json:"source_file,omitempty"`
+	// Source is the authenticated caller recorded on the written record. The
+	// gateway handler sets it; it is never read from the wire.
+	Source PushSource `json:"-"`
 }
 type OKFCreateResult struct {
 	GatewayMemoryID  string `json:"gateway_memory_id,omitempty"`
@@ -226,6 +229,8 @@ func CreateOrBootstrapOKF(ctx context.Context, store *storage.Store, project str
 		record.ConceptHash = &hash
 		record.OKF = envelope
 		record.Provenance = json.RawMessage(provenance)
+		record.SourceAgentID, record.SourceHostname = request.Source.AgentID, request.Source.Hostname
+		record.SourceClient, record.SourceClientVersion = request.Source.ClientID, request.Source.ClientVersion
 		record.UpdatedAt = now
 		if create {
 			record.CreatedAt = now

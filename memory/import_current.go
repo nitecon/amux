@@ -17,6 +17,9 @@ type ImportCurrentRequest struct {
 	SourceNamespace string              `json:"source_namespace"`
 	SourceSHA256    string              `json:"source_sha256"`
 	Memories        []ImportCurrentItem `json:"memories"`
+	// Source is the authenticated caller recorded on records this import
+	// creates. The gateway handler sets it; it is never read from the wire.
+	Source PushSource `json:"-"`
 }
 
 type ImportCurrentItem struct {
@@ -226,7 +229,7 @@ func importCurrentItem(ctx context.Context, tx *storage.GatewayMemoryTx, project
 			return result, err
 		}
 		now := gatewayMemoryNow()
-		record = storage.GatewayMemory{ID: id, ProjectIdent: project, ServerRevision: revision, Content: item.Content, MemoryType: typ, Tags: cleanGatewayMemoryTags(item.Tags), ContentHash: memoryHash(item.Content), ClientCreatedAt: item.CreatedAt, ClientUpdatedAt: item.UpdatedAt, CreatedAt: now, UpdatedAt: now}
+		record = storage.GatewayMemory{ID: id, ProjectIdent: project, ServerRevision: revision, Content: item.Content, MemoryType: typ, Tags: cleanGatewayMemoryTags(item.Tags), ContentHash: memoryHash(item.Content), SourceAgentID: request.Source.AgentID, SourceHostname: request.Source.Hostname, ClientCreatedAt: item.CreatedAt, ClientUpdatedAt: item.UpdatedAt, CreatedAt: now, UpdatedAt: now}
 	}
 	if raw, ok := root[importProvenanceKey]; ok {
 		if json.Unmarshal(raw, &provenance) != nil || provenance.Kind != "agent-memory-import-v1" || provenance.Sources == nil {

@@ -11,7 +11,7 @@ import (
 func memoryFilterFlags(limit int) []cli.Flag {
 	return append(memoryScopeFlags(),
 		&cli.StringFlag{Name: "memory-type", Aliases: []string{"m"}, Usage: "Match memory type exactly"},
-		&cli.StringFlag{Name: "agent", Aliases: []string{"a"}, Usage: "Match the current memory's descriptive agent exactly"},
+		&cli.StringFlag{Name: "agent", Aliases: []string{"a"}, Usage: "Match the agent ID that last wrote the memory (or user), or its descriptive agent, exactly"},
 		&cli.StringFlag{Name: "tags", Aliases: []string{"t"}, Usage: "Require all comma-separated tags"},
 		&cli.IntFlag{Name: "limit", Aliases: []string{"k"}, Value: limit, Usage: "Maximum records; 0 means all"},
 	)

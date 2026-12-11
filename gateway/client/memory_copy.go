@@ -15,7 +15,7 @@ func (c *Client) CopyMemory(ctx context.Context, source string, req memory.CopyR
 		return nil, memory.ErrCopyRequest
 	}
 	var response memory.CopyResponse
-	if err := c.do(ctx, http.MethodPost, memoriesPath(source)+"/copy", req, nil, &response); err != nil {
+	if err := c.doWithHeaders(ctx, http.MethodPost, memoriesPath(source)+"/copy", req, memoryWriteHeaders(), &response); err != nil {
 		return nil, err
 	}
 	if response.SourceProject != source || response.ProjectIdent != req.TargetProject || response.DryRun != req.DryRun || response.Items == nil || response.Count != len(response.Items) {
