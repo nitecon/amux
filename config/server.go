@@ -31,6 +31,8 @@ type Server struct {
 	DiscordCategoryID         string       `yaml:"discord-category-id"`
 	ArtifactAuthEnforced      *bool        `yaml:"artifact-auth-enforced,omitempty"`
 	ArtifactBodySchemaEnabled *bool        `yaml:"artifact-body-schema-enabled,omitempty"`
+	// PrivilegedProjects lists the project IDs whose agents may run non-interactive sudo on opted-in devices.
+	PrivilegedProjects []string `yaml:"privileged-projects,omitempty"`
 }
 
 type GoogleConfig struct {
@@ -84,6 +86,9 @@ func (settings Server) Validate() error {
 	if _, _, err := net.SplitHostPort(settings.Listen); err != nil {
 		return errors.New("invalid listen address")
 	}
+	if err := validatePrivilegedProjects(settings.PrivilegedProjects); err != nil {
+		return fmt.Errorf("privileged-projects: %w", err)
+	}
 	return nil
 }
 
@@ -117,6 +122,7 @@ func DecodeServer(reader io.Reader) (Server, error) {
 		"discord-category-id":          &selected.DiscordCategoryID,
 		"artifact-auth-enforced":       &selected.ArtifactAuthEnforced,
 		"artifact-body-schema-enabled": &selected.ArtifactBodySchemaEnabled,
+		"privileged-projects":          &selected.PrivilegedProjects,
 	}
 	values, err := decodeServerFields(reader)
 	if err != nil {

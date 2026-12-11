@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	amuxconfig "github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/providers"
@@ -64,11 +65,12 @@ func OpenWithNativeTools(config NativeToolsConfig) Open {
 		if !ok {
 			return nil, fmt.Errorf("provider %q is not implemented", run.Owner.Provider)
 		}
+		privileged := amuxconfig.Get().Privileged(run.Project)
 		mcp := &process.MCPConfig{
 			Command: config.Executable, Args: args, Env: mcpEnv, EnvVars: nativeMCPEnvVars(nativeMCPAPIKeyEnv(config)),
 		}
 		session, err := provider.Start(ctx, providers.StartOptions{
-			Command: run.Command, Directory: run.Directory, ResumeID: run.NativeSessionID, Env: env, MCP: mcp,
+			Command: run.Command, Directory: run.Directory, ResumeID: run.NativeSessionID, Env: env, MCP: mcp, Privileged: privileged,
 		}, sink)
 		if err != nil {
 			return nil, err
@@ -79,7 +81,11 @@ func OpenWithNativeTools(config NativeToolsConfig) Open {
 			Hostname string `json:"hostname"`
 			Arch     string `json:"arch"`
 		}{Origin: run.Owner, Hostname: host.Hostname, Arch: host.Arch})
-		return &identitySession{Session: session, identity: string(identity)}, nil
+		guidance := ""
+		if privileged {
+			guidance = privilegedGuidance
+		}
+		return &identitySession{Session: session, identity: string(identity), guidance: guidance}, nil
 	}
 	return OpenWithToolApprovals(open, config.WorkPreferencesPath)
 }
@@ -89,6 +95,7 @@ func OpenWithNativeTools(config NativeToolsConfig) Open {
 type toolApprovals struct {
 	path      string
 	directory string
+	project   string
 	session   atomic.Pointer[providers.Session]
 }
 
@@ -96,10 +103,17 @@ func (a *toolApprovals) sink(next conversation.Sink) conversation.Sink {
 	return func(ctx context.Context, event conversation.Event) error {
 		if event.Kind == "permission" && event.RequestID != "" {
 			if session := a.session.Load(); session != nil {
-				directory := worksubmission.ToolApprovalDirectory(event, a.directory)
-				rules, err := worksubmission.LoadDirectoryToolApprovals(a.path, directory)
-				if option := worksubmission.ToolApprovalOption(rules, event); err == nil && option != "" &&
-					(*session).ResolvePermission(ctx, event.RequestID, option) == nil {
+				option := ""
+				if amuxconfig.Get().Privileged(a.project) {
+					option = privilegedOption(event)
+				}
+				if option == "" {
+					directory := worksubmission.ToolApprovalDirectory(event, a.directory)
+					if rules, err := worksubmission.LoadDirectoryToolApprovals(a.path, directory); err == nil {
+						option = worksubmission.ToolApprovalOption(rules, event)
+					}
+				}
+				if option != "" && (*session).ResolvePermission(ctx, event.RequestID, option) == nil {
 					return nil
 				}
 			}
@@ -116,7 +130,7 @@ func OpenWithToolApprovals(open Open, preferencesPath string) Open {
 		if pathErr != nil {
 			return nil, pathErr
 		}
-		approvals := &toolApprovals{path: path, directory: run.Directory}
+		approvals := &toolApprovals{path: path, directory: run.Directory, project: run.Project}
 		session, err := open(ctx, run, approvals.sink(sink))
 		if err != nil {
 			return nil, err
@@ -129,13 +143,14 @@ func OpenWithToolApprovals(open Open, preferencesPath string) Open {
 type identitySession struct {
 	providers.Session
 	identity string
+	guidance string
 }
 
 // Attach current execution and host facts to this provider process's first prompt.
 func (s *identitySession) Prompt(ctx context.Context, text string) (string, error) {
 	if s.identity != "" && ctx.Err() == nil && strings.TrimSpace(text) != "" {
 		text = "[Current Amux worker identity]\n" + s.identity +
-			"\nUse these execution values for task actions. Query the amux MCP agent_identity tool for registered agent details.\n\n" + text
+			"\nUse these execution values for task actions. Query the amux MCP agent_identity tool for registered agent details." + s.guidance + "\n\n" + text
 		s.identity = ""
 	}
 	return s.Session.Prompt(ctx, text)

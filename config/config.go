@@ -38,6 +38,10 @@ func LoadClientFleet(ctx context.Context, path string, gateway fleetSource, chec
 	if err != nil {
 		return err
 	}
+	selected.privileged, err = fleetPrivileged(ctx, gateway, selected.PrivilegedProjects)
+	if err != nil {
+		return err
+	}
 	return publishClient(selected, checks)
 }
 

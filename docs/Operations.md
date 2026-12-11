@@ -744,6 +744,97 @@ notifications are unavailable or suppressed. If the local client's approval
 stream fails, the banner shows “Approval notifications unavailable. Reconnecting
 to the local client…” while the desktop retries.
 
+### Privileged (sudo) execution
+
+Agents cannot run `sudo` by default. An operator can permit it for named
+projects so that operational work (restarting services, installing packages,
+reading root-owned logs) can be delegated to that project's agents. Three
+conditions must all hold, and each is set by a different party.
+
+1. The gateway lists the project in its server YAML. Restart the gateway to
+   apply a change.
+
+   ```yaml
+   privileged-projects:
+     - sre-ops
+   ```
+
+2. The device lists the same project in `~/.amux/device.yaml`. Reload or
+   restart the client to apply a change.
+
+   ```yaml
+   privileged_projects:
+     - sre-ops
+   ```
+
+3. The host's own sudoers policy lets the account that runs the Amux client
+   run the command without a password. The machine owner installs that rule;
+   Amux does not create or change it. Prefer naming the commands over `ALL`,
+   and edit the file with `visudo -f` so a syntax error cannot lock sudo.
+
+   ```
+   # /etc/sudoers.d/amux-sre
+   amuxworker ALL=(root) NOPASSWD: /usr/bin/systemctl, /usr/bin/journalctl
+   ```
+
+Both lists hold exact project IDs. There is no wildcard and no fleet-wide
+switch: an entry that is empty or contains `*` is rejected when the file is
+loaded. The device list can only narrow the gateway's list. A device that lists
+no project never runs a privileged command and does not ask the gateway for
+its list. A device that lists a project requires a gateway that serves
+`GET /v1/privileged-projects`; against an older gateway the fleet policy load
+fails, so startup stops with that error and a reload keeps the previous
+settings.
+
+For an enabled project on an opted-in device, Amux changes three things when it
+starts a provider session, and nothing else.
+
+- It asks the provider to send approval requests to Amux. Claude is started
+  with `--permission-prompt-tool stdio`; for Codex, Amux answers approval
+  requests that also offer a structured decision such as a saved policy
+  amendment (it never selects that decision).
+- It approves, once per request, a request to run a single command of the
+  form `sudo -n COMMAND`, including the provider's `/bin/bash -lc 'sudo -n
+  COMMAND'` wrapper. A command that chains, pipes, redirects or expands
+  (`; & | < > $`, backticks, line breaks) is never approved this way, and
+  neither is `sudo` without `-n`. For Codex the approved request runs that one
+  command outside the Codex sandbox, which is required because the sandbox
+  sets the kernel `no_new_privs` flag and sudo refuses to run under it. The
+  sandbox mode itself is unchanged.
+- It tells the agent, in the first prompt, to use that command form.
+
+Every other approval request in that session follows the saved
+[tool approval rules](#tool-approval-rules) or waits for the user. Sessions for
+any other project, and all sessions on a device without the opt-in, start
+exactly as before. The setting is read when a provider session starts, and the
+approval is checked against the current settings for each request, so removing
+a project stops approvals at the next reload.
+
+Amux never stores, asks for, or forwards a password. `sudo -n` fails instead of
+prompting, so a command the sudoers policy does not allow without a password is
+refused by sudo and the agent sees that error. Codex must use an approval
+policy that lets it ask (such as `on-request`); with `approval_policy =
+"never"` it cannot request the escalation.
+
+Each privileged command is an ordinary tool call in the conversation
+transcript, recorded with the agent identity and execution origin that ran it.
+Export it with `amux conversation export` (see
+[Server transcripts and agent sessions](#server-transcripts-and-agent-sessions)).
+The host's sudo log (`journalctl _COMM=sudo`) records the same commands
+independently.
+
+Risks to weigh before enabling a project:
+
+- Anything that can direct the project's agents can run what sudoers allows:
+  task text, repository content, fetched pages, or messages from other
+  projects. A broad rule such as `NOPASSWD: ALL` gives those inputs root on
+  the host. Keep the sudoers rule to the commands the work needs.
+- Amux approves the command form, not its intent. `sudo -n sh -c '...'` or an
+  editor or pager allowed in sudoers is a root shell. The sudoers file is the
+  only limit on what runs.
+- Enable it only on hosts dedicated to that operational work, and review the
+  transcript for the project's conversations.
+
 ### Go desktop milestone check · 2026-11-22
 
 These checks record implementation evidence, not release sign-off. Keep the

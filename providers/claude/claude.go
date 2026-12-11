@@ -26,6 +26,8 @@ type Config struct {
 	MCP                 *process.MCPConfig
 	OpenTimeout         time.Duration
 	CancelTimeout       time.Duration
+	// Privileged routes permission prompts to Amux instead of denying them.
+	Privileged bool
 }
 
 // ErrMissingSession identifies a failed resume of the requested native session.
@@ -98,6 +100,10 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 	}
 	command = appendMCPConfig(command, config.MCP)
 	command = append(command, "--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host")
+	if config.Privileged {
+		// Without a prompt tool the CLI denies every command that needs approval.
+		command = append(command, "--permission-prompt-tool", "stdio")
+	}
 	resumeID := config.ResumeID
 	if config.ResumeID != "" {
 		command = append(command, "--resume", config.ResumeID)

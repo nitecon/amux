@@ -27,6 +27,9 @@ type StartOptions struct {
 	ResumeID  string
 	Env       []string
 	MCP       *process.MCPConfig
+	// Privileged marks a project permitted to run non-interactive sudo. The
+	// provider then sends its approval requests to Amux, which can approve them.
+	Privileged bool
 }
 
 // Preferences are optional provider-specific launch preferences.

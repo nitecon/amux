@@ -28,6 +28,8 @@ type Config struct {
 	DeveloperInstructions      string
 	MCP                        *process.MCPConfig
 	OpenTimeout, CancelTimeout time.Duration
+	// Privileged accepts approval requests that also offer structured decisions.
+	Privileged bool
 }
 type turn struct {
 	id       string
@@ -46,6 +48,7 @@ type permission struct {
 }
 type Session struct {
 	ctx            context.Context
+	privileged     bool
 	peer           *rpc.Peer
 	process        *process.Process
 	sink           conversation.Sink
@@ -85,7 +88,7 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	s := &Session{ctx: ctx, sink: sink, id: config.ResumeID, pending: map[string]permission{}, cancelTimeout: timeout, process: child}
+	s := &Session{ctx: ctx, privileged: config.Privileged, sink: sink, id: config.ResumeID, pending: map[string]permission{}, cancelTimeout: timeout, process: child}
 	s.peer = rpc.New(ctx, child, rpc.Options{OmitVersion: true}, s.handle)
 	fail := func(err error) (*Session, error) { s.Close(); return nil, child.Diagnostics(err) }
 	timeout = config.OpenTimeout

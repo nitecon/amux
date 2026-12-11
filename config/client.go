@@ -36,6 +36,10 @@ type Client struct {
 	ExcludedProjects   map[string]bool   `yaml:"excluded_projects,omitempty"`
 	ProjectURLs        []string          `yaml:"project_urls"`
 	Providers          []string          `yaml:"providers,omitempty"`
+	// PrivilegedProjects is this device's opt-in to privileged execution. It takes
+	// effect only for projects the gateway also lists; see Privileged.
+	PrivilegedProjects []string `yaml:"privileged_projects,omitempty"`
+	privileged         []string
 }
 
 func DefaultClientPath() (string, error) {
@@ -129,6 +133,9 @@ func (config Client) Validate() error {
 			return fmt.Errorf("duplicate project URL %q", url)
 		}
 		remotes[remote] = true
+	}
+	if err := validatePrivilegedProjects(config.PrivilegedProjects); err != nil {
+		return fmt.Errorf("privileged_projects: %w", err)
 	}
 	seen := make(map[string]bool)
 	for _, provider := range config.Providers {

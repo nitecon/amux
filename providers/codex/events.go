@@ -257,7 +257,13 @@ func (s *Session) request(ctx context.Context, p *rpc.Peer, message rpc.Message)
 		for _, raw := range allowed {
 			var decision string
 			if json.Unmarshal(raw, &decision) != nil {
-				return unsupported()
+				// Structured decisions such as acceptWithExecpolicyAmendment also change
+				// saved Codex policy. Amux never offers them; a privileged project keeps
+				// the plain choices so its escalation request can still be answered.
+				if !s.privileged {
+					return unsupported()
+				}
+				continue
 			}
 			var name, kind string
 			switch decision {

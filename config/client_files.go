@@ -32,6 +32,7 @@ type clientDevice struct {
 	ExcludedProjects   map[string]bool   `yaml:"excluded_projects,omitempty"`
 	ProjectURLs        []string          `yaml:"project_urls,omitempty"`
 	Providers          *[]string         `yaml:"providers,omitempty"`
+	PrivilegedProjects []string          `yaml:"privileged_projects,omitempty"`
 }
 
 func readClientFile(path string, target any) error {
@@ -75,6 +76,7 @@ func readClientFiles(path string) (Client, error) {
 		WorkPreferences: device.WorkPreferences, ProjectsDirectory: device.ProjectsDirectory,
 		WorktreesDirectory: device.WorktreesDirectory, MaxRepositoryBytes: device.MaxRepositoryBytes,
 		Projects: device.Projects, ExcludedProjects: device.ExcludedProjects, ProjectURLs: device.ProjectURLs,
+		PrivilegedProjects: device.PrivilegedProjects,
 	}
 	if device.Providers != nil {
 		settings.Providers = *device.Providers
@@ -89,6 +91,7 @@ func splitClient(settings Client) (clientConnection, clientDevice) {
 		WorkPreferences: settings.WorkPreferences, ProjectsDirectory: settings.ProjectsDirectory,
 		WorktreesDirectory: settings.WorktreesDirectory, MaxRepositoryBytes: settings.MaxRepositoryBytes,
 		Projects: settings.Projects, ExcludedProjects: settings.ExcludedProjects, ProjectURLs: settings.ProjectURLs,
+		PrivilegedProjects: settings.PrivilegedProjects,
 	}
 	if settings.Providers != nil {
 		deviceSettings.Providers = &settings.Providers

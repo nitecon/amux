@@ -72,7 +72,7 @@ func startAntigravity(ctx context.Context, options StartOptions, sink conversati
 
 func startClaude(ctx context.Context, options StartOptions, sink conversation.Sink) (Session, error) {
 	session, err := claude.Start(ctx, claude.Config{
-		Command: options.Command, Directory: options.Directory, ResumeID: options.ResumeID, Env: options.Env, MCP: options.MCP,
+		Command: options.Command, Directory: options.Directory, ResumeID: options.ResumeID, Env: options.Env, MCP: options.MCP, Privileged: options.Privileged,
 	}, sink)
 	if err != nil {
 		return nil, err
@@ -82,7 +82,7 @@ func startClaude(ctx context.Context, options StartOptions, sink conversation.Si
 
 func startCodex(ctx context.Context, options StartOptions, sink conversation.Sink) (Session, error) {
 	config := codex.Config{
-		Command: options.Command, Directory: options.Directory, ResumeID: options.ResumeID, Env: options.Env, MCP: options.MCP,
+		Command: options.Command, Directory: options.Directory, ResumeID: options.ResumeID, Env: options.Env, MCP: options.MCP, Privileged: options.Privileged,
 	}
 	config.DeveloperInstructions = codexInstructions(ctx, options)
 	session, err := codex.Start(ctx, config, sink)

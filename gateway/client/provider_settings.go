@@ -55,3 +55,17 @@ func (c *Client) SetProviderEnabled(ctx context.Context, id string, enabled bool
 	}
 	return &storage.ProviderSetting{ID: id, Enabled: enabled}, response.ReleasedTasks, nil
 }
+
+// PrivilegedProjects reads the projects the gateway permits to run non-interactive sudo.
+func (c *Client) PrivilegedProjects(ctx context.Context) ([]string, error) {
+	var response struct {
+		Projects *[]string `json:"projects"`
+	}
+	if err := c.do(ctx, "GET", "/v1/privileged-projects", nil, nil, &response); err != nil {
+		return nil, err
+	}
+	if response.Projects == nil {
+		return nil, fmt.Errorf("invalid gateway privileged projects response")
+	}
+	return *response.Projects, nil
+}
