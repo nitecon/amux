@@ -229,8 +229,7 @@ func CreateOrBootstrapOKF(ctx context.Context, store *storage.Store, project str
 		record.ConceptHash = &hash
 		record.OKF = envelope
 		record.Provenance = json.RawMessage(provenance)
-		record.SourceAgentID, record.SourceHostname = request.Source.AgentID, request.Source.Hostname
-		record.SourceClient, record.SourceClientVersion = request.Source.ClientID, request.Source.ClientVersion
+		request.Source.stamp(&record)
 		record.UpdatedAt = now
 		if create {
 			record.CreatedAt = now

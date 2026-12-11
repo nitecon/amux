@@ -91,13 +91,22 @@ func readAgentAttribution(ctx context.Context, q queryer, project string, origin
 	return checkedAttribution(ctx, identity, origin, err)
 }
 
-// AgentForSession resolves the durable identity of an agent session in whichever
-// project registered it. An enrolled request must come from the machine which
-// registered that session. It returns nil for an unregistered session on an
-// unenrolled connection.
-func (s *Store) AgentForSession(ctx context.Context, origin agent.Origin) (*agent.Attribution, error) {
-	identity, err := readSessionAgent(ctx, s.db, origin)
-	return checkedAttribution(ctx, identity, origin, err)
+// AgentForAction validates a mutation by a native execution outside the task
+// routes with the check task mutations use, in the project which registered
+// the session. A conversation, when the execution names one, fences the check
+// to that conversation's current owner as task tools do. It returns nil for an
+// unregistered session on an unenrolled connection.
+func (s *Store) AgentForAction(ctx context.Context, origin agent.Origin, conversation string) (*agent.Attribution, error) {
+	if conversation != "" {
+		identity, err := readSessionAgent(ctx, s.db, origin)
+		if err != nil {
+			return nil, err
+		}
+		if identity != nil {
+			ctx = WithConversationFence(ctx, identity.Project, conversation)
+		}
+	}
+	return readActionAttribution(ctx, s.db, origin)
 }
 
 func readSessionAgent(ctx context.Context, q queryer, origin agent.Origin) (*agent.Registered, error) {

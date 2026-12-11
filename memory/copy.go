@@ -131,8 +131,7 @@ func Copy(ctx context.Context, store *storage.Store, source string, req CopyRequ
 			if err != nil {
 				return err
 			}
-			copied.SourceAgentID, copied.SourceHostname = req.Source.AgentID, req.Source.Hostname
-			copied.SourceClient, copied.SourceClientVersion = req.Source.ClientID, req.Source.ClientVersion
+			req.Source.stamp(&copied)
 			if req.DryRun {
 				result.Items = append(result.Items, CopyItem{SourceID: record.ID})
 				continue

@@ -49,19 +49,26 @@ type Client struct {
 	http      *http.Client
 	clusterID string
 	nodeID    string
-	// caller is the bound agent sent on requests that name no other origin.
-	caller *agent.Origin
+	// caller is the bound agent sent on requests that name no other origin,
+	// with the conversation it runs in, if any.
+	caller       *agent.Origin
+	conversation string
 }
 
 // WithCaller returns a client whose requests carry origin as the caller
-// identity unless a call names its own. An absent or incomplete origin leaves
-// the caller unset, so the gateway attributes the request to the human caller.
-func (c *Client) WithCaller(origin *agent.Origin) *Client {
+// identity, and the conversation it runs in when it has one, unless a call
+// names its own origin. An absent or incomplete origin leaves the caller unset,
+// so the gateway attributes the request to the human caller.
+func (c *Client) WithCaller(origin *agent.Origin, conversation string) *Client {
 	if c == nil {
 		return nil
 	}
 	copy := *c
 	copy.caller, _ = agent.NormalizeOrigin(origin)
+	copy.conversation = ""
+	if copy.caller != nil {
+		copy.conversation = conversation
+	}
 	return &copy
 }
 
@@ -129,6 +136,9 @@ func (c *Client) headers(origin *agent.Origin) http.Header {
 	}
 	if origin == nil {
 		origin = c.caller
+		if c.conversation != "" {
+			h.Set("X-Agent-Conversation-Id", c.conversation)
+		}
 	}
 	if origin != nil {
 		h.Set("X-Agent-Session-Id", origin.SessionID)

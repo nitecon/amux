@@ -299,7 +299,7 @@ func configuredGateway() (*gatewayclient.Client, error) {
 	}
 	// Every gateway command carries the caller: the bound worker when there
 	// is one, otherwise the human caller of this enrolled device.
-	return client.WithCaller(tools.BoundOrigin()), nil
+	return client.WithCaller(tools.BoundCaller()), nil
 }
 
 func exactArguments(cmd *cli.Command, count int) error {

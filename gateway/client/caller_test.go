@@ -19,7 +19,7 @@ func TestWithCallerAttachesTheBoundOriginToUnattributedCalls(t *testing.T) {
 		if session != "" && (r.Header.Get("X-Agent-Instance-Id") != origin.InstanceID || r.Header.Get("X-Agent-Provider") != "claude" || r.Header.Get("X-Agent-OS") != "linux") {
 			t.Errorf("incomplete origin: %v", r.Header)
 		}
-		sessions = append(sessions, session)
+		sessions = append(sessions, session+r.Header.Get("X-Agent-Conversation-Id"))
 		switch r.URL.Path {
 		case "/v1/patterns":
 			author := "user"
@@ -36,14 +36,14 @@ func TestWithCallerAttachesTheBoundOriginToUnattributedCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bound := plain.WithCaller(&origin)
+	bound := plain.WithCaller(&origin, "cccccccc-cccc-4ccc-8ccc-cccccccccccc")
 	ctx := context.Background()
-	for _, client := range []*Client{plain, bound, plain.WithCaller(nil), plain.WithCaller(&agent.Origin{SessionID: "incomplete"})} {
+	for _, client := range []*Client{plain, bound, plain.WithCaller(nil, ""), plain.WithCaller(&agent.Origin{SessionID: "incomplete"}, "ignored")} {
 		if _, err := client.SearchMemories(ctx, "demo", memory.SearchFilters{}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if fmt.Sprint(sessions) != fmt.Sprint([]string{"", origin.SessionID, "", ""}) {
+	if fmt.Sprint(sessions) != fmt.Sprint([]string{"", origin.SessionID + "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "", ""}) {
 		t.Fatalf("sessions=%q", sessions)
 	}
 	created, err := bound.CreateStandalonePattern(ctx, PatternCreate{Title: "P", Body: "one"}, nil)

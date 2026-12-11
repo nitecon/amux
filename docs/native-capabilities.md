@@ -221,13 +221,22 @@ item receipts, with no automatic retry. Global scope uses `--scope global`.
 Every memory request carries its caller. A bound worker or bound MCP session
 sends its native agent identity in the same `X-Agent-*` origin headers the task
 tools use; a plain terminal on an enrolled device sends none and is the human
-caller of that device. The gateway resolves the origin to the registered agent
-(an enrolled machine may only name sessions it registered) and records the
-writer in `source_agent_id`: the agent ID that `agent_identity` reports, or
-`user` for the human caller, with the machine name in `source_hostname`. A
-store, update, forget, OKF write, copy or import records its caller; a move
-keeps the record's recorded writer. Reads carry the caller but record nothing,
-and are authorized exactly as before. The gateway-backed `amux tools` commands
+caller of that device. The gateway validates a write by a bound agent with the
+same execution check as a task mutation: the session must be registered by the
+calling enrolled machine and the exact instance must be live, so a stale
+instance cannot write. A session that runs in a conversation also sends
+`X-Agent-Conversation-Id` (the worker exports it as
+`AMUX_AGENT_CONVERSATION_ID`), which fences the check to that conversation's
+current owner as task tools do; a fleet chat whose provider instance was
+rotated writes through it. The writer is recorded in `source_agent_id`: the
+agent ID that `agent_identity` reports, or `user` for the human caller, with
+the machine name in `source_hostname`. A store, update, forget, OKF write,
+copy, move, or an import that creates or changes a record, records its caller;
+previews and unchanged retries record nothing. Reads carry the caller, record
+nothing and are not subject to the write check. On an enrolled gateway every
+request that names an instance is refused with 403 when that instance belongs
+to another enrolled node; this existing rule now also covers memory and tools
+reads sent with a binding copied from another machine. The gateway-backed `amux tools` commands
 (`session --peers`, `comms list`, `patterns publish/check/use`, `sync`, and the
 index, knowledge and OKF commands when they reach the gateway) attach the
 caller the same way.

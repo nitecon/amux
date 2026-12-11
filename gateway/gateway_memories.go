@@ -10,11 +10,16 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/memory"
 )
 
 const gatewayMemoryOKFCapability = "okf-markdown-v1"
+
+// conversationHeader names the conversation of a bound execution on requests
+// whose path does not.
+const conversationHeader = "X-Agent-Conversation-Id"
 
 func (a *Gateway) registerGatewayMemoryReadRoutes(mux *http.ServeMux) {
 	a.registerGatewayMemoryMoveRoutes(mux)
@@ -77,10 +82,11 @@ func (a *Gateway) pushGatewayMemories(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, response)
 }
 
-// memoryCaller attributes a memory request. Complete X-Agent origin headers
-// name a bound agent, resolved to its registered identity; an enrolled machine
-// may only name sessions it registered. A request without them comes from the
-// human caller, recorded as "user" like human task comments.
+// memoryCaller attributes a memory write. Complete X-Agent origin headers name
+// a bound agent, validated like a task mutation and resolved to its registered
+// identity; X-Agent-Conversation-Id names the conversation that fences it. A
+// request without an origin comes from the human caller, recorded as "user"
+// like human task comments.
 func (a *Gateway) memoryCaller(w http.ResponseWriter, r *http.Request) (memory.PushSource, bool) {
 	origin, err := agentOrigin(r.Header)
 	if err != nil {
@@ -89,7 +95,12 @@ func (a *Gateway) memoryCaller(w http.ResponseWriter, r *http.Request) (memory.P
 	}
 	id := "user"
 	if origin != nil {
-		attribution, err := a.store.AgentForSession(r.Context(), *origin)
+		conversation := strings.TrimSpace(r.Header.Get(conversationHeader))
+		if conversation != "" && uuid.Validate(conversation) != nil {
+			writeError(w, http.StatusBadRequest, "invalid "+conversationHeader)
+			return memory.PushSource{}, false
+		}
+		attribution, err := a.store.AgentForAction(r.Context(), *origin, conversation)
 		if err != nil {
 			taskError(w, err)
 			return memory.PushSource{}, false
