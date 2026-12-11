@@ -16,7 +16,7 @@ func reviewBodyFlags() []cli.Flag {
 	return []cli.Flag{&cli.StringFlag{Name: "body"}, &cli.StringFlag{Name: "body-file"}, &cli.StringFlag{Name: "body-format", Value: "markdown"}}
 }
 func reviewSetFlags() []cli.Flag {
-	return []cli.Flag{&cli.StringFlag{Name: "read-set"}, &cli.StringFlag{Name: "read-set-file"}}
+	return []cli.Flag{&cli.StringFlag{Name: "read-set", Usage: "Read-set JSON; pass_2 and synthesis require at least one contribution ID in a contributions array"}, &cli.StringFlag{Name: "read-set-file", Usage: "File containing read-set JSON (alternative to --read-set)"}}
 }
 func reviewMutationFlags(workflow bool) []cli.Flag {
 	flags := []cli.Flag{&cli.StringFlag{Name: "project"}, &cli.StringFlag{Name: "agent-id"}, &cli.StringFlag{Name: "actor-display-name"}, &cli.StringFlag{Name: "idempotency-key"}}
@@ -52,14 +52,14 @@ func toolsReviewsCommand() *cli.Command {
 			flags = append(flags, reviewSetFlags()...)
 			flags = append(flags, &cli.StringFlag{Name: "reviewed-version-id"})
 			if entry.name == "contribute" {
-				flags = append(flags, &cli.StringFlag{Name: "phase", Required: true}, &cli.StringFlag{Name: "role"})
+				flags = append(flags, &cli.StringFlag{Name: "phase", Required: true, Usage: "Review phase: pass_1 or pass_2"}, &cli.StringFlag{Name: "role"})
 			} else {
 				flags = append(flags, &cli.BoolFlag{Name: "no-create-version"}, &cli.StringFlag{Name: "version-label"})
 			}
 		case "state":
-			flags = append(flags, &cli.StringFlag{Name: "lifecycle-state"}, &cli.StringFlag{Name: "review-state"}, &cli.StringFlag{Name: "note"})
+			flags = append(flags, &cli.StringFlag{Name: "lifecycle-state", Usage: "Lifecycle state: draft, active, superseded, or archived"}, &cli.StringFlag{Name: "review-state", Usage: "Review state: none, collecting_reviews, synthesizing, needs_user_decision, accepted, or rejected"}, &cli.StringFlag{Name: "note"})
 		case "contributions":
-			flags = append(flags, &cli.StringFlag{Name: "round-id"}, &cli.StringFlag{Name: "phase"}, &cli.StringFlag{Name: "role"}, &cli.StringFlag{Name: "reviewed-version-id"}, &cli.StringFlag{Name: "read-set-contains"})
+			flags = append(flags, &cli.StringFlag{Name: "round-id"}, &cli.StringFlag{Name: "phase", Usage: "Filter by contribution phase (e.g. pass_1 or pass_2)"}, &cli.StringFlag{Name: "role"}, &cli.StringFlag{Name: "reviewed-version-id"}, &cli.StringFlag{Name: "read-set-contains"})
 		}
 		commands = append(commands, &cli.Command{Name: entry.name, ArgsUsage: entry.args, Flags: flags, Action: func(ctx context.Context, cmd *cli.Command) error {
 			if err := exactArguments(cmd, entry.count); err != nil {
