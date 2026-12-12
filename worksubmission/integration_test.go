@@ -582,3 +582,61 @@ func TestExternalIntegrationEvaluatedOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestExternalIntegrationSkipsMismatchedRepository(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	store, client, repository, dbPath := integrationGateway(t, f)
+	author := agent.Origin{SessionID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", InstanceID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", Provider: "codex", OS: "linux"}
+	var ids []string
+	for i := range 2 {
+		task, err := store.InsertTask(ctx, storage.TaskInsert{Project: "demo", Title: fmt.Sprintf("Task %d", i), Reporter: "test"}, &author)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.TransitionTask(ctx, "demo", task.ID, "in_progress", &author); err != nil {
+			t.Fatal(err)
+		}
+		branch := "amux/" + task.ID
+		f.git(t, f.root, "checkout", "-B", branch, "main")
+		f.git(t, f.root, "push", "-u", "origin", branch)
+		if _, err := store.BindTaskCheckout(ctx, "demo", task.ID, storage.TaskCheckoutBinding{Repository: repository, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true}, &author); err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("task%d.txt", i)
+		write(t, filepath.Join(f.root, name), "submitted\n")
+		if _, err := SubmitTask(ctx, client, Input{Project: "demo", TaskID: task.ID, Root: f.root, Message: "Submit " + name, Paths: []string{name}, Origin: &author}, ""); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, task.ID)
+	}
+	slices.Sort(ids)
+	mismatched, matching := ids[0], ids[1]
+
+	// Publish both submissions to the target outside amux.
+	f.git(t, f.root, "checkout", "main")
+	for _, id := range ids {
+		f.git(t, f.root, "merge", "--no-edit", "origin/amux/"+id)
+	}
+	f.git(t, f.root, "push", "origin", "HEAD:refs/heads/main")
+
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.ExecContext(ctx, "UPDATE task_checkout_bindings SET repository=? WHERE task_id=?", "example.invalid/other/project", mismatched); err != nil {
+		t.Fatal(err)
+	}
+
+	err = ReconcileExternalIntegrations(ctx, client, "demo", f.root)
+	if err == nil || !strings.Contains(err.Error(), "example.invalid/other/project") {
+		t.Fatalf("expected the mismatched candidate to be reported: %v", err)
+	}
+	if task, err := client.Task(ctx, "demo", matching); err != nil || task.MergedCommit == "" {
+		t.Fatalf("matching candidate was not recorded after a mismatch: %+v %v", task, err)
+	}
+	if task, err := client.Task(ctx, "demo", mismatched); err != nil || task.MergedCommit != "" {
+		t.Fatalf("mismatched candidate was recorded: %+v %v", task, err)
+	}
+}
