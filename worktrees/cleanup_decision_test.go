@@ -3,6 +3,7 @@ package worktrees_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/google/uuid"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,9 +27,17 @@ const (
 // cleanupQuestions records which task each cleanup question was asked on and
 // whether it carried an agent origin.
 type cleanupQuestions struct {
-	mu     sync.Mutex
-	tasks  []string
-	agents int
+	mu       sync.Mutex
+	tasks    []string
+	ids      []string
+	resolved []string
+	agents   int
+}
+
+func (q *cleanupQuestions) resolutions() []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return append([]string(nil), q.resolved...)
 }
 
 func (q *cleanupQuestions) asked() []string {
@@ -54,9 +63,17 @@ func closedTaskGateway(t *testing.T) (*gatewayclient.Client, *cleanupQuestions) 
 			if r.Header.Get("X-Agent-Session-Id") != "" {
 				questions.agents++
 			}
+			id := uuid.NewString()
+			questions.ids = append(questions.ids, id)
 			questions.mu.Unlock()
 			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{}`))
+			_ = json.NewEncoder(w).Encode(storage.TaskQuestion{ID: id})
+		case strings.HasSuffix(r.URL.Path, "/resolve") && r.Method == http.MethodPost:
+			questions.mu.Lock()
+			parts := strings.Split(r.URL.Path, "/")
+			questions.resolved = append(questions.resolved, parts[len(parts)-4]+"/"+parts[len(parts)-2])
+			questions.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
 		case strings.HasSuffix(r.URL.Path, "/checkout-binding"):
 			_, _ = w.Write([]byte("null"))
 		default:
@@ -150,6 +167,9 @@ func TestCleanupAtLimitDecidesForItselfAndAsksOncePerWorktree(t *testing.T) {
 	if questions.agents != 0 {
 		t.Error("cleanup question was asked as the running agent")
 	}
+	if resolved := questions.resolutions(); len(resolved) != 0 {
+		t.Errorf("questions resolved without a removed asked-about worktree: %v", resolved)
+	}
 
 	// The in-use worktree goes silently once its execution ends.
 	_ = lease.Close()
@@ -174,7 +194,8 @@ func TestCleanupAtLimitDecidesForItselfAndAsksOncePerWorktree(t *testing.T) {
 		t.Errorf("questions after the worktree changed: %v, want one more on %s", asked, taskUnpublished)
 	}
 
-	// Publishing the work lets cleanup finish without another question.
+	// Publishing the work without answering lets cleanup finish without another
+	// question and resolves the questions that no longer have a worktree.
 	runGitTest(t, unpublished, "push", "origin", "amux/"+taskUnpublished)
 	if err := checkouts.Cleanup(ctx, options); err != nil {
 		t.Fatal(err)
@@ -184,6 +205,17 @@ func TestCleanupAtLimitDecidesForItselfAndAsksOncePerWorktree(t *testing.T) {
 	}
 	if asked := questions.asked(); len(asked) != 2 {
 		t.Errorf("questions after publishing: %v, want still two", asked)
+	}
+	// Removal resolves both questions asked about this worktree and nothing else.
+	want := []string{taskUnpublished + "/" + questions.ids[0], taskUnpublished + "/" + questions.ids[1]}
+	if resolved := questions.resolutions(); strings.Join(resolved, ",") != strings.Join(want, ",") {
+		t.Errorf("resolved questions %v, want %v", resolved, want)
+	}
+	if err := checkouts.Cleanup(ctx, options); err != nil {
+		t.Fatal(err)
+	}
+	if resolved := questions.resolutions(); len(resolved) != 2 {
+		t.Errorf("questions resolved again on a later pass: %v", resolved)
 	}
 }
 

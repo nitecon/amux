@@ -227,7 +227,11 @@ holds uncommitted changes, an unfinished Git operation, or commits that exist
 nowhere else. Ask that question once, on the worktree's own closed task, as an
 Amux housekeeping question with no agent origin, so no running task waits on
 it. A marker in the worktree's Git directory records the asked head and status;
-Amux keeps the worktree and asks again only after either changes. With
+Amux keeps the worktree and asks again only after either changes. The marker
+also keeps the IDs of the questions asked about the worktree; once the user
+publishes or discards the work and cleanup removes the worktree, Amux resolves
+exactly those questions with a system comment and leaves other questions open.
+With
 zero configured slots, completion cleanup still applies. Open tasks, User review
 tasks and parents with open descendants are preserved even under disk pressure.
 Execution and Git locks and an unreachable remote are temporary: retain the

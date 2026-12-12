@@ -283,6 +283,12 @@ func (c *Client) AskTaskQuestion(ctx context.Context, project, id, question stri
 	return result, err
 }
 
+// ResolveHousekeepingQuestion closes an Amux housekeeping question on a task
+// after its subject, such as a cleanup worktree, no longer exists.
+func (c *Client) ResolveHousekeepingQuestion(ctx context.Context, project, taskID, questionID string) error {
+	return c.do(ctx, "POST", taskPath(project)+"/"+url.PathEscape(taskID)+"/questions/"+url.PathEscape(questionID)+"/resolve", nil, nil, nil)
+}
+
 // OpenTaskQuestions lists unanswered agent questions across all projects.
 func (c *Client) OpenTaskQuestions(ctx context.Context) ([]storage.TaskQuestion, error) {
 	return c.OpenProjectTaskQuestions(ctx, "")

@@ -230,3 +230,29 @@ func resolveCheckoutQuestions(ctx context.Context, tx *sql.Tx, id string) (sql.R
  WHERE task_id=? AND answered_at IS NULL AND origin_json IS NOT NULL AND json_array_length(options_json)=0
  AND question GLOB ?`, time.Now().UnixMilli(), id, checkoutQuestionPrefix+"?*"+checkoutQuestionSuffix)
 }
+
+// ResolveHousekeepingQuestion closes one unanswered Amux housekeeping question
+// whose subject no longer exists, such as a cleanup question about a removed
+// worktree. Only an originless question on the given task is affected, and a
+// question that is already closed is left unchanged.
+func (s *Store) ResolveHousekeepingQuestion(ctx context.Context, project, taskID, questionID string) error {
+	return s.taskMutation(ctx, nil, func(tx *sql.Tx, _ *agent.Origin) error {
+		t, err := readTask(ctx, tx, project, taskID)
+		if err != nil {
+			return err
+		}
+		if t == nil {
+			return ErrTaskNotFound
+		}
+		var open bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM task_questions WHERE id=? AND task_id=? AND origin_json IS NULL AND answered_at IS NULL)", questionID, taskID).Scan(&open); err != nil || !open {
+			return err
+		}
+		comment, err := insertTaskComment(ctx, tx, taskID, "amux", "system", "Amux removed the worktree this question was about, so it no longer needs an answer.", nil, nil)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE task_questions SET answered_at=?,answer_comment_id=? WHERE id=? AND task_id=? AND origin_json IS NULL AND answered_at IS NULL", comment.CreatedAt, comment.ID, questionID, taskID)
+		return err
+	})
+}

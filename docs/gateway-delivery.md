@@ -212,6 +212,10 @@ HTTP API routes for questions:
   `question_id` for user comments only (agent origin headers or non-user
   `author_type` are rejected) to quote the question and close that open
   question.
+- `POST /v1/projects/{ident}/tasks/{id}/questions/{question}/resolve`: close
+  one unanswered Amux housekeeping question (no agent origin) on the task after
+  its subject no longer exists, such as a removed cleanup worktree. Agent origin
+  headers are rejected; agent questions and closed questions are unchanged.
 
 ## User review
 

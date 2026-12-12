@@ -29,6 +29,7 @@ type CleanupClient interface {
 	BeginTaskBranchRetirement(context.Context, string, string, string, string) (*storage.TaskBranchRetirement, error)
 	FinishTaskBranchRetirement(context.Context, string, string, string, string, bool) error
 	AskTaskQuestion(context.Context, string, string, string, []string, *agent.Origin) (json.RawMessage, error)
+	ResolveHousekeepingQuestion(context.Context, string, string, string) error
 }
 
 // CleanupOptions contains host and gateway state used only during cleanup.
@@ -260,10 +261,18 @@ func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions,
 		return false, "", err
 	}
 	if reason == "" {
+		asked := askedCleanupQuestions(ctx, path)
 		if _, err := cleanupGit(ctx, w.directory, "worktree", "remove", "--", path); err != nil {
 			return false, "", err
 		}
-		return true, "", nil
+		// The questions asked about this worktree no longer have a subject.
+		var errs []error
+		for _, id := range asked {
+			if err := options.Client.ResolveHousekeepingQuestion(ctx, options.Project, task.ID, id); err != nil {
+				errs = append(errs, fmt.Errorf("resolve cleanup question %s: %w", id, err))
+			}
+		}
+		return true, "", errors.Join(errs...)
 	}
 	if pressure {
 		err = askCleanupQuestion(ctx, options, *task, path, reason)
@@ -347,20 +356,23 @@ func candidateNote(task storage.Task, path, reason string) string {
 
 // askCleanupQuestion asks once, on the worktree's own closed task, about local
 // work that only the user can decide on. A marker in the worktree's Git
-// directory remembers the asked state, so the question repeats only after the
-// head or the working-tree status changes.
+// directory remembers the asked state on its first line, so the question
+// repeats only after the head or the working-tree status changes. The
+// following lines keep the IDs of the questions asked about this worktree so
+// cleanup can resolve them once the worktree is removed.
 func askCleanupQuestion(ctx context.Context, options CleanupOptions, task storage.Task, path, reason string) error {
 	head, err := cleanupGit(ctx, path, "rev-parse", "HEAD")
 	if err != nil {
 		return err
 	}
-	marker, err := cleanupGit(ctx, path, "rev-parse", "--path-format=absolute", "--git-path", "amux-cleanup-question")
+	marker, err := cleanupQuestionMarker(ctx, path)
 	if err != nil {
 		return err
 	}
 	fingerprint := sha256.Sum256([]byte(head + "\n" + reason))
 	encoded := hex.EncodeToString(fingerprint[:])
-	if previous, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(previous)) == encoded {
+	previous, asked := readCleanupMarker(marker)
+	if previous == encoded {
 		return nil
 	}
 	if len(reason) > 2000 {
@@ -368,11 +380,53 @@ func askCleanupQuestion(ctx context.Context, options CleanupOptions, task storag
 	}
 	host, _ := os.Hostname()
 	question := fmt.Sprintf("Amux kept the worktree of this closed task on %s because it holds %s\nPath: %s\nPublish or discard that work and Amux removes the worktree on a later pass. Until the worktree changes, Amux keeps it and does not ask again.", host, reason, path)
-	if _, err := options.Client.AskTaskQuestion(ctx, options.Project, task.ID, question,
-		[]string{"Keep this worktree", "I will publish or discard the work"}, nil); err != nil {
+	raw, err := options.Client.AskTaskQuestion(ctx, options.Project, task.ID, question,
+		[]string{"Keep this worktree", "I will publish or discard the work"}, nil)
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(marker, []byte(encoded+"\n"), 0600)
+	var acknowledged storage.TaskQuestion
+	if json.Unmarshal(raw, &acknowledged) == nil && validQuestionID(acknowledged.ID) {
+		asked = append(asked, acknowledged.ID)
+	}
+	return os.WriteFile(marker, []byte(strings.Join(append([]string{encoded}, asked...), "\n")+"\n"), 0600)
+}
+
+func cleanupQuestionMarker(ctx context.Context, path string) (string, error) {
+	return cleanupGit(ctx, path, "rev-parse", "--path-format=absolute", "--git-path", "amux-cleanup-question")
+}
+
+// readCleanupMarker returns the asked-state fingerprint and the IDs of the
+// questions asked about the worktree.
+func readCleanupMarker(marker string) (string, []string) {
+	content, err := os.ReadFile(marker)
+	if err != nil {
+		return "", nil
+	}
+	lines := strings.Split(strings.TrimSpace(string(content)), "\n")
+	var ids []string
+	for _, line := range lines[1:] {
+		if validQuestionID(line) {
+			ids = append(ids, line)
+		}
+	}
+	return lines[0], ids
+}
+
+// askedCleanupQuestions lists the IDs of the cleanup questions asked about a
+// worktree. Read it before removal, which deletes the worktree's Git directory.
+func askedCleanupQuestions(ctx context.Context, path string) []string {
+	marker, err := cleanupQuestionMarker(ctx, path)
+	if err != nil {
+		return nil
+	}
+	_, ids := readCleanupMarker(marker)
+	return ids
+}
+
+func validQuestionID(value string) bool {
+	id, err := uuid.Parse(value)
+	return err == nil && id != uuid.Nil && id.String() == value
 }
 
 func (w *Worktrees) closedTree(ctx context.Context, options CleanupOptions, taskID string) (bool, error) {

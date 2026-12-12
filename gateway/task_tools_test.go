@@ -493,3 +493,81 @@ func TestGatewayHousekeepingQuestionOnlyOnClosedTask(t *testing.T) {
 		t.Fatalf("closed task changed by its housekeeping question: %+v, %v", detail, err)
 	}
 }
+
+// Removing a cleanup worktree resolves only the housekeeping question asked
+// about it; other open questions, including agent questions, stay listed.
+func TestGatewayResolvesOnlyTheObsoleteHousekeepingQuestion(t *testing.T) {
+	store, h := taskAPI(t)
+	ctx := context.Background()
+	actor := apiActor()
+	insert := func(title string) *storage.Task {
+		task, err := store.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: title, Reporter: actor.SessionID, RootReason: stringPtr("user-directed"), Details: stringPtr("Exercise question resolution")}, actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.ApplyTaskTransition(ctx, "tasks", task.ID, "in_progress", actor, storage.TaskTransitionPolicy{}); err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	closedTask, runningTask := insert("Finished work"), insert("Running work")
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	client, err := gatewayclient.New(srv.URL, "task-key", srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentQuestion, err := store.AskTaskQuestion(ctx, "tasks", runningTask.ID, "Which branch?", nil, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CloseTask(ctx, "tasks", closedTask.ID); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(question string) storage.TaskQuestion {
+		raw, err := client.AskTaskQuestion(ctx, "tasks", closedTask.ID, question, nil, nil)
+		var asked storage.TaskQuestion
+		if err != nil || json.Unmarshal(raw, &asked) != nil || asked.ID == "" {
+			t.Fatalf("ask %q: %s, %v", question, raw, err)
+		}
+		return asked
+	}
+	obsolete, unrelated := ask("Keep the removed worktree?"), ask("Keep the other worktree?")
+
+	path := "/v1/projects/tasks/tasks/" + closedTask.ID + "/questions/" + obsolete.ID + "/resolve"
+	if res := taskRequest(h, http.MethodPost, path, "", actor); res.Code != http.StatusConflict {
+		t.Fatalf("agent resolved a housekeeping question: %d %s", res.Code, res.Body)
+	}
+	if err := client.ResolveHousekeepingQuestion(ctx, "tasks", runningTask.ID, agentQuestion.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := client.ResolveHousekeepingQuestion(ctx, "tasks", closedTask.ID, obsolete.ID); err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+	}
+	open, err := client.OpenTaskQuestions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remaining := map[string]bool{}
+	for _, question := range open {
+		remaining[question.ID] = true
+	}
+	if len(open) != 2 || !remaining[unrelated.ID] || !remaining[agentQuestion.ID] {
+		t.Fatalf("open questions after resolution = %+v, want %s and %s", open, unrelated.ID, agentQuestion.ID)
+	}
+	detail, err := store.Task(ctx, "tasks", closedTask.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolutions := 0
+	for _, comment := range detail.Comments {
+		if comment.AuthorType == "system" && strings.Contains(comment.Content, "no longer needs an answer") {
+			resolutions++
+		}
+	}
+	if resolutions != 1 || detail.Task.Status != "done" {
+		t.Fatalf("resolution comments = %d, status %s", resolutions, detail.Task.Status)
+	}
+}
