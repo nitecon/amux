@@ -159,13 +159,12 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 		return receipt, fmt.Errorf("list at least one changed path to submit")
 	}
 	var submission *storage.TaskSubmission
+	expectedRemoteCommit := ""
 	if repository != nil {
 		if input.ResumeCommit == "" {
-			head, err := repository.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+			var err error
+			expectedRemoteCommit, err = repository.verifySubmissionBase(ctx, binding)
 			if err != nil {
-				return receipt, err
-			}
-			if err := repository.verifyPublished(ctx, binding.Remote, binding.Branch, head, true); err != nil {
 				return receipt, err
 			}
 		}
@@ -174,7 +173,10 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 		preferences.Mode = CommitAndPush
 		submission = &storage.TaskSubmission{Remote: binding.Remote, Branch: binding.Branch, Target: binding.IntegrationTarget, Large: binding.LargeRepository}
 	}
-	request := Request{Root: root, TaskID: taskID, Message: input.Message, Paths: paths, NoRebase: binding != nil}
+	request := Request{Root: root, TaskID: taskID, Message: input.Message, Paths: paths, NoRebase: binding != nil, ExpectedRemoteCommit: expectedRemoteCommit}
+	if binding != nil {
+		request.IntegrationTarget = binding.IntegrationTarget
+	}
 	var outcome *Outcome
 	if input.ResumeCommit != "" {
 		outcome, err = Resume(ctx, request, preferences, input.ResumeCommit, OpenGitHubPullRequest)
