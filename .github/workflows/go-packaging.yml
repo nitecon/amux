@@ -15,7 +15,35 @@ permissions:
   contents: read
 
 jobs:
+  # Task checkouts publish amux/** branches at an already-built SHA (main or a
+  # submission). Skip the matrix when another push run for this SHA succeeded or
+  # is still active; failed or cancelled runs do not suppress a rebuild.
+  dedupe:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          skip=false
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/amux/* ]]; then
+            others="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/go-packaging.yml/runs?event=push&head_sha=$GITHUB_SHA&per_page=100" \
+              --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and (.conclusion == null or .conclusion == \"success\"))] | length")"
+            if [[ "$others" -gt 0 ]]; then
+              skip=true
+              echo "::notice::$GITHUB_SHA already has a packaging run; skipping duplicate build."
+            fi
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
   package:
+    needs: dedupe
+    if: needs.dedupe.outputs.skip != 'true'
     strategy:
       fail-fast: false
       matrix:
