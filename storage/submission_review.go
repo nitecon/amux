@@ -56,6 +56,13 @@ func (s *Store) FinishSubmissionReview(ctx context.Context, project, id, outcome
 			return ErrTaskNotFound
 		}
 		if actor == nil || !IsActiveTaskStatus(review.Status) || review.OwnerOrigin == nil || *review.OwnerOrigin != *actor {
+			var retired bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM task_reviews WHERE review_task_id=? AND stage='obsolete')", id).Scan(&retired); err != nil {
+				return err
+			}
+			if retired && review.Status == "done" {
+				return fmt.Errorf("%w: %s", ErrTaskOwnership, retiredSubmissionReviewReason)
+			}
 			return ErrTaskOwnership
 		}
 		source, err := currentSubmissionReviewSource(ctx, tx, project, id)

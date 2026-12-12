@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/nitecon/amux/identity/agent"
@@ -80,8 +81,20 @@ func TestObsoleteSubmissionReviewCanCloseWithoutChangingSource(t *testing.T) {
 					}
 				}
 				if state != "awaiting review" {
-					if _, err := s.FinishSubmissionReview(ctx, "tasks", review.ID, "approved", "Stale approval must be rejected", nil, &reviewer); !errors.Is(err, ErrTaskOwnership) {
+					if _, err := s.FinishSubmissionReview(ctx, "tasks", review.ID, "approved", "Stale approval must be rejected", nil, &reviewer); !errors.Is(err, ErrTaskOwnership) ||
+						!strings.Contains(err.Error(), "left code review") {
 						t.Fatalf("stale verdict returned %v", err)
+					}
+					retired, err := s.Task(ctx, "tasks", review.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					explained := false
+					for _, comment := range retired.Comments {
+						explained = explained || (comment.AuthorType == "system" && strings.Contains(comment.Content, "left code review"))
+					}
+					if !explained {
+						t.Fatalf("retired review has no explanation: %+v", retired.Comments)
 					}
 				}
 				actor := &reviewer
