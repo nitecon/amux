@@ -52,16 +52,16 @@ func projectCurrentGraphEdges(ctx context.Context, records []storage.GatewayMemo
 			sources = append(sources, source{record: record, raw: snapshot.Fields["relationships"], verified: true})
 			continue
 		}
+		// A stored document that is absent or no longer readable (legacy pushes
+		// accepted OKF that current validation rejects) contributes no edges;
+		// it must not disable the projection for every other record.
 		document, err := currentRecordOKFDocument(record)
-		if errors.Is(err, ErrRecordNoOKF) {
-			continue
-		}
 		if err != nil {
-			return nil, err
+			continue
 		}
 		concept, err := semanticParseConcept(document)
 		if err != nil {
-			return nil, err
+			continue
 		}
 		extensions, _ := concept.fields["x-agent-memory"].(map[string]any)
 		raw, err := json.Marshal(extensions["edges"])

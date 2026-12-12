@@ -63,6 +63,44 @@ func TestNativeSearchExpandsAuthorizedCurrentGraphAfterRerank(t *testing.T) {
 	}
 }
 
+func TestNativeSearchExpandsGraphWhenCorpusHoldsUnreadableLegacyOKF(t *testing.T) {
+	store := searchFixtureStore(t)
+	const seedID = "00000000-0000-4000-8000-000000000021"
+	const targetID = "ffffffff-ffff-4fff-8fff-fffffffffff2"
+	seed := graphImportFixture(seedID, "dog seed", []string{"keep"}, fmt.Sprintf(`[{"dst_memory_id":%q,"dst_ref":%q,"relation":"supports","confidence":"asserted","producer":"fixture","ordinal":0,"metadata":{}}]`, targetID, targetID))
+	target := graphImportFixture(targetID, "neighbor only", []string{"keep"}, "[]")
+	req := ImportCurrentRequest{SourceNamespace: "graph-legacy-fixture", SourceSHA256: strings.Repeat("d", 64), Memories: []ImportCurrentItem{seed, target}}
+	if _, err := ImportCurrent(t.Context(), store, "alpha", req); err != nil {
+		t.Fatal(err)
+	}
+	legacy := storage.GatewayMemory{ID: "legacy-untyped", ProjectIdent: "alpha", Content: "dog legacy", MemoryType: "project", Tags: []string{"keep"}, ContentHash: memoryHash("dog legacy"), ServerRevision: 50, CreatedAt: 1, UpdatedAt: 1, OKF: json.RawMessage(`{"document":"---\ntitle: untyped\n---\nlegacy"}`)}
+	if err := store.WithGatewayMemoryTx(t.Context(), func(tx *storage.GatewayMemoryTx) error { return tx.InsertMemory(t.Context(), legacy) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := currentRecordOKFDocument(legacy); err == nil {
+		t.Fatal("fixture legacy OKF must be unreadable")
+	}
+	for i := 0; i < 10; i++ {
+		insertSearchFixture(t, store, fmt.Sprintf("10000000-0000-4000-8000-%012d", i), "alpha", "dog distractor", int64(100+i))
+	}
+	model := &searchFixtureModel{}
+	if _, err := rebuildSearchWithModel(t.Context(), store, "alpha", model); err != nil {
+		t.Fatal(err)
+	}
+	depth := 1
+	request := RetrievalRequest{Query: "dog", Limit: 3, Rerank: boolPointer(false), Tag: "keep", GraphDepth: &depth}
+	result, err := hybridSearchWithModel(t.Context(), store, "alpha", request, model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range result.Results {
+		if item.Memory.ID == targetID && item.GraphRelation != nil && *item.GraphRelation == "supports" {
+			return
+		}
+	}
+	t.Fatalf("legacy unreadable record disabled graph expansion: %d results", len(result.Results))
+}
+
 func TestNativeSearchOnlyProjectAndNoProjectBoost(t *testing.T) {
 	store := searchFixtureStore(t)
 	insertSearchFixture(t, store, "project", "alpha", "dog same", 1)
