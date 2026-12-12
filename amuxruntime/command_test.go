@@ -204,7 +204,7 @@ func TestProfileTLSListenerServesPersistentChainAndSANs(t *testing.T) {
 		t.Fatal("TLS handshake accepted a name outside the configured SANs")
 	}
 	stop()
-	if openssl, err := exec.LookPath("openssl"); err == nil {
+	if openssl, err := exec.LookPath("openssl"); err == nil && !isLibreSSL(openssl) {
 		leafPath := filepath.Join(t.TempDir(), "leaf.pem")
 		leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: firstLeaf})
 		if err := os.WriteFile(leafPath, leafPEM, 0600); err != nil {
@@ -216,6 +216,13 @@ func TestProfileTLSListenerServesPersistentChainAndSANs(t *testing.T) {
 			t.Fatalf("OpenSSL strict verification failed: %v: %s", err, output)
 		}
 	}
+}
+
+// isLibreSSL reports whether the openssl binary is LibreSSL, whose verify
+// command lacks the -x509_strict and -verify_hostname flags.
+func isLibreSSL(openssl string) bool {
+	output, err := exec.Command(openssl, "version").Output()
+	return err == nil && bytes.HasPrefix(output, []byte("LibreSSL"))
 }
 
 func TestSecureProfileListenerRequiresEnrolledCertificate(t *testing.T) {
