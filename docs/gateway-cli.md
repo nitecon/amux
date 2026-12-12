@@ -36,8 +36,10 @@ the queue. `agents` lists agent presence for the project. `questions` lists the
 unanswered agent questions in every project; `answer` takes a question `id`
 from that list and needs no project.
 
-Without `--project`, the project is the Amux-owned project checkout or task
-worktree that contains the working directory.
+Every other subcommand selects its project in this order: `--project`, then a
+nonempty `AMUX_GATEWAY_PROJECT`, then the Amux-owned project checkout or task
+worktree that contains the working directory. A set `AMUX_GATEWAY_PROJECT`
+therefore overrides the checkout you are in.
 
 These commands are refused inside a bound Amux worker (when
 `AMUX_AGENT_SESSION_ID` or `AMUX_AGENT_INSTANCE_ID` is set). An agent uses the
