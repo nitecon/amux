@@ -57,7 +57,7 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	if err != nil || project == nil {
 		t.Fatalf("read checkout project: %+v %v", project, err)
 	}
-	if lease, err := provisionTaskCheckout(ctx, client, &run, project, child, nil, false); !errors.Is(err, storage.ErrTaskCheckoutPrerequisite) {
+	if lease, err := provisionTaskCheckout(ctx, client, &run, project, child, nil); !errors.Is(err, storage.ErrTaskCheckoutPrerequisite) {
 		if lease != nil {
 			_ = lease.Close()
 		}

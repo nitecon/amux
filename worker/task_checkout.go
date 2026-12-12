@@ -48,7 +48,7 @@ func taskCheckoutRecovered(ctx context.Context, client *gatewayclient.Client, ru
 			if err != nil || project == nil {
 				return nil, err
 			}
-			return provisionTaskCheckout(ctx, client, run, project, task, reserved, true)
+			return provisionTaskCheckout(ctx, client, run, project, task, reserved)
 		}
 	}
 	return waitForRecoveredTaskCheckout(ctx, client, run, conversation.TaskID, reserved, ownedFollowUp, recovered)
@@ -215,7 +215,7 @@ func waitForRecoveredTaskCheckout(ctx context.Context, client *gatewayclient.Cli
 				reserved = nil
 			}
 		} else {
-			lease, err = provisionTaskCheckout(ctx, client, &attempt, project, task, reserved, ownedFollowUp)
+			lease, err = provisionTaskCheckout(ctx, client, &attempt, project, task, reserved)
 		}
 		if err == nil {
 			if task.CheckoutBlock != nil || checkoutQuestion {
@@ -268,7 +268,7 @@ func waitForRecoveredTaskCheckout(ctx context.Context, client *gatewayclient.Cli
 	}
 }
 
-func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, project *storage.ProjectOverview, task *storage.Task, reserved *os.File, ownedFollowUp bool) (*os.File, error) {
+func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, project *storage.ProjectOverview, task *storage.Task, reserved *os.File) (*os.File, error) {
 	checkout, err := projectid.ResolveCheckout(ctx, run.Directory)
 	if err != nil {
 		return nil, err
@@ -339,7 +339,6 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 		Path: checkout.Directory, Branch: binding.Branch,
 		BaseBranch: binding.BaseBranch, BaseCommit: binding.RequiredCommit,
 		Published: binding.Published, LargeRepository: binding.LargeRepository,
-		OwnedFollowUp: ownedFollowUp,
 	}
 	if task.Handoff != nil && binding.Published {
 		request.HandoffID = task.Handoff.OperationID

@@ -105,47 +105,22 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 			case "different generation":
 				attempt.ThreadGeneration++
 			}
+			// The task's current owner resumes the dirty worktree in place;
+			// a restart or handoff must never strand its pending work.
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
-			finished := make(chan error, 1)
-			go func() {
-				lease, err := taskCheckout(ctx, client, &attempt, nil, false)
-				if lease != nil {
-					lease.Close()
-				}
-				finished <- err
-			}()
-			ticker := time.NewTicker(10 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				current, err := client.Task(ctx, pool.Project, task.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if current.CheckoutBlock != nil {
-					if !strings.Contains(*current.CheckoutBlock, "pending changes") {
-						t.Fatalf("unexpected block: %s", *current.CheckoutBlock)
-					}
-					break
-				}
-				select {
-				case err := <-finished:
-					t.Fatalf("new assignment bypassed dirty checkout: %v", err)
-				case <-ctx.Done():
-					t.Fatal("checkout block not reported")
-				case <-ticker.C:
-				}
+			lease, err := taskCheckout(ctx, client, &attempt, nil, false)
+			if err != nil {
+				t.Fatalf("dirty checkout did not resume: %v", err)
 			}
-			cancel()
-			if err := <-finished; !errors.Is(err, context.Canceled) {
-				t.Fatalf("blocked checkout did not stop: %v", err)
-			}
-			if err := client.SetTaskCheckoutBlock(t.Context(), pool.Project, task.ID, saved.Owner, ""); err != nil {
-				t.Fatal(err)
+			lease.Close()
+			current, err := client.Task(ctx, pool.Project, task.ID)
+			if err != nil || current.CheckoutBlock != nil {
+				t.Fatalf("resumed checkout reported a block: %+v %v", current, err)
 			}
 			body, err := os.ReadFile(filepath.Join(taskDirectory, "pending-work"))
 			if err != nil || string(body) != "same task pending work\n" {
-				t.Fatalf("blocked assignment changed work: %q %v", body, err)
+				t.Fatalf("resumed assignment changed work: %q %v", body, err)
 			}
 		})
 	}
@@ -401,7 +376,7 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease, err := provisionTaskCheckout(ctx, client, &run, project, task, secondLease, false)
+	lease, err := provisionTaskCheckout(ctx, client, &run, project, task, secondLease)
 	if err != nil || lease != nil || !run.LargeRepository || run.Directory != small {
 		t.Fatalf("second host did not provision on default: run=%+v lease=%v err=%v", run, lease, err)
 	}
@@ -413,7 +388,7 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provisionTaskCheckout(ctx, client, &run, project, priorTask, nil, false); err == nil || !strings.Contains(err.Error(), priorBinding.Branch) {
+	if _, err := provisionTaskCheckout(ctx, client, &run, project, priorTask, nil); err == nil || !strings.Contains(err.Error(), priorBinding.Branch) {
 		t.Fatalf("existing small binding did not report that its branch needs resolution: %v", err)
 	}
 	recorded, err := remote.TaskCheckoutBinding(ctx, pool.Project, prior.ID)
