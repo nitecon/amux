@@ -65,6 +65,82 @@ func write(t *testing.T, p, s string) {
 }
 func taskID() string { return "01a1ea33-8180-7ce1-b5d1-e4b263a0454c" }
 
+func TestSubmitAlreadyStagedDeletionWithExactPaths(t *testing.T) {
+	for _, mode := range []Mode{CommitAndPush, PullRequestMode} {
+		t.Run(string(mode), func(t *testing.T) {
+			f := newFixture(t)
+			f.git(t, f.root, "rm", "base.txt")
+			write(t, filepath.Join(f.root, "chosen.txt"), "chosen\n")
+			write(t, filepath.Join(f.root, "unrelated.txt"), "staged draft\n")
+			f.git(t, f.root, "add", "unrelated.txt")
+			write(t, filepath.Join(f.root, "unrelated.txt"), "unstaged draft\n")
+			before := f.git(t, f.root, "diff", "--cached", "--binary")
+			prefs := DefaultPreferences()
+			prefs.Mode = mode
+			out, err := Submit(context.Background(), Request{Root: f.root, TaskID: taskID(), Message: "Delete and add", Paths: []string{"base.txt", "chosen.txt"}}, prefs, func(context.Context, PullRequest) (string, error) { return "pull", nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			commit := out.Reference
+			if mode == PullRequestMode {
+				commit = "refs/heads/" + branchName(prefs.BranchPrefix, taskID())
+				if got := f.git(t, f.root, "diff", "--cached", "--binary"); got != before {
+					t.Fatal("PR submission changed the index")
+				}
+			}
+			if got := f.git(t, f.remote, "diff-tree", "--no-commit-id", "--name-status", "-r", commit); got != "D\tbase.txt\nA\tchosen.txt" {
+				t.Fatalf("unexpected submitted paths: %q", got)
+			}
+			if got := f.git(t, f.root, "show", ":unrelated.txt"); got != "staged draft" {
+				t.Fatalf("unrelated index changed: %q", got)
+			}
+			if got, err := os.ReadFile(filepath.Join(f.root, "unrelated.txt")); err != nil || string(got) != "unstaged draft\n" {
+				t.Fatalf("unrelated working file changed: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestSubmitStagedDeletionOnlyAndRecreatedFile(t *testing.T) {
+	for _, recreated := range []bool{false, true} {
+		t.Run(fmt.Sprint(recreated), func(t *testing.T) {
+			f := newFixture(t)
+			f.git(t, f.root, "rm", "base.txt")
+			if recreated {
+				write(t, filepath.Join(f.root, "base.txt"), "replacement\n")
+			}
+			out, err := Submit(context.Background(), Request{Root: f.root, TaskID: taskID(), Message: "Update base", Paths: []string{"base.txt"}}, DefaultPreferences(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "D\tbase.txt"
+			if recreated {
+				want = "M\tbase.txt"
+				if got := f.git(t, f.remote, "show", out.Reference+":base.txt"); got != "replacement" {
+					t.Fatalf("recreated file not submitted: %q", got)
+				}
+			}
+			if got := f.git(t, f.remote, "diff-tree", "--no-commit-id", "--name-status", "-r", out.Reference); got != want {
+				t.Fatalf("unexpected change: %q", got)
+			}
+		})
+	}
+}
+
+func TestSubmitStagingFailureIncludesGitStderr(t *testing.T) {
+	f := newFixture(t)
+	write(t, filepath.Join(f.root, "chosen.txt"), "chosen\n")
+	write(t, filepath.Join(f.root, ".git", "index.lock"), "locked\n")
+	before := f.head(t)
+	_, err := Submit(context.Background(), Request{Root: f.root, TaskID: taskID(), Message: "Try staging", Paths: []string{"chosen.txt"}}, DefaultPreferences(), nil)
+	if err == nil || !strings.Contains(err.Error(), "git add failed (exit status 128)") || !strings.Contains(err.Error(), "index.lock") || !strings.Contains(err.Error(), "File exists") {
+		t.Fatalf("missing staging diagnostics: %v", err)
+	}
+	if f.head(t) != before || f.remoteHead(t) != before {
+		t.Fatal("staging failure committed or published work")
+	}
+}
+
 func TestSubmitSanitizesGitEnvironmentAndPreservesConfiguredIdentityAndHooks(t *testing.T) {
 	f := newFixture(t)
 	write(t, filepath.Join(f.root, "chosen.txt"), "submitted\n")

@@ -96,7 +96,7 @@ func Submit(ctx context.Context, req Request, prefs Preferences, open OpenPullRe
 		return nil, err
 	}
 	if prefs.Mode == CommitAndPush {
-		if _, err = repo.gitPaths(ctx, []string{"add", "--all"}, files); err != nil {
+		if err = repo.stagePaths(ctx, files); err != nil {
 			return nil, err
 		}
 		commitOutput, commitErr := repo.gitPathsRaw(ctx, []string{"-c", "core.abbrev=64", "-c", "color.ui=false", "commit", "--only", "--no-quiet", "--no-status", "-m", message}, files)
@@ -410,14 +410,21 @@ func cleanEnv() []string {
 func (r *repo) run(ctx context.Context, args ...string) ([]byte, error) {
 	c := r.command(ctx, args...)
 	var out bytes.Buffer
+	var stderr bytes.Buffer
 	c.Stdout = &out
 	c.Stderr = io.Discard
+	if gitCommandName(args) == "add" {
+		c.Stderr = &stderr
+	}
 	if err := c.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		name := "git " + gitCommandName(args)
 		if exit, ok := err.(*exec.ExitError); ok {
+			if detail := strings.TrimSpace(stderr.String()); detail != "" {
+				return nil, fmt.Errorf("%s failed (exit status %d): %s", name, exit.ExitCode(), detail)
+			}
 			return nil, fmt.Errorf("%s failed (exit status %d)", name, exit.ExitCode())
 		}
 		return nil, fmt.Errorf("cannot run %s", name)
@@ -448,6 +455,30 @@ func (r *repo) gitRaw(ctx context.Context, args ...string) ([]byte, error) {
 func (r *repo) gitPaths(ctx context.Context, args []string, files []string) (string, error) {
 	out, err := r.gitPathsRaw(ctx, args, files)
 	return strings.TrimSpace(string(out)), err
+}
+
+func (r *repo) stagePaths(ctx context.Context, files []string) error {
+	deleted, err := r.gitRaw(ctx, "diff", "--cached", "--name-only", "--relative", "--no-renames", "--diff-filter=D", "-z")
+	if err != nil {
+		return err
+	}
+	stagedDeletions := nulSet(deleted)
+	paths := make([]string, 0, len(files))
+	for _, path := range files {
+		// git add rejects a path already removed from both the index and disk.
+		// A recreated file must still be added, including a dangling symlink.
+		if stagedDeletions[path] {
+			if _, err := os.Lstat(filepath.Join(r.root, path)); os.IsNotExist(err) {
+				continue
+			}
+		}
+		paths = append(paths, path)
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	_, err = r.gitPaths(ctx, []string{"add", "--all"}, paths)
+	return err
 }
 
 func (r *repo) gitPathsRaw(ctx context.Context, args []string, files []string) ([]byte, error) {
@@ -803,7 +834,7 @@ func (r *repo) buildAndPushPR(ctx context.Context, u upstream, files []string, m
 	if _, e = stage.git(ctx, "read-tree", base); e != nil {
 		return PullRequest{}, e
 	}
-	if _, e = stage.gitPaths(ctx, []string{"add", "--all"}, files); e != nil {
+	if e = stage.stagePaths(ctx, files); e != nil {
 		return PullRequest{}, e
 	}
 	tree, e := stage.git(ctx, "write-tree")
