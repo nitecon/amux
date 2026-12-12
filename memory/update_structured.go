@@ -36,17 +36,7 @@ func updateStructuredCurrent(ctx context.Context, gateway RecordTransport, proje
 		actualTags = cleanGatewayMemoryTags(*tags)
 		tags = &actualTags
 	}
-	var (
-		root     map[string]json.RawMessage
-		state    currentSnapshot
-		snapshot *LegacySnapshot
-	)
-	stored := gatewayMemoryProvenance(record.Provenance)
-	if json.Unmarshal(stored, &root) == nil && root != nil {
-		if found, verified, handled, err := currentSnapshotFromProvenance(record, project, root); err == nil && handled {
-			state, snapshot = found, verified
-		}
-	}
+	root, state, snapshot := storedCurrentSnapshot(record, project)
 	rebuilt := snapshot == nil
 	if rebuilt {
 		typeChanged := false
@@ -59,15 +49,9 @@ func updateStructuredCurrent(ctx context.Context, gateway RecordTransport, proje
 			return PushResult{Action: "unchanged", GatewayMemoryID: &id, ServerRevision: &revision, ContentHash: &hash}, nil
 		}
 		var err error
-		state, snapshot, err = rebuiltCurrentSnapshot(ctx, gateway, project, record)
+		root, state, snapshot, err = rebuiltCurrentProvenance(ctx, gateway, project, record, root)
 		if err != nil {
 			return PushResult{}, err
-		}
-		if root == nil {
-			root = map[string]json.RawMessage{}
-			if len(stored) != 0 {
-				root["_amux_prior_provenance"] = stored
-			}
 		}
 		// The stored fields are what callers read and search, so they win over
 		// a stored document that disagrees with them. The rebuilt snapshot
@@ -125,6 +109,37 @@ func updateStructuredCurrent(ctx context.Context, gateway RecordTransport, proje
 	base := record.ServerRevision
 	item := PushItem{GatewayMemoryID: &record.ID, BaseRevision: &base, ProjectIdent: &project, Content: &body, MemoryType: &typ, Tags: &actualTags, ConceptHash: &state.SemanticHash, OKF: envelope, Provenance: provenance, ClientCreatedAt: record.ClientCreatedAt, ClientUpdatedAt: record.ClientUpdatedAt}
 	return pushCurrent(ctx, gateway, project, recordPushSource(record), item)
+}
+
+// storedCurrentSnapshot reads the record's provenance object and the current
+// snapshot it holds. The snapshot is nil when none can be verified; root is nil
+// when the provenance is not a JSON object.
+func storedCurrentSnapshot(record storage.GatewayMemory, project string) (map[string]json.RawMessage, currentSnapshot, *LegacySnapshot) {
+	var root map[string]json.RawMessage
+	if json.Unmarshal(gatewayMemoryProvenance(record.Provenance), &root) != nil || root == nil {
+		return nil, currentSnapshot{}, nil
+	}
+	if found, verified, handled, err := currentSnapshotFromProvenance(record, project, root); err == nil && handled {
+		return root, found, verified
+	}
+	return root, currentSnapshot{}, nil
+}
+
+// rebuiltCurrentProvenance rebuilds the current snapshot for a record without a
+// verified one. Provenance that is not a JSON object is kept whole under
+// _amux_prior_provenance in the returned root.
+func rebuiltCurrentProvenance(ctx context.Context, gateway RecordTransport, project string, record storage.GatewayMemory, root map[string]json.RawMessage) (map[string]json.RawMessage, currentSnapshot, *LegacySnapshot, error) {
+	state, snapshot, err := rebuiltCurrentSnapshot(ctx, gateway, project, record)
+	if err != nil {
+		return nil, currentSnapshot{}, nil, err
+	}
+	if root == nil {
+		root = map[string]json.RawMessage{}
+		if stored := gatewayMemoryProvenance(record.Provenance); len(stored) != 0 {
+			root["_amux_prior_provenance"] = stored
+		}
+	}
+	return root, state, snapshot, nil
 }
 
 // rebuiltCurrentSnapshot starts a current source snapshot for a document-backed

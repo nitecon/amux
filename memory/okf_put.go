@@ -53,32 +53,16 @@ func putCurrentOKF(ctx context.Context, gateway RecordTransport, project, id str
 	if expectedGatewayRevision != nil && record.ServerRevision != *expectedGatewayRevision {
 		return nil, ErrRecordConflict
 	}
-	var (
-		root     map[string]json.RawMessage
-		state    currentSnapshot
-		snapshot *LegacySnapshot
-	)
-	stored := gatewayMemoryProvenance(record.Provenance)
-	if json.Unmarshal(stored, &root) == nil && root != nil {
-		if found, verified, handled, err := currentSnapshotFromProvenance(record, project, root); err == nil && handled {
-			state, snapshot = found, verified
-		}
-	}
+	root, state, snapshot := storedCurrentSnapshot(record, project)
 	// A document stored without a snapshot that can be verified, such as one
 	// pushed by a sync client, gets one built from the stored record, exactly
 	// as a field update does. The put then replaces the document and records
 	// the snapshot in the same revision-checked write.
 	rebuilt := snapshot == nil
 	if rebuilt {
-		state, snapshot, err = rebuiltCurrentSnapshot(ctx, gateway, project, record)
+		root, state, snapshot, err = rebuiltCurrentProvenance(ctx, gateway, project, record, root)
 		if err != nil {
 			return nil, err
-		}
-		if root == nil {
-			root = map[string]json.RawMessage{}
-			if len(stored) != 0 {
-				root["_amux_prior_provenance"] = stored
-			}
 		}
 	}
 	if expectedSemanticRevision != nil && *expectedSemanticRevision != state.SemanticRevision {
