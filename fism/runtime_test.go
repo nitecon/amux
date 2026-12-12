@@ -287,7 +287,13 @@ func TestRuntimeTurnsPanicAndInvalidOutcomeIntoFailure(t *testing.T) {
 
 func TestRuntimeRejectsConcurrentRunAndCancellationReleases(t *testing.T) {
 	gate := make(chan struct{})
-	journal := &runtimeFakeJournal{acquired: make(chan struct{}), released: make(chan struct{}), acquireGate: gate}
+	journal := &runtimeFakeJournal{
+		acquired:     make(chan struct{}),
+		released:     make(chan struct{}),
+		acquireGate:  gate,
+		claimStarted: make(chan struct{}),
+		claimGate:    make(chan struct{}),
+	}
 	bus := eventbus.New()
 	defer bus.Close()
 	runtime := testRuntime(t, journal, bus, Controller{Definition: ControllerDefinition{ID: "p"}}, RunConfig{})
@@ -299,14 +305,18 @@ func TestRuntimeRejectsConcurrentRunAndCancellationReleases(t *testing.T) {
 		t.Fatalf("concurrent Run error = %v, want ErrRuntimeRunning", err)
 	}
 	close(gate)
+	// Cancel only once acquisition has succeeded; otherwise the fake's acquire
+	// select may observe cancellation first and correctly never take a token.
+	<-journal.claimStarted
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("cancellation should be graceful, got %v", err)
 	}
+	// Run releases its token in a deferred cleanup before returning.
 	select {
 	case <-journal.released:
-	case <-time.After(time.Second):
-		t.Fatal("runtime token was not released")
+	default:
+		t.Fatal("runtime token was not released before Run returned")
 	}
 }
 
