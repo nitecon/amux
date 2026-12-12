@@ -76,41 +76,46 @@ func TestReconcileCatchesTaskClosedWhileHostWasOffline(t *testing.T) {
 	}
 }
 
-func TestCleanupThresholdAndQuestionDeduplication(t *testing.T) {
+func TestCleanupReportsCandidatesToProjectNotTheRunningTask(t *testing.T) {
 	ctx := context.Background()
 	project, root, path := managedFixture(t, taskOne)
 	if err := os.WriteFile(filepath.Join(path, "local.txt"), []byte("unpublished"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	var questions atomic.Int32
+	var notices, questions atomic.Int32
 	client := testGateway(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1/projects/demo/tasks":
 			_, _ = w.Write([]byte("[]"))
 		case strings.HasSuffix(r.URL.Path, "/subtasks"):
 			_, _ = w.Write([]byte("[]"))
-		case r.URL.Path == "/v1/questions" && r.Method == http.MethodGet:
-			_, _ = w.Write([]byte("[]"))
 		case strings.Contains(r.URL.Path, "/conversations/"):
 			_ = json.NewEncoder(w).Encode(storage.Conversation{ID: taskTwo, ProjectIdent: "demo", TaskID: taskTwo})
-		case strings.HasSuffix(r.URL.Path, "/questions") && r.Method == http.MethodPost:
+		case r.URL.Path == "/v1/projects/demo/messages" && r.Method == http.MethodPost:
+			notices.Add(1)
+			_, _ = w.Write([]byte(`{"message_id":1,"external_message_id":"internal:1"}`))
+		case strings.HasSuffix(r.URL.Path, "/questions"):
 			questions.Add(1)
-			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{}`))
 		default:
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": strings.TrimPrefix(strings.Split(r.URL.Path, "/tasks/")[1], "/questions"), "project_ident": "demo", "title": "completed task", "status": "done"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": taskOne, "project_ident": "demo", "title": "completed task", "status": "done"})
 		}
 	})
-	run := storage.WorkerRun{Project: "demo", ConversationID: taskTwo, Owner: agent.Origin{SessionID: "session", InstanceID: "instance"}}
+	// The worker is running unrelated task two while cleanup finds task one.
+	owner := agent.Origin{SessionID: "33333333-3333-4333-8333-333333333333", InstanceID: "44444444-4444-4444-8444-444444444444", Provider: "claude", OS: "linux"}
+	run := storage.WorkerRun{Project: "demo", ConversationID: taskTwo, Owner: owner}
 	checkouts := worktrees.New(project)
 	options := worktrees.CleanupOptions{Client: client, Root: root, Project: "demo", Slots: 1, ManagedCount: 2, Run: run}
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 3; i++ {
 		if err := checkouts.Cleanup(ctx, options); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if questions.Load() != 1 {
-		t.Fatalf("cleanup questions=%d, want one for unchanged candidate set", questions.Load())
+	if questions.Load() != 0 {
+		t.Fatalf("cleanup touched task questions %d times; the running task is unrelated", questions.Load())
+	}
+	if notices.Load() != 1 {
+		t.Fatalf("cleanup notices=%d, want one for unchanged candidate set", notices.Load())
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("dirty candidate was removed: %v", err)
@@ -127,7 +132,7 @@ func TestCleanupRetriesLockedWorktreesWithoutBlockingAnotherTask(t *testing.T) {
 			_, _ = w.Write([]byte("[]"))
 		case strings.Contains(r.URL.Path, "/conversations/"):
 			_ = json.NewEncoder(w).Encode(storage.Conversation{ID: taskTwo, TaskID: taskTwo})
-		case strings.HasSuffix(r.URL.Path, "/questions"):
+		case strings.HasSuffix(r.URL.Path, "/questions"), strings.HasSuffix(r.URL.Path, "/messages"):
 			questions.Add(1)
 			_, _ = w.Write([]byte(`{}`))
 		default:

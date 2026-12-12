@@ -153,3 +153,9 @@ func parseProjectMessageReceipt(raw json.RawMessage, expectedParent int64, isRep
 	}
 	return &receipt, nil
 }
+
+// NotifyProject posts a root message to the project thread for the user.
+func (c *Client) NotifyProject(ctx context.Context, project, subject, body string, origin agent.Origin) error {
+	_, err := c.SendProjectMessage(ctx, project, ProjectMessageInput{Subject: &subject, Body: &body}, origin)
+	return err
+}

@@ -220,18 +220,20 @@ merge. Keep and report any worktree that still contains local-only work.
 Automatic host reconciliation counts Amux-managed worktrees on the machine
 against the number of configured local agent slots, including idle slots. At
 two or more worktrees per slot, clean up closed-task worktrees whose changes are
-committed and recoverable remotely. For worktrees that need a decision, ask a
-cleanup question identifying their tasks, paths, and unpublished changes. With
+committed and recoverable remotely. Worktrees that still hold local work are
+kept and reported once as a project message identifying their tasks, paths,
+and unpublished changes. The report is never a question on the task the
+worker happens to be running, so it marks no task as waiting on the user. With
 zero configured slots, completion cleanup still applies. Open tasks, User review
 tasks and parents with open descendants are preserved even under disk pressure.
 Execution and Git locks are temporary: retain the worktree and retry on a later
-pass without opening a user question on another task.
+pass without reporting them.
 
 Use the same local checkout lock for startup and cleanup. Immediately before
 removal, recheck the task's completion conditions, execution leases, Git
 status, and recoverability of the exact commit. Keep unfamiliar worktrees,
-untracked user files, and in-progress Git operations for review. Deduplicate
-cleanup questions for an unchanged candidate set. The maintenance hook
+untracked user files, and in-progress Git operations for review. Report an
+unchanged candidate set only once. The maintenance hook
 removes local worktrees only. Before retiring a remote branch, the gateway
 checks open descendants and checkout, review, and integration dependencies. It coordinates retirement
 with new attachments. Git deletes only the expected remote tip. A worker

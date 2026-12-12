@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -29,8 +28,7 @@ type CleanupClient interface {
 	PendingTaskBranchRetirements(context.Context, string) ([]storage.TaskBranchRetirement, error)
 	BeginTaskBranchRetirement(context.Context, string, string, string, string) (*storage.TaskBranchRetirement, error)
 	FinishTaskBranchRetirement(context.Context, string, string, string, string, bool) error
-	OpenTaskQuestions(context.Context) ([]storage.TaskQuestion, error)
-	AskTaskQuestion(context.Context, string, string, string, []string, *agent.Origin) (json.RawMessage, error)
+	NotifyProject(context.Context, string, string, string, agent.Origin) error
 }
 
 // CleanupOptions contains host and gateway state used only during cleanup.
@@ -104,7 +102,7 @@ func (w *Worktrees) Cleanup(ctx context.Context, options CleanupOptions) error {
 		}
 	}
 	if pressure && len(retained) > 0 {
-		if err := w.askCleanupQuestion(ctx, options, projectRoot, retained); err != nil {
+		if err := w.reportCleanupCandidates(ctx, options, projectRoot, retained); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -354,50 +352,25 @@ func candidateNote(task storage.Task, path, reason string) string {
 	return fmt.Sprintf("%s (%s), %s: %s", task.Title, task.ID, path, reason)
 }
 
-func (w *Worktrees) askCleanupQuestion(ctx context.Context, options CleanupOptions, projectRoot string, candidates []string) error {
+// reportCleanupCandidates posts retained candidates to the project's message
+// thread. They belong to closed tasks, so the notice never touches the task the
+// worker is running. The marker suppresses repeats for an unchanged set.
+func (w *Worktrees) reportCleanupCandidates(ctx context.Context, options CleanupOptions, projectRoot string, candidates []string) error {
 	if options.Run.Owner.SessionID == "" {
 		return nil
 	}
 	sort.Strings(candidates)
-	question := "Amux cleanup at the configured worktree limit found candidates needing a decision:\n- " + strings.Join(candidates, "\n- ") + "\nChoose whether to preserve local work or publish/reconcile it so Amux can remove the worktree."
-	if len(question) > 4000 {
-		question = question[:4000] + "\nAdditional candidates were omitted; inspect managed worktrees under the configured worktree root."
+	notice := "Amux cleanup at the configured worktree limit kept these worktrees because they hold local work:\n- " + strings.Join(candidates, "\n- ") + "\nThey stay until you publish or reconcile the work, or remove them yourself. Nothing is waiting on this notice."
+	if len(notice) > 4000 {
+		notice = notice[:4000] + "\nAdditional candidates were omitted; inspect managed worktrees under the configured worktree root."
 	}
-	fingerprint := sha256.Sum256([]byte(question))
+	fingerprint := sha256.Sum256([]byte(notice))
 	encoded := hex.EncodeToString(fingerprint[:])
 	marker := filepath.Join(projectRoot, ".amux-cleanup-question")
 	if previous, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(previous)) == encoded {
 		return nil
 	}
-	conversation, err := options.Client.Conversation(ctx, options.Project, options.Run.ConversationID)
-	if err != nil {
-		return err
-	}
-	if conversation == nil || conversation.TaskID == "" {
-		return nil
-	}
-	taskID := conversation.TaskID
-	open, err := options.Client.OpenTaskQuestions(ctx)
-	if err != nil {
-		return err
-	}
-	for _, item := range open {
-		if item.ProjectIdent == options.Project && item.TaskID == taskID && item.Question == question {
-			return os.WriteFile(marker, []byte(encoded+"\n"), 0600)
-		}
-	}
-	if _, err := options.Client.AskTaskQuestion(ctx, options.Project, taskID, question,
-		[]string{"Keep these worktrees", "Publish or reconcile the work", "Review each candidate"}, &options.Run.Owner); err != nil {
-		// A concurrent run may have created the same unchanged-set question.
-		open, listErr := options.Client.OpenTaskQuestions(ctx)
-		if listErr != nil {
-			return err
-		}
-		for _, item := range open {
-			if item.ProjectIdent == options.Project && item.TaskID == taskID && item.Question == question {
-				return os.WriteFile(marker, []byte(encoded+"\n"), 0600)
-			}
-		}
+	if err := options.Client.NotifyProject(ctx, options.Project, "Worktrees kept by cleanup", notice, options.Run.Owner); err != nil {
 		return err
 	}
 	return os.WriteFile(marker, []byte(encoded+"\n"), 0600)
