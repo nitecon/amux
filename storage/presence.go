@@ -54,7 +54,10 @@ type AgentPresence struct {
 	PresenceAgent
 	Source string `json:"source"`
 	SeenAt int64  `json:"seen_at"`
-	State  string `json:"state"`
+	// State is unknown, busy, idle or gone. Presence reads report a busy
+	// execution as waiting while its task has an unanswered question, and as
+	// stalled while the reclaim loop has marked its task stalled.
+	State string `json:"state"`
 }
 
 func migratePresence(ctx context.Context, tx *sql.Tx) error {
@@ -414,9 +417,13 @@ func nullInt64(value *int64) any {
 // not gone, plus the latest row of each session. Older gone instances of a
 // session are history that pruneSupersededPresence removes.
 func readPresence(ctx context.Context, q queryer, project string) ([]AgentPresence, error) {
-	rows, err := q.QueryContext(ctx, `SELECT project_ident,instance_id,session_id,provider,os,source,seen_at,last_activity_at,busy,draft,auto_assign,review_context_clear,state,hostname,goal,generation,agent_id
+	rows, err := q.QueryContext(ctx, `SELECT project_ident,instance_id,session_id,provider,os,source,seen_at,last_activity_at,busy,draft,auto_assign,review_context_clear,
+ CASE WHEN state!='busy' THEN state ELSE COALESCE((SELECT CASE WHEN MAX(o.status='stalled' AND NOT o.waiting) THEN 'stalled' WHEN MAX(o.waiting) THEN 'waiting' END
+  FROM (SELECT t.status,EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=t.id AND q.answered_at IS NULL) AS waiting FROM tasks t
+   WHERE t.project_ident=r.project_ident AND t.status IN ('in_progress','stalled')
+   AND json_extract(t.owner_origin_json,'$.session_id')=r.session_id AND json_extract(t.owner_origin_json,'$.instance_id')=r.instance_id) o),'busy') END,hostname,goal,generation,agent_id
  FROM (SELECT *,ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY seen_at DESC,state='gone',instance_id DESC) AS recency
-  FROM amux_presence_agents WHERE project_ident=?)
+  FROM amux_presence_agents WHERE project_ident=?) r
  WHERE state!='gone' OR recency=1 ORDER BY COALESCE(last_activity_at,seen_at),session_id,instance_id`, projectid.NormalizeIdent(project))
 	if err != nil {
 		return nil, err
