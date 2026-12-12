@@ -317,7 +317,7 @@ func (w *Worktrees) checkDefaultCheckout(ctx context.Context, branch string) err
 		return err
 	}
 	defer mutation.Close()
-	head, _, err := validateTaskCheckout(ctx, directory, directory, branch, true, false)
+	head, _, err := validateTaskCheckout(ctx, directory, directory, branch, true, false, nil)
 	if err != nil {
 		return err
 	}
@@ -389,7 +389,17 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 			}
 		}
 		ownedResume := request.OwnedFollowUp && request.Published && !request.LargeRepository && managed && intent == nil && handoffMarker == ""
-		head, dirty, err = validateTaskCheckout(ctx, directory, path, branch, request.LargeRepository || (!managed && intentLocked), ownedResume)
+		var integration *integrationMerge
+		if request.IntegrationCommit != "" && managed && intent == nil && handoffMarker == "" {
+			target, err := remoteBranchTip(ctx, directory, request.IntegrationTarget)
+			if err != nil {
+				return err
+			}
+			if target != "" {
+				integration = &integrationMerge{submitted: request.IntegrationCommit, target: target}
+			}
+		}
+		head, dirty, err = validateTaskCheckout(ctx, directory, path, branch, request.LargeRepository || (!managed && intentLocked), ownedResume, integration)
 		if err != nil {
 			return err
 		}
@@ -653,7 +663,39 @@ func (w *Worktrees) VerifyIntegrationHead(ctx context.Context, submitted, target
 	return nil
 }
 
-func validateTaskCheckout(ctx context.Context, directory, path, branch string, allowUnmarked, allowDirty bool) (string, bool, error) {
+// integrationMerge identifies the approved submission and current target tip
+// for an integration checkout, whose target merge submit_work may have left
+// unfinished for the agent to resolve.
+type integrationMerge struct{ submitted, target string }
+
+// unfinishedTargetMerge reports whether the checkout holds only an unfinished
+// merge of the integration target over a verified integration head. The
+// session must start on it so the agent can resolve or abort the merge.
+func unfinishedTargetMerge(ctx context.Context, path string, integration *integrationMerge) bool {
+	if integration == nil {
+		return false
+	}
+	for _, name := range []string{"CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer"} {
+		gitPath, err := gitValue(ctx, path, "rev-parse", "--path-format=absolute", "--git-path", name)
+		if err != nil {
+			return false
+		}
+		if _, err := os.Lstat(gitPath); !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+	}
+	merging, err := gitValue(ctx, path, "rev-parse", "--verify", "--quiet", "MERGE_HEAD^{commit}")
+	if err != nil {
+		return false
+	}
+	if _, err := gitValue(ctx, path, "merge-base", "--is-ancestor", merging, integration.target); err != nil {
+		return false
+	}
+	head, err := gitValue(ctx, path, "rev-parse", "--verify", "HEAD")
+	return err == nil && New(path).VerifyIntegrationHead(ctx, integration.submitted, integration.target, head) == nil
+}
+
+func validateTaskCheckout(ctx context.Context, directory, path, branch string, allowUnmarked, allowDirty bool, integration *integrationMerge) (string, bool, error) {
 	canonical, err := projectid.CanonicalDirectory(path)
 	if err != nil {
 		return "", false, err
@@ -677,6 +719,10 @@ func validateTaskCheckout(ctx context.Context, directory, path, branch string, a
 	current, err := gitValue(ctx, path, "symbolic-ref", "--short", "HEAD")
 	if err != nil || current != branch {
 		return "", false, fmt.Errorf("checkout at %s must be on branch %q", path, branch)
+	}
+	if unfinishedTargetMerge(ctx, path, integration) {
+		head, err := gitValue(ctx, path, "rev-parse", "--verify", "HEAD")
+		return head, true, err
 	}
 	status, err := gitValue(ctx, path, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=all")
 	if err != nil || (status != "" && !allowDirty) {

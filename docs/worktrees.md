@@ -191,7 +191,10 @@ prevents a direct push, ask a task question and keep the task blocked.
    `submit_work` with `integrate=true` does the Git work: it merges a moved
    target into the worktree and reports back for verification, and it commits a
    merge whose conflicts the agent resolved and staged. The agent does not
-   commit.
+   commit. If the session restarts before that merge is concluded, the
+   checkout still starts with the merge and its conflicts untouched, provided
+   the merge is from the integration target. Any other unfinished Git
+   operation still blocks the checkout.
    When a pull request is required, a verified merge is pushed to
    `<task branch>-integration` and becomes the pull request head. The task
    branch stays at the approved submission.
