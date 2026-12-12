@@ -75,8 +75,7 @@ func ensureReviewer(ctx context.Context, q queryer, task *Task, origin *agent.Or
 	if hasLabel(task.Labels, "review-declined:"+origin.SessionID) {
 		return fmt.Errorf("%w: this session declined the review", ErrTaskConflict)
 	}
-	// Admission has already succeeded for this exact owner. ResumeThread
-	// verifies the successor belongs to the same session before recovery.
+	// Admission has already succeeded for this exact owner.
 	if IsActiveTaskStatus(task.Status) && task.OwnerOrigin != nil && *task.OwnerOrigin == *origin {
 		return nil
 	}

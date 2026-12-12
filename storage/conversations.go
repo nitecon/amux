@@ -449,9 +449,6 @@ func (s *Store) ResumeThread(ctx context.Context, project, id, previousInstance 
 			}
 		}
 		if task != nil && IsActiveTaskStatus(task.Status) && task.OwnerOrigin != nil && *task.OwnerOrigin == c.Owner {
-			if err := ensureReviewer(ctx, tx, task, &c.Owner); err != nil {
-				return err
-			}
 			ownerJSON, err := json.Marshal(actor)
 			if err != nil {
 				return err
