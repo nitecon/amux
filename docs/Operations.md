@@ -64,10 +64,11 @@ do not copy or provision those credentials.
 
 ## Task and project commands
 
-Use the desktop task interface or the native MCP tools in a bound worker
-conversation for task work. The current public CLI registers
-`amux tools comms`, but not `amux tasks`, `amux messages`, `amux submit-work`,
-or `amux work-submission`. The supported operations and MCP fields are
+The person at an enrolled device uses the desktop task interface or
+`amux tasks`; a bound worker conversation uses the native MCP tools, and
+`amux tasks` refuses to run inside one. The current public CLI registers
+`amux tasks` and `amux tools comms`, but not `amux messages`,
+`amux submit-work`, or `amux work-submission`. The supported operations and MCP fields are
 documented in [gateway-cli.md](gateway-cli.md). Task tools include
 `task_list`, `task_get`, `task_create`, `task_delegate`,
 `task_update_delegation`, `task_set_requester`, `task_claim`, `task_started`,

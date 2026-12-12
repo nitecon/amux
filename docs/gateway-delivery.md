@@ -333,9 +333,11 @@ IDs. After the pool wraps, a numeric suffix keeps names distinct. The desktop al
 discovers providers started in ordinary shell tabs after `cd`.
 
 Amux launches each agent with its identity in `AMUX_AGENT_*` environment
-variables. Bound MCP task calls use that native execution context; the current
-public CLI has no top-level `amux tasks` or `amux whoami` command and does not accept an `--agent`
-identity override. The `agent_identity` MCP tool reports the bound execution.
+variables. Bound MCP task calls use that native execution context. The top-level
+`amux tasks` command acts as the enrolled human caller and is refused when
+`AMUX_AGENT_SESSION_ID` or `AMUX_AGENT_INSTANCE_ID` is set; see
+[gateway-cli.md](gateway-cli.md). The public CLI has no `amux whoami` command
+and does not accept an `--agent` identity override. The `agent_identity` MCP tool reports the bound execution.
 Notifications and reminders never ask for a caller-supplied identity.
 
 Amux advertises each session's machine automatically. Notifications snapshot the

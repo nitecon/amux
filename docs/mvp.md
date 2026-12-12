@@ -37,12 +37,13 @@ The shipped `amux` binary works without agent-tools installed:
 | `amux agent codex\|claude [-- args]` | Launch an agent with its own session and instance identity |
 | `amux whoami` | Print the calling agent's identity |
 | `amux agents` | List live amux-launched agents |
-| `amux tasks list\|get\|create\|claim\|comment\|started\|done\|release` | Gateway tasks (Markdown output; `--json` for raw gateway JSON) |
+| `amux tasks list\|get\|create\|comment\|questions\|answer\|park\|resume\|close\|agents` | Gateway tasks for the enrolled human caller (JSON output) |
 | `amux messages list\|get\|send` | Inline scratch text through gateway messages |
 
-Gateway access uses `AMUX_GATEWAY_URL`, `AMUX_GATEWAY_PROJECT` and
-`AMUX_GATEWAY_KEY`. Mutations must come from an amux-launched agent in its
-original project directory. Details are in [gateway-cli.md](gateway-cli.md).
+`amux tasks` uses the gateway connection in `~/.amux/config.yaml` and acts as
+the enrolled human, so it is refused inside an amux-launched agent. Agents use
+the native MCP task tools, which carry their session and instance identity.
+Details are in [gateway-cli.md](gateway-cli.md).
 Task cancellation is not available until the gateway supports it.
 
 ## Milestones

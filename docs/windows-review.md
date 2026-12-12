@@ -113,13 +113,12 @@ Previously exited processes remain stopped. Task claims and terminal input are
 never replayed. Scrollback and full window fidelity are not persisted.
 Use a fresh AMUX_STATE_DIR to isolate a review from other candidate sessions.
 
-Gateway reads use AMUX_GATEWAY_URL, AMUX_GATEWAY_KEY and AMUX_GATEWAY_PROJECT.
-For example, `amux tasks --project amux --gateway-url https://gateway.example
-list`. Run task mutation commands from the launched agent's project directory.
-Claims require the gateway to return the exact session and instance as owner;
-there is no fallback to project/provider/machine names. `started` checks current
-ownership and appends an explicitly non-atomic agent report comment, not a new
-authoritative gateway lifecycle state. No submission retries are automatic while
+From the reviewer's enrolled device, `amux tasks list --project amux` reads
+tasks through the gateway connection in `~/.amux/config.yaml` and prints JSON.
+It acts as the human caller and is refused inside a launched agent; agents use
+the native MCP task tools instead (see [gateway-cli.md](gateway-cli.md)).
+Agent claims require the gateway to return the exact session and instance as
+owner; there is no fallback to project/provider/machine names. No submission retries are automatic while
 server request-id deduplication remains unverified. Never include keys in reports.
 
 ## Feedback required before accepting milestones
