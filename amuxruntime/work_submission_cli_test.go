@@ -90,13 +90,6 @@ func TestWorkSubmissionHelpIsAvailableWithoutServerOrPreferences(t *testing.T) {
 			}
 		})
 	}
-	var stdout, stderr strings.Builder
-	if err := runTasks(context.Background(), []string{"submit-work", "--help"}, &stdout, &stderr, func(string) string { return "" }); err != nil {
-		t.Fatalf("task submit-work help returned an error: %v", err)
-	}
-	if !strings.Contains(stderr.String(), "--directory CHECKOUT") || !strings.Contains(stderr.String(), "--resume-commit SHA") || !strings.Contains(stderr.String(), "--paths-file JSON") {
-		t.Fatalf("task submit-work help is incomplete: %q", stderr.String())
-	}
 	if hasTaskHelp([]string{"--", "--help"}) {
 		t.Fatal("literal --help after the end-of-options marker was treated as a help request")
 	}

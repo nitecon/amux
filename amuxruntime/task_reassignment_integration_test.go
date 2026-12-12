@@ -25,7 +25,7 @@ import (
 	"github.com/nitecon/amux/worktrees"
 )
 
-func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
+func TestTaskReassignmentTransfersTaskToRegisteredRecipient(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	base := t.TempDir()
@@ -126,29 +126,11 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 	if err := workerStore.SaveWorkerRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	writeMCPTestSettings(t, config.Client{GatewayEndpoint: host.URL, WorkerJournal: journal})
-	getenv := func(name string) string {
-		if name == "GATEWAY_API_KEY" {
-			return "reassign-e2e-key"
-		}
-		return ""
-	}
+	binding := worker.HandoffBinding{JournalPath: journal, Project: "demo", Directory: taskCheckout, Owner: actor}
 
 	// A session with no matching live target must be rejected before task
 	// ownership or routing changes.
-	args := []string{"--server", host.URL, "--project", "demo", "--session", actor.SessionID,
-		"--instance", actor.InstanceID, "--provider", actor.Provider, "--os", actor.OS,
-		"reassign", task.ID, "--to-agent", uuid.NewString()}
-	previousDirectory, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(taskCheckout); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
-	var stdout, stderr bytes.Buffer
-	if err := runTasks(ctx, args, &stdout, &stderr, getenv); err == nil {
+	if _, err := client.PreviewTaskHandoff(ctx, "demo", task.ID, uuid.NewString(), taskCheckout, "", actor); err == nil {
 		t.Fatal("reassignment to an unregistered recipient unexpectedly succeeded")
 	}
 	unchanged, err := store.Task(ctx, "demo", task.ID)
@@ -159,36 +141,25 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 		t.Fatalf("failed reassignment mutated task: %+v", unchanged.Task)
 	}
 
-	args[len(args)-1] = recipient.SessionID
-	stdout.Reset()
-	stderr.Reset()
-	if err := runTasks(ctx, args, &stdout, &stderr, getenv); err != nil {
-		t.Fatalf("reassignment CLI: %v\n%s", err, stderr.String())
+	preview, err := client.PreviewTaskHandoff(ctx, "demo", task.ID, recipient.SessionID, taskCheckout, "", actor)
+	if err != nil {
+		t.Fatalf("reassignment preview: %v", err)
 	}
-	preview := filepath.Join(base, "handoff-preview.json")
-	if err := os.WriteFile(preview, stdout.Bytes(), 0600); err != nil {
-		t.Fatal(err)
-	}
-	confirmArgs := append(args[:len(args)-2], "--confirm", preview)
-	stdout.Reset()
-	stderr.Reset()
-	if err := runTasks(ctx, confirmArgs, &stdout, &stderr, getenv); err != nil {
-		t.Fatalf("confirm reassignment CLI: %v\n%s", err, stderr.String())
-	}
-	var accepted worker.HandoffAcceptance
-	if err := json.Unmarshal(stdout.Bytes(), &accepted); err != nil || accepted.Status != "accepted_pending" || accepted.TaskID != task.ID {
-		t.Fatalf("CLI did not stage the handoff: %s, %v", stdout.String(), err)
+	preview.Proof.Confirmed = true
+	accepted, err := worker.StageTaskHandoff(ctx, client, binding, task.ID, *preview)
+	if err != nil || accepted.Status != "accepted_pending" || accepted.TaskID != task.ID {
+		t.Fatalf("handoff was not staged: %+v, %v", accepted, err)
 	}
 	beforeTransfer, err := client.Task(ctx, "demo", task.ID)
 	if err != nil || beforeTransfer.OwnerOrigin == nil || *beforeTransfer.OwnerOrigin != actor || beforeTransfer.Handoff != nil {
-		t.Fatalf("CLI transferred the task before worker settlement: %+v, %v", beforeTransfer, err)
+		t.Fatalf("task transferred before worker settlement: %+v, %v", beforeTransfer, err)
 	}
 	// Recover the saved intent before resuming a provider or rotating the sender.
 	if err := worker.Run(ctx, worker.Config{Client: client, Store: workerStore, RunID: run.ID,
 		Open: func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
 			return nil, fmt.Errorf("provider started before staged handoff settled")
 		}}); err != nil {
-		t.Fatalf("settle staged CLI handoff: %v", err)
+		t.Fatalf("settle staged handoff: %v", err)
 	}
 	receipt, err := client.Task(ctx, "demo", task.ID)
 	if err != nil || receipt.Handoff == nil || receipt.Handoff.OperationID != accepted.OperationID {
@@ -204,13 +175,9 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 	if err := json.Unmarshal(receipt.Routing, &route); err != nil || route.Mode != "session" || route.Target != registered.Target {
 		t.Fatalf("receipt routing=%s err=%v", receipt.Routing, err)
 	}
-	stdout.Reset()
-	if err := runTasks(ctx, confirmArgs, &stdout, &stderr, getenv); err != nil {
-		t.Fatalf("replay completed CLI handoff: %v", err)
-	}
-	var replay worker.HandoffAcceptance
-	if err := json.Unmarshal(stdout.Bytes(), &replay); err != nil || replay.Status != "transferred" || replay.OperationID != accepted.OperationID {
-		t.Fatalf("CLI did not report the same completed operation: %s, %v", stdout.String(), err)
+	replay, err := worker.StageTaskHandoff(ctx, client, binding, task.ID, *preview)
+	if err != nil || replay.Status != "transferred" || replay.OperationID != accepted.OperationID {
+		t.Fatalf("replay did not report the same completed operation: %+v, %v", replay, err)
 	}
 
 	// Use the gateway client for the recipient's authenticated HTTP claim.
@@ -233,17 +200,14 @@ func TestTasksReassignCLITransfersTaskToRegisteredRecipient(t *testing.T) {
 		t.Fatal("recipient claim did not set its start timestamp")
 	}
 
-	setOSArgs := []string{"--server", host.URL, "--project", "demo", "--session", recipient.SessionID,
-		"--instance", recipient.InstanceID, "--provider", recipient.Provider, "--os", recipient.OS,
-		"set-os", task.ID, "--os", "windows"}
-	stdout.Reset()
-	stderr.Reset()
-	if err := runTasks(ctx, setOSArgs, &stdout, &stderr, getenv); err != nil {
-		t.Fatalf("recipient set-os CLI: %v\n%s", err, stderr.String())
+	windows := "windows"
+	retaggedJSON, err := client.SetTaskOS(ctx, "demo", task.ID, &windows, recipient, nil)
+	if err != nil {
+		t.Fatalf("recipient set OS: %v", err)
 	}
 	var retagged storage.Task
-	if err := json.Unmarshal(stdout.Bytes(), &retagged); err != nil {
-		t.Fatalf("decode set-os receipt %q: %v", stdout.String(), err)
+	if err := json.Unmarshal(retaggedJSON, &retagged); err != nil {
+		t.Fatalf("decode set OS receipt %q: %v", retaggedJSON, err)
 	}
 	if retagged.ID != task.ID || retagged.Status != "todo" || retagged.OwnerAgentID != nil || retagged.OwnerOrigin != nil || retagged.StartedAt != nil || retagged.DoneAt != nil {
 		t.Fatalf("incompatible owner or timestamps remained after OS retag: %+v", retagged)

@@ -197,3 +197,15 @@ func runSubmitWorkAlias(ctx context.Context, args []string, stdout, stderr io.Wr
 	}
 	return json.NewEncoder(stdout).Encode(receipt)
 }
+
+func hasTaskHelp(args []string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			return false
+		}
+		if arg == "--help" || arg == "-h" {
+			return true
+		}
+	}
+	return false
+}

@@ -3,13 +3,13 @@ package amuxruntime
 import (
 	"bytes"
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -38,16 +38,16 @@ func TestEnrolledProfileConsoleCommands(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	var output, stderr bytes.Buffer
-	if err := runTasks(ctx, []string{"--project", "demo", "--enrolled-profile", manifest, "list"}, &output, &stderr, getenv); err != nil {
-		t.Fatalf("tasks list through enrolled profile: %v (%s)", err, stderr.String())
+	client, _, err := gatewayclient.NewForProfile("", manifest, "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(output.String(), "[]") {
-		t.Fatalf("unexpected task list: %s", output.String())
+	tasks, err := client.TaskList(ctx, "demo", gatewayclient.TaskListOptions{}, nil, nil)
+	if err != nil || len(tasks) != 0 {
+		t.Fatalf("task list through enrolled profile: %v, %v", tasks, err)
 	}
 
-	output.Reset()
-	stderr.Reset()
+	var output, stderr bytes.Buffer
 	if err := runMessages(ctx, []string{"--project", "demo", "--enrolled-profile", manifest, "list"}, &output, &stderr, func(name string) string {
 		if name == "AMUX_GATEWAY_URL" {
 			return ""
@@ -55,23 +55,6 @@ func TestEnrolledProfileConsoleCommands(t *testing.T) {
 		return getenv(name)
 	}); err != nil {
 		t.Fatalf("messages list through enrolled profile: %v (%s)", err, stderr.String())
-	}
-
-	ghDir := t.TempDir()
-	ghPath := filepath.Join(ghDir, "gh")
-	if err := os.WriteFile(ghPath, []byte("#!/bin/sh\nif [ \"$1\" = repo ]; then\n  printf '%s\\n' '{\"nameWithOwner\":\"fixture/repo\"}'\nelse\n  printf '%s\\n' '{\"workflow_runs\":[]}'\nfi\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	oldPath := os.Getenv("PATH")
-	if err := os.Setenv("PATH", ghDir+string(os.PathListSeparator)+oldPath); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Setenv("PATH", oldPath) })
-
-	output.Reset()
-	stderr.Reset()
-	if err := runTasks(ctx, []string{"--project", "demo", "--enrolled-profile", manifest, "report", "--format", "json", "--since", "2020-01-01", "--until", "2030-01-01"}, &output, &stderr, getenv); err != nil {
-		t.Fatalf("task report through enrolled profile: %v (%s)", err, stderr.String())
 	}
 
 	repo := t.TempDir()

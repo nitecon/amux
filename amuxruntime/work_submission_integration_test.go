@@ -169,45 +169,28 @@ func assertSubmissionEndToEnd(t *testing.T, f submissionEndToEnd, receipt worksu
 	}
 }
 
-func TestWorkSubmissionCLIPathFileAndTopLevelAliasPublishAndPostOneReceipt(t *testing.T) {
-	for _, alias := range []bool{false, true} {
-		name := "tasks"
-		if alias {
-			name = "top-level"
-		}
-		t.Run(name, func(t *testing.T) {
-			f := newSubmissionEndToEnd(t, nil)
-			pathsFile := filepath.Join(t.TempDir(), "paths.json")
-			if err := os.WriteFile(pathsFile, []byte(`["a.txt"]`), 0600); err != nil {
-				t.Fatal(err)
-			}
-			args := f.actorArgs()
-			if !alias {
-				args = append(args, "submit-work")
-			}
-			args = append(args, "--directory", f.root, "--paths-file", pathsFile, f.task.ID, "Fixture submission")
-			var stdout, stderr bytes.Buffer
-			var err error
-			if alias {
-				err = run(context.Background(), append([]string{"submit-work"}, args...), &stdout, &stderr, submissionFixtureEnv)
-			} else {
-				err = runTasks(context.Background(), args, &stdout, &stderr, submissionFixtureEnv)
-			}
-			if err != nil {
-				t.Fatalf("submission CLI: %v\n%s", err, &stderr)
-			}
-			var receipt worksubmission.Receipt
-			decoder := json.NewDecoder(&stdout)
-			if err := decoder.Decode(&receipt); err != nil {
-				t.Fatal(err)
-			}
-			var extra any
-			if err := decoder.Decode(&extra); err != io.EOF {
-				t.Fatalf("CLI emitted more than one JSON receipt: %v %v", extra, err)
-			}
-			assertSubmissionEndToEnd(t, f, receipt)
-		})
+func TestWorkSubmissionCLIPathFileTopLevelAliasPublishesAndPostsOneReceipt(t *testing.T) {
+	f := newSubmissionEndToEnd(t, nil)
+	pathsFile := filepath.Join(t.TempDir(), "paths.json")
+	if err := os.WriteFile(pathsFile, []byte(`["a.txt"]`), 0600); err != nil {
+		t.Fatal(err)
 	}
+	args := append([]string{"submit-work"}, f.actorArgs()...)
+	args = append(args, "--directory", f.root, "--paths-file", pathsFile, f.task.ID, "Fixture submission")
+	var stdout, stderr bytes.Buffer
+	if err := run(context.Background(), args, &stdout, &stderr, submissionFixtureEnv); err != nil {
+		t.Fatalf("submission CLI: %v\n%s", err, &stderr)
+	}
+	var receipt worksubmission.Receipt
+	decoder := json.NewDecoder(&stdout)
+	if err := decoder.Decode(&receipt); err != nil {
+		t.Fatal(err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		t.Fatalf("CLI emitted more than one JSON receipt: %v %v", extra, err)
+	}
+	assertSubmissionEndToEnd(t, f, receipt)
 }
 
 func TestNativeMCPSubmitWorkUsesPinnedCheckoutAndScopedUntaggedTask(t *testing.T) {
@@ -589,14 +572,14 @@ func TestNativeReleaseAndSubmitRejectEveryUnconfirmedOwnershipShape(t *testing.T
 					})
 				})
 				before, remote := submissionFixtureGit(t, f.root, "status", "--porcelain=v1"), submissionFixtureGit(t, f.remote, "rev-parse", "refs/heads/main")
-				args := append(f.actorArgs(), operation)
+				var err error
 				if operation == "submit-work" {
-					args = append(args, "--directory", f.root, "--paths-file", filepath.Join(t.TempDir(), "unread-path-list.json"), f.task.ID, "Fixture submission")
+					args := append(f.actorArgs(), "--directory", f.root, "--paths-file", filepath.Join(t.TempDir(), "unread-path-list.json"), f.task.ID, "Fixture submission")
+					var stdout, stderr bytes.Buffer
+					err = runSubmitWorkAlias(context.Background(), args, &stdout, &stderr, submissionFixtureEnv)
 				} else {
-					args = append(args, f.task.ID)
+					_, err = f.client.ReleaseTask(context.Background(), "demo", f.task.ID, &f.origin, nil, nil)
 				}
-				var stdout, stderr bytes.Buffer
-				err := runTasks(context.Background(), args, &stdout, &stderr, submissionFixtureEnv)
 				if err == nil || writes.Load() != 0 || strings.Contains(err.Error(), "unread-path-list") {
 					t.Fatalf("unconfirmed ownership reached paths or mutation: %v writes=%d", err, writes.Load())
 				}
