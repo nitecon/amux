@@ -497,10 +497,14 @@ a globally atomic multi-project pagination snapshot. Update preflight reads
 remain uncounted, and writes retain revision conflicts. Explicit global stores
 default to the legacy `user` type.
 
-Structured updates to legacy OKF-backed records still require their complete
-source snapshot: envelope `semantic_hash` hashes the full legacy semantic
-snapshot, not the document codec projection. Missing current source metadata
-must be restored by import; do not fabricate a snapshot or reuse a stale hash.
+Envelope `semantic_hash` hashes the full legacy semantic snapshot, not the
+document codec projection, so a stale hash is never reused. `memory_update` is
+the only operation that rebuilds a missing current snapshot, as described
+above, and it hashes the rebuilt snapshot afresh. Structured moves, copies of
+document-backed records and in-place `okf put` still require a verified
+complete current snapshot; without one they fail and do not fabricate it.
+Missing source metadata for those operations is restored by import, or an
+edited document is saved under a new ID with `okf put ... new`.
 
 A small schema candidate is:
 
