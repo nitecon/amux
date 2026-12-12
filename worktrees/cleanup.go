@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/identity/agent"
@@ -19,6 +20,10 @@ import (
 	"github.com/nitecon/amux/storage"
 	"github.com/rs/zerolog/log"
 )
+
+// worktreeTimeout bounds the Git and gateway work for one worktree or branch, so
+// one slow checkout cannot consume the whole host pass.
+var worktreeTimeout = time.Minute
 
 // CleanupClient is the gateway surface needed to reconcile managed worktrees.
 type CleanupClient interface {
@@ -64,18 +69,17 @@ func (w *Worktrees) Cleanup(ctx context.Context, options CleanupOptions) error {
 	if err != nil {
 		return err
 	}
-	managed := 0
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
+	managed := options.ManagedCount
+	if managed == 0 {
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			path, pathErr := TaskWorktreePath(options.Root, options.Project, entry.Name())
+			if pathErr == nil && New(path).IsManagedWorktree(ctx) {
+				managed++
+			}
 		}
-		path, pathErr := TaskWorktreePath(options.Root, options.Project, entry.Name())
-		if pathErr == nil && New(path).IsManagedWorktree(ctx) {
-			managed++
-		}
-	}
-	if options.ManagedCount > 0 {
-		managed = options.ManagedCount
 	}
 	pressure := pressureReached(managed, options.Slots)
 	currentTask := ""
@@ -90,13 +94,17 @@ func (w *Worktrees) Cleanup(ctx context.Context, options CleanupOptions) error {
 		if !entry.IsDir() || entry.Name() == currentTask {
 			continue
 		}
+		if ctx.Err() != nil {
+			errs = append(errs, fmt.Errorf("worktree cleanup in %s stopped before %s: %w", projectRoot, entry.Name(), ctx.Err()))
+			break
+		}
 		path, pathErr := TaskWorktreePath(options.Root, options.Project, entry.Name())
-		if pathErr != nil || !New(path).IsManagedWorktree(ctx) {
+		if pathErr != nil {
 			continue
 		}
-		removed, note, removeErr := w.removeCandidate(ctx, options, entry.Name(), path)
+		removed, note, removeErr := w.reconcileWorktree(ctx, options, entry.Name(), path)
 		if removeErr != nil {
-			errs = append(errs, removeErr)
+			errs = append(errs, fmt.Errorf("worktree %s: %w", path, removeErr))
 		}
 		if !removed && note != "" {
 			retained = append(retained, note)
@@ -111,10 +119,12 @@ func (w *Worktrees) Cleanup(ctx context.Context, options CleanupOptions) error {
 	return errors.Join(errs...)
 }
 
-func (w *Worktrees) retireCompletedBranches(ctx context.Context, options CleanupOptions) error {
+func (w *Worktrees) retireCompletedBranches(parent context.Context, options CleanupOptions) error {
+	ctx, cancel := context.WithTimeout(parent, worktreeTimeout)
 	refs, err := cleanupGit(ctx, w.directory, "ls-remote", "--heads", "origin")
+	cancel()
 	if err != nil {
-		return err
+		return fmt.Errorf("checkout %s: %w", w.directory, err)
 	}
 	branches := map[string]string{}
 	for _, line := range strings.Split(refs, "\n") {
@@ -129,9 +139,11 @@ func (w *Worktrees) retireCompletedBranches(ctx context.Context, options Cleanup
 			branches[id.String()] = branch
 		}
 	}
+	ctx, cancel = context.WithTimeout(parent, worktreeTimeout)
 	pending, err := options.Client.PendingTaskBranchRetirements(ctx, options.Project)
+	cancel()
 	if err != nil {
-		return err
+		return fmt.Errorf("checkout %s: load pending branch retirements: %w", w.directory, err)
 	}
 	for _, item := range pending {
 		branches[item.TaskID] = item.Branch
@@ -148,66 +160,91 @@ func (w *Worktrees) retireCompletedBranches(ctx context.Context, options Cleanup
 	defer mutation.Close()
 	var errs []error
 	for id, remoteBranch := range branches {
-		task, err := options.Client.Task(ctx, options.Project, id)
-		if err != nil {
-			errs = append(errs, err)
-			continue
+		if parent.Err() != nil {
+			errs = append(errs, fmt.Errorf("branch retirement in %s stopped: %w", w.directory, parent.Err()))
+			break
 		}
-		if task == nil || !eligibleForBranchRetirement(*task) {
-			continue
-		}
-		binding, err := options.Client.TaskCheckoutBinding(ctx, options.Project, id)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if binding == nil || binding.Branch != remoteBranch {
-			continue
-		}
-		closedTree, err := w.closedTree(ctx, options, task.ID)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if !closedTree {
-			continue
-		}
-		// Recheck the durable completion record immediately before remote retirement.
-		task, err = options.Client.Task(ctx, options.Project, id)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if task == nil {
-			continue
-		}
-		closedTree, err = w.closedTree(ctx, options, task.ID)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if !closedTree || !eligibleForBranchRetirement(*task) {
-			continue
-		}
-		if err := w.retireBranch(ctx, options, *task); err != nil {
-			errs = append(errs, fmt.Errorf("retire task branch %s: %w", id, err))
+		if err := w.retireCompletedBranch(parent, options, id, remoteBranch); err != nil {
+			errs = append(errs, fmt.Errorf("task branch %s: %w", remoteBranch, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
+// retireCompletedBranch gives one remote task branch its own deadline within the host pass.
+func (w *Worktrees) retireCompletedBranch(parent context.Context, options CleanupOptions, id, remoteBranch string) error {
+	ctx, cancel := context.WithTimeout(parent, worktreeTimeout)
+	defer cancel()
+	task, err := options.Client.Task(ctx, options.Project, id)
+	if err != nil {
+		return fmt.Errorf("load task: %w", err)
+	}
+	if task == nil || !eligibleForBranchRetirement(*task) {
+		return nil
+	}
+	binding, err := options.Client.TaskCheckoutBinding(ctx, options.Project, id)
+	if err != nil {
+		return fmt.Errorf("load checkout binding: %w", err)
+	}
+	if binding == nil || binding.Branch != remoteBranch {
+		return nil
+	}
+	closedTree, err := w.closedTree(ctx, options, task.ID)
+	if err != nil {
+		return fmt.Errorf("load subtasks: %w", err)
+	}
+	if !closedTree {
+		return nil
+	}
+	// Recheck the durable completion record immediately before remote retirement.
+	task, err = options.Client.Task(ctx, options.Project, id)
+	if err != nil {
+		return fmt.Errorf("reload task: %w", err)
+	}
+	if task == nil {
+		return nil
+	}
+	closedTree, err = w.closedTree(ctx, options, task.ID)
+	if err != nil {
+		return fmt.Errorf("reload subtasks: %w", err)
+	}
+	if !closedTree || !eligibleForBranchRetirement(*task) {
+		return nil
+	}
+	if err := w.retireBranch(ctx, options, *task); err != nil {
+		return fmt.Errorf("retire: %w", err)
+	}
+	return nil
+}
+
 func pressureReached(worktrees, slots int) bool { return slots > 0 && worktrees >= 2*slots }
+
+// reconcileWorktree gives one worktree its own deadline within the host pass.
+func (w *Worktrees) reconcileWorktree(parent context.Context, options CleanupOptions, taskID, path string) (bool, string, error) {
+	ctx, cancel := context.WithTimeout(parent, worktreeTimeout)
+	defer cancel()
+	if !New(path).IsManagedWorktree(ctx) {
+		if ctx.Err() != nil {
+			return false, "", fmt.Errorf("inspect managed worktree: %w", ctx.Err())
+		}
+		return false, "", nil
+	}
+	return w.removeCandidate(ctx, options, taskID, path)
+}
 
 func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions, taskID, path string) (bool, string, error) {
 	task, err := options.Client.Task(ctx, options.Project, taskID)
-	if err != nil || task == nil {
-		return false, "", err
+	if err != nil {
+		return false, "", fmt.Errorf("load task: %w", err)
+	}
+	if task == nil {
+		return false, "", nil
 	}
 	completed := closed(task.Status)
 	if completed {
 		completed, err = w.closedTree(ctx, options, taskID)
 		if err != nil {
-			return false, "", err
+			return false, "", fmt.Errorf("load subtasks: %w", err)
 		}
 	}
 	if !completed {
@@ -241,14 +278,17 @@ func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions,
 	}
 	// Re-read completion and children after taking both local locks.
 	task, err = options.Client.Task(ctx, options.Project, taskID)
-	if err != nil || task == nil {
-		return false, "", err
+	if err != nil {
+		return false, "", fmt.Errorf("reload task: %w", err)
+	}
+	if task == nil {
+		return false, "", nil
 	}
 	completed = closed(task.Status)
 	if completed {
 		completed, err = w.closedTree(ctx, options, taskID)
 		if err != nil {
-			return false, "", err
+			return false, "", fmt.Errorf("reload subtasks: %w", err)
 		}
 	}
 	if !completed {
@@ -259,7 +299,7 @@ func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions,
 	}
 	status, err := checkout.ReadWorktreeStatus(ctx)
 	if err != nil {
-		return false, "", err
+		return false, "", fmt.Errorf("git status: %w", err)
 	}
 	if status.Changes != "" {
 		return false, candidateNote(*task, path, "unpublished working-tree changes: "+status.Changes), nil

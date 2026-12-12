@@ -195,7 +195,7 @@ func ReconcileWorktrees(ctx context.Context, store *storage.Store, client *gatew
 		for project, directory := range settings.Projects {
 			if !settings.ExcludedProjects[project] {
 				if err := worksubmission.ReconcileExternalIntegrations(ctx, client, project, directory); err != nil {
-					failures = append(failures, err)
+					failures = append(failures, fmt.Errorf("reconcile external integrations for %s: %w", project, err))
 				}
 			}
 		}
@@ -207,6 +207,13 @@ func startWorktreeReconciliation(ctx context.Context, store *storage.Store, clie
 	return watchWorktreeReconciliation(ctx, client, func(ctx context.Context) error {
 		return ReconcileWorktrees(ctx, store, client, storage.WorkerRun{})
 	})
+}
+
+const reconcilePassTimeout = 30 * time.Minute
+
+// reconcileBackoff doubles from one minute to thirty minutes after failed passes.
+var reconcileBackoff = func(failures int) time.Duration {
+	return min(time.Minute<<min(failures-1, 5), 30*time.Minute)
 }
 
 func watchWorktreeReconciliation(parent context.Context, client *gatewayclient.Client, reconcile func(context.Context) error) func() {
@@ -234,17 +241,47 @@ func watchWorktreeReconciliation(parent context.Context, client *gatewayclient.C
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		failures := 0
 		run := func() {
-			workCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			if err := reconcile(workCtx); err != nil && ctx.Err() == nil {
-				log.Warn().Err(err).Msg("reconcile managed worktrees")
-			}
+			// Each worktree and branch has its own deadline; this only caps a stuck pass.
+			workCtx, cancel := context.WithTimeout(ctx, reconcilePassTimeout)
+			err := reconcile(workCtx)
 			cancel()
+			if ctx.Err() != nil {
+				return
+			}
+			if err == nil {
+				if failures > 0 {
+					log.Info().Int("failed_passes", failures).Msg("managed worktree reconciliation recovered")
+				}
+				failures = 0
+				return
+			}
+			failures++
+			log.Warn().Err(err).Int("failed_passes", failures).Stringer("retry_in", reconcileBackoff(failures)).
+				Msg("reconcile managed worktrees is unhealthy")
 		}
 		run()
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for {
+			if failures > 0 {
+				// A failing pass would fail the same way on the next wake; retry on
+				// the backoff schedule and absorb wakes that arrive meanwhile.
+				retry := time.NewTimer(reconcileBackoff(failures))
+				select {
+				case <-ctx.Done():
+					retry.Stop()
+					return
+				case <-retry.C:
+				}
+				select {
+				case <-wake:
+				default:
+				}
+				run()
+				continue
+			}
 			select {
 			case <-ctx.Done():
 				return

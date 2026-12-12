@@ -2,9 +2,11 @@ package amuxruntime
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -122,5 +124,43 @@ func TestStoppingWorktreeReconciliationCancelsActivePass(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("stop did not cancel active cleanup and stream retry")
+	}
+}
+
+func TestFailedWorktreeReconciliationBacksOffInsteadOfRetryingOnWake(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	previous := reconcileBackoff
+	reconcileBackoff = func(int) time.Duration { return time.Hour }
+	defer func() { reconcileBackoff = previous }()
+	// Each connection sends ready and drops, so the client wakes reconciliation
+	// about once a second, like a busy gateway invalidating navigation.
+	var connections atomic.Int32
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		connections.Add(1)
+		_ = wsjson.Write(ctx, conn, map[string]any{"version": 1, "type": "ready"})
+		_ = conn.Close(websocket.StatusGoingAway, "offline")
+	}))
+	defer host.Close()
+	client, _ := gatewayclient.New(host.URL, "key", nil)
+	var calls atomic.Int32
+	stop := watchWorktreeReconciliation(ctx, client, func(context.Context) error {
+		calls.Add(1)
+		return errors.New("worktree /w/a: git status: context deadline exceeded")
+	})
+	defer stop()
+	for connections.Load() < 3 && ctx.Err() == nil {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("fixture did not deliver repeated wakes")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("failed reconciliation ran %d times during backoff, want 1", got)
 	}
 }

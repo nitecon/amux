@@ -3,6 +3,7 @@ package worktrees_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
@@ -344,4 +346,71 @@ func runGitTest(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, output)
 	}
 	return string(output)
+}
+
+func TestCleanupNamesStalledWorktreeAndFinishesTheRest(t *testing.T) {
+	restore := worktrees.SetWorktreeTimeoutForTest(time.Second)
+	defer restore()
+	const count = 20
+	project, root, first := managedFixture(t, taskOne)
+	paths := []string{first}
+	for i := 1; i < count; i++ {
+		task := fmt.Sprintf("%08d-1111-4111-8111-111111111111", i)
+		path := filepath.Join(root, "demo", task)
+		runGitTest(t, project, "worktree", "add", "-b", "amux/"+task, path, "main")
+		runGitTest(t, path, "push", "--set-upstream", "origin", "amux/"+task)
+		gitDir := strings.TrimSpace(runGitTest(t, path, "rev-parse", "--absolute-git-dir"))
+		if err := os.WriteFile(filepath.Join(gitDir, "amux-managed-worktree"), []byte("managed\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+	}
+	stalled := paths[1] // sorts before most others, so a pass-wide stall would starve them
+	slowGit(t, stalled, "ls-files")
+	client := testGateway(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/subtasks") {
+			_, _ = w.Write([]byte("[]"))
+			return
+		}
+		id := strings.Split(r.URL.Path, "/tasks/")[1]
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "project_ident": "demo", "title": "closed", "status": "done"})
+	})
+	// A pass-wide budget: the stalled worktree must not consume it.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := worktrees.New(project).Cleanup(ctx, worktrees.CleanupOptions{Client: client, Root: root, Project: "demo"})
+	if err == nil || !strings.Contains(err.Error(), stalled) || !strings.Contains(err.Error(), "git ls-files") {
+		t.Fatalf("cleanup error does not name the stalled worktree and Git operation: %v", err)
+	}
+	if strings.Count(err.Error(), "\n") > 0 {
+		t.Fatalf("cleanup reported failures beyond the stalled worktree: %v", err)
+	}
+	for _, path := range paths {
+		_, statErr := os.Stat(path)
+		if path == stalled && statErr != nil {
+			t.Fatalf("stalled worktree removed: %v", statErr)
+		}
+		if path != stalled && !os.IsNotExist(statErr) {
+			t.Fatalf("completed worktree %s was not reconciled: %v", path, statErr)
+		}
+	}
+}
+
+// slowGit puts a git wrapper first on PATH that hangs the named operation in
+// one worktree, like git on a large ignored target/ directory.
+func slowGit(t *testing.T, directory, operation string) {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := fmt.Sprintf(`#!/bin/sh
+case " $* " in *" %s "*" %s "*) exec sleep 60;; esac
+exec %q "$@"
+`, directory, operation, real)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
