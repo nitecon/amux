@@ -390,9 +390,11 @@ backup locations remain unverified.
 - **A blocked checkout is a work prerequisite.** If the successor cannot fetch
   the recorded commit, surface the missing branch, access issue, or checkout
   conflict as a blocked handoff. Time spent waiting for the branch does not
-  count toward the 15-minute inactivity window. The assigned agent continues
-  when it can and must ask a task question when missing work, access, or a
-  checkout conflict blocks progress.
+  count toward the 15-minute inactivity window. The worker records the block
+  and retries. Waiting for a parent to publish, missing or unverifiable
+  checkout evidence, and retryable gateway errors ask no task question; other
+  failures, such as an access issue or checkout conflict, ask one task question
+  per distinct reason.
 
 ### Staged voluntary handoff in v0.12.2
 
@@ -640,8 +642,10 @@ unified conversation, handoff, and the migration.
   delegation creates a new target task UUID. A new session in an agent's own
   conversation truncates the thread under the same agent UUID and resends the
   initial instructions.
-- **Checkout blocks.** The assigned agent works the task and asks a task
-  question when a missing commit or checkout issue prevents progress.
+- **Checkout blocks.** The worker records the block and retries. Waiting for a
+  parent to publish, missing or unverifiable checkout evidence, and retryable
+  gateway errors ask no task question; other checkout failures ask one task
+  question per distinct reason.
 - **Merge ownership and evaluation.** The last agent to commit and push merges
   upstream. An independent agent evaluates the combined result and commits and
   pushes any fix under its current task. See the [merge workflow](../worktrees.md#merge-on-completion).

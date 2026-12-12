@@ -66,8 +66,12 @@ A child of an active coding parent waits for the parent to publish its branch,
 then starts from that branch and merges back into it. For a follow-up to
 completed work, fetch the surviving integration target and verify it contains
 the required parent commit. Start the follow-up from the fetched tip. A
-coordination task can complete without a code submission. A cross-project
-delegation sender inspects the receiving task’s outcome.
+coordination task can complete without a code submission. A child of a
+completed non-software parent with no submission has no required commit and
+starts from the parent's recorded integration target, or the default branch
+when none is recorded. A cross-project delegation sender inspects the receiving
+task’s outcome; a delegated tracker ready for that completion inspection starts
+without provisioning a checkout and clears any earlier checkout block.
 
 A review is its own task. Its branch and worktree start from the submitted
 commit of the task under review, so the reviewer checks committed work only.
@@ -289,6 +293,9 @@ checkout and use its existing task branch. Do not create another worktree.”
   task. A newer default branch does not trigger another review of existing code.
   If the merge owner is unavailable, the merge follows the same nudge and
   delegation path as any other work.
-- **Blocked checkout.** The assigned agent asks a task question if it cannot
-  continue. The task, branch, and conversation retain their existing identities
+- **Blocked checkout.** The worker records the checkout block and retries.
+  Waiting for a parent to publish, missing or unverifiable checkout evidence,
+  and retryable gateway errors do not ask a task question. Other failures, such
+  as a dirty or divergent checkout or a Git fetch failure, ask one task question
+  per distinct reason. The task, branch, and conversation retain their existing identities
   and project binding.
