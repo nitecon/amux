@@ -21,6 +21,7 @@ import (
 	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
+	"github.com/rs/zerolog/log"
 )
 
 // Open transfers ownership only on success. On error it must clean up any
@@ -672,11 +673,18 @@ func Run(parent context.Context, config Config) (runErr error) {
 						replayingPrompt = false
 						mu.Unlock()
 					}
-					if prior != "" && providerContextLimit(err) {
-						const block = "The provider could not accept the complete saved conversation. Which provider or model with a larger context should continue this work?"
+					// A saved conversation the provider can no longer accept fails every
+					// later turn too. Ask on the task and park the run instead of
+					// restarting into the same failure.
+					surfaced := false
+					if providerContextLimit(err) {
+						block := "The provider could not accept the complete saved conversation. Which provider or model with a larger context should continue this work?\n\nProvider error: " + err.Error()
 						if thread, lookupErr := config.Client.Conversation(ctx, r.Project, r.ConversationID); lookupErr == nil && thread.TaskID != "" {
 							if _, askErr := config.Client.AskTaskQuestion(ctx, r.Project, thread.TaskID, block, nil, &r.Owner); askErr != nil {
 								err = errors.Join(err, askErr)
+							} else {
+								surfaced = true
+								log.Warn().Str("project", r.Project).Str("task", thread.TaskID).Str("conversation", r.ConversationID).Err(err).Msg("provider rejected the saved conversation; asked on the task")
 							}
 						} else if lookupErr == nil {
 							err = errors.Join(err, sink(ctx, conversation.Event{Kind: "local_error", SessionID: current.NativeSessionID, Text: block}))
@@ -694,6 +702,8 @@ func Run(parent context.Context, config Config) (runErr error) {
 					cancel()
 					if saveErr != nil {
 						err = saveErr
+					} else if surfaced {
+						err = nil
 					}
 					turns <- turnResult{id, err}
 				}(c.ID, c.Command.Text, firstTurnContext)

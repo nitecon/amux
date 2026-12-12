@@ -113,6 +113,7 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 	open := worker.OpenWithNativeTools(tools)
 	active := make(map[configuredPoolKey]*configuredPoolRun)
 	exits := make(chan configuredPoolExit)
+	backoffs := make(map[configuredPoolKey]*poolBackoff)
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
@@ -262,6 +263,10 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 				if !capabilityKnown || active[key] != nil {
 					continue
 				}
+				if backoff := backoffs[key]; backoff.waiting(time.Now()) {
+					failures = append(failures, fmt.Sprintf("%s/%s: unhealthy after %d identical failures, retrying at %s: %s", key.project, key.provider, backoff.repeats, backoff.until.Format(time.RFC3339), backoff.last))
+					continue
+				}
 				pool, err := configuredPool(ctx, store, client.Endpoint(), key, directory, saved)
 				if err != nil {
 					failures = append(failures, fmt.Sprintf("%s/%s: %v", key.project, key.provider, err))
@@ -406,6 +411,12 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 			delete(active, exit.key)
 			if exit.err != nil {
 				fmt.Fprintf(stderr, "project %s/%s: worker stopped: %v\n", exit.key.project, exit.key.provider, exit.err)
+			}
+			if backoffs[exit.key] == nil {
+				backoffs[exit.key] = &poolBackoff{}
+			}
+			if delay := backoffs[exit.key].record(exit.err, time.Now()); delay > 0 {
+				fmt.Fprintf(stderr, "project %s/%s: unhealthy after %d identical failures; next restart in %s\n", exit.key.project, exit.key.provider, backoffs[exit.key].repeats, delay)
 			}
 			if run.draining {
 				reconcile()
