@@ -266,8 +266,11 @@ for the MCP fields and confirmation workflow.
 
 Review assignment prefers an independent reviewer from the requested provider.
 An online independent reviewer from that provider keeps the review queued even
-when busy. A contributor may take a fallback review only as the sole online
-project session. Fallbacks require the receiving client to advertise
+when busy. Contributors are the source task's owner and agent sessions that
+commented on it, except sessions whose only role was reviewing it: a session
+that owned or commented on an earlier review of the same source stays eligible
+for the next review round. A contributor may take a fallback review only as the
+sole online project session. Fallbacks require the receiving client to advertise
 `review_context_clear`. Integration evaluations always require independence.
 These checks also apply to claims, reassignment, handoffs, and owner recovery.
 Reviews use the same FIFO assignment

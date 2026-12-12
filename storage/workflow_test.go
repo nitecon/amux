@@ -125,6 +125,46 @@ func TestParkingKeepsCompletionOwnerAndRequiresHumanDecision(t *testing.T) {
 	}
 }
 
+func TestPriorReviewerRemainsEligibleForNextReviewRound(t *testing.T) {
+	s := taskStore(t)
+	ctx := context.Background()
+	owner := taskActor()
+	task := makeTask(t, s, owner)
+	if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{Status: "done", Changeset: json.RawMessage(`["main.go"]`)}, owner); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.TaskReviewChildren(ctx, "tasks", task.ID)
+	if err != nil || len(first) != 2 {
+		t.Fatalf("first round %+v, %v", first, err)
+	}
+	reviewer := *owner
+	reviewer.SessionID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	reviewer.Provider = "claude"
+	helper := *owner
+	helper.SessionID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	if _, err := s.AddTaskComment(ctx, "tasks", first[0].ID, "reviewer", "agent", "Reviewing", nil, &reviewer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddTaskComment(ctx, "tasks", task.ID, "reviewer", "agent", "Reviewed published commit 088b5ea", nil, &reviewer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddTaskComment(ctx, "tasks", task.ID, "helper", "agent", "Implemented part of the work", nil, &helper); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET done_at=done_at+1 WHERE id=?", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.EnqueueTaskReviews(ctx, "tasks", task.ID)
+	if err != nil || len(second) != 2 {
+		t.Fatalf("second round %+v, %v", second, err)
+	}
+	for _, review := range second {
+		if hasLabel(review.Labels, "review-exclude:"+reviewer.SessionID) || !hasLabel(review.Labels, "review-exclude:"+helper.SessionID) || !hasLabel(review.Labels, "review-exclude:"+owner.SessionID) {
+			t.Fatalf("second-round exclusions %+v", review.Labels)
+		}
+	}
+}
+
 func TestPendingConfirmationRejectsChangedTaskAndOtherInstance(t *testing.T) {
 	s := taskStore(t)
 	ctx := context.Background()
