@@ -82,6 +82,33 @@ func TestKnowledgeAllSearchIndexesCheckoutOnce(t *testing.T) {
 	}
 }
 
+func TestKnowledgeSearchQuotesHyphenatedTerms(t *testing.T) {
+	for query, want := range map[string]string{
+		"x-agent-memory-producer":       `"x-agent-memory-producer"`,
+		"needle x-agent*":               `needle "x-agent"*`,
+		`"a-b" (c-d OR e) title:f-g -h`: `"a-b" ("c-d" OR e) title:f-g -h`,
+		`"unclosed x-y`:                 `"unclosed x-y`,
+	} {
+		if got := quoteHyphenatedKnowledgeTerms(query); got != want {
+			t.Errorf("%q => %q, want %q", query, got, want)
+		}
+	}
+}
+
+func TestKnowledgeAllSearchAcceptsHyphenatedQuery(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "main.go", "package fixture\nfunc Needle() {}\n")
+	writeFixture(t, root, ".agents/knowledge/guide.md", "---\ntype: Guide\ntitle: Producer guide\n---\n# Producer\nThe x-agent-memory-producer header.\n")
+	gateway := &localReferenceGateway{}
+	out, err := Search(t.Context(), gateway, "local", root, "x-agent-memory-producer", SearchOptions{Type: "all", Limit: 40})
+	if err != nil || !strings.Contains(out, "Producer") {
+		t.Fatalf("all=%q %v", out, err)
+	}
+	if out, err = Search(t.Context(), gateway, "local", root, "missing-term", SearchOptions{Type: "all", Limit: 40}); err != nil || out != "" {
+		t.Fatalf("empty=%q %v", out, err)
+	}
+}
+
 func TestKnowledgeSearchUsesImportedCurrentSegmentsForAnyNamespace(t *testing.T) {
 	_, root := importGitFixture(t)
 	path := knowledgeSourceFixture(t, 2, false)

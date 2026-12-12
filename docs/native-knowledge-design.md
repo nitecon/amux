@@ -201,7 +201,10 @@ segmentation, filtering and ranking remain in `tools/`. Imported current
 segments are retained exactly, including text that differs from the stored
 body. A code-file body alone does not invent searchable segments. Search uses
 raw MATCH syntax and errors, the pinned default tokenizer, one best segment
-per resource, and authority/status/BM25/URI ordering. Filters do not alter
+per resource, and authority/status/BM25/URI ordering. The one exception to
+raw syntax: an unquoted term with an interior hyphen (for example
+`x-agent-memory-producer`) is searched as a quoted phrase, because FTS5
+otherwise parses it as a column filter and fails. Filters do not alter
 corpus-wide scoring statistics. Mixed search uses the same checkout snapshot
 for all result groups.
 

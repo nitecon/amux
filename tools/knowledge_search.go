@@ -98,7 +98,7 @@ func (snapshot *KnowledgeSnapshot) Search(ctx context.Context, query string, opt
 			rows = append(rows, storage.KnowledgeSearchSegment{ID: int64(len(segments)), Title: segment.title, Heading: segment.heading, Text: segment.text})
 		}
 	}
-	hits, err := storage.SearchKnowledgeScratch(ctx, rows, query)
+	hits, err := storage.SearchKnowledgeScratch(ctx, rows, quoteHyphenatedKnowledgeTerms(query))
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +152,49 @@ func (snapshot *KnowledgeSnapshot) Search(ctx context.Context, query string, opt
 		result = append(result, item.result)
 	}
 	return result, nil
+}
+
+// quoteHyphenatedKnowledgeTerms turns an unquoted term with an interior
+// hyphen, such as x-agent-memory-producer, into an FTS5 phrase. FTS5 does not
+// allow '-' inside a bareword and otherwise parses such a term as a column
+// filter. Quoted strings, column filters and other MATCH syntax stay raw.
+func quoteHyphenatedKnowledgeTerms(query string) string {
+	var out strings.Builder
+	quoted := false
+	term := func(word string) {
+		prefix := strings.HasSuffix(word, "*")
+		body := strings.TrimSuffix(word, "*")
+		if strings.Contains(body, ":") || strings.Index(body, "-") < 1 {
+			out.WriteString(word)
+			return
+		}
+		out.WriteString(`"` + body + `"`)
+		if prefix {
+			out.WriteByte('*')
+		}
+	}
+	start := -1
+	for i, r := range query {
+		boundary := quoted || r == '"' || r == '(' || r == ')' || r == '{' || r == '}' || unicode.IsSpace(r)
+		if !boundary {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			term(query[start:i])
+			start = -1
+		}
+		if r == '"' {
+			quoted = !quoted
+		}
+		out.WriteRune(r)
+	}
+	if start >= 0 {
+		term(query[start:])
+	}
+	return out.String()
 }
 
 // Imported producer segments are source data. Their text may deliberately
