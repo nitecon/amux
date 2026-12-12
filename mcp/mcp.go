@@ -91,7 +91,7 @@ func Start(ctx context.Context, transport sdk.Transport, binding Binding) error 
 			return fmt.Errorf("load MCP client connectivity: %w", err)
 		}
 		settings = config.Get()
-		client, _, err = gatewayclient.NewForProfile(settings.GatewayEndpoint, settings.EnrolledProfile, os.Getenv(settings.APIKeyEnv))
+		client, err = gatewayclient.FromConfig()
 		if err != nil {
 			return err
 		}

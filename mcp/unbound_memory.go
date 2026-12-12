@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/nitecon/amux/config"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
@@ -49,12 +48,7 @@ func unboundMemoryClient(ctx context.Context) (*gatewayclient.Client, error) {
 	if err = config.LoadClient(path); err != nil {
 		return nil, fmt.Errorf("load memory gateway configuration: %w", err)
 	}
-	settings := config.Get()
-	client, _, err := gatewayclient.NewForProfile(settings.GatewayEndpoint, settings.EnrolledProfile, os.Getenv(settings.APIKeyEnv))
-	if err != nil {
-		return nil, err
-	}
-	return client, nil
+	return gatewayclient.FromConfig()
 }
 
 // unboundMemoryGateway resolves the checkout's exact canonical origin.
