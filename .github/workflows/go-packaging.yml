@@ -16,6 +16,9 @@ permissions:
 
 jobs:
   package:
+    # A new amux/ task branch created at another branch's tip (base_ref) adds
+    # no commits; that SHA was already packaged where it was first pushed.
+    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/amux/') && github.event.created && github.event.base_ref) }}
     strategy:
       fail-fast: false
       matrix:
