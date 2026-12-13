@@ -38,6 +38,8 @@ func main() {
 		}
 		return
 	}
+	// Managed MCP servers inherit this process's PATH, so only the parent reads it.
+	process.UseLoginShellPath(ctx)
 	root := newCommand()
 	if err := root.Run(ctx, splitToolsShortValues(root, os.Args)); err != nil {
 		log.Error().Err(err).Msg("amux")
