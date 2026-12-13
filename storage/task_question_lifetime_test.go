@@ -252,3 +252,116 @@ func TestLateAnswerIsRecordedAsTheDecision(t *testing.T) {
 		})
 	}
 }
+
+// A decision the user already gave is reused on every later ownership cycle,
+// including one that returns to the session that first asked.
+func TestAnsweredQuestionIsReusedOnLaterOwnershipCycles(t *testing.T) {
+	for name, viaOther := range map[string]bool{"same session reclaims": false, "after another owner": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, task, actor, target := reassignmentFixture(t, nil, time.UnixMilli(1_800_000_000_000))
+			cycle := func(owner *agent.Origin) *TaskQuestion {
+				t.Helper()
+				if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", owner); err != nil {
+					t.Fatal(err)
+				}
+				question, err := s.AskTaskQuestion(ctx, "tasks", task.ID, "Which branch?", []string{"main", "dev"}, owner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return question
+			}
+			release := func(owner *agent.Origin) {
+				t.Helper()
+				if _, err := s.TransitionTask(ctx, "tasks", task.ID, "todo", owner); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first := cycle(&actor)
+			if _, err := s.AnswerTaskQuestion(ctx, "tasks", task.ID, first.ID, "main"); err != nil {
+				t.Fatal(err)
+			}
+			release(&actor)
+			if viaOther {
+				if other := cycle(&target.Origin); other.ID != first.ID || !strings.HasSuffix(other.Answer, "main") {
+					t.Fatalf("intervening owner = %+v", other)
+				}
+				release(&target.Origin)
+			}
+			again := cycle(&actor)
+			if again.ID != first.ID || !strings.HasSuffix(again.Answer, "main") {
+				t.Fatalf("original session was prompted again: %+v", again)
+			}
+			var asked, prompts int
+			if err := s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM task_questions WHERE task_id=?1),
+ (SELECT COUNT(*) FROM task_comments WHERE task_id=?1 AND content LIKE 'Question for the user:%')`, task.ID).Scan(&asked, &prompts); err != nil || asked != 1 || prompts != 1 {
+				t.Fatalf("question rows=%d prompts=%d, %v", asked, prompts, err)
+			}
+			if open, err := s.OpenTaskQuestions(ctx, ""); err != nil || len(open) != 0 {
+				t.Fatalf("open questions = %+v, %v", open, err)
+			}
+		})
+	}
+}
+
+// Reuse of a late decision depends on the recorded link, not on the order of
+// wall-clock timestamps.
+func TestLateDecisionReuseIgnoresClockOrder(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	task := makeTask(t, s, taskActor())
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", taskActor()); err != nil {
+		t.Fatal(err)
+	}
+	question, err := s.AskTaskQuestion(ctx, "tasks", task.ID, "Which branch?", nil, taskActor())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "todo", taskActor()); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := s.AnswerTaskQuestion(ctx, "tasks", task.ID, question.ID, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The clock stepped back between the close and the answer.
+	if _, err := s.db.ExecContext(ctx, "UPDATE task_comments SET created_at=(SELECT answered_at-60000 FROM task_questions WHERE id=?) WHERE id=?", question.ID, answer.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", taskActor()); err != nil {
+		t.Fatal(err)
+	}
+	decided, err := s.AskTaskQuestion(ctx, "tasks", task.ID, "Which branch?", nil, taskActor())
+	if err != nil || decided.ID != question.ID || !strings.HasSuffix(decided.Answer, "main") {
+		t.Fatalf("late decision lost after a clock step: %+v, %v", decided, err)
+	}
+	if _, err := s.AnswerTaskQuestion(ctx, "tasks", task.ID, question.ID, "dev"); !errors.Is(err, ErrTaskConflict) {
+		t.Fatalf("second answer: %v", err)
+	}
+}
+
+// An answer to a generated checkout question reports a fix. When the same
+// block persists, the worker must be able to ask again.
+func TestAnsweredCheckoutQuestionCanBeAskedAgain(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	task := makeTask(t, s, taskActor())
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", taskActor()); err != nil {
+		t.Fatal(err)
+	}
+	block := CheckoutBlockQuestion("branch is missing")
+	first, err := s.AskTaskQuestion(ctx, "tasks", task.ID, block, nil, taskActor())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AnswerTaskQuestion(ctx, "tasks", task.ID, first.ID, "Fixed, try again"); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.AskTaskQuestion(ctx, "tasks", task.ID, block, nil, taskActor())
+	if err != nil || again.ID == first.ID || again.Answer != "" {
+		t.Fatalf("persisting checkout block was not asked again: %+v, %v", again, err)
+	}
+	if open, err := s.OpenTaskQuestions(ctx, ""); err != nil || len(open) != 1 || open[0].ID != again.ID {
+		t.Fatalf("open questions = %+v, %v", open, err)
+	}
+}

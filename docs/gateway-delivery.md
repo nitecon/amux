@@ -212,9 +212,12 @@ Asking is idempotent per task, question and options. `task_ask` returns the
 existing question when it is still open. When the state machine closed it
 unanswered (for example the task was reassigned or released), the same question
 reopens for the current owner with a system comment, keeping its ID, so the user
-is not prompted twice. When the user already decided it for a previous owner, or
-decided it after it was closed, the asker receives that question with the
-decision in `answer` and nothing is asked. The worker retries a checkout timeout
+is not prompted twice. When the user already decided it, whether while it was
+open or after it was closed and whoever owned the task then, the asker receives
+that question with the decision in `answer` and nothing is asked; to get a new
+decision the owner must ask a different question. The generated checkout-block
+question is the exception: its answer reports a fix, so a block that persists
+is asked about again. The worker retries a checkout timeout
 six times, five seconds apart, before asking about it.
 
 HTTP API routes for questions:

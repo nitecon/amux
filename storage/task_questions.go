@@ -213,16 +213,18 @@ func (s *Store) OpenTaskQuestions(ctx context.Context, project string) ([]TaskQu
 
 // repeatedTaskQuestion finds the latest identical question on the task when it
 // makes a new one unnecessary: it is still open, the state machine closed it
-// unanswered (it reopens for the current owner), or the user decided it for a
-// previous owner or after it was closed (returned with that answer).
+// unanswered (it reopens for the current owner), or the user already decided it
+// (returned with that answer, whoever owned the task then). A generated
+// checkout question is the exception: its answer reports a fix, so a block
+// that persists afterwards is asked about again.
 func repeatedTaskQuestion(ctx context.Context, q queryer, t *Task, question, options string, actor *agent.Origin) (*TaskQuestion, error) {
 	prior := TaskQuestion{TaskID: t.ID, ProjectIdent: t.ProjectIdent, TaskTitle: t.Title, Question: question}
 	var origin, closer, answer string
-	var open, late bool
-	err := q.QueryRowContext(ctx, `SELECT q.id,q.comment_id,COALESCE(q.origin_json,''),q.created_at,q.answered_at IS NULL,COALESCE(c.author_type,''),COALESCE(c.content,''),COALESCE(c.created_at>q.answered_at,0)
+	var open bool
+	err := q.QueryRowContext(ctx, `SELECT q.id,q.comment_id,COALESCE(q.origin_json,''),q.created_at,q.answered_at IS NULL,COALESCE(c.author_type,''),COALESCE(c.content,'')
  FROM task_questions q LEFT JOIN task_comments c ON c.id=q.answer_comment_id
  WHERE q.task_id=? AND q.question=? AND q.options_json=? ORDER BY q.created_at DESC,q.id DESC LIMIT 1`, t.ID, question, options).
-		Scan(&prior.ID, &prior.CommentID, &origin, &prior.CreatedAt, &open, &closer, &answer, &late)
+		Scan(&prior.ID, &prior.CommentID, &origin, &prior.CreatedAt, &open, &closer, &answer)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -248,9 +250,7 @@ func repeatedTaskQuestion(ctx context.Context, q queryer, t *Task, question, opt
 			return nil, err
 		}
 		prior.Origin = actor
-	case closer == "user" && (late || prior.Origin == nil || prior.Origin.SessionID != actor.SessionID):
-		// The asker has not received this decision: it was given to a previous
-		// owner, or it arrived after the question had been closed.
+	case closer == "user" && !prior.IsCheckoutBlockQuestion():
 		prior.Answer = answer
 	default:
 		return nil, nil
@@ -295,14 +295,12 @@ func closeStrandedTaskQuestions(ctx context.Context, tx *sql.Tx) error {
 		case item.owner == "":
 			reason = "returned to the queue"
 		}
-		// The close time is one millisecond before its comment so a user decision
-		// linked later is always newer than the close (see repeatedTaskQuestion).
 		note, err := insertTaskComment(ctx, tx, item.task, "amux", "system",
 			"Question closed without an answer because the task "+reason+":\n> "+strings.ReplaceAll(item.question, "\n", "\n> "), nil, nil)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE task_questions SET answered_at=?,answer_comment_id=? WHERE id=? AND answered_at IS NULL", note.CreatedAt-1, note.ID, item.id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE task_questions SET answered_at=?,answer_comment_id=? WHERE id=? AND answered_at IS NULL", note.CreatedAt, note.ID, item.id); err != nil {
 			return err
 		}
 	}
