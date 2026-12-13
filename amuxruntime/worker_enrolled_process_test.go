@@ -3,7 +3,6 @@ package amuxruntime
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
@@ -58,21 +57,19 @@ func TestHeadlessEnrolledWorkerProcessStartsAndResumesPairedProfile(t *testing.T
 	}
 
 	state, checkout := filepath.Join(t.TempDir(), "worker.db"), t.TempDir()
-	agent, _ := json.Marshal([]string{os.Args[0], "-test.run=^TestNativeACPHelper$"})
-	start := func(args ...string) *workerProcess {
+	agent := []string{os.Args[0], "-test.run=^TestNativeACPHelper$"}
+	start := func(runID string) *workerProcess {
 		env := map[string]string{
 			"AMUX_GO_ACP_TEST":              "1",
 			"AMUX_GO_EXPECT_ENROLLED_TOOLS": "1",
 			"AMUX_GO_EXPECT_CLIENT_PROFILE": paired.ProfilePath,
 			"GATEWAY_API_KEY":               "must-not-reach-the-enrolled-worker",
 		}
-		processArgs := []string{"--enrolled-profile", paired.ProfilePath}
-		if len(args) == 0 {
-			processArgs = append(processArgs, "--project", "paired-worker", "--task", task.ID,
-				"--directory", checkout, "--agent-command", string(agent))
+		spec := workerProcessSpec{EnrolledProfile: paired.ProfilePath, RunID: runID, TaskTools: true}
+		if runID == "" {
+			spec.Project, spec.Task, spec.Directory, spec.Command = "paired-worker", task.ID, checkout, agent
 		}
-		processArgs = append(processArgs, args...)
-		return startWorkerProcessModeWithTaskTools(t, ctx, state, env, "run", true, processArgs...)
+		return startWorkerProcess(t, ctx, state, env, spec)
 	}
 	waitForReady := func(conversationID string, expected int) {
 		t.Helper()
@@ -94,10 +91,10 @@ func TestHeadlessEnrolledWorkerProcessStartsAndResumesPairedProfile(t *testing.T
 		}
 	}
 
-	first := start()
+	first := start("")
 	waitForReady(first.conversationID, 1)
 	stopWorkerProcess(t, ctx, first)
-	resumed := start("--run-id", first.runID)
+	resumed := start(first.runID)
 	if resumed.runID != first.runID || resumed.conversationID != first.conversationID {
 		t.Fatal("enrolled worker resume replaced the saved task conversation")
 	}
@@ -184,22 +181,12 @@ func TestHeadlessClientAcceptsAssignmentFromAnotherEnrolledPeer(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	state := filepath.Join(t.TempDir(), "worker.sqlite")
-	agent, err := json.Marshal([]string{os.Args[0], "-test.run=^TestNativeACPHelper$"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := run(ctx, []string{"-add-project", checkout, "--state", state, "--enrolled-profile", workerProfile,
-		"--project", project, "--agent-command", string(agent)}, io.Discard, io.Discard, os.Getenv); err != nil {
-		t.Fatal(err)
-	}
+	registerTestPool(t, ctx, state, workerProfile, project, checkout, []string{os.Args[0], "-test.run=^TestNativeACPHelper$"})
 	missing := filepath.Join(t.TempDir(), "checkout")
 	if output, err := exec.CommandContext(ctx, "git", "init", "-q", missing).CombinedOutput(); err != nil {
 		t.Fatalf("initialize second checkout: %v: %s", err, output)
 	}
-	if err := run(ctx, []string{"-add-project", missing, "--state", state, "--enrolled-profile", workerProfile,
-		"--project", missingProject}, io.Discard, io.Discard, os.Getenv); err != nil {
-		t.Fatal(err)
-	}
+	registerTestPool(t, ctx, state, workerProfile, missingProject, missing, nil)
 	if err := os.Rename(missing, missing+"-offline"); err != nil {
 		t.Fatal(err)
 	}

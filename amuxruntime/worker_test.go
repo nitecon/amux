@@ -23,6 +23,7 @@ import (
 	server "github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker"
 )
 
 func TestNativeACPHelper(t *testing.T) {
@@ -238,11 +239,11 @@ func TestHeadlessWorkerProcessPersistsPermissionsAndResumesExactly(t *testing.T)
 	}
 	state := filepath.Join(t.TempDir(), "worker.db")
 	checkout := t.TempDir()
-	agent, _ := json.Marshal([]string{os.Args[0], "-test.run=^TestNativeACPHelper$"})
-	start := func(args ...string) *workerProcess {
-		return startWorkerProcess(t, ctx, state, map[string]string{"AMUX_GO_ACP_TEST": "1", "GATEWAY_API_KEY": "headless-secret"}, args...)
+	agent := []string{os.Args[0], "-test.run=^TestNativeACPHelper$"}
+	start := func(spec workerProcessSpec) *workerProcess {
+		return startWorkerProcess(t, ctx, state, map[string]string{"AMUX_GO_ACP_TEST": "1", "GATEWAY_API_KEY": "headless-secret"}, spec)
 	}
-	cmd := start("--server", srv.URL, "--project", "headless", "--task", task.ID, "--directory", checkout, "--goal", goal, "--agent-command", string(agent), "--prompt", "Inspect this task")
+	cmd := start(workerProcessSpec{Server: srv.URL, Project: "headless", Task: task.ID, Directory: checkout, Goal: &goal, Command: agent, Prompt: "Inspect this task"})
 	runID, conversationID := cmd.runID, cmd.conversationID
 	var permission storage.ConversationEvent
 	for permission.ID == "" {
@@ -301,7 +302,7 @@ func TestHeadlessWorkerProcessPersistsPermissionsAndResumesExactly(t *testing.T)
 	if _, err = os.Stat(filepath.Join(checkout, "closed")); err != nil {
 		t.Fatal("native provider did not receive EOF")
 	}
-	resumed := start("--run-id", runID)
+	resumed := start(workerProcessSpec{RunID: runID})
 	if resumed.runID != runID || resumed.conversationID != conversationID {
 		t.Fatal("resume replaced task conversation")
 	}
@@ -334,15 +335,6 @@ func TestHeadlessWorkerProcessPersistsPermissionsAndResumesExactly(t *testing.T)
 	native, err := os.ReadFile(filepath.Join(checkout, "resumed"))
 	if err != nil || string(native) != "native-headless" {
 		t.Fatalf("native session not resumed exactly: %q %v", native, err)
-	}
-}
-
-func TestWorkerCommandValidation(t *testing.T) {
-	for _, args := range [][]string{{"worker", "run"}, {"worker", "run", "--state", "db"}, {"worker", "run", "--state", "db", "--run-id", uuid.NewString(), "--prompt", "again"}, {"worker", "run", "--state", "db", "--run-id", uuid.NewString(), "--goal", "release"}} {
-		var output bytes.Buffer
-		if err := run(context.Background(), args, &output, &output, func(string) string { return "secret" }); err == nil {
-			t.Fatalf("invalid worker command accepted: %v", args)
-		}
 	}
 }
 
@@ -379,8 +371,17 @@ func TestWorkerInvalidGoalFailsBeforeSavingRun(t *testing.T) {
 	}
 	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	var output bytes.Buffer
-	err = runWorker(runCtx, []string{"--state", state, "--server", host.URL, "--project", "goal-worker", "--task", task.ID, "--directory", t.TempDir(), "--goal", "different"}, &output, &output, func(string) string { return "goal-secret" })
+	local, err = storage.Open(runCtx, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	client, err := gatewayclient.New(host.URL, "goal-secret", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	different := "different"
+	_, _, err = worker.PrepareRun(runCtx, local, client, "goal-worker", task.ID, t.TempDir(), "antigravity", nil, &different)
 	var conflict *gatewayclient.HTTPError
 	if !errors.As(err, &conflict) || conflict.Status != http.StatusConflict {
 		t.Fatalf("expected task goal rejection, got %v", err)

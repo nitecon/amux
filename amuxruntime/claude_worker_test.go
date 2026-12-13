@@ -200,14 +200,11 @@ func TestHeadlessClaudeWorkerPermissionRestartRoundTrip(t *testing.T) {
 	}
 	state := filepath.Join(t.TempDir(), "worker.db")
 	checkout := t.TempDir()
-	agent, err := json.Marshal([]string{os.Args[0], "-test.run=^TestNativeClaudeWorkerFixture$", "--"})
-	if err != nil {
-		t.Fatal(err)
+	agent := []string{os.Args[0], "-test.run=^TestNativeClaudeWorkerFixture$", "--"}
+	start := func(spec workerProcessSpec) *workerProcess {
+		return startWorkerProcess(t, ctx, state, map[string]string{"AMUX_CLAUDE_WORKER_FIXTURE": "1", "GATEWAY_API_KEY": "claude-secret", "HOME": ""}, spec)
 	}
-	start := func(args ...string) *workerProcess {
-		return startWorkerProcess(t, ctx, state, map[string]string{"AMUX_CLAUDE_WORKER_FIXTURE": "1", "GATEWAY_API_KEY": "claude-secret", "HOME": ""}, args...)
-	}
-	process := start("--server", srv.URL, "--project", "claude-headless", "--task", task.ID, "--directory", checkout, "--provider", "claude", "--agent-command", string(agent), "--prompt", claudeFixturePrompt)
+	process := start(workerProcessSpec{Server: srv.URL, Project: "claude-headless", Task: task.ID, Directory: checkout, Provider: "claude", Command: agent, Prompt: claudeFixturePrompt})
 	if process.runID == "" || process.conversationID == "" {
 		t.Fatalf("worker process did not return durable IDs: %+v", process)
 	}
@@ -290,7 +287,7 @@ func TestHeadlessClaudeWorkerPermissionRestartRoundTrip(t *testing.T) {
 		t.Fatalf("Claude did not shut down on worker stdin EOF: %q %v", data, err)
 	}
 
-	resumed := start("--run-id", process.runID)
+	resumed := start(workerProcessSpec{RunID: process.runID})
 	if resumed.runID != process.runID || resumed.conversationID != process.conversationID {
 		t.Fatal("restart replaced the durable worker or conversation ID")
 	}

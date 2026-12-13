@@ -177,18 +177,10 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 		}
 	}
 	journal := filepath.Join(t.TempDir(), "workers.db")
-	agent, err := json.Marshal([]string{os.Args[0], "-test.run=^TestNativeACPHelper$"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	agent := []string{os.Args[0], "-test.run=^TestNativeACPHelper$"}
 	var poolIDs []string
 	for _, dir := range []string{first, second} {
-		var output bytes.Buffer
-		args := []string{"-add-project", dir, "--state", journal, "--enrolled-profile", workerProfile, "--project", project, "--agent-command", string(agent)}
-		if err := run(ctx, args, &output, io.Discard, os.Getenv); err != nil {
-			t.Fatal(err)
-		}
-		poolIDs = append(poolIDs, strings.TrimSpace(strings.TrimPrefix(output.String(), "worker pool ")))
+		poolIDs = append(poolIDs, registerTestPool(t, ctx, journal, workerProfile, project, dir, agent))
 	}
 	owners := make([]agentid.Origin, 0, len(poolIDs))
 	workerStore, err := storage.Open(ctx, journal)

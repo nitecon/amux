@@ -255,8 +255,9 @@ func TestNativeWorkerTaskToolsCompleteAssignedTask(t *testing.T) {
 	host := httptest.NewServer(h)
 	defer host.Close()
 	defer h.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
-	command, _ := json.Marshal([]string{os.Args[0], "-test.run=^TestNativeACPTaskToolHelper$"})
-	p := startWorkerProcess(t, ctx, filepath.Join(t.TempDir(), "worker.db"), map[string]string{"AMUX_MCP_PROCESS_TEST": "1", "AMUX_MCP_TASK_ID": task.ID, "AMUX_MCP_NULL_TASK_ID": noMutationTask.ID, "GATEWAY_API_KEY": "task-tool-secret"}, "--server", host.URL, "--project", "tools", "--task", task.ID, "--directory", t.TempDir(), "--agent-command", string(command), "--prompt", "Complete the task through native tools", "--no-task-tools=false")
+	command := []string{os.Args[0], "-test.run=^TestNativeACPTaskToolHelper$"}
+	p := startWorkerProcess(t, ctx, filepath.Join(t.TempDir(), "worker.db"), map[string]string{"AMUX_MCP_PROCESS_TEST": "1", "AMUX_MCP_TASK_ID": task.ID, "AMUX_MCP_NULL_TASK_ID": noMutationTask.ID, "GATEWAY_API_KEY": "task-tool-secret"},
+		workerProcessSpec{Server: host.URL, Project: "tools", Task: task.ID, Directory: t.TempDir(), Command: command, Prompt: "Complete the task through native tools", TaskTools: true})
 	for {
 		changed := remote.TaskEventChanges()
 		current, err := remote.Task(ctx, "tools", task.ID)

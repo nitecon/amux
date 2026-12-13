@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/nitecon/amux/config"
 	server "github.com/nitecon/amux/gateway"
@@ -113,25 +112,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	if len(args) >= 1 && args[0] == "mcp" {
 		return runMCPIO(ctx, args[1:], os.Stdin, stdout, stderr)
 	}
-	if len(args) > 0 && (args[0] == "-add-project" || args[0] == "--add-project") {
-		if len(args) < 2 || strings.HasPrefix(args[1], "-") {
-			return fmt.Errorf("usage: amux -add-project PATH --state PATH --enrolled-profile PATH [--provider NAME] [--slots N]")
-		}
-		poolArgs := append([]string{"--directory", args[1]}, args[2:]...)
-		return runPoolMode(ctx, poolArgs, stdout, stderr, getenv, true)
-	}
-	if len(args) >= 2 && args[0] == "worker" && args[1] == "pool" {
-		return runPool(ctx, args[2:], stdout, stderr, getenv)
-	}
-	if len(args) >= 2 && args[0] == "worker" && args[1] == "run" {
-		return runWorker(ctx, args[2:], stdout, stderr, getenv)
-	}
 	generateServerConfig := len(args) > 0 && args[0] == "--generate-server-config"
 	if generateServerConfig && len(args) != 1 {
 		return fmt.Errorf("usage: amux --generate-server-config")
 	}
 	if !generateServerConfig && (len(args) < 2 || args[0] != "server" || args[1] != "run") {
-		return fmt.Errorf("usage: amux --generate-server-config | amux server run (--config PATH | --database PATH | --profile DIR) [--listen 127.0.0.1:7913] | amux server peering-key [--profile DIR] [--copy] | amux worker run --state PATH --server URL --project IDENT --task UUID --directory PATH | amux worker pool --state PATH --server URL --project IDENT --directory PATH | amux tasks --server URL --project IDENT [actor options] OPERATION")
+		return fmt.Errorf("usage: amux --generate-server-config | amux server run (--config PATH | --database PATH | --profile DIR) [--listen 127.0.0.1:7913] | amux server peering-key [--profile DIR] [--copy] | amux tasks --server URL --project IDENT [actor options] OPERATION")
 	}
 	flags := commandFlags("amux server run", stderr)
 	database := new(string)

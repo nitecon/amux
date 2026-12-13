@@ -2,7 +2,6 @@ package amuxruntime
 
 import (
 	"context"
-	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -48,11 +47,11 @@ func TestHeadlessPoolProcessAdoptsAndResumesWithoutRepeatingPrompt(t *testing.T)
 	}
 	checkout := t.TempDir()
 	state := filepath.Join(t.TempDir(), "pool.db")
-	command, _ := json.Marshal([]string{os.Args[0], "-test.run=^TestNativeACPHelper$"})
-	start := func(args ...string) *workerProcess {
-		return startWorkerProcessMode(t, ctx, state, map[string]string{"AMUX_GO_ACP_TEST": "1", "GATEWAY_API_KEY": "pool-secret"}, "pool", args...)
+	command := []string{os.Args[0], "-test.run=^TestNativeACPHelper$"}
+	start := func(spec workerProcessSpec) *workerProcess {
+		return startWorkerProcessMode(t, ctx, state, map[string]string{"AMUX_GO_ACP_TEST": "1", "GATEWAY_API_KEY": "pool-secret"}, "pool", spec)
 	}
-	p := start("--server", host.URL, "--project", "pool", "--directory", checkout, "--agent-command", string(command))
+	p := start(workerProcessSpec{Server: host.URL, Project: "pool", Directory: checkout, Command: command})
 	poolID := p.poolID
 	// Advance the injected server reconciliation clock to the initial idle
 	// boundary instead of making this process test sleep for thirty seconds.
@@ -127,7 +126,7 @@ func TestHeadlessPoolProcessAdoptsAndResumesWithoutRepeatingPrompt(t *testing.T)
 		}
 	}
 	stopWorkerProcess(t, ctx, p)
-	p = start("--pool-id", poolID)
+	p = start(workerProcessSpec{PoolID: poolID})
 	for {
 		if _, err := os.Stat(filepath.Join(checkout, "resumed")); err == nil {
 			break

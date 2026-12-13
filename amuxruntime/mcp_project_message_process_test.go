@@ -228,12 +228,12 @@ func TestNativeWorkerProjectMessageThreadToolReadsAcknowledgedOriginalThroughMCP
 	temp := t.TempDir()
 	barrier := filepath.Join(temp, "acknowledged")
 	marker := filepath.Join(temp, "validated")
-	command, _ := json.Marshal([]string{os.Args[0], "-test.run=^TestNativeACPProjectMessageHelper$"})
+	command := []string{os.Args[0], "-test.run=^TestNativeACPProjectMessageHelper$"}
 	process := startWorkerProcess(t, ctx, filepath.Join(temp, "worker.db"), map[string]string{
 		"AMUX_MCP_PROCESS_TEST": "1", "AMUX_MCP_PROJECT_MESSAGE_PROCESS_TEST": "1", "AMUX_MCP_PROJECT_MESSAGE_ID": fmt.Sprint(message.ID),
 		"AMUX_MCP_PROJECT_MESSAGE_TAIL": tail, "AMUX_MCP_PROJECT_MESSAGE_BARRIER": barrier, "AMUX_MCP_PROJECT_MESSAGE_MARKER": marker,
 		"GATEWAY_API_KEY": "project-message-tool-secret",
-	}, "--server", host.URL, "--project", "tools", "--task", task.ID, "--directory", temp, "--agent-command", string(command), "--prompt", "Read the project message thread", "--no-task-tools=false")
+	}, workerProcessSpec{Server: host.URL, Project: "tools", Task: task.ID, Directory: temp, Command: command, Prompt: "Read the project message thread", TaskTools: true})
 	for {
 		changed := remote.TaskEventChanges()
 		current, err := remote.Task(ctx, "tools", task.ID)

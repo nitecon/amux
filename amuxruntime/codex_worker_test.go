@@ -2,10 +2,8 @@ package amuxruntime
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -186,11 +184,11 @@ func TestHeadlessCodexWorkerPermissionRestartRoundTrip(t *testing.T) {
 	}
 	state := filepath.Join(t.TempDir(), "worker.db")
 	checkout := t.TempDir()
-	agent, _ := json.Marshal([]string{os.Args[0], "-test.run=^TestNativeCodexWorkerFixture$"})
-	start := func(args ...string) *workerProcess {
-		return startWorkerProcess(t, ctx, state, map[string]string{"AMUX_CODEX_WORKER_FIXTURE": "1", "GATEWAY_API_KEY": "codex-secret"}, args...)
+	agent := []string{os.Args[0], "-test.run=^TestNativeCodexWorkerFixture$"}
+	start := func(spec workerProcessSpec) *workerProcess {
+		return startWorkerProcess(t, ctx, state, map[string]string{"AMUX_CODEX_WORKER_FIXTURE": "1", "GATEWAY_API_KEY": "codex-secret"}, spec)
 	}
-	cmd := start("--server", srv.URL, "--project", "codex-headless", "--task", task.ID, "--directory", checkout, "--provider", "codex", "--agent-command", string(agent), "--prompt", "Inspect the headless task")
+	cmd := start(workerProcessSpec{Server: srv.URL, Project: "codex-headless", Task: task.ID, Directory: checkout, Provider: "codex", Command: agent, Prompt: "Inspect the headless task"})
 	runID, conversationID, diagnostics := cmd.runID, cmd.conversationID, cmd.stderr
 	answered := map[string]bool{}
 	var sawText, sawTurnStart bool
@@ -273,17 +271,7 @@ func TestHeadlessCodexWorkerPermissionRestartRoundTrip(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(checkout, "codex-eof")); err != nil {
 		t.Fatal("Codex app-server did not shut down on stdin EOF")
 	}
-	var output bytes.Buffer
-	err = runWorker(ctx, []string{"--state", state, "--run-id", runID, "--provider", "antigravity"}, &output, io.Discard, func(name string) string {
-		if name == "GATEWAY_API_KEY" {
-			return "codex-secret"
-		}
-		return ""
-	})
-	if err == nil || !strings.Contains(err.Error(), "saved worker uses provider \"codex\"") {
-		t.Fatalf("explicit provider override was not rejected: %v", err)
-	}
-	resumed := start("--run-id", runID)
+	resumed := start(workerProcessSpec{RunID: runID})
 	if resumed.runID != runID || resumed.conversationID != conversationID {
 		t.Fatal("resume replaced saved worker identity")
 	}

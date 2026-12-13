@@ -127,10 +127,7 @@ func TestNativeWorkerMessagesSendUsesSavedRunIdentityEnvironment(t *testing.T) {
 	}
 	marker := filepath.Join(checkout, "native-message-identity.json")
 	fixtureError := filepath.Join(checkout, "native-message-cli-error.txt")
-	command, err := json.Marshal([]string{os.Args[0], "-test.run=^TestNativeCodexWorkerFixture$", "--"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	command := []string{os.Args[0], "-test.run=^TestNativeCodexWorkerFixture$", "--"}
 	process := startWorkerProcess(t, ctx, filepath.Join(temp, "worker.db"), map[string]string{
 		"AMUX_CODEX_WORKER_FIXTURE":          "1",
 		"AMUX_CODEX_WORKER_MESSAGES_FIXTURE": "1",
@@ -145,9 +142,8 @@ func TestNativeWorkerMessagesSendUsesSavedRunIdentityEnvironment(t *testing.T) {
 		"AMUX_AGENT_INSTANCE_ID":             "inherited-stale-instance",
 		"AMUX_GATEWAY_PROJECT":               "inherited-stale-project",
 		"AMUX_GATEWAY_URL":                   "https://inherited-stale.example",
-	}, "--server", host.URL, "--project", "native-messages", "--task", task.ID, "--directory", checkout,
-		"--provider", "codex", "--agent-command", string(command), "--api-key-env", apiKeyEnv,
-		"--prompt", "Inspect the headless task", "--no-task-tools=false")
+	}, workerProcessSpec{Server: host.URL, Project: "native-messages", Task: task.ID, Directory: checkout,
+		Provider: "codex", Command: command, APIKeyEnv: apiKeyEnv, Prompt: "Inspect the headless task", TaskTools: true})
 
 	var thread *storage.ProjectMessageThread
 	for {
