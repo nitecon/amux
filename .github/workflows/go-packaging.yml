@@ -3,7 +3,7 @@ name: amux packaging
 on:
   pull_request:
   push:
-    branches: [main, go-rebuild, 'mvp/**']
+    branches: [main, go-rebuild, 'mvp/**', 'amux/**']
     tags: ['v*']
   workflow_dispatch:
 
