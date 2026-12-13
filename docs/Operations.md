@@ -402,16 +402,16 @@ Manage schedules from any machine with a configured client profile
 (`~/.amux/config.yaml`). Every command prints JSON.
 
 ```sh
-~/amux/amux schedule add --project sre --name hourly-loop \
+amux schedule add --project sre --name hourly-loop \
   --cron "0 * * * *" --timezone America/New_York \
   --title "SRE hourly loop" \
   --specification-file /path/to/specification.md \
   --label os:linux
-~/amux/amux schedule list --project sre
-~/amux/amux schedule runs --project sre --name hourly-loop --limit 24
-~/amux/amux schedule pause --project sre --name hourly-loop
-~/amux/amux schedule resume --project sre --name hourly-loop
-~/amux/amux schedule remove --project sre --name hourly-loop
+amux schedule list --project sre
+amux schedule runs --project sre --name hourly-loop --limit 24
+amux schedule pause --project sre --name hourly-loop
+amux schedule resume --project sre --name hourly-loop
+amux schedule remove --project sre --name hourly-loop
 ```
 
 `--cron` takes a five-field expression (minute, hour, day of month, month, day
