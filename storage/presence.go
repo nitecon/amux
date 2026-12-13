@@ -16,9 +16,11 @@ import (
 )
 
 const (
-	presenceIdleAfter = int64(30_000)
-	presenceGoneAfter = int64(90_000)
-	presenceMaxAgents = 256
+	presenceIdleAfter        = int64(30_000)
+	presenceGoneAfter        = int64(90_000)
+	presenceMaxAgents        = 256
+	presenceGoneHistoryLimit = 32
+	presenceGoneRetention    = 24 * time.Hour
 )
 
 var (
@@ -410,14 +412,31 @@ func nullInt64(value *int64) any {
 	return *value
 }
 
-// readPresence returns the current executions of a project: every row that is
-// not gone, plus the latest row of each session. Older gone instances of a
-// session are history that pruneSupersededPresence removes.
-func readPresence(ctx context.Context, q queryer, project string) ([]AgentPresence, error) {
-	rows, err := q.QueryContext(ctx, `SELECT project_ident,instance_id,session_id,provider,os,source,seen_at,last_activity_at,busy,draft,auto_assign,review_context_clear,state,hostname,goal,generation,agent_id
- FROM (SELECT *,ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY seen_at DESC,state='gone',instance_id DESC) AS recency
-  FROM amux_presence_agents WHERE project_ident=?)
- WHERE state!='gone' OR recency=1 ORDER BY COALESCE(last_activity_at,seen_at),session_id,instance_id`, projectid.NormalizeIdent(project))
+const presenceColumns = "project_ident,instance_id,session_id,provider,os,source,seen_at,last_activity_at,busy,draft,auto_assign,review_context_clear,state,hostname,goal,generation,agent_id"
+
+// Presence returns current executions and a bounded set of recently gone sessions.
+func (s *Store) Presence(ctx context.Context, project string) ([]AgentPresence, error) {
+	rows, err := s.db.QueryContext(ctx, `WITH ranked AS (
+  SELECT *,ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY seen_at DESC,state='gone',instance_id DESC) AS recency
+  FROM amux_presence_agents WHERE project_ident=?
+ ), gone AS (
+  SELECT session_id,instance_id FROM ranked WHERE state='gone' AND recency=1
+  ORDER BY seen_at DESC,session_id,instance_id LIMIT ?
+ )
+ SELECT `+presenceColumns+` FROM ranked
+ WHERE state!='gone' OR (session_id,instance_id) IN (SELECT session_id,instance_id FROM gone)
+ ORDER BY COALESCE(last_activity_at,seen_at),session_id,instance_id`, projectid.NormalizeIdent(project), presenceGoneHistoryLimit)
+	return scanPresence(rows, err)
+}
+
+// ExecutionPresence looks up the one execution identified by the target registration.
+func (s *Store) ExecutionPresence(ctx context.Context, project, session, instance string) ([]AgentPresence, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+presenceColumns+`
+ FROM amux_presence_agents WHERE project_ident=? AND session_id=? AND instance_id=?`, projectid.NormalizeIdent(project), session, instance)
+	return scanPresence(rows, err)
+}
+
+func scanPresence(rows *sql.Rows, err error) ([]AgentPresence, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -451,11 +470,6 @@ func readPresence(ctx context.Context, q queryer, project string) ([]AgentPresen
 		result = append(result, item)
 	}
 	return result, rows.Err()
-}
-
-// Presence returns the durable snapshot without deriving liveness from the Go clock.
-func (s *Store) Presence(ctx context.Context, project string) ([]AgentPresence, error) {
-	return readPresence(ctx, s.db, project)
 }
 
 // ReconcilePresence advances the persisted clock and materializes idle/gone transitions.
@@ -578,15 +592,13 @@ func reconcilePresenceIn(ctx context.Context, tx *sql.Tx, observed int64, correl
 		}
 		changed = true
 	}
-	return changed, pruneSupersededPresence(ctx, tx)
+	return changed, pruneGonePresence(ctx, tx, observed-presenceGoneRetention.Milliseconds())
 }
 
-// pruneSupersededPresence deletes gone rows that a later instance of the same
-// project session has replaced. Each restart of a session reports a new
-// instance, so without this the table grows by one row per restart.
-func pruneSupersededPresence(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM amux_presence_agents WHERE state='gone' AND rowid IN (
+// pruneGonePresence removes superseded executions and expires abandoned sessions.
+func pruneGonePresence(ctx context.Context, tx *sql.Tx, cutoff int64) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM amux_presence_agents WHERE state='gone' AND (seen_at<=? OR rowid IN (
 		SELECT rowid FROM (SELECT rowid,ROW_NUMBER() OVER (PARTITION BY project_ident,session_id ORDER BY seen_at DESC,state='gone',instance_id DESC) AS recency
-			FROM amux_presence_agents) WHERE recency>1)`)
+			FROM amux_presence_agents) WHERE recency>1))`, cutoff)
 	return err
 }

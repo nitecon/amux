@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -20,7 +21,7 @@ import (
 )
 
 func TestPublishedTaskHandoffRoundTrip(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
@@ -45,7 +46,7 @@ func TestPublishedTaskHandoffRoundTrip(t *testing.T) {
 	windows := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "claude", OS: "windows"}
 	// The recipient restarted many times before its current instance; that
 	// history must not reach the preview or make the recipient ambiguous.
-	const restarts = 50
+	const restarts = 1000
 	for sequence := int64(1); sequence <= restarts; sequence++ {
 		earlier := windows
 		earlier.InstanceID = uuid.NewString()
@@ -93,7 +94,7 @@ func TestPublishedTaskHandoffRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	origin, checkout := t.TempDir(), t.TempDir()
+	checkout := t.TempDir()
 	branch := "amux/" + task.ID
 	git := func(directory string, args ...string) string {
 		command := exec.CommandContext(ctx, "git", append([]string{"-C", directory}, args...)...)
@@ -103,14 +104,14 @@ func TestPublishedTaskHandoffRoundTrip(t *testing.T) {
 		}
 		return strings.TrimSpace(string(data))
 	}
-	git(origin, "init", "--bare", "--initial-branch=main")
 	git(checkout, "init", "--initial-branch=main")
-	git(checkout, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "https://"+repository)
-	git(checkout, "remote", "add", "origin", "https://"+repository)
 	git(checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "base")
-	git(checkout, "push", "origin", "main")
 	git(checkout, "checkout", "-b", branch)
-	git(checkout, "push", "--set-upstream", "origin", branch)
+	git(checkout, "update-server-info")
+	published := httptest.NewServer(http.FileServer(http.Dir(filepath.Join(checkout, ".git"))))
+	defer published.Close()
+	git(checkout, "config", "url."+published.URL+"/.insteadOf", "https://"+repository)
+	git(checkout, "remote", "add", "origin", "https://"+repository)
 	binding := storage.TaskCheckoutBinding{Repository: repository, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true}
 	if _, err := client.BindTaskCheckout(ctx, "portable", task.ID, binding, linux); err != nil {
 		t.Fatal(err)
@@ -159,10 +160,9 @@ func TestPublishedTaskHandoffRoundTrip(t *testing.T) {
 	}
 
 	other := filepath.Join(t.TempDir(), "second-clone")
-	git(filepath.Dir(other), "clone", origin, other)
-	git(other, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "https://"+repository)
+	git(filepath.Dir(other), "clone", published.URL+"/", other)
+	git(other, "config", "url."+published.URL+"/.insteadOf", "https://"+repository)
 	git(other, "remote", "set-url", "origin", "https://"+repository)
-	git(other, "checkout", "--track", "origin/"+branch)
 	linuxReturn := linux
 	linuxReturn.InstanceID = uuid.NewString()
 	if _, err := client.RegisterTarget(ctx, "portable", storage.TargetRegistration{Origin: linuxReturn, Generation: linuxReturn.InstanceID, CanonicalRemote: &repository}); err != nil {
@@ -211,7 +211,14 @@ func TestHandoffPreviewReportsPresenceFacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := httptest.NewServer(handler)
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/worker-presence") && r.Method == http.MethodGet && len(r.URL.Query()) == 0 {
+			t.Error("handoff preview requested project-wide presence")
+			http.Error(w, "expected execution lookup", http.StatusBadRequest)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	defer host.Close()
 	client, err := New(host.URL, "fixture", host.Client())
 	if err != nil {

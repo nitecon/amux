@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"sync"
@@ -276,4 +277,36 @@ func TestPresenceRestartHistoryIsBounded(t *testing.T) {
 		t.Fatalf("restart history after reconcile = %d rows", rows)
 	}
 	check("after reconcile")
+}
+
+func TestPresenceBoundsGoneSessionsAndPrunesOldRows(t *testing.T) {
+	ctx := t.Context()
+	s := presenceStore(t, filepath.Join(t.TempDir(), "presence.db"))
+	now := time.UnixMilli(1_800_000_000_000)
+	if _, err := s.db.ExecContext(ctx, `WITH RECURSIVE fixture(i) AS (
+		SELECT 1 UNION ALL SELECT i+1 FROM fixture WHERE i<11000
+	) INSERT INTO amux_presence_agents(project_ident,instance_id,session_id,provider,os,source,sequence,seen_at,busy,draft,auto_assign,review_context_clear,state,hostname)
+	SELECT 'presence',printf('%036d',i),printf('%036d',i),'codex','linux','test',1,?,0,0,0,0,'gone',printf('%0255d',i) FROM fixture`,
+		now.Add(-48*time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE amux_presence_agents SET seen_at=? WHERE session_id=printf('%036d',1)`, now.Add(-time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.Presence(ctx, "presence")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("project presence before reconcile: %d rows, %d JSON bytes", len(items), len(wire))
+	if len(items) != 32 || items[len(items)-1].SeenAt != now.Add(-time.Hour).UnixMilli() {
+		t.Fatalf("presence must return the 32 most recently seen gone sessions, got %d rows", len(items))
+	}
+	if err := s.ReconcilePresence(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_presence_agents", int64(1))
 }
