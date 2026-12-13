@@ -10,11 +10,11 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-// newMCPCommand defines the managed MCP subprocess arguments.
+// newMCPCommand serves both public and managed stdio sessions.
 func newMCPCommand(transport sdk.Transport) *cli.Command {
 	return &cli.Command{
 		Name:  "mcp",
-		Usage: "Run the managed Amux MCP server",
+		Usage: "Run the Amux stdio MCP server",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "project", Usage: "bound project identifier"},
 			&cli.StringFlag{Name: "conversation", Usage: "bound conversation UUID"},

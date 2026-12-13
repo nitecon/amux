@@ -37,7 +37,7 @@ func unboundGlobalMemoryCall(name string, raw json.RawMessage) bool {
 	}
 }
 
-// unboundMemoryClient loads gateway credentials only when a memory tool is called.
+// unboundMemoryClient loads gateway credentials for unbound memory access.
 func unboundMemoryClient(ctx context.Context) (*gatewayclient.Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

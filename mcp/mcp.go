@@ -48,6 +48,12 @@ func Start(ctx context.Context, transport sdk.Transport, binding Binding) error 
 			return fmt.Errorf("--directory must name an existing directory: %w", err)
 		}
 		workingDirectory = checkout.Directory
+	} else if !binding.Native && os.Getenv(process.ManagedMCPEnv) != "1" {
+		var err error
+		workingDirectory, err = os.Getwd()
+		if err != nil {
+			return err
+		}
 	}
 	var (
 		client       *gatewayclient.Client
@@ -208,13 +214,21 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	tools = append(tools, findFilesTool)
 	tools = append(tools, textTools...)
 	tools = append(tools, memoryOKFValidateTool)
-	var recall memory.RetrievalTransport
-	if client != nil {
-		recall = client
-	}
-	instructions := mcpStartupInstructionsFor(ctx, origin.Provider, os.Getenv("AMUX_AGENT_PROVIDER"), runner, standalone, tools, recall, project)
-	if !nativeRequested && instructions != "" {
-		instructions = startupguidance.UnboundContext(mcpStartupCapabilities(tools)) + startupguidance.CheckoutInstruction(runner.workingDirectory())
+	var instructions string
+	if nativeRequested || os.Getenv(process.ManagedMCPEnv) == "1" {
+		instructions = mcpStartupInstructionsFor(ctx, origin.Provider, os.Getenv("AMUX_AGENT_PROVIDER"), runner, standalone, tools, client, project)
+		if !nativeRequested && instructions != "" {
+			instructions = startupguidance.UnboundContext(mcpStartupCapabilities(tools)) + startupguidance.CheckoutInstruction(runner.workingDirectory())
+		}
+	} else {
+		directory := runner.workingDirectory()
+		memories := ""
+		recallCtx, cancel := context.WithTimeout(ctx, memory.RecallBudget)
+		if gateway, project, err := unboundMemoryGateway(recallCtx, directory); err == nil {
+			memories = memory.StartupRecall(recallCtx, gateway, project)
+		}
+		cancel()
+		instructions = startupguidance.UnboundContext(mcpStartupCapabilities(tools)) + memories + startupguidance.CheckoutInstruction(directory)
 	}
 	return toolCatalog{tools: tools, instructions: instructions, call: func(callCtx context.Context, name string, args json.RawMessage) (storage.ToolResult, error) {
 		if isNativeMemoryTool(name) || isMemoryExtra(name) || name == "memory_projects" {

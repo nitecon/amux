@@ -13,9 +13,9 @@ type RetrievalTransport interface {
 	RetrieveMemories(context.Context, string, RetrievalRequest) (*RetrievalResponse, error)
 }
 
-// recallBudget bounds how long recall may delay a session start or a turn.
+// RecallBudget bounds how long recall may delay a session start or a turn.
 // Warm gateway searches are expected to finish within half of it.
-const recallBudget = 5 * time.Second
+const RecallBudget = 5 * time.Second
 
 // StartupRecall retrieves bounded native recall; failures never block guidance.
 func StartupRecall(ctx context.Context, transport RetrievalTransport, project string) string {
@@ -38,14 +38,14 @@ func retrieveRecall(parent context.Context, transport RetrievalTransport, projec
 	if transport == nil || strings.TrimSpace(project) == "" || parent.Err() != nil {
 		return "", nil
 	}
-	ctx, cancel := context.WithTimeout(parent, recallBudget)
+	ctx, cancel := context.WithTimeout(parent, RecallBudget)
 	defer cancel()
 	response, err := transport.RetrieveMemories(ctx, project, RetrievalRequest{Query: query, Limit: 5})
 	switch {
 	case parent.Err() != nil:
 		return "", nil
 	case ctx.Err() != nil:
-		return "", fmt.Errorf("memory recall exceeded its %s budget", recallBudget)
+		return "", fmt.Errorf("memory recall exceeded its %s budget", RecallBudget)
 	case err != nil:
 		return "", fmt.Errorf("memory recall failed: %w", err)
 	case response == nil:

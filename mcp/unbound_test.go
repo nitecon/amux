@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -165,7 +167,12 @@ func TestUnboundMemoryBindsUniqueCanonicalOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(handler)
+	routes := http.NewServeMux()
+	routes.Handle("/", handler)
+	routes.HandleFunc("POST /v1/projects/unique/memories/search", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"results":[{"memory":{"project_ident":"unique","content":"startup fixture"}}]}`)
+	})
+	server := httptest.NewServer(routes)
 	defer server.Close()
 	defer handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
 	if err := config.SaveClient(filepath.Join(home, ".amux/config.yaml"), config.Client{GatewayEndpoint: server.URL, APIKeyEnv: "AMUX_UNBOUND_KEY"}); err != nil {
@@ -189,6 +196,12 @@ func TestUnboundMemoryBindsUniqueCanonicalOrigin(t *testing.T) {
 	got := unboundCall(t, callCtx, session, "memory_get", map[string]any{"ids": *receipt.GatewayMemoryID})
 	if got.IsError || !strings.Contains(codeSymbolText(t, got), "unbound durable fixture") || !strings.Contains(codeSymbolText(t, got), `"project_ident":"unique"`) {
 		t.Fatalf("get=%s err=%v", codeSymbolText(t, got), got.IsError)
+	}
+	t.Setenv("AMUX_AGENT_PROVIDER", "codex")
+	restarted, _ := startUnboundFixture(t, root)
+	instructions := restarted.InitializeResult().Instructions
+	if strings.Count(instructions, "[bound project: unique] startup fixture") != 1 || !strings.Contains(instructions, "memory_context") {
+		t.Fatalf("startup instructions: %q", instructions)
 	}
 	if err := store.InsertProject(ctx, storage.Project{Ident: "ambiguous", ChannelName: "ambiguous", Kind: "repo", CanonicalRemote: &remote}); err != nil {
 		t.Fatal(err)

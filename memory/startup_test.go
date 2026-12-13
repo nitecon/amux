@@ -213,7 +213,7 @@ func TestTurnRecallReportsFailureAndExceededBudget(t *testing.T) {
 		})
 		start := time.Now()
 		got, err := TurnRecall(t.Context(), slow, "project", "prompt")
-		if got != "" || err == nil || !strings.Contains(err.Error(), "budget") || time.Since(start) != recallBudget {
+		if got != "" || err == nil || !strings.Contains(err.Error(), "budget") || time.Since(start) != RecallBudget {
 			t.Fatalf("slow recall = %q, %v after %s", got, err, time.Since(start))
 		}
 	})
