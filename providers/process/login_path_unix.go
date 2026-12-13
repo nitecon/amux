@@ -48,7 +48,7 @@ func UseLoginShellPath(ctx context.Context) {
 		log.Warn().Err(err).Msg("could not apply the login shell PATH")
 		return
 	}
-	log.Info().Str("shell", shell).Str("path", path).Msg("using login shell PATH")
+	log.Debug().Str("shell", shell).Str("path", path).Msg("using login shell PATH")
 }
 
 // mergePath returns first followed by the entries of rest it does not already contain.
