@@ -34,7 +34,7 @@ func TestFilterCurrentRecords(t *testing.T) {
 	}
 }
 
-func TestFilterCurrentRecordsUsesDescriptiveAgentNotExecutionIdentity(t *testing.T) {
+func TestFilterCurrentRecordsMatchesDescriptiveOrSourceAgent(t *testing.T) {
 	ctx := t.Context()
 	store := searchFixtureStore(t)
 	item := importFixture("a36b4afa-be55-4436-8449-a9bb94df2372")
@@ -63,8 +63,8 @@ func TestFilterCurrentRecordsUsesDescriptiveAgentNotExecutionIdentity(t *testing
 		t.Fatal(err)
 	}
 	got, err = FilterCurrentRecords(ctx, gateway, "alpha", CurrentFilter{Agent: &want})
-	if err != nil || len(got) != 0 {
-		t.Fatalf("execution ID matched descriptive filter=%+v %v", got, err)
+	if err != nil || len(got) != 1 || got[0].ID != item.LegacyID {
+		t.Fatalf("source agent filter=%+v %v", got, err)
 	}
 	got, err = FilterCurrentRecords(ctx, gateway, "private", CurrentFilter{Agent: &want})
 	if err != nil || len(got) != 0 {

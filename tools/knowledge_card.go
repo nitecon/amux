@@ -209,10 +209,13 @@ func cardStripFrontmatter(document string) string {
 	return document
 }
 
-func (snapshot *KnowledgeSnapshot) renderCard(ctx context.Context, item *KnowledgeResource, access *KnowledgeAccessValue) (string, error) {
+func (snapshot *KnowledgeSnapshot) renderCard(ctx context.Context, item *KnowledgeResource, access *KnowledgeAccessValue, asJSON bool) (string, error) {
 	details, err := cardMetadata(item)
 	if err != nil {
 		return "", err
+	}
+	if asJSON {
+		return snapshot.renderCardJSON(ctx, item, details, access)
 	}
 	lifecycle := item.Status
 	if details.staleAfter != nil {
@@ -320,4 +323,69 @@ func (snapshot *KnowledgeSnapshot) renderCard(ctx context.Context, item *Knowled
 		}
 	}
 	return out.String(), nil
+}
+
+// renderCardJSON emits the full resource, every direct edge and the access
+// count, for callers that parse the card instead of reading it.
+func (snapshot *KnowledgeSnapshot) renderCardJSON(ctx context.Context, item *KnowledgeResource, details knowledgeCardDetails, access *KnowledgeAccessValue) (string, error) {
+	type jsonEdge struct {
+		Relation   string `json:"relation"`
+		Direction  string `json:"direction"`
+		Source     string `json:"source"`
+		Target     string `json:"target"`
+		Confidence string `json:"confidence"`
+		File       string `json:"file,omitempty"`
+		Line       int    `json:"line,omitempty"`
+	}
+	type jsonResource struct {
+		URI               string   `json:"uri"`
+		ExternalID        string   `json:"external_id"`
+		Namespace         string   `json:"namespace"`
+		Kind              string   `json:"kind"`
+		Title             string   `json:"title"`
+		Status            string   `json:"status"`
+		Authority         string   `json:"authority"`
+		OriginKind        string   `json:"origin_kind"`
+		OriginID          string   `json:"origin_id"`
+		Description       *string  `json:"description"`
+		StaleAfter        *string  `json:"stale_after"`
+		Tags              []string `json:"tags"`
+		VerificationCount int      `json:"verification_count"`
+		Source            string   `json:"source,omitempty"`
+		Aliases           []string `json:"aliases"`
+		Document          *string  `json:"document"`
+	}
+	resource := jsonResource{URI: item.URI, ExternalID: item.ExternalID, Namespace: item.Namespace, Kind: item.Kind, Title: item.Title, Status: item.Status, Authority: item.Authority, OriginKind: item.OriginKind, OriginID: item.OriginID, Description: details.description, StaleAfter: details.staleAfter, Tags: append([]string{}, details.tags...), VerificationCount: details.verificationCount, Source: details.sourceLocation, Aliases: append([]string{}, item.Aliases...)}
+	if item.HasDocument {
+		document, err := snapshot.Document(item.URI)
+		if err != nil {
+			return "", err
+		}
+		resource.Document = &document
+	}
+	relationships := []jsonEdge{}
+	if snapshot.graph != nil {
+		edges, err := snapshot.graph.traverse(ctx, item.URI, "", "both", 1, 100)
+		if err != nil {
+			return "", err
+		}
+		for _, entry := range edges {
+			edge := entry.edge
+			target := edge.target
+			if target == "" {
+				target = edge.rawTarget
+			}
+			relationships = append(relationships, jsonEdge{Relation: edge.kind, Direction: entry.direction, Source: edge.source, Target: target, Confidence: edge.confidence, File: edge.file, Line: edge.line})
+		}
+	}
+	output, err := json.MarshalIndent(struct {
+		Resource         jsonResource          `json:"resource"`
+		Relationships    []jsonEdge            `json:"relationships"`
+		Accesses         *KnowledgeAccessValue `json:"accesses"`
+		ImportedAccesses *int64                `json:"imported_accesses,omitempty"`
+	}{resource, relationships, access, details.historicalAccess}, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(output) + "\n", nil
 }

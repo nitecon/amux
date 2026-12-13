@@ -45,8 +45,8 @@ var bundledToolCatalog = []bundledToolSpec{
 		Args: []bundledArg{{Name: "ids", Description: "Space-separated memory IDs or ID prefixes", Required: true, Kind: bundledWords}, {Name: "scope", Description: "Optional project or global scope", Flag: "--scope", Kind: bundledOption}},
 	},
 	{
-		Name: "memory_update", Description: "Update an existing durable memory by ID after inspecting it; preserve unrelated guidance.", Binary: "memory", Command: []string{"update"},
-		Args: []bundledArg{{Name: "id", Description: "Existing memory ID or ID prefix", Required: true}, {Name: "content", Description: "Replacement memory content", Flag: "--content", Required: true, Kind: bundledOption}, {Name: "tags", Description: "Optional replacement comma-separated tags", Flag: "--tags", Kind: bundledOption}, {Name: "scope", Description: "Optional project or global scope", Flag: "--scope", Kind: bundledOption}},
+		Name: "memory_update", Description: "Update an existing durable memory by ID after inspecting it; give at least one of content, memory_type or tags, and omitted fields stay unchanged.", Binary: "memory", Command: []string{"update"},
+		Args: []bundledArg{{Name: "id", Description: "Existing memory ID or ID prefix", Required: true}, {Name: "content", Description: "Optional replacement memory content", Flag: "--content", Kind: bundledOption}, {Name: "memory_type", Description: "Optional replacement memory type", Flag: "--memory-type", Kind: bundledOption}, {Name: "tags", Description: "Optional replacement comma-separated tags; an empty string clears them", Flag: "--tags", Kind: bundledOption}, {Name: "scope", Description: "Optional project or global scope", Flag: "--scope", Kind: bundledOption}},
 	},
 	{
 		Name: "code_read", Description: "Read a file, optionally limited to a line range.", Binary: "agent-tools", Command: []string{"read"},

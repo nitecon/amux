@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/memory"
 )
 
@@ -76,11 +77,16 @@ func TestPushMemoriesUsesGatewayPushWire(t *testing.T) {
 	}
 }
 
-func TestPushMemoriesWithSourceSetsExistingGatewayHeaders(t *testing.T) {
+func TestPushMemoriesWithSourceSendsClientLinkAndHostname(t *testing.T) {
 	source := memory.PushSource{AgentID: ptrString("agent"), Hostname: ptrString("host"), ClientID: ptrString("client"), ClientVersion: ptrString("1.2")}
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, machine := agent.MachineMetadata()
+		hostname := ""
+		if machine != nil {
+			hostname = *machine
+		}
 		for name, want := range map[string]string{
-			"X-Agent-ID": "agent", "X-Agent-Hostname": "host",
+			"X-Agent-ID": "", "X-Agent-Hostname": hostname,
 			"X-Memory-Client-ID": "client", "X-Memory-Client-Version": "1.2",
 		} {
 			if got := r.Header.Get(name); got != want {

@@ -10,7 +10,7 @@ import (
 func TestLegacyEntryPointsAreRejected(t *testing.T) {
 	for _, args := range [][]string{
 		{"mcp"}, {"client", "run"}, {"server"}, {"server", "run"}, {"server", "--database", "amux.db"}, {"server", "--listen", "127.0.0.1:0"}, {"server", "peering-key"},
-		{"worker", "run"}, {"messages"}, {"tasks"}, {"submit-work"}, {"work-submission"},
+		{"worker", "run"}, {"messages"}, {"submit-work"}, {"work-submission"},
 		{"--update"}, {"--finish-update"}, {"--reload-config"}, {"--generate-client-config"}, {"--generate-server-config"},
 	} {
 		cmd := newCommand()

@@ -71,13 +71,15 @@ Run the same command to install, reinstall, or upgrade. It fetches the
 [latest release](https://github.com/nitecon/amux/releases/latest), checks it
 against the published checksums, and replaces any existing install in place,
 restoring the previous one if anything fails.
-No root or administrator rights needed.
 
-Before replacing an existing installation, stop the desktop and any associated
-gateway or headless client processes. The scripts update the per-user bundle.
-Use your service or container deployment procedure to upgrade a standalone host.
+Before replacing an existing installation, stop the desktop. On Linux the
+script stops and restarts the `amux-server` and `amux-client` systemd units
+itself. Use your container deployment procedure to upgrade a container host.
 
-**Linux (x86-64)**: installs to `~/amux`
+**Linux (x86-64)**: installs to `/opt/amux`, owned by you so amux can update
+itself, and links `amux` and `amux-desktop` into `/usr/local/bin`. It asks for
+sudo to create the directory and links, points existing amux systemd units at
+`/usr/local/bin/amux`, and removes an older `~/amux` install.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nitecon/amux/main/install.sh | sh

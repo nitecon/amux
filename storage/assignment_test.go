@@ -243,6 +243,7 @@ func TestReconcileAssignmentsSuppressesExplicitReleaseUntilTaskChanges(t *testin
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM assignment_releases WHERE task_id=?", task.ID).Scan(&releases); err != nil || releases != 1 {
 		t.Fatalf("release not recorded: count=%d err=%v", releases, err)
 	}
+	a.InstanceID = "88888888-8888-4888-8888-888888888888"
 	reportAssignmentPresence(t, s, now, "workers", 1, idleAssignmentAgent("tasks", *a, now))
 	for range 2 {
 		if err := s.ReconcileAssignments(ctx, now); err != nil {

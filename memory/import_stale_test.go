@@ -107,7 +107,7 @@ func TestPlainImportedUpdateScrubsKnownOldBodies(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			noop, err := UpdateCurrent(t.Context(), gateway, "alpha", item.LegacyID, nil, nil, nil)
+			noop, err := UpdateCurrent(t.Context(), gateway, "alpha", item.LegacyID, &before.Content, nil, nil)
 			if err != nil || noop.Action != "unchanged" {
 				t.Fatalf("noop=%+v %v", noop, err)
 			}

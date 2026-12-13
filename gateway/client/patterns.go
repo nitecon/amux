@@ -42,6 +42,9 @@ func (c *Client) patternRequest(ctx context.Context, method, path string, body a
 	return c.patternRequestOptional(ctx, method, path, body, &origin, out)
 }
 func (c *Client) patternRequestOptional(ctx context.Context, method, path string, body any, origin *agent.Origin, out any) error {
+	if origin == nil {
+		origin = c.caller
+	}
 	actor, err := agent.NormalizeOrigin(origin)
 	if err != nil {
 		return err
@@ -81,7 +84,7 @@ func (c *Client) GetPattern(ctx context.Context, origin agent.Origin, id string)
 	return c.getPattern(ctx, &origin, id)
 }
 
-// GetStandalonePattern reads a pattern without asserting an agent session.
+// GetStandalonePattern reads a pattern as the client caller, when one is bound.
 func (c *Client) GetStandalonePattern(ctx context.Context, id string) (*storage.Pattern, error) {
 	return c.getPattern(ctx, nil, id)
 }
@@ -109,11 +112,15 @@ func (c *Client) CreatePreparedPattern(ctx context.Context, origin agent.Origin,
 	return c.createPreparedPattern(ctx, &origin, input, author)
 }
 
-// CreateStandalonePattern publishes a prepared pattern without agent headers.
+// CreateStandalonePattern publishes a prepared pattern as the client caller,
+// or as the human caller when none is bound.
 func (c *Client) CreateStandalonePattern(ctx context.Context, input PatternCreate, author *string) (*storage.Pattern, error) {
 	return c.createPreparedPattern(ctx, nil, input, author)
 }
 func (c *Client) createPreparedPattern(ctx context.Context, origin *agent.Origin, input PatternCreate, author *string) (*storage.Pattern, error) {
+	if origin == nil {
+		origin = c.caller
+	}
 	actor, err := agent.NormalizeOrigin(origin)
 	if err != nil {
 		return nil, err
@@ -143,7 +150,7 @@ func (c *Client) UpdatePattern(ctx context.Context, origin agent.Origin, id stri
 	return c.updatePattern(ctx, &origin, id, input)
 }
 
-// UpdateStandalonePattern updates a pattern without asserting an agent session.
+// UpdateStandalonePattern updates a pattern as the client caller, when one is bound.
 func (c *Client) UpdateStandalonePattern(ctx context.Context, id string, input PatternUpdate) (*storage.Pattern, error) {
 	return c.updatePattern(ctx, nil, id, input)
 }

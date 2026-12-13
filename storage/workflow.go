@@ -29,6 +29,7 @@ type TaskWorkflowUpdate struct {
 	Status              string               `json:"status,omitempty"`
 	ExpectedStatus      *string              `json:"expected_status,omitempty"`
 	ReviewAction        *string              `json:"review_action,omitempty"`
+	ReleaseReason       *string              `json:"release_reason,omitempty"`
 	Changeset           json.RawMessage      `json:"changeset,omitempty"`
 	SubmissionCommentID string               `json:"submission_comment_id,omitempty"`
 	Submission          *TaskSubmission      `json:"submission,omitempty"`
@@ -157,7 +158,7 @@ func (s *Store) UpdateTaskWorkflow(ctx context.Context, project, id string, upda
 			return err
 		}
 		if update.MergeResult != nil {
-			if update.Status != "" || update.Submission != nil || update.SubmissionCommentID != "" || metadataPresent(update.TaskMetadataUpdate) || update.ReviewAction != nil || update.Changeset != nil || update.ConfirmationToken != nil {
+			if update.ReleaseReason != nil || update.Status != "" || update.Submission != nil || update.SubmissionCommentID != "" || metadataPresent(update.TaskMetadataUpdate) || update.ReviewAction != nil || update.Changeset != nil || update.ConfirmationToken != nil {
 				return fmt.Errorf("%w: record merge results as a separate operation", ErrTaskConflict)
 			}
 			if update.Policy.CheckGoal && t.Goal != nil && strings.TrimSpace(update.Policy.SelectedGoal) != *t.Goal {
@@ -246,6 +247,15 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 	}
 	if err := checkExpectedTaskStatus(update.ExpectedStatus, t.Status); err != nil {
 		return nil, err
+	}
+	if update.ReleaseReason != nil {
+		reason := strings.TrimSpace(*update.ReleaseReason)
+		if update.Status != "todo" || actor == nil || t.OwnerOrigin == nil || *actor != *t.OwnerOrigin || !hasLabel(t.Labels, "task-review") || reason == "" || len(reason) > 4096 {
+			return nil, fmt.Errorf("%w: declining requires an owned review and a reason of 1 to 4096 bytes", ErrTaskConflict)
+		}
+		if _, err := insertTaskComment(ctx, tx, t.ID, actor.SessionID, "agent", reason, nil, actor); err != nil {
+			return nil, err
+		}
 	}
 	human := update.Policy.HumanRequest
 	requestedStatus := update.Status
@@ -366,13 +376,11 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 	switch requestedStatus {
 	case "todo", "in_progress":
 		if t.Status == "user_review" {
-			if t.Submission != nil {
-				if t.MergedCommit != "" {
-					return nil, fmt.Errorf("%w: this task is awaiting evaluation of the published merge", ErrTaskConflict)
-				}
-				if err := discardTaskSubmission(ctx, tx, t); err != nil {
-					return nil, err
-				}
+			if t.MergedCommit != "" {
+				return nil, fmt.Errorf("%w: this task is awaiting evaluation of the published merge", ErrTaskConflict)
+			}
+			if err := discardTaskSubmission(ctx, tx, t); err != nil {
+				return nil, err
 			}
 			if !human || update.Status != "todo" {
 				return nil, fmt.Errorf("%w: tasks in user review require a user decision", ErrTaskConflict)
@@ -459,7 +467,7 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 				return nil, err
 			}
 			if evaluation != nil {
-				return nil, fmt.Errorf("%w: finish the independent evaluation using task_finish_review", ErrTaskConflict)
+				return nil, fmt.Errorf("%w: finish the independent evaluation using task_finish_review, or decline using task_release", ErrTaskConflict)
 			}
 			source, err := currentSubmissionReviewSource(ctx, tx, t.ProjectIdent, t.ID)
 			if err != nil {
@@ -505,6 +513,11 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM amux_review_rework WHERE source_task_id=?", t.ID); err != nil {
+			return nil, err
+		}
+	}
+	if requestedStatus == "done" && t.Status != "done" {
+		if err := retireSubmissionReviews(ctx, tx, t); err != nil {
 			return nil, err
 		}
 	}

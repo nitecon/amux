@@ -144,7 +144,7 @@ func clearUserConfigEnvironment(t *testing.T) {
 func TestNativeMCPEnvVarsIncludeSavedIdentityGitAuthAndConfiguredAPIName(t *testing.T) {
 	want := []string{
 		"AMUX_AGENT_SESSION_ID", "AMUX_AGENT_INSTANCE_ID", "AMUX_AGENT_PROVIDER", "AMUX_AGENT_OS",
-		"AMUX_AGENT_PROJECT", "AMUX_GATEWAY_PROJECT", "AMUX_GATEWAY_URL", "AMUX_GATEWAY_API_KEY_ENV",
+		"AMUX_AGENT_CONVERSATION_ID", "AMUX_AGENT_PROJECT", "AMUX_GATEWAY_PROJECT", "AMUX_GATEWAY_URL", "AMUX_GATEWAY_API_KEY_ENV",
 		"AMUX_BUNDLED_DIR", "AMUX_DESKTOP_GUIDANCE", "HOME", "USERPROFILE",
 		"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST",
 		"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "GIT_ASKPASS", "SSH_AUTH_SOCK",
@@ -167,7 +167,7 @@ func TestNativeMCPEnvVarsIncludeSavedIdentityGitAuthAndConfiguredAPIName(t *test
 
 func TestNativeProviderEnvUsesSavedRunIdentityWithoutDuplicateOverrides(t *testing.T) {
 	run := storage.WorkerRun{
-		Directory: "/saved/canonical-checkout", Project: "saved-project", Server: "https://gateway.example",
+		Directory: "/saved/canonical-checkout", Project: "saved-project", Server: "https://gateway.example", ConversationID: "saved-conversation",
 		Owner: agent.Origin{SessionID: "saved-session", InstanceID: "saved-instance", Provider: "codex", OS: "linux"},
 	}
 	inherited := []string{
@@ -178,7 +178,8 @@ func TestNativeProviderEnvUsesSavedRunIdentityWithoutDuplicateOverrides(t *testi
 	want := []string{
 		"PATH=/usr/bin", "CUSTOM_API_KEY=secret-value", "UNRELATED_SETTING=preserved",
 		"AMUX_AGENT_SESSION_ID=saved-session", "AMUX_AGENT_INSTANCE_ID=saved-instance",
-		"AMUX_AGENT_PROVIDER=codex", "AMUX_AGENT_OS=linux", "AMUX_AGENT_PROJECT=/saved/canonical-checkout",
+		"AMUX_AGENT_PROVIDER=codex", "AMUX_AGENT_OS=linux", "AMUX_AGENT_CONVERSATION_ID=saved-conversation",
+		"AMUX_AGENT_PROJECT=/saved/canonical-checkout",
 		"AMUX_GATEWAY_PROJECT=saved-project", "AMUX_GATEWAY_URL=https://gateway.example",
 		"AMUX_GATEWAY_API_KEY_ENV=CUSTOM_API_KEY",
 	}

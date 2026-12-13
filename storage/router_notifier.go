@@ -99,12 +99,22 @@ func (s *Store) announceRouterTask(ctx context.Context, tx *sql.Tx, registry *fi
 		return false, fmt.Errorf("read live notifier presence: %w", err)
 	}
 	kind := routerNotifierKinds[event.ID]
+	var answerQueued bool
+	if kind == "task_commented" && userComment(payload.Comment) {
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_commands WHERE conversation_id=json_extract(?, '$.id') AND id=json_extract(?, '$.id'))`, string(payload.Task), string(payload.Comment)).Scan(&answerQueued)
+		if err != nil {
+			return false, err
+		}
+	}
 	stored := false
 	for _, presence := range agents {
 		if presence.ProjectIdent != payload.Project {
 			continue
 		}
 		agent := typedAgentPresence(presence)
+		if answerQueued && routerNotifierTaskOwner(payload.Task, agent) {
+			continue
+		}
 		if !routerNotifierRecipient(kind, payload.Task, payload.Actor, agent) {
 			continue
 		}

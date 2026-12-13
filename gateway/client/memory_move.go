@@ -32,7 +32,7 @@ func (c *Client) MoveMemory(ctx context.Context, sourceProject, id, targetProjec
 	}
 	path := memoriesPath(source) + "/" + url.PathEscape(id) + "/move"
 	var response memory.MoveResponse
-	if err := c.do(ctx, http.MethodPost, path, memoryMoveRequest{TargetProject: target, BaseRevision: baseRevision}, nil, &response); err != nil {
+	if err := c.doWithHeaders(ctx, http.MethodPost, path, memoryMoveRequest{TargetProject: target, BaseRevision: baseRevision}, memoryWriteHeaders(), &response); err != nil {
 		return nil, err
 	}
 	if response.GatewayMemoryID != id || response.SourceProject != source || response.ProjectIdent != target || response.ServerRevision < 1 || response.SourceRevision < 1 || (response.Action != "moved" && response.Action != "already_moved" && response.Action != "unchanged") {
@@ -47,7 +47,7 @@ func (c *Client) MoveMemoryScope(ctx context.Context, source string, req memory.
 		return nil, memory.ErrMoveRequest
 	}
 	var response memory.MoveScopeResponse
-	if err := c.do(ctx, http.MethodPost, memoriesPath(source)+"/move", req, nil, &response); err != nil {
+	if err := c.doWithHeaders(ctx, http.MethodPost, memoriesPath(source)+"/move", req, memoryWriteHeaders(), &response); err != nil {
 		return nil, err
 	}
 	if response.SourceProject != source || response.ProjectIdent != req.TargetProject || response.DryRun == req.Apply || response.Items == nil || response.Count != len(response.Items) {

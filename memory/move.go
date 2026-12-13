@@ -22,6 +22,9 @@ type MoveRequest struct {
 	GatewayMemoryID string `json:"-"`
 	TargetProject   string `json:"target_project"`
 	BaseRevision    int64  `json:"base_gateway_revision"`
+	// Source is the authenticated caller recorded on the moved record. The
+	// gateway handler sets it; it is never read from the wire.
+	Source PushSource `json:"-"`
 }
 
 type MoveResponse struct {
@@ -113,6 +116,7 @@ func Move(ctx context.Context, store *storage.Store, sourceProject string, reque
 		if err != nil {
 			return err
 		}
+		request.Source.stamp(&moved)
 		if err := tx.MoveMemory(ctx, sourceProject, targetProject, record.ID, request.BaseRevision, sourceRevision, targetRevision, moved); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrRecordConflict

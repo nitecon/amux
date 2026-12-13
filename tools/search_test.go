@@ -103,7 +103,7 @@ func TestSearchAndLookupFollowCurrentCheckout(t *testing.T) {
 	if err != nil || !strings.Contains(result, "code.go:3-3") {
 		t.Fatalf("edited result = %q %v", result, err)
 	}
-	source, err := SymbolLookup(ctx, gateway, "project", root, "Edited")
+	source, err := SymbolLookup(ctx, gateway, "project", root, "Edited", "")
 	if err != nil || !strings.Contains(source, "3 | func Edited()") {
 		t.Fatalf("lookup = %q %v", source, err)
 	}
@@ -111,7 +111,7 @@ func TestSearchAndLookupFollowCurrentCheckout(t *testing.T) {
 	if err := os.Mkdir(nested, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if source, err := SymbolLookup(ctx, gateway, "project", nested, "Edited"); err != nil || !strings.Contains(source, "3 | func Edited()") {
+	if source, err := SymbolLookup(ctx, gateway, "project", nested, "Edited", ""); err != nil || !strings.Contains(source, "3 | func Edited()") {
 		t.Fatalf("lookup from nested checkout directory = %q %v", source, err)
 	}
 	if _, err := Search(ctx, nil, "", "", "x", SearchOptions{Type: "invalid", Limit: 20}); err == nil || !strings.Contains(err.Error(), "search type") {
@@ -180,7 +180,7 @@ func TestReferenceSearchParity(t *testing.T) {
 	}
 	for _, name := range []string{"Find", "Finding", "ind"} {
 		want, refErr := run("symbol", name)
-		got, err := SymbolLookup(context.Background(), gateway, "project", root, name)
+		got, err := SymbolLookup(context.Background(), gateway, "project", root, name, "")
 		if err != nil || refErr != nil || got != want {
 			t.Errorf("symbol %q: got %q (%v), reference %q (%v)", name, got, err, want, refErr)
 		}

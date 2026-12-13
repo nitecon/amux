@@ -9,16 +9,11 @@ import (
 	"github.com/nitecon/amux/identity/agent"
 )
 
+const allowReviewFallback = true
+
 type reviewPreference struct {
 	ProviderMismatch bool
 	Contributor      bool
-}
-
-func (r reviewPreference) betterThan(other reviewPreference) bool {
-	if r.Contributor != other.Contributor {
-		return !r.Contributor
-	}
-	return !r.ProviderMismatch && other.ProviderMismatch
 }
 
 func reviewRank(ctx context.Context, q queryer, task *Task, origin agent.Origin) (reviewPreference, error) {
@@ -73,49 +68,61 @@ func reviewRank(ctx context.Context, q queryer, task *Task, origin agent.Origin)
 	return preference, nil
 }
 
-func ensureReviewer(ctx context.Context, tx *sql.Tx, task *Task, origin *agent.Origin) error {
+func ensureReviewer(ctx context.Context, q queryer, task *Task, origin *agent.Origin) error {
 	if task == nil || origin == nil || !hasLabel(task.Labels, "task-review") {
 		return nil
 	}
-	selected, err := reviewRank(ctx, tx, task, *origin)
+	if hasLabel(task.Labels, "review-declined:"+origin.SessionID) {
+		return fmt.Errorf("%w: this session declined the review", ErrTaskConflict)
+	}
+	// Admission has already succeeded for this exact owner. ResumeThread
+	// verifies the successor belongs to the same session before recovery.
+	if IsActiveTaskStatus(task.Status) && task.OwnerOrigin != nil && *task.OwnerOrigin == *origin {
+		return nil
+	}
+	selected, err := reviewRank(ctx, q, task, *origin)
 	if err != nil {
 		return err
 	}
 	if task.IntegrationEvaluation && selected.Contributor {
 		return fmt.Errorf("%w: the merged result requires an independent evaluator", ErrTaskConflict)
 	}
-	var observed int64
-	if err := tx.QueryRowContext(ctx, "SELECT observed_at FROM amux_presence_clock WHERE id=1").Scan(&observed); err != nil {
-		return err
+	if selected == (reviewPreference{}) {
+		return nil
 	}
-	if now := time.Now().UnixMilli(); now > observed {
-		observed = now
+	if !allowReviewFallback {
+		return fmt.Errorf("%w: review requires an independent reviewer of the preferred provider", ErrTaskConflict)
 	}
-	candidates, err := assignmentReadyCandidates(ctx, tx, observed)
+	// Fallback requires a live execution that can start a fresh context.
+	// A contributor can review only as the sole project session.
+	live, _, err := livePresenceSnapshot(ctx, q, time.Now().UnixMilli())
 	if err != nil {
 		return err
 	}
-	for _, candidate := range candidates {
-		if candidate.presence.ProjectIdent != task.ProjectIdent {
+	clear := false
+	for _, peer := range live {
+		if peer.ProjectIdent != task.ProjectIdent {
 			continue
 		}
-		eligible, err := assignmentEligible(ctx, tx, *task, candidate)
+		if peer.Origin.SessionID == origin.SessionID {
+			if peer.Origin == *origin {
+				clear = peer.ReviewContextClear
+			}
+			continue
+		}
+		if selected.Contributor {
+			return fmt.Errorf("%w: another project session is online", ErrTaskConflict)
+		}
+		rank, err := reviewRank(ctx, q, task, peer.Origin)
 		if err != nil {
 			return err
 		}
-		if !eligible {
-			continue
+		if rank == (reviewPreference{}) {
+			return fmt.Errorf("%w: an independent preferred reviewer is online", ErrTaskConflict)
 		}
-		peer, err := reviewRank(ctx, tx, task, candidate.origin)
-		if err != nil {
-			return err
-		}
-		if peer != (reviewPreference{}) && !candidate.presence.ReviewContextClear {
-			continue
-		}
-		if peer.betterThan(selected) {
-			return fmt.Errorf("%w: an available project reviewer has a better provider/independence preference", ErrTaskConflict)
-		}
+	}
+	if !clear {
+		return fmt.Errorf("%w: fallback review requires a fresh context", ErrTaskConflict)
 	}
 	return nil
 }

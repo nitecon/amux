@@ -101,6 +101,12 @@ func TestNativeMemoryCRUDUsesOneGatewayAcrossScopes(t *testing.T) {
 	if recalled := call("memory_recall", map[string]any{"agent": "codex"}, false); strings.Contains(recalled, id) {
 		t.Fatalf("explicit agent was replaced: %s", recalled)
 	}
+	if recalled := call("memory_recall", map[string]any{"agent": "aaaaaaaa-0000-4000-8000-000000000002"}, false); !strings.Contains(recalled, id) {
+		t.Fatalf("bound session was not recorded as the source agent: %s", recalled)
+	}
+	if recalled := call("memory_recall", map[string]any{"agent": "user"}, false); strings.Contains(recalled, id) {
+		t.Fatalf("bound session write was attributed to the human caller: %s", recalled)
+	}
 	prior, err := memory.StoreCurrent(ctx, api, "prior", memory.StoreRequest{Content: "prior lesson", MemoryType: "user"})
 	if err != nil || prior.GatewayMemoryID == nil {
 		t.Fatalf("prior=%+v err=%v", prior, err)
@@ -130,7 +136,7 @@ func TestNativeMemoryCRUDUsesOneGatewayAcrossScopes(t *testing.T) {
 		Agent      *string `json:"agent"`
 		SourceFile *string `json:"source_file"`
 	}
-	if err := json.Unmarshal([]byte(provenance.Current.Snapshot), &snapshot); err != nil || snapshot.Agent == nil || *snapshot.Agent != "" || snapshot.SourceFile == nil || *snapshot.SourceFile != "../missing.md" || storedRecord.SourceAgentID != nil {
+	if err := json.Unmarshal([]byte(provenance.Current.Snapshot), &snapshot); err != nil || snapshot.Agent == nil || *snapshot.Agent != "" || snapshot.SourceFile == nil || *snapshot.SourceFile != "../missing.md" || storedRecord.SourceAgentID == nil || *storedRecord.SourceAgentID != "aaaaaaaa-0000-4000-8000-000000000002" {
 		t.Fatalf("snapshot=%+v err=%v", snapshot, err)
 	}
 	checkAccess := func(want int64) {

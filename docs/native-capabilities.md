@@ -11,9 +11,11 @@ the local native execution checklist tracked outside the repository.
 These policy decisions supersede any initial-baseline “pending” wording below;
 they do not claim implementation or acceptance is complete.
 
-- Retrieval will rank the bound project first, global memory second, and other
-  projects only when the caller is authorized. Enrolled sessions across
-  machines share project-wide access.
+- Retrieval will boost bound-project results by 1.5 and global memory by 1.25
+  over other projects, which are searched only when the caller is authorized.
+  The boost multiplies scores, so a stronger match from another project can
+  rank above a bound-project result. Enrolled sessions across machines share
+  project-wide access.
 - Repository-backed knowledge and version history use Git. Do not add
   canonical resource/version/history database tables. Derived code and search
   indexes remain rebuildable.
@@ -38,6 +40,13 @@ name and the Git remote are never read for this. From any other directory the
 command fails and names these three ways to select a project. Resolution
 selects the project only; commands that require a worker identity still
 require it.
+
+`amux tools knowledge get` and `knowledge graph` use the same order but treat a
+failed resolution as local mode: they read through the gateway whenever a
+project resolves and from a fresh local snapshot when none does. The other
+checkout commands (`index`, `search`, name-only `symbol`, standalone
+`tools graph`) do not use the resolver; they reach the gateway only when
+`--project ID` is passed.
 
 `amux memory search` and bound MCP `memory_search` use the same
 gateway hybrid retrieval path as provider startup recall. Search retains the
@@ -64,8 +73,12 @@ search keeps ten. Both use the same request validation and retrieval path.
 Managed task dispatch recalls against the original accepted prompt and stable
 gateway project binding, with five results, a five-second deadline and a
 10,000-byte UTF-8 output limit. It leaves the durable user message unchanged.
-Managed startup avoids a duplicate query; standalone startup retains initial
-project recall. Retrieval failure preserves ordinary guidance and task dispatch.
+The same recall applies to an Amux-managed own conversation when it is bound to
+a project. Managed startup runs no recall query; it only names the
+`memory_search`, `memory_context` and `memory_get` tools for further lookup.
+Independently launched Claude and Codex sessions get no Amux MCP server and no
+automatic memory context; they can run `amux memory search`, `context` or `get`
+explicitly. Retrieval failure preserves ordinary guidance and task dispatch.
 It no longer launches the memory helper. Bound MCP search/store/get/update use gateway records, even
 with the helper absent. Get resolves current full IDs and prefixes across
 authorized scopes, reports ambiguous/missing inputs per item, and accepts
@@ -169,8 +182,11 @@ gateway IDs and verified legacy aliases cannot silently override each other.
 Memory URIs must name the selected project or global scope. History/log/diff
 are excluded; Git and tasks retain their separate responsibilities.
 
-`amux memory okf put --file DOCUMENT MEMORY_ID` replaces a verified
-current structured document. `--expect-revision N` checks its semantic revision;
+`amux memory okf put --file DOCUMENT MEMORY_ID` replaces a current
+structured document. A document stored without a verified snapshot, such as
+one pushed by a sync client, gets its snapshot in the same write; if that
+stored document cannot be carried over, the put stops with the recovery steps
+and writes nothing. `--expect-revision N` checks its semantic revision;
 the write also checks the fetched gateway revision. `--dry-run` validates the
 same projection and size limits without writing. Sources and verifications
 follow the supplied document; relationships from other producers survive.
@@ -218,12 +234,39 @@ repeating enrichment is a no-op. Superseded records and plain records without
 a verified snapshot are reported as skipped. Partial failures return completed
 item receipts, with no automatic retry. Global scope uses `--scope global`.
 
-Memory `list` and `recall` accept `--agent` to match the descriptive agent in
-a verified current snapshot or current plain-import metadata. Stale source
-metadata is ignored; conflicting current sources produce an error. An
-authenticated execution ID is separate from this descriptive field. MCP
-`memory_store` records the session's provider, such as `claude` or `codex`, as
-the descriptive agent when the call names none.
+Every memory request carries its caller. A bound worker or bound MCP session
+sends its native agent identity in the same `X-Agent-*` origin headers the task
+tools use; a plain terminal on an enrolled device sends none and is the human
+caller of that device. The gateway validates a write by a bound agent with the
+same execution check as a task mutation: the session must be registered by the
+calling enrolled machine and the exact instance must be live, so a stale
+instance cannot write. A session that runs in a conversation also sends
+`X-Agent-Conversation-Id` (the worker exports it as
+`AMUX_AGENT_CONVERSATION_ID`), and the execution must then be that
+conversation's current, unrevoked owner, as task tools require; a fleet chat
+whose provider instance was rotated writes through it. The check runs again
+inside the write transaction, so an execution that loses its conversation
+after the request was admitted cannot commit. The writer is recorded in `source_agent_id`: the
+agent ID that `agent_identity` reports, or `user` for the human caller, with
+the machine name in `source_hostname`. A store, update, forget, OKF write,
+copy, move, or an import that creates or changes a record, records its caller;
+previews and unchanged retries record nothing. Reads carry the caller, record
+nothing and are not subject to the write check. On an enrolled gateway every
+request that names an instance is refused with 403 when that instance belongs
+to another enrolled node; this existing rule now also covers memory and tools
+reads sent with a binding copied from another machine. The gateway-backed `amux tools` commands
+(`session --peers`, `comms list`, `patterns publish/check/use`, `sync`, and the
+index, knowledge and OKF commands when they reach the gateway) attach the
+caller the same way.
+
+Memory `list` and `recall` accept `--agent` to match either that recorded
+writer (`--agent <agent ID>`, or `--agent user`) or the descriptive agent in a
+verified current snapshot or current plain-import metadata. Records written
+before the gateway recorded callers have no `source_agent_id`, so they match
+only by descriptive agent. Stale source metadata is ignored; conflicting
+current sources produce an error. MCP `memory_store` records the session's
+provider, such as `claude` or `codex`, as the descriptive agent when the call
+names none.
 
 Native `memory store` creates a fresh structured record and a known zero
 access baseline in one transaction, including deterministic title, description
@@ -427,6 +470,16 @@ authenticated principal for bearer clients. Caller-supplied owner scopes are
 rejected. Bearer clients using the shared API key share that principal's
 namespace; enrolled machine identity is needed for independent machine scopes.
 
+The tools CLI keeps the short flags of the earlier agent-tools binary
+(`list -s -a`, `tree -d -m`, `search -t -f -l`, `symbol -f -t`, `symbols -t`,
+`graph -r -d -D -l`), grouped short flags, and attached values such as
+`grep -C1`. `symbol` and `symbols` accept `--type KIND` with the displayed kind
+(`fn`, `method`, `struct`, `interface`, `type`, ...). `knowledge get --json`
+emits the resource, its direct edges and access count. An ambiguous name on
+`refs`, `graph`, `imports`, `impls` or `knowledge get` lists the candidate URIs
+to pass instead. `index --rebuild` is accepted and ignored because every index
+is already a fresh snapshot.
+
 `amux tools symbols FILE` runs local extraction. `amux tools index --project ID`
 uses the selected directory and authenticated gateway configuration. Each
 snapshot identifies project, canonical repository, checkout UUID, Git revision,
@@ -456,12 +509,19 @@ until that platform runs it. Bound and unbound knowledge and all searches use
 the composed native current corpus described below. An unbound checkout may
 read a verified tracked import's recorded destination scope as local data;
 inconsistent import scopes are rejected and never become gateway authority.
-CLI index, search, name-only symbol, knowledge and graph commands also use a
-fresh local snapshot when `--project` is omitted. Supplying a project selects
-the authenticated gateway path; an explicitly empty project is rejected.
-`knowledge get` and `knowledge graph` instead resolve the project as described
-under "Current native retrieval and peers" and use a local snapshot only when
-no project can be resolved. The
+CLI `index`, `search`, name-only `symbol` and standalone `tools graph` commands
+use a fresh local snapshot when `--project` is omitted. Supplying a project
+selects the authenticated gateway path; an explicitly empty project is rejected.
+`knowledge get` and `knowledge graph` are selected differently: they resolve
+the project as described under "Current native retrieval and peers" (explicit
+`knowledge --project ID`, the bound worker, then the Amux-owned checkout) and
+use the gateway whenever that succeeds, including with no flag inside a worker
+or an Amux-owned checkout. They use a local snapshot only when no project
+resolves; an explicitly empty `--project` is still rejected. The checkout
+fallback reads the current working directory, while `tools --directory PATH`
+only selects the checkout whose knowledge is read, so running from an owned
+checkout with `--directory` elsewhere still selects the owned checkout's
+project. The
 explicit `knowledge --import-directory` view reads only that local import and
 uses a supplied project solely to check its recorded scope.
 
@@ -705,13 +765,13 @@ retirement. The MCP memory tools still launch the pinned helper. The project
 store defaults to `user`; global store requires explicit gateway type
 (`global`, `preference`, or `user_preference`). The legacy mapping from global
 user/reference memories to gateway global type is not yet implemented. Updating
-document-backed content, type, or tags is rejected until the OKF document can
-be edited coherently; no-op updates are allowed. Project IDs select the
+document-backed content, type, or tags rewrites the stored OKF document in the
+same revision-checked write; no-op updates write nothing. Project IDs select the
 gateway route; a valid gateway credential may explicitly select another
 existing project. Real gateway/SQLite tests cover pagination beyond 500
 records, interleaved revisions and tombstones across pages, concurrent revision
 conflicts, metadata retention, bad credentials, missing projects, and
-document-backed edit guards.
+document-backed edits.
 
 `amux memory okf validate FILE|-` validates standalone memory OKF documents
 without gateway configuration or models. It applies the pinned input and typed

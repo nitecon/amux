@@ -329,7 +329,7 @@ func TestManagedMCPInitializeSkipsRecallAndKeepsCapabilityHints(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[0]), &initialized); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"[Amux session guidance]", "code_symbols", "memory_search and memory_get MCP tools", "memory_update"} {
+	for _, want := range []string{"[Amux session guidance]", "code_symbols", "memory_search", "memory_context", "memory_get", "memory_update"} {
 		if !strings.Contains(initialized.Result.Instructions, want) {
 			t.Fatalf("initialize instructions missing %q: %q", want, initialized.Result.Instructions)
 		}

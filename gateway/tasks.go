@@ -134,6 +134,8 @@ func (a *Gateway) registerTaskRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/projects/{ident}/tasks/{id}/checkout-binding", a.taskCheckoutBinding)
 	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/checkout-binding", a.taskCheckoutBinding)
 	mux.HandleFunc("GET /v1/projects/{ident}/task-branch-retirements", a.pendingTaskBranchRetirements)
+	mux.HandleFunc("GET /v1/projects/{ident}/integration-candidates", a.integrationCandidates)
+	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/external-integration", a.recordExternalIntegration)
 	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/branch-retirement", a.taskBranchRetirement)
 	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/checkout-block", a.taskCheckoutBlock)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/reassign", a.reassignTask)

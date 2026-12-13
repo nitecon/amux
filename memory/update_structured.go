@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
@@ -24,41 +25,70 @@ type currentSnapshot struct {
 	SemanticRevision int64  `json:"semantic_revision"`
 }
 
-func updateStructuredCurrent(ctx context.Context, gateway RecordTransport, project string, record storage.GatewayMemory, content, memoryType *string, tags *[]string) (PushResult, bool, error) {
-	var root map[string]json.RawMessage
-	if json.Unmarshal(gatewayMemoryProvenance(record.Provenance), &root) != nil || root == nil {
-		return PushResult{}, false, nil
+// updateStructuredCurrent edits a document-backed record through its current
+// source snapshot. A record whose snapshot is missing or no longer matches its
+// stored fields gets a fresh snapshot built from those fields, so an update
+// always leaves the content and its OKF document in agreement.
+func updateStructuredCurrent(ctx context.Context, gateway RecordTransport, project string, record storage.GatewayMemory, content, memoryType *string, tags *[]string) (PushResult, error) {
+	// Preserve current tag order when tags were omitted; snapshots sort tags.
+	actualTags := record.Tags
+	if tags != nil {
+		actualTags = cleanGatewayMemoryTags(*tags)
+		tags = &actualTags
 	}
-	state, snapshot, handled, err := currentSnapshotFromProvenance(record, project, root)
-	if err != nil {
-		return PushResult{}, true, fmt.Errorf("%w: %v", ErrDocumentUpdateNeedsOKF, err)
-	}
-	if !handled {
-		return PushResult{}, false, nil
-	}
-	if snapshot == nil {
-		return PushResult{}, true, ErrDocumentUpdateNeedsOKF
-	}
-	if memoryType != nil {
-		_, err := normalizedGatewayMemoryType(*memoryType, project == GlobalScopeIdent)
-		if err != nil {
-			return PushResult{}, true, err
+	var (
+		root     map[string]json.RawMessage
+		state    currentSnapshot
+		snapshot *LegacySnapshot
+	)
+	stored := gatewayMemoryProvenance(record.Provenance)
+	if json.Unmarshal(stored, &root) == nil && root != nil {
+		if found, verified, handled, err := currentSnapshotFromProvenance(record, project, root); err == nil && handled {
+			state, snapshot = found, verified
 		}
 	}
-	if tags != nil {
-		value := cleanGatewayMemoryTags(*tags)
-		tags = &value
+	rebuilt := snapshot == nil
+	if rebuilt {
+		typeChanged := false
+		if memoryType != nil {
+			normalized, _ := normalizedGatewayMemoryType(*memoryType, project == GlobalScopeIdent)
+			typeChanged = normalized != record.MemoryType
+		}
+		if (content == nil || *content == record.Content) && !typeChanged && (tags == nil || slices.Equal(*tags, record.Tags)) {
+			id, revision, hash := record.ID, record.ServerRevision, record.ContentHash
+			return PushResult{Action: "unchanged", GatewayMemoryID: &id, ServerRevision: &revision, ContentHash: &hash}, nil
+		}
+		var err error
+		state, snapshot, err = rebuiltCurrentSnapshot(ctx, gateway, project, record)
+		if err != nil {
+			return PushResult{}, err
+		}
+		if root == nil {
+			root = map[string]json.RawMessage{}
+			if len(stored) != 0 {
+				root["_amux_prior_provenance"] = stored
+			}
+		}
+		// The stored fields are what callers read and search, so they win over
+		// a stored document that disagrees with them. The rebuilt snapshot
+		// already carries the stored type.
+		if content == nil {
+			content = &record.Content
+		}
+		if tags == nil {
+			tags = &record.Tags
+		}
 	}
 	updated, changed, err := UpdateLegacySnapshot(snapshot, content, memoryType, tags)
 	if err != nil {
-		return PushResult{}, true, err
+		return PushResult{}, err
 	}
-	if !changed {
+	if !changed && !rebuilt {
 		id, revision, hash := record.ID, record.ServerRevision, record.ContentHash
-		return PushResult{Action: "unchanged", GatewayMemoryID: &id, ServerRevision: &revision, ContentHash: &hash}, true, nil
+		return PushResult{Action: "unchanged", GatewayMemoryID: &id, ServerRevision: &revision, ContentHash: &hash}, nil
 	}
 	if state.SemanticRevision == math.MaxInt64 {
-		return PushResult{}, true, fmt.Errorf("semantic revision overflow")
+		return PushResult{}, fmt.Errorf("semantic revision overflow")
 	}
 	state.SemanticRevision++
 	state.SnapshotJSON = string(updated.Raw)
@@ -66,41 +96,126 @@ func updateStructuredCurrent(ctx context.Context, gateway RecordTransport, proje
 	state.SemanticHash = fmt.Sprintf("%x", sum)
 	envelope, err := LegacySnapshotEnvelope(updated, state.SemanticRevision)
 	if err != nil {
-		return PushResult{}, true, err
+		return PushResult{}, err
 	}
 	envelope, err = ProjectLegacyOKFEnvelope(envelope, project)
 	if err != nil {
-		return PushResult{}, true, err
+		return PushResult{}, err
 	}
 	if err := validateGatewayMemoryOKF(PushItem{OKF: envelope, ConceptHash: &state.SemanticHash}); err != nil {
-		return PushResult{}, true, err
+		return PushResult{}, err
 	}
 	currentRaw, err := json.Marshal(state)
 	if err != nil {
-		return PushResult{}, true, err
+		return PushResult{}, err
 	}
 	root[currentSnapshotKey] = currentRaw
 	provenance, err := json.Marshal(root)
 	if err != nil {
-		return PushResult{}, true, err
+		return PushResult{}, err
 	}
 	if len(provenance) > OKFMaxEnvelopeBytes {
-		return PushResult{}, true, fmt.Errorf("structured memory provenance exceeds byte limit")
+		return PushResult{}, fmt.Errorf("structured memory provenance exceeds byte limit")
 	}
 	var body, typ string
 	var snapshotTags []string
 	if json.Unmarshal(updated.Fields["body"], &body) != nil || json.Unmarshal(updated.Fields["memory_type"], &typ) != nil || json.Unmarshal(updated.Fields["tags"], &snapshotTags) != nil {
-		return PushResult{}, true, fmt.Errorf("updated snapshot fields are invalid")
-	}
-	// Preserve current tag order when tags were omitted; snapshots sort tags.
-	actualTags := record.Tags
-	if tags != nil {
-		actualTags = *tags
+		return PushResult{}, fmt.Errorf("updated snapshot fields are invalid")
 	}
 	base := record.ServerRevision
 	item := PushItem{GatewayMemoryID: &record.ID, BaseRevision: &base, ProjectIdent: &project, Content: &body, MemoryType: &typ, Tags: &actualTags, ConceptHash: &state.SemanticHash, OKF: envelope, Provenance: provenance, ClientCreatedAt: record.ClientCreatedAt, ClientUpdatedAt: record.ClientUpdatedAt}
-	result, err := pushCurrent(ctx, gateway, project, recordPushSource(record), item)
-	return result, true, err
+	return pushCurrent(ctx, gateway, project, recordPushSource(record), item)
+}
+
+// rebuiltCurrentSnapshot starts a current source snapshot for a document-backed
+// record that has none it can trust. A stored document is carried over whole:
+// its type, descriptive metadata, sources and relationships. When it cannot
+// be, the update stops before writing instead of dropping part of it.
+func rebuiltCurrentSnapshot(ctx context.Context, gateway RecordTransport, project string, record storage.GatewayMemory) (currentSnapshot, *LegacySnapshot, error) {
+	snapshot, err := initialOKFSnapshot(record, project, nil, false)
+	if err != nil {
+		return currentSnapshot{}, nil, err
+	}
+	state := currentSnapshot{Kind: "legacy-snapshot-v1", GatewayID: record.ID, Project: project, SourceID: record.ID}
+	var envelope struct {
+		Document string `json:"document"`
+		Revision int64  `json:"revision"`
+	}
+	// Only a record with no stored document starts from its fields alone.
+	if len(record.OKF) == 0 {
+		return state, snapshot, nil
+	}
+	if err := json.Unmarshal(record.OKF, &envelope); err != nil {
+		return currentSnapshot{}, nil, unconvertibleDocumentError(fmt.Errorf("unreadable OKF envelope: %w", err))
+	}
+	if envelope.Revision < 1 {
+		return currentSnapshot{}, nil, unconvertibleDocumentError(fmt.Errorf("OKF envelope has no positive revision"))
+	}
+	state.SemanticRevision = envelope.Revision
+	concept, err := semanticParseConcept(envelope.Document)
+	if err != nil {
+		return currentSnapshot{}, nil, unconvertibleDocumentError(err)
+	}
+	// The stored type is what callers read, so it wins over the document's.
+	metadata, _ := concept.fields["x-agent-memory"].(map[string]any)
+	if metadata == nil {
+		metadata = map[string]any{}
+		concept.fields["x-agent-memory"] = metadata
+	}
+	metadata["memory_type"] = record.MemoryType
+	records, err := CurrentRecords(ctx, gateway, project)
+	if err != nil {
+		return currentSnapshot{}, nil, err
+	}
+	// Projection keeps relationships from other producers only when the
+	// snapshot already holds them, so seed them from the document.
+	curated, err := curatedDocumentEdges(metadata)
+	if err != nil {
+		return currentSnapshot{}, nil, unconvertibleDocumentError(err)
+	}
+	fields := make(map[string]json.RawMessage, len(snapshot.Fields))
+	for key, value := range snapshot.Fields {
+		fields[key] = value
+	}
+	fields["relationships"] = curated
+	snapshot, err = projectOKFPut(&LegacySnapshot{Fields: fields}, concept, records, project)
+	if err != nil {
+		return currentSnapshot{}, nil, unconvertibleDocumentError(err)
+	}
+	return state, snapshot, nil
+}
+
+// curatedDocumentEdges returns snapshot relationship rows for the edges a
+// document declares on behalf of a producer other than the document itself.
+// The document carries no resolved target or ordinal for them.
+func curatedDocumentEdges(metadata map[string]any) (json.RawMessage, error) {
+	declared, _ := metadata["edges"].([]any)
+	rows := []json.RawMessage{}
+	for _, value := range declared {
+		edge, _ := value.(map[string]any)
+		producer, _ := edge["x-agent-memory-producer"].(string)
+		switch producer {
+		case "", "okf-document", "okf-markdown", "okf-sources":
+			// Projection derives these from the document.
+			continue
+		}
+		confidence, ok := edge["confidence"].(string)
+		if !ok {
+			confidence = "asserted"
+		}
+		row, err := putOrdered(map[string]any{"dst_memory_id": nil, "dst_ref": edge["target"], "relation": edge["relation"], "confidence": confidence, "producer": producer, "ordinal": nil,
+			"metadata": putExtras(edge, "target", "relation", "confidence", "x-agent-memory-producer")},
+			[]string{"dst_memory_id", "dst_ref", "relation", "confidence", "producer", "ordinal", "metadata"})
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+	return putRawArray(rows), nil
+}
+
+func unconvertibleDocumentError(err error) error {
+	return fmt.Errorf("the stored OKF document of this memory cannot be carried into an update (%v); read it with memory okf get, then replace the record using memory forget and memory okf put", err)
 }
 
 func verifiedCurrentSnapshot(record storage.GatewayMemory, project string, state currentSnapshot) (*LegacySnapshot, error) {

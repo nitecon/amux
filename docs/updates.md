@@ -40,13 +40,11 @@ Before updating from v0.9.0 or v0.9.1, check that your user can write to the
 installation directory. Give your user write access on Windows, use `chown`
 to make your user the owner on Linux and macOS, or move amux to a directory
 you own. You can also close amux and rerun the
-[install script](../README.md#get-started), which installs the latest release
-in your home directory. The install script does not remove the old
-copy: a `/usr/local/bin/amux` stays on your `PATH`, and a systemd service
-started from it (see the [deployment guide](../deploy/README.md)) keeps running
-the old version. After moving to the home-directory installation, stop that
-service so nothing connects to the old server. Then remove the old copy, or put
-`~/amux` first on your `PATH`, so you launch the new installation.
+[install script](../README.md#get-started). On Linux it installs the latest
+release into `/opt/amux` owned by your user, links `amux` and `amux-desktop`
+into `/usr/local/bin`, points the `amux-server` and `amux-client` systemd units
+at `/usr/local/bin/amux`, restarts the units that were running, and removes an
+older `~/amux` install and its `~/.local/bin/amux` link.
 
 If you are still running the previous desktop, use its update bell, choose
 **Update now**, then choose **Restart amux**. The first release built from the

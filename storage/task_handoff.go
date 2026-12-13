@@ -131,9 +131,7 @@ func (s *Store) SetTaskCheckoutBlock(ctx context.Context, project, id string, ac
 			return err
 		}
 		if reason == "" {
-			resolved, err := tx.ExecContext(ctx, `UPDATE task_questions SET answered_at=?
- WHERE task_id=? AND answered_at IS NULL AND origin_json IS NOT NULL AND json_array_length(options_json)=0
- AND question GLOB ?`, time.Now().UnixMilli(), id, checkoutQuestionPrefix+"?*"+checkoutQuestionSuffix)
+			resolved, err := resolveCheckoutQuestions(ctx, tx, id)
 			if err != nil {
 				return err
 			}
@@ -253,7 +251,7 @@ func recoveryTarget(ctx context.Context, tx *sql.Tx, task *Task, owner agent.Ori
 func handoffTargetHasCapacity(ctx context.Context, q queryer, task *Task, target agent.Origin) (bool, error) {
 	var busy bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks
- WHERE id<>? AND project_ident=? AND status IN ('todo','in_progress','stalled')
+ WHERE id<>? AND project_ident=? AND NOT EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=tasks.id AND q.answered_at IS NULL) AND status IN ('todo','in_progress','stalled')
  AND json_extract(owner_origin_json,'$.session_id')=?)`, task.ID, task.ProjectIdent, target.SessionID).Scan(&busy)
 	return !busy, err
 }
