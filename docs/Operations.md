@@ -509,8 +509,9 @@ Codex MCP registration defaults Amux tools to `approve` and disables Codex's
 native update-plan tool only when the caller has not supplied an explicit
 override for that key. Explicit user `-c` and `--config` values are preserved.
 This does not change Codex's overall approval policy or sandbox settings.
-Bundled catalog registration, MCP startup instructions and Codex launch
-guidance are implemented. Current native memory operations use revision-checked
+Native MCP tool registration in `mcp/mcp.go`, MCP startup instructions and
+Codex launch guidance are implemented; the catalog keeps the historical
+`bundled` name but no helper executable runs. Current native memory operations use revision-checked
 writes and physical deletion; complete legacy offline synchronization parity
 remains incomplete. See the
 official [MCP stdio specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).

@@ -4,7 +4,7 @@
 
 Move the twelve code, documentation, knowledge, and memory tools currently exposed by the `amux` MCP server into native Go packages. The desktop and headless workers will keep using the same `amux` MCP entry point. A clean Amux installation must run these tools with the `agent-tools` and `memory` executables absent. Amux already owns task tracking, agent identity, and gateway transport. Reuse those systems.
 
-The compatibility baseline is the checksum-pinned `agent-tools` v2.0.0 and `memory` v1.13.11 release binaries in [bundled-tools.json](../packaging/bundled-tools.json). The [current MCP catalog](../mcp/bundled_catalog.go) defines the public tool names, schemas, and argument handling. Confirm behavior against the pinned binaries, including where an older source checkout disagrees. Record applicable licenses and notices for any copied code, grammar, or model artifact.
+The compatibility baseline is the checksum-pinned `agent-tools` v2.0.0 and `memory` v1.13.11 release binaries in [bundled-tools.json](../packaging/bundled-tools.json). The tool catalog in [mcp/bundled_catalog.go](../mcp/bundled_catalog.go), registered by [mcp/mcp.go](../mcp/mcp.go), defines the public tool names, schemas, and argument handling; its `Binary` and `Command` fields are historical helper metadata and are not executed. Confirm behavior against the pinned binaries, including where an older source checkout disagrees. Record applicable licenses and notices for any copied code, grammar, or model artifact.
 
 ## Storage and execution boundaries
 
