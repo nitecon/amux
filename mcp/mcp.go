@@ -333,6 +333,17 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 						}
 					}
 				}
+				if name == "task_done" {
+					var live struct {
+						ID         string `json:"id"`
+						LiveCommit string `json:"live_commit"`
+					}
+					if json.Unmarshal(args, &live) == nil && live.LiveCommit != "" {
+						if err := worksubmission.VerifyLiveCommit(callCtx, client, project, live.ID, directory, live.LiveCommit); err != nil {
+							return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
+						}
+					}
+				}
 				if name == "task_delegate" {
 					if err := client.RequireTaskHierarchy(callCtx); err != nil {
 						return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil

@@ -100,6 +100,39 @@ func VerifyTaskReview(ctx context.Context, client *gatewayclient.Client, project
 	return err
 }
 
+// VerifyLiveCommit checks, in a checkout of the task's repository, that commit
+// is reachable from the published default branch before an already-live
+// completion is sent to the gateway.
+func VerifyLiveCommit(ctx context.Context, client *gatewayclient.Client, project, id, root, commit string) error {
+	if !fullCommitID.MatchString(commit) {
+		return errors.New("live_commit must be a full lowercase commit hash")
+	}
+	binding, err := client.TaskCheckoutBinding(ctx, project, id)
+	if err != nil {
+		return err
+	}
+	if binding == nil {
+		return errors.New("already-live completion requires the task's bound checkout; complete it without live_commit")
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	identity, err := projectid.ResolveCheckout(ctx, root)
+	if err != nil || identity.Upstream != binding.Repository {
+		return errors.New("checkout root does not match the bound task repository")
+	}
+	repository := &repo{root: root}
+	tip, err := repository.fetchBranch(ctx, binding.Remote, binding.DefaultBranch)
+	if err != nil {
+		return err
+	}
+	if commit != tip && !repository.isAncestor(ctx, commit, tip) {
+		return fmt.Errorf("commit %s is not on %s/%s; publish the work with submit_work or cite the commit where it landed", commit, binding.Remote, binding.DefaultBranch)
+	}
+	return nil
+}
+
 // Fetch the advertised branch and keep its exact object ID local so ancestry
 // checks cannot accidentally use stale tracking references.
 func (r *repo) fetchBranch(ctx context.Context, remote, branch string) (string, error) {

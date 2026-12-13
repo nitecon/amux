@@ -35,6 +35,7 @@ type TaskWorkflowUpdate struct {
 	Submission          *TaskSubmission      `json:"submission,omitempty"`
 	MergeResult         *TaskMergeResult     `json:"merge_result,omitempty"`
 	ConfirmationToken   *string              `json:"confirmation_token,omitempty"`
+	LiveCommit          string               `json:"live_commit,omitempty"` // verified on the default branch by the client
 	Policy              TaskTransitionPolicy `json:"-"`
 }
 type TaskWorkflowConfirmation struct {
@@ -135,6 +136,9 @@ func (s *Store) UpdateTaskWorkflow(ctx context.Context, project, id string, upda
 	}
 	if err := ValidateTaskMetadata(update.TaskMetadataUpdate); err != nil {
 		return nil, err
+	}
+	if update.LiveCommit != "" && (update.Status != "done" || !gitCommitSHA.MatchString(update.LiveCommit)) {
+		return nil, fmt.Errorf("%w: live_commit must be the full commit hash of work already on the default branch, given with task_done", ErrTaskConflict)
 	}
 	if update.Changeset != nil {
 		if _, err := ValidateChangeset(update.Changeset); err != nil {
@@ -430,7 +434,21 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 		if actor != nil && t.Kind == "delegated" && t.Status != "done" && !t.DelegationReady {
 			return nil, fmt.Errorf("%w: delegated target must be complete before source inspection", ErrTaskConflict)
 		}
-		if t.Status != "done" && !update.Policy.integrationEvaluated && !update.Policy.submissionReviewVerdict {
+		var liveBranch string
+		if update.LiveCommit != "" {
+			if t.Status == "done" || t.Submission != nil {
+				return nil, fmt.Errorf("%w: already-live completion applies only to open tasks without a published submission", ErrTaskConflict)
+			}
+			binding, err := readTaskCheckoutBinding(ctx, tx, t.ProjectIdent, t.ID)
+			if err != nil {
+				return nil, err
+			}
+			if binding == nil {
+				return nil, fmt.Errorf("%w: already-live completion requires the task's bound checkout; complete it without live_commit", ErrTaskConflict)
+			}
+			liveBranch = binding.Remote + "/" + binding.DefaultBranch
+		}
+		if t.Status != "done" && !update.Policy.integrationEvaluated && !update.Policy.submissionReviewVerdict && update.LiveCommit == "" {
 			if t.Submission != nil {
 				if actor != nil && IsActiveTaskStatus(t.Status) && (t.OwnerOrigin == nil || *t.OwnerOrigin != *actor) {
 					return nil, ErrTaskOwnership
@@ -447,7 +465,7 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 				}
 			}
 		}
-		if actor != nil && IsActiveTaskStatus(t.Status) && nextType == "software" &&
+		if actor != nil && IsActiveTaskStatus(t.Status) && nextType == "software" && update.LiveCommit == "" &&
 			t.Kind != "delegated" && !hasLabel(t.Labels, "task-review") {
 			var assigned bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_runs WHERE task_id=?)`, t.ID).Scan(&assigned); err != nil {
@@ -514,6 +532,12 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM amux_review_rework WHERE source_task_id=?", t.ID); err != nil {
 			return nil, err
+		}
+		if liveBranch != "" {
+			message := fmt.Sprintf("Completed as already live: commit %s is on %s.", update.LiveCommit, liveBranch)
+			if _, err := insertTaskComment(ctx, tx, t.ID, "amux", "system", message, nil, actor); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if requestedStatus == "done" && t.Status != "done" {
