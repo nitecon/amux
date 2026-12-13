@@ -19,7 +19,15 @@ import (
 	"time"
 )
 
-const repository = "nitecon/amux"
+// Release origin and auto-update schedule. They are fixed at link time; tests
+// that run the real binary replace them with -ldflags -X.
+var (
+	releaseAPI      = "https://api.github.com/repos/nitecon/amux/releases/latest"
+	releaseDownload = "https://github.com/nitecon/amux/releases/download/"
+	checkInterval   = "1h"
+	firstCheck      = "1m"
+)
+
 const maxReleaseBody = int64(512 << 20)
 
 var versionPattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
@@ -97,7 +105,7 @@ func archiveExtension(triple string) string {
 
 func latestRelease(ctx context.Context) (release, error) {
 	var latest release
-	if err := getJSON(ctx, "https://api.github.com/repos/"+repository+"/releases/latest", &latest); err != nil {
+	if err := getJSON(ctx, releaseAPI, &latest); err != nil {
 		return release{}, err
 	}
 	if latest.Draft || latest.Prerelease || !versionPattern.MatchString(latest.TagName) {
@@ -122,7 +130,7 @@ func findReleaseAssets(latest release, prefix, triple string) (releaseAsset, rel
 	}
 	for _, asset := range []releaseAsset{archive, sums} {
 		if asset.Size <= 0 || asset.Size > maxReleaseBody || !validDigest(asset.Digest) ||
-			asset.BrowserDownloadURL != "https://github.com/"+repository+"/releases/download/"+latest.TagName+"/"+asset.Name {
+			asset.BrowserDownloadURL != releaseDownload+latest.TagName+"/"+asset.Name {
 			return releaseAsset{}, releaseAsset{}, fmt.Errorf("release asset %s lacks valid size, SHA-256 provenance, or GitHub URL", asset.Name)
 		}
 	}

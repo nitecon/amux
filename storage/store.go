@@ -28,6 +28,8 @@ type Store struct {
 	workerTaskChanges   chan struct{}
 	bus                 *eventbus.Bus
 	workerRuns          sync.Map
+	turnGate            sync.Mutex
+	turnsHeld           bool
 	routerReviews       atomic.Bool
 	closeOnce           sync.Once
 	closeErr            error

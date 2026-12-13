@@ -127,6 +127,7 @@ func writeClientConfig(ctx context.Context, path, enrollment, endpoint, preferen
 	settings := config.Client{EnrolledProfile: enrollment, HostedGateway: hosted, WorkerJournal: journal, Providers: []string{"antigravity", "codex", "claude"}}
 	if hadConfig {
 		settings.Providers = existing.Providers
+		settings.AutoUpdate = existing.AutoUpdate
 		settings.WorkPreferences = existing.WorkPreferences
 		settings.TaskToolsCommand = existing.TaskToolsCommand
 		settings.ProjectsDirectory = existing.ProjectsDirectory

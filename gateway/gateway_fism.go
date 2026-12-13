@@ -28,9 +28,9 @@ func (j *gatewayFISMJournal) EmitRouterEvent(ctx context.Context, registry *fism
 	return j.Store.AcceptObservation(ctx, registry, request)
 }
 
-func NewGatewayFISM(store *storage.Store, retentionDays, botRetentionDays uint64) (*GatewayFISM, error) {
+func NewGatewayFISM(store *storage.Store, retentionDays, botRetentionDays uint64, extra ...fism.Controller) (*GatewayFISM, error) {
 	defs := append(storage.RouterTaskEventDefinitions(), storage.RouterPresenceEventDefinitions()...)
-	defs = append(defs, controllers.ClockDefinition(), controllers.RetentionStartupDefinition(), controllers.InboundDefinition(), controllers.ClientHeartbeatDefinition())
+	defs = append(defs, controllers.ClockDefinition(), controllers.RetentionStartupDefinition(), controllers.InboundDefinition(), controllers.ClientHeartbeatDefinition(), controllers.UpdateReportedDefinition())
 	defs = append(defs, controllers.ActivityEventDefinitions()...)
 	defs = append(defs, controllers.NotificationEventDefinitions()...)
 	forwarded := controllers.RemoteForwardedEvents()
@@ -43,7 +43,9 @@ func NewGatewayFISM(store *storage.Store, retentionDays, botRetentionDays uint64
 		controllers.NativeDeliveryController(store),
 		controllers.ProjectInboxController(store),
 		controllers.ScheduleController(reconcileTaskSchedules(store)),
+		controllers.UpdateStatusController(store),
 	}
+	builtins = append(builtins, extra...)
 	runtime, err := fism.NewRuntime(&gatewayFISMJournal{Store: store}, store.EventBus(), defs, builtins, fism.RunConfig{})
 	if err != nil {
 		return nil, err

@@ -326,7 +326,7 @@ sudo systemctl enable --now amux-server.service
 sudo systemctl status amux-server.service
 ```
 
-The service keeps its database in systemd's durable `/var/lib/amux` state directory, runs as the non-login `amux` account, restarts on failure, and allows up to 25 seconds for SIGTERM shutdown. The default listener is loopback for a local TLS-terminating proxy.
+The service keeps its database in systemd's durable `/var/lib/amux` state directory, runs as the non-login `amux` account, restarts whenever it exits (including the clean exit of an [automatic update](../docs/Operations.md#automatic-server-restart)), and allows up to 25 seconds for SIGTERM shutdown. The default listener is loopback for a local TLS-terminating proxy.
 
 To serve a non-loopback address directly, edit `/etc/amux/amux-server.yml` and set the listener and TLS files. For example:
 

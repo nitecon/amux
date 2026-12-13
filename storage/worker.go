@@ -434,6 +434,12 @@ func (s *Store) WorkerCommands(ctx context.Context, id string) ([]WorkerCommand,
 // staging. The reservation remains until the gateway claim is known or the
 // server fences the old execution during instance recovery.
 func (s *Store) ReserveWorkerPromptClaim(ctx context.Context, runID, commandID string) error {
+	// An update restart holds new prompts with the same "not now" answer as a handoff.
+	s.turnGate.Lock()
+	defer s.turnGate.Unlock()
+	if s.turnsHeld {
+		return ErrWorkerHandoffFrozen
+	}
 	return s.mutateWorkerRun(ctx, runID, func(tx *sql.Tx, run *WorkerRun) error {
 		if err := checkWorkerHandoffFence(ctx, tx, runID, false); err != nil {
 			return err
@@ -472,6 +478,8 @@ func (s *Store) ReleaseWorkerPromptClaim(ctx context.Context, runID, commandID s
 }
 
 func (s *Store) StartWorkerCommand(ctx context.Context, id, commandID string) error {
+	s.turnGate.Lock()
+	defer s.turnGate.Unlock()
 	return s.mutateWorkerRun(ctx, id, func(tx *sql.Tx, r *WorkerRun) error {
 		var kind string
 		err := tx.QueryRowContext(ctx, `SELECT json_extract(remote_json,'$.command.kind')
@@ -481,6 +489,9 @@ func (s *Store) StartWorkerCommand(ctx context.Context, id, commandID string) er
 		}
 		if err != nil {
 			return err
+		}
+		if kind == "prompt" && s.turnsHeld {
+			return ErrWorkerHandoffFrozen
 		}
 		// A response or cancellation may be required for the current turn
 		// to reach the staged handoff's drain barrier.

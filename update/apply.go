@@ -450,6 +450,26 @@ func applyStagedAt(executable, archivePath, cacheRoot string) (Build, error) {
 	return build, nil
 }
 
+// Apply installs a staged update while this process keeps running; the caller
+// restarts afterwards. Windows keeps a running executable's previous file until
+// the process exits, so leftover backups are removed by a later update.
+func Apply(executable, archivePath string) (Build, error) {
+	dir := filepath.Dir(executable)
+	build, err := applyStaged(executable, archivePath)
+	if errors.Is(err, errOldFilesRemain) {
+		build, err = readInstalled(dir)
+	}
+	if err == nil {
+		backups, _ := filepath.Glob(filepath.Join(dir, ".amux-update-backup-*"))
+		for _, backup := range backups {
+			_ = os.RemoveAll(backup)
+		}
+	}
+	return build, err
+}
+
+var errOldFilesRemain = errors.New("old files remain")
+
 func acquireUpdateLock(dir string) (*os.File, error) {
 	path := filepath.Join(dir, ".amux-update.lock")
 	if info, err := os.Lstat(path); !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
@@ -514,7 +534,7 @@ func installFiles(dir, stageDir string, files []string, verify func() error, ren
 		return platform.RollbackFailure(backupDir, rollback(), fmt.Errorf("new bundle failed verification: %w", err))
 	}
 	if err := os.RemoveAll(backupDir); err != nil {
-		return fmt.Errorf("update installed, but old files remain in %s: %w", backupDir, err)
+		return fmt.Errorf("update installed, but old files remain in %s: %w", backupDir, errors.Join(errOldFilesRemain, err))
 	}
 	return nil
 }

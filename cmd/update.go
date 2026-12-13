@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 
+	"github.com/nitecon/amux/amuxruntime"
+	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/update"
 	"github.com/urfave/cli/v3"
 )
@@ -21,6 +24,28 @@ func updateCommand() *cli.Command {
 			&cli.StringFlag{Name: "restart-args", Hidden: true},
 			&cli.StringFlag{Name: "cache-root", Hidden: true},
 		},
+		Commands: []*cli.Command{{
+			Name: "status", Usage: "Show the gateway's auto-update switch and what each installation reported",
+			Action: func(ctx context.Context, cmd *cli.Command) error {
+				if err := noArguments(cmd); err != nil {
+					return err
+				}
+				path, err := config.DefaultClientPath()
+				if err != nil {
+					return err
+				}
+				if err := config.LoadClient(path); err != nil {
+					return err
+				}
+				overview, err := amuxruntime.UpdateOverview(ctx)
+				if err != nil {
+					return err
+				}
+				encoder := json.NewEncoder(cmd.Writer)
+				encoder.SetIndent("", "  ")
+				return encoder.Encode(overview)
+			},
+		}},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if err := noArguments(cmd); err != nil {
 				return err

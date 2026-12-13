@@ -24,6 +24,41 @@ Live Discord provider and platform runtime acceptance are not established.
 
 Container and systemd setup is documented in [deploy/README.md](../deploy/README.md).
 
+### Automatic server restart
+
+With `auto-update: true` in the server settings, the server watches its own
+executable on its reconciliation clock. When the executable on disk is no
+longer the one the process started from, the server shuts down cleanly and
+exits with status 0 so that its supervisor starts the new version. The same
+setting lets enrolled clients update themselves; see
+[automatic updates](updates.md#automatic-updates).
+
+The supervisor must restart the server after a clean exit. For systemd that is
+`Restart=always`; `Restart=on-failure` leaves the server stopped after an
+update. The provided [amux-server.service](../deploy/amux-server.service) uses
+`Restart=always`. A service that was installed from an earlier copy of that
+unit needs the same change before `auto-update` is turned on:
+
+```bash
+sudo systemctl edit amux-server.service   # add: [Service] / Restart=always
+sudo systemctl daemon-reload
+```
+
+The provided unit runs a root-owned `/usr/local/bin/amux` on a read-only
+system, so that server does not download releases. After a new executable is
+installed over the old one, for example with `sudo install`, it restarts by
+itself at its next hourly check; `systemctl restart` applies it immediately. To let the server install releases itself, run it
+from a portable release directory owned by the service account, make that
+directory and a cache directory writable for the unit (`ReadWritePaths=`, and
+`XDG_CACHE_HOME` pointing at a `CacheDirectory=`), and point `ExecStart` at the
+`amux` in that directory. This self-installing layout has been verified with a
+test supervisor that restarts the server after a clean exit, not yet on a
+systemd host.
+
+The server exits at most once for each new executable. If it is started again
+on the old one, it reports the failure and stays up until an operator restarts
+it on the installed version. `amux update status` shows each server and client transition.
+
 ### Gateway upgrade and transcript cutover
 
 For a networked Go gateway, use a server profile and mTLS. The hostname or IP

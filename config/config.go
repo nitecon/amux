@@ -38,6 +38,10 @@ func LoadClientFleet(ctx context.Context, path string, gateway fleetSource, chec
 	if err != nil {
 		return err
 	}
+	selected.FleetAutoUpdate, err = fleetAutoUpdate(ctx, gateway, selected.AutoUpdate)
+	if err != nil {
+		return err
+	}
 	return publishClient(selected, checks)
 }
 
