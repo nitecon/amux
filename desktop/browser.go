@@ -23,6 +23,7 @@ import (
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worksubmission"
+	"github.com/rs/zerolog/log"
 )
 
 const (
@@ -156,6 +157,7 @@ type Browser struct {
 	selectedTaskDetail                                  *storage.TaskDetail
 	selectedProjectFavorite                             *widget.Button
 	projectLabel, taskTitle, taskSpec, browserStatus    *widget.Label
+	taskListError                                       *widget.Label
 	taskComments                                        *fyne.Container
 	taskEditor                                          *taskEditor
 	chatHost                                            *fyne.Container
@@ -861,7 +863,11 @@ func (b *Browser) buildUI() {
 		container.NewThemeOverride(container.NewBorder(nil, nil, nil, moreFilters, filters), controls),
 	)
 	b.newTaskAccordion.Hide()
-	taskHeader := container.NewVBox(tasksHeading, taskToolbar)
+	b.taskListError = widget.NewLabel("")
+	b.taskListError.Wrapping = fyne.TextWrapWord
+	b.taskListError.Importance = widget.DangerImportance
+	b.taskListError.Hide()
+	taskHeader := container.NewVBox(tasksHeading, taskToolbar, b.taskListError)
 	emptyDetailLabel := widget.NewLabel("Choose a task from the queue.")
 	emptyDetailLabel.Alignment = fyne.TextAlignCenter
 	b.emptyDetailPrompt = container.NewCenter(emptyDetailLabel)
@@ -1775,6 +1781,8 @@ func (b *Browser) refreshWorkspaceTasks(workspaceID, project string) {
 		items, err := b.client.Tasks(ctx, project, statuses)
 		if err == nil {
 			items = loadTaskParents(ctx, project, items, b.client.TaskDetail)
+		} else {
+			log.Warn().Err(err).Str("project", project).Strs("statuses", statuses).Msg("load desktop task list")
 		}
 		b.dispatch(func() {
 			b.applyWorkspaceTasks(workspaceID, project, bindingGeneration, queryGeneration, status, allStates, items, err)
@@ -1807,9 +1815,14 @@ func (b *Browser) applyWorkspaceTasks(workspaceID, project string, bindingGenera
 		return
 	}
 	if err != nil {
+		b.taskListError.SetText("Tasks unavailable: " + err.Error())
+		b.taskListError.Show()
 		b.browserStatus.SetText("Tasks unavailable: " + err.Error())
+		b.taskItems = nil
+		b.applyTaskFilter()
 		return
 	}
+	b.taskListError.Hide()
 	b.applyTaskItems(items)
 }
 
