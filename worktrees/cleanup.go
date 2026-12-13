@@ -448,6 +448,9 @@ func (w *Worktrees) recoverable(ctx context.Context, path string, task storage.T
 	}
 	sha, ref, ok := strings.Cut(remoteTip, "\t")
 	if !ok || ref != mergeRef || !validCommit(sha) {
+		if w.unpublishedReview(ctx, path, task, options) == nil {
+			return nil
+		}
 		return w.recoverableAfterMerge(ctx, path, branch, task, options)
 	}
 	tracking := "refs/remotes/" + remote + "/" + strings.TrimPrefix(mergeRef, "refs/heads/")
@@ -475,6 +478,34 @@ func noGitOperation(ctx context.Context, path string) error {
 		}
 	}
 	return nil
+}
+
+// unpublishedReview accepts a review checkout that never left its required
+// commit, which ensureTaskCheckout leaves unpublished while it is on origin.
+func (w *Worktrees) unpublishedReview(ctx context.Context, path string, task storage.Task, options CleanupOptions) error {
+	if options.Client == nil {
+		return fmt.Errorf("task checkout binding is unavailable")
+	}
+	binding, err := options.Client.TaskCheckoutBinding(ctx, options.Project, task.ID)
+	if err != nil || binding == nil || binding.LargeRepository || binding.RequiredCommit == "" {
+		return fmt.Errorf("task checkout binding has no required commit")
+	}
+	head, err := cleanupGit(ctx, path, "rev-parse", "--verify", "HEAD")
+	if err != nil || head != binding.RequiredCommit {
+		return fmt.Errorf("worktree head is not the required commit")
+	}
+	if err := New(path).ValidatePushRepository(ctx, binding.Repository); err != nil {
+		return err
+	}
+	for _, branch := range []string{binding.BaseBranch, binding.IntegrationTarget} {
+		if branch == "" {
+			continue
+		}
+		if found, err := commitOnRemoteBranch(ctx, path, branch, head); err == nil && found {
+			return nil
+		}
+	}
+	return fmt.Errorf("required commit %s is not on origin", head)
 }
 
 func (w *Worktrees) recoverableAfterMerge(ctx context.Context, path, branch string, task storage.Task, options CleanupOptions) error {
