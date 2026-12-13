@@ -197,9 +197,20 @@ func TestClaudeSubmissionAssignedToIndependentCodex(t *testing.T) {
 	if _, err := client.TaskUpdate(ctx, project, source.ID, storage.TaskWorkflowUpdate{Status: "done", Changeset: json.RawMessage(`["main.go"]`)}, &author, nil); err != nil {
 		t.Fatal(err)
 	}
-	reviews, err := store.TaskReviewChildren(ctx, project, source.ID)
-	if err != nil || len(reviews) == 0 {
-		t.Fatalf("generated reviews=%d err=%v", len(reviews), err)
+	var reviews []storage.Task
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		reviews, err = store.TaskReviewChildren(ctx, project, source.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(reviews) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("completed submission produced no reviews")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	last := time.Now().Add(-time.Minute).UnixMilli()
 	presence := []storage.PresenceAgent{{ProjectIdent: project, Origin: author, AutoAssign: true, ReviewContextClear: true, LastActivityAt: &last}, {ProjectIdent: project, Origin: reviewer, AutoAssign: true, Busy: true, ReviewContextClear: true, LastActivityAt: &last}}

@@ -136,6 +136,32 @@ func (r *repo) verifyPublished(ctx context.Context, remote, branch, commit strin
 	return nil
 }
 
+// A task may advance to the current integration target before its changes are
+// committed. Only that published tip is allowed beyond the known task tip.
+func (r *repo) verifySubmissionBase(ctx context.Context, binding *storage.TaskCheckoutBinding) (string, error) {
+	head, err := r.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return "", err
+	}
+	expected, err := r.git(ctx, "rev-parse", "--verify", "@{upstream}^{commit}")
+	if err != nil {
+		return "", err
+	}
+	if err := r.verifyPublished(ctx, binding.Remote, binding.Branch, expected, true); err != nil {
+		return "", err
+	}
+	if head != expected {
+		target, err := r.fetchBranch(ctx, binding.Remote, binding.IntegrationTarget)
+		if err != nil {
+			return "", err
+		}
+		if head != target || !r.isAncestor(ctx, expected, head) {
+			return "", errors.New("submission HEAD must match the published task tip or fast-forward it to the current integration target")
+		}
+	}
+	return expected, nil
+}
+
 func integrateTask(ctx context.Context, client *gatewayclient.Client, input Input, task storage.Task, binding *storage.TaskCheckoutBinding, repository *repo, preferPR bool) (Receipt, error) {
 	var receipt Receipt
 	submission := task.Submission

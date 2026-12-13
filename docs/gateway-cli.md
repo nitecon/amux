@@ -100,19 +100,32 @@ available operations depend on the conversation type.
 
 Use `amux tools comms` for project message threads. Its subcommands are `send`,
 `reply`, `action`, `recv`, `confirm`, `resolve`, `list`, and `whoami`. The
-configured gateway connection supplies credentials. `--project` selects a
-gateway project and defaults to the worker's bound project. Mutations require
-a bound native worker origin; `--agent-id`, when supplied, must match the
-bound session. Reads such as `list` need a project but not a worker origin.
+configured gateway connection supplies credentials. The gateway project is
+selected in this order: an explicit `comms --project ID`; the bound worker's
+`AMUX_GATEWAY_PROJECT`; the Amux-owned checkout containing the working
+directory, meaning a managed task worktree, a checkout listed under `projects`
+in the device settings, or a checkout bound by the running client. From any
+other directory the command fails and names these options.
+
+`recv` and every write (`send`, `reply`, `action`, `confirm`, `resolve`)
+require a bound native worker origin, and the selected project must be the
+worker's bound project; `--agent-id`, when supplied, must match the bound
+session. Checkout resolution selects the project only and never stands in for
+the worker. `list` needs a resolved project but not a worker origin, so it also
+runs from an Amux-owned checkout in a plain terminal.
 The CLI lists thread summaries; the native MCP `project_message_thread` tool
 reads a full thread.
 
 ```sh
+# From a registered project checkout or managed task worktree; no worker needed.
+amux tools comms list --state unresolved --limit 50
+# From any directory, select the project explicitly.
 amux tools comms --project demo list --state unresolved --limit 50
-amux tools comms --project demo send --subject 'Review handoff' 'Review context and findings.'
-amux tools comms --project demo reply 81 'The follow-up is ready.'
-amux tools comms --project demo recv
-amux tools comms --project demo confirm 81
+# Inside a bound Amux worker.
+amux tools comms send --subject 'Review handoff' 'Review context and findings.'
+amux tools comms reply 81 'The follow-up is ready.'
+amux tools comms recv
+amux tools comms confirm 81
 ```
 
 Message IDs are positive gateway-local integers, not task UUIDs. A send, reply,

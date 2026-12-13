@@ -48,7 +48,8 @@ func ResolveCurrentIDs(ctx context.Context, gateway LookupTransport, ids []strin
 	}
 	scopes := make(map[string]bool)
 	for _, p := range projects.Projects {
-		if p.ProjectIdent != "" && p.MemoryCount > 0 {
+		// The count leaves out superseded imports, which lookup still resolves.
+		if p.ProjectIdent != "" {
 			scopes[p.ProjectIdent] = true
 		}
 	}

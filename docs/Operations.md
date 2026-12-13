@@ -160,15 +160,26 @@ Thread-list/inbox UI remains pending.
 The native project-message CLI is `amux tools comms`:
 
 ```sh
+# From a registered project checkout or managed task worktree; no worker needed.
+amux tools comms list --state unresolved --limit 50
+# From any directory, select the project explicitly.
 amux tools comms --project demo list --state unresolved --limit 50
-amux tools comms --project demo send --subject 'Review handoff' 'Review context and findings, inline.'
-amux tools comms --project demo recv
-amux tools comms --project demo confirm 81
+# Inside a bound Amux worker.
+amux tools comms send --subject 'Review handoff' 'Review context and findings, inline.'
+amux tools comms recv
+amux tools comms confirm 81
 ```
 
-`list` needs a project but no worker identity. Mutations require the bound native
-worker identity; an explicit `--agent-id` must match the bound session. Project
-selection defaults to the worker's bound project or `AMUX_GATEWAY_PROJECT`.
+Project selection uses, in order: an explicit `comms --project ID`; the bound
+worker's `AMUX_GATEWAY_PROJECT`; the Amux-owned checkout containing the working
+directory (a managed task worktree, a checkout listed under `projects` in the
+device settings, or a checkout bound by the running client). From any other
+directory the command fails and names these options. `list` needs a resolved
+project but no worker identity, so it also runs from an Amux-owned checkout in a
+plain terminal. `recv` and every write (`send`, `reply`, `action`, `confirm`,
+`resolve`) require the bound native worker identity; checkout resolution never
+substitutes for it. An explicit `--agent-id` must match the bound session, and
+a `--project` that differs from the worker's bound project is rejected.
 Message IDs are positive gateway-local integers. `list` returns thread summaries;
 use the native MCP `project_message_thread` tool to read the full thread. A lost
 send/reply/action response is uncertain; inspect the thread list before manually

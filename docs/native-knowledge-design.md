@@ -14,10 +14,11 @@ No legacy installation has been cleaned up.
 - Git history is the durable version history. A checkout index is a derived,
   replaceable view of source positions and relationships for that exact
   checkout; it is not the owner of knowledge bodies or history.
-- Retrieval ranks the bound project first, global memory second, then other
-  projects only when the authenticated caller is authorized to read them.
-  Enrolled sessions on different machines share the same authorized project
-  corpus.
+- Retrieval boosts bound-project results by 1.5 and global memory by 1.25 over
+  other projects, which are searched only when the authenticated caller is
+  authorized to read them. The boost multiplies scores, so a stronger match
+  from another project can rank above a bound-project result. Enrolled sessions
+  on different machines share the same authorized project corpus.
 - A resumable legacy import followed by cleanup is approved. Source data must
   remain unchanged until destination verification succeeds. Any mutation in an
   external project or source application is delegated to that project's owner.
@@ -130,9 +131,26 @@ amux tools --directory /path/to/checkout knowledge --project PROJECT \
   --import-directory knowledge/imported graph RESOURCE_URI
 ```
 
+These examples pass `--project` deliberately: `/path/to/checkout` is an
+arbitrary directory, and `--directory` selects the checkout to read without
+selecting a project. Project selection follows explicit `--project`, the bound
+worker (`AMUX_GATEWAY_PROJECT`), then the Amux-owned checkout containing the
+current working directory. Run from a registered project checkout or managed
+task worktree, the flag can be omitted:
+
+```sh
+amux tools knowledge get RESOURCE_URI
+amux tools knowledge graph RESOURCE_URI
+```
+
+When a project resolves, `knowledge get` and `knowledge graph` read through the
+gateway; when none resolves they read a fresh local snapshot of the selected
+checkout.
+
 Without `--import-directory`, these commands compose the selected checkout's
 authored `.agents/knowledge` bundle, tracked imports, Markdown, synthesized
-concepts, and indexed code resources using the gateway checkout binding.
+concepts, and indexed code resources, using the gateway checkout binding when a
+project resolves.
 Explicit imported mode remains available without gateway access and preserves
 original URI/title/alias/external-ID lookup, body and metadata. Null-current
 rows remain available for lookup and graph references; they have no readable

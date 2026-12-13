@@ -20,11 +20,14 @@ checkout when `file` is omitted; local MCP calls should provide `file`. Use
 knowledge/index view. When no gateway project is bound, code search and
 knowledge lookup can use a local snapshot of the selected checkout.
 
-The `amux tools` CLI accepts `--directory PATH`. Its `index`, `search`, and
-`knowledge` commands work from a fresh local snapshot when `--project` is
-omitted; pass a gateway project ID to use the gateway index. `knowledge` is the
-exception: it resolves the project like memory does and uses a local snapshot
-only when no project can be resolved. File and document
+The `amux tools` CLI accepts `--directory PATH`. Its `index` and `search`
+commands work from a fresh local snapshot when `--project` is omitted; pass a
+gateway project ID to use the gateway index. `knowledge get` and
+`knowledge graph` resolve the project like memory does (`--project`, the bound
+worker, then the Amux-owned checkout containing the current directory) and use
+the gateway whenever that succeeds; they use a local snapshot only when no
+project resolves. `--directory` selects the checkout to read, not the project.
+File and document
 commands can operate on the selected checkout without gateway access. For
 standalone pattern catalog operations, `amux tools patterns publish`, `check`,
 and `use` use the configured gateway and selected checkout. Like every gateway
