@@ -212,3 +212,28 @@ func TestTaskCheckoutResumesInProgressRebase(t *testing.T) {
 		t.Fatalf("rebasing branch %q %v", branch, err)
 	}
 }
+
+func TestResumeInPlaceRestoresMissingPublishedBranch(t *testing.T) {
+	for _, unpublished := range []bool{false, true} {
+		name := "dirty"
+		if unpublished {
+			name = "unpublished commits"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newResumeFixture(t)
+			if unpublished {
+				fixtureGit(t, f.path, "add", "tracked")
+				f.commit(t, f.path, "local work")
+			}
+			fixtureGit(t, f.origin, "update-ref", "-d", "refs/heads/"+f.request.Branch)
+			request := f.request
+			request.RecoveryBranch, request.RecoveryCommit = "main", f.published
+			tracked := "task work\n"
+			f.resume(t, request, tracked)
+			tip, err := remoteBranchTip(t.Context(), f.directory, f.request.Branch)
+			if err != nil || tip != f.published {
+				t.Fatalf("published branch not restored to %s: %q %v", f.published, tip, err)
+			}
+		})
+	}
+}

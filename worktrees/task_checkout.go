@@ -478,8 +478,18 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 	if intent != nil && intent.Base != base {
 		return errors.New("checkout creation intent does not match the current base")
 	}
-	if dirty {
+	// Resuming in place leaves local work alone but still restores a
+	// missing published branch to its verified recovery commit.
+	resumeInPlace := func() error {
+		if tip == "" {
+			if _, err := gitValue(ctx, path, "push", "--force-with-lease="+ref+":", "origin", base+":"+ref); err != nil {
+				return fmt.Errorf("restore task branch %q on origin: %w", branch, err)
+			}
+		}
 		return finishHandoff(handoffMarker)
+	}
+	if dirty {
+		return resumeInPlace()
 	}
 	if !exists {
 		local, localErr := gitValue(ctx, directory, "rev-parse", "--verify", ref)
@@ -537,7 +547,7 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 				}
 			}
 			if resume {
-				return finishHandoff(handoffMarker)
+				return resumeInPlace()
 			}
 			return fmt.Errorf("checkout at %s has unpublished or divergent commits", path)
 		}
