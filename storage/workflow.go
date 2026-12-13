@@ -270,9 +270,6 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 		return nil, fmt.Errorf("%w: cancelled tasks are terminal", ErrTaskConflict)
 	}
 	if status == "user_review" && (requestedStatus == "user_review" || update.ReviewAction != nil) {
-		if t.MergePending {
-			return nil, fmt.Errorf("%w: record the verified integration before moving to user review", ErrTaskConflict)
-		}
 		if update.ReviewAction == nil || len(strings.TrimSpace(*update.ReviewAction)) == 0 || len(strings.TrimSpace(*update.ReviewAction)) > 4096 {
 			return nil, fmt.Errorf("%w: user review requires a specific review_action (1 to 4096 bytes)", ErrTaskConflict)
 		}

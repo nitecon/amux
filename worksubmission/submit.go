@@ -144,7 +144,7 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 		return integrateTask(ctx, client, input, task, binding, repository, preferences.Mode == PullRequestMode)
 	}
 	if task.MergePending {
-		return receipt, errors.New("this task has an approved submission; publish integration with --integrate")
+		return receipt, errors.New("this task has an approved submission; commit any new revision (for example main merged in) and publish it with --integrate, which verifies CI for that revision")
 	}
 	paths := append([]string(nil), input.Paths...)
 	if input.PathsFile != "" {

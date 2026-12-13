@@ -125,3 +125,49 @@ func TestManagedCompletionWaitsForRemoteResultAndIndependentEvaluation(t *testin
 		})
 	}
 }
+
+// An approved task whose integration is blocked can always be parked for the
+// user with a reason; the pending merge is kept for the user's decision.
+func TestPendingMergeCanMoveToUserReviewWithReason(t *testing.T) {
+	ctx := t.Context()
+	s := taskStore(t)
+	if err := s.SetPluginEnabled(ctx, "review", false); err != nil {
+		t.Fatal(err)
+	}
+	author := taskActor()
+	task := makeTask(t, s, author)
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", author); err != nil {
+		t.Fatal(err)
+	}
+	binding := TaskCheckoutBinding{Repository: "example.com/project", Remote: "origin", Branch: "amux/" + task.ID, Prefix: "amux/", DefaultBranch: "main", Published: true}
+	if _, err := s.db.ExecContext(ctx, "UPDATE projects SET canonical_remote=? WHERE ident='tasks'", binding.Repository); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BindTaskCheckout(ctx, "tasks", task.ID, binding, author); err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.Repeat("a", 40)
+	comment, err := s.AddTaskComment(ctx, "tasks", task.ID, author.SessionID, "agent", "Work submitted: "+sha+"\n\nFiles:\n- main.go", nil, author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{
+		Status: "user_review", ReviewAction: ptr("Review the work"), Changeset: json.RawMessage(`["main.go"]`), SubmissionCommentID: comment.ID,
+		Submission: &TaskSubmission{Commit: sha, Remote: "origin", Branch: binding.Branch, Target: "main"},
+	}, author); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{Status: "done", Policy: TaskTransitionPolicy{HumanRequest: true}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", author); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{Status: "user_review"}, author); !errors.Is(err, ErrTaskConflict) {
+		t.Fatalf("user review without a reason: %v", err)
+	}
+	parked, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{Status: "user_review", ReviewAction: ptr("Integration is blocked by CI on main; decide how to proceed"), Changeset: json.RawMessage(`["main.go"]`)}, author)
+	if err != nil || parked.Status != "user_review" || !parked.MergePending {
+		t.Fatalf("blocked integration could not be parked: %+v %v", parked, err)
+	}
+}

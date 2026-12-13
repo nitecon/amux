@@ -313,10 +313,13 @@ func (r *repo) publishIntegration(ctx context.Context, repository string, submis
 		return "", fmt.Errorf("%w: merge the current %s tip %s into the approved submission and verify again", errIntegrationTargetMoved, submission.Target, target)
 	}
 	if requiresPackaging(repository, submission.Branch) {
-		if err := requireSuccessfulPackaging(ctx, r.root, submission.Commit, submission.Branch); err != nil {
-			return "", err
-		}
-		if candidateRef != "" {
+		// CI judges the revision being integrated: a candidate that merges the
+		// current target supersedes the approved commit's own packaging run.
+		if candidateRef == "" {
+			if err := requireSuccessfulPackaging(ctx, r.root, submission.Commit, submission.Branch); err != nil {
+				return "", err
+			}
+		} else {
 			if _, err := r.git(ctx, "push", "--", submission.Remote, head+":"+candidateRef); err != nil {
 				return "", err
 			}

@@ -63,7 +63,8 @@ func TestPackagingIntegrationCandidate(t *testing.T) {
 	f.git(t, f.root, "merge", "--no-edit", "origin/main")
 	head := f.head(t)
 	branch := "amux/integration/" + strings.TrimPrefix(s.Branch, "amux/") + "/" + head
-	testfixture.InstallGH(t, "nitecon/amux", packagingPage(s.Commit, s.Branch, "completed"), packagingEndpoint(s.Commit))
+	// The approved commit failed CI; only the candidate that merges main is judged.
+	testfixture.InstallGH(t, "nitecon/amux", strings.Replace(packagingPage(s.Commit, s.Branch, "completed"), `"success"`, `"failure"`, 1), packagingEndpoint(s.Commit))
 	for _, status := range []string{"in_progress", "completed"} {
 		responses, err := json.Marshal(map[string]string{"api --paginate --method GET " + packagingEndpoint(head): packagingPage(head, branch, status)})
 		if err != nil {
