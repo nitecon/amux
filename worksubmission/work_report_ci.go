@@ -15,15 +15,15 @@ import (
 
 // CIRun records one GitHub Actions attempt for the report's endpoint commit.
 type CIRun struct {
-	workflowPath, headBranch string
-	ID                       uint64          `json:"id"`
-	Attempt                  uint64          `json:"attempt"`
-	Name                     json.RawMessage `json:"name"`
-	Event                    json.RawMessage `json:"event"`
-	HeadSHA                  string          `json:"head_sha"`
-	Status                   string          `json:"status"`
-	Conclusion               json.RawMessage `json:"conclusion"`
-	URL                      json.RawMessage `json:"url"`
+	workflowPath string
+	ID           uint64          `json:"id"`
+	Attempt      uint64          `json:"attempt"`
+	Name         json.RawMessage `json:"name"`
+	Event        json.RawMessage `json:"event"`
+	HeadSHA      string          `json:"head_sha"`
+	Status       string          `json:"status"`
+	Conclusion   json.RawMessage `json:"conclusion"`
+	URL          json.RawMessage `json:"url"`
 }
 
 var errNoCIRuns = errors.New("no CI runs found for the exact endpoint SHA")
@@ -138,7 +138,6 @@ func parseCIRuns(raw json.RawMessage, sha string) ([]CIRun, error) {
 			return nil, fmt.Errorf("GitHub CI run is missing a positive ID, attempt, exact SHA, status or completed conclusion")
 		}
 		_ = json.Unmarshal(record["path"], &run.workflowPath)
-		_ = json.Unmarshal(record["head_branch"], &run.headBranch)
 		run.Name = record["name"]
 		run.Event = record["event"]
 		run.Conclusion = record["conclusion"]
