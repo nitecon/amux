@@ -321,6 +321,28 @@ func waitForManagerPresence(t *testing.T, ctx context.Context, manager *WorkerMa
 	}
 }
 
+// waitForAssignedManagerFailure keeps reconciling assignments until the
+// worker manager reports failure. Presence can become visible before the
+// slot is assignable, so a single reconcile may offer nothing and leave the
+// test waiting for a failure that can never happen.
+func waitForAssignedManagerFailure(t *testing.T, ctx context.Context, manager *WorkerManager, remote *storage.Store, what string) {
+	t.Helper()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for manager.Snapshot().State != WorkerManagerFailed {
+		if err := remote.ReconcileAssignments(ctx, time.Now().Add(31*time.Second)); err != nil {
+			if ctx.Err() == nil {
+				t.Fatal(err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("%s was not visible: %+v", what, manager.Snapshot())
+		case <-ticker.C:
+		}
+	}
+}
+
 func TestWorkerManagerCreateResumeStopAndSnapshot(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
@@ -433,7 +455,7 @@ func TestWorkerManagerSnapshotsErrorsAndAllowsOnlyOneActivePool(t *testing.T) {
 }
 
 func TestWorkerManagerPreservesNativeDeadlineFailure(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	manager, _, remote, _, endpoint := workerManagerFixture(t, func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
 		return nil, context.DeadlineExceeded
@@ -448,18 +470,7 @@ func TestWorkerManagerPreservesNativeDeadlineFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForManagerPresence(t, ctx, manager, remote)
-	if err := remote.ReconcileAssignments(ctx, time.Now().Add(31*time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for manager.Snapshot().State != WorkerManagerFailed {
-		select {
-		case <-ctx.Done():
-			t.Fatalf("synthetic provider deadline was not visible: %+v", manager.Snapshot())
-		case <-ticker.C:
-		}
-	}
+	waitForAssignedManagerFailure(t, ctx, manager, remote, "synthetic provider deadline")
 	snapshot := manager.Snapshot()
 	if !strings.Contains(snapshot.Error, context.DeadlineExceeded.Error()) {
 		t.Fatalf("provider deadline was normalized as clean stop: %+v", snapshot)
@@ -497,7 +508,7 @@ func TestWorkerManagerStartupValidationFailureKeepsPersistedPoolID(t *testing.T)
 }
 
 func TestWorkerManagerKeepsStandaloneCanceledProviderFailure(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	manager, _, remote, _, endpoint := workerManagerFixture(t, func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
 		return nil, context.Canceled
@@ -512,18 +523,7 @@ func TestWorkerManagerKeepsStandaloneCanceledProviderFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForManagerPresence(t, ctx, manager, remote)
-	if err := remote.ReconcileAssignments(ctx, time.Now().Add(31*time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for manager.Snapshot().State != WorkerManagerFailed {
-		select {
-		case <-ctx.Done():
-			t.Fatalf("synthetic provider cancellation was not visible: %+v", manager.Snapshot())
-		case <-ticker.C:
-		}
-	}
+	waitForAssignedManagerFailure(t, ctx, manager, remote, "synthetic provider cancellation")
 	if !strings.Contains(manager.Snapshot().Error, context.Canceled.Error()) {
 		t.Fatalf("provider cancellation was normalized as a clean stop: %+v", manager.Snapshot())
 	}
