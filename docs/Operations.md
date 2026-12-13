@@ -178,8 +178,10 @@ directory the command fails and names these options. `list` needs a resolved
 project but no worker identity, so it also runs from an Amux-owned checkout in a
 plain terminal. `recv` and every write (`send`, `reply`, `action`, `confirm`,
 `resolve`) require the bound native worker identity; checkout resolution never
-substitutes for it. An explicit `--agent-id` must match the bound session, and
-a `--project` that differs from the worker's bound project is rejected.
+substitutes for it. For `recv` and writes, the selected project must match the
+worker's bound project, and an explicit `--agent-id` must match the bound
+session. A bound worker can use `amux tools comms --project ID list` to list
+threads in another authorized project.
 Message IDs are positive gateway-local integers. `list` returns thread summaries;
 use the native MCP `project_message_thread` tool to read the full thread. A lost
 send/reply/action response is uncertain; inspect the thread list before manually
