@@ -42,17 +42,16 @@ func TestEnrolledTaskHandoffPreloadsHistoryAndFencesPreviousDevice(t *testing.T)
 	if err := serverStore.Close(); err != nil {
 		t.Fatal(err)
 	}
-	address, stop := startServerCommand(t, "--profile", profile, "--profile-tls-name", "127.0.0.1",
-		"--secure-instance-id", uuid.NewString(), "--listen", "127.0.0.1:0", "--discovery-bind", "127.0.0.1:0")
+	address, stop := startSecureProfileServer(t, profile, uuid.NewString())
 	defer stop()
 	endpoint := "https://" + address
-	var key bytes.Buffer
-	if err := run(ctx, []string{"server", "peering-key", "--profile", profile}, &key, io.Discard, os.Getenv); err != nil {
+	key, err := ServerPeeringKey(ctx, profile, false)
+	if err != nil {
 		t.Fatal(err)
 	}
 	enroll := func() (*gatewayclient.Client, string, string) {
 		t.Helper()
-		peer, err := storage.PairRemote(ctx, t.TempDir(), endpoint, strings.TrimSpace(key.String()))
+		peer, err := storage.PairRemote(ctx, t.TempDir(), endpoint, key)
 		if err != nil {
 			t.Fatal(err)
 		}

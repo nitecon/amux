@@ -18,8 +18,7 @@ import (
 
 func TestEnrolledProfileConsoleCommands(t *testing.T) {
 	profile := t.TempDir()
-	_, stop := startServerCommand(t, "--profile", profile, "--profile-tls-name", "127.0.0.1",
-		"--secure-instance-id", uuid.NewString(), "--listen", "127.0.0.1:0", "--discovery-bind", "127.0.0.1:0")
+	_, stop := startSecureProfileServer(t, profile, uuid.NewString())
 	defer stop()
 	manifest := filepath.Join(profile, "local-client.json")
 	store, err := storage.Open(context.Background(), filepath.Join(profile, "application.sqlite"))

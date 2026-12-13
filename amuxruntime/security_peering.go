@@ -4,48 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/nitecon/amux/storage"
-	"github.com/urfave/cli/v3"
 )
-
-func runServerPeeringKey(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	flags := commandFlags("amux server peering-key", stderr)
-	profile := new(string)
-	flags.Flags = append(flags.Flags, &cli.StringFlag{Name: "profile", Value: "", Usage: "server profile directory (defaults to the desktop server profile in the OS config directory)", Destination: profile})
-	copyCurrent := new(bool)
-	flags.Flags = append(flags.Flags, &cli.BoolFlag{Name: "copy", Value: false, Usage: "print the active key without replacing or extending it", Destination: copyCurrent})
-	if err := parseCommand(ctx, flags, args); err != nil {
-		if errors.Is(err, errCommandHelp) {
-			return nil
-		}
-		return err
-	}
-	if flags.Args().Len() != 0 {
-		return fmt.Errorf("usage: amux server peering-key [--profile DIR] [--copy]")
-	}
-	if strings.TrimSpace(*profile) == "" {
-		configDirectory, err := os.UserConfigDir()
-		if err != nil {
-			return fmt.Errorf("locate default server profile: supply --profile: %w", err)
-		}
-		*profile = filepath.Join(configDirectory, "amux")
-	}
-	key, err := ServerPeeringKey(ctx, *profile, *copyCurrent)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(stdout, key)
-	return err
-}
 
 func ServerPeeringKey(ctx context.Context, profile string, copyCurrent bool) (string, error) {
 	credentials, err := storage.LoadLocalClientCredentials(profile)

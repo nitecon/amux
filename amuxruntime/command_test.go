@@ -31,31 +31,36 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/eventbus"
 	server "github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 )
 
-func TestServerCommandValidation(t *testing.T) {
+func TestServerSettingsValidation(t *testing.T) {
 	t.Setenv("GATEWAY_API_KEY", profileTestEnv("GATEWAY_API_KEY"))
-	for _, args := range [][]string{
-		{}, {"desktop"}, {"server"}, {"server", "run"}, {"server", "run", "--database", filepath.Join(t.TempDir(), "db"), "--profile", t.TempDir()}, {"server", "run", "--database", filepath.Join(t.TempDir(), "db"), "--listen", "0.0.0.0:0"},
-		{"server", "run", "--database", filepath.Join(t.TempDir(), "db"), "--profile-tls-name", "localhost"},
-		{"server", "run", "--profile", t.TempDir(), "--profile-tls-name", "localhost", "--tls-cert", "manual.pem", "--tls-key", "manual-key.pem"},
+	database := func() string { return filepath.Join(t.TempDir(), "db") }
+	for _, settings := range []config.Server{
+		{},
+		{Database: database(), Profile: t.TempDir()},
+		{Database: database(), Listen: "0.0.0.0:0"},
+		{Database: database(), ProfileTLSNames: []string{"localhost"}},
+		{Profile: t.TempDir(), ProfileTLSNames: []string{"localhost"}, CertPath: "manual.pem", KeyPath: "manual-key.pem"},
 	} {
 		var out bytes.Buffer
-		if err := run(context.Background(), args, &out, &out, profileTestEnv); err == nil {
-			t.Fatalf("invalid command accepted: %q", args)
+		if settings.Listen == "" {
+			settings.Listen = "127.0.0.1:0"
+		}
+		settings.KeyEnv = "GATEWAY_API_KEY"
+		if err := runServer(context.Background(), t, settings, &out, &out); err == nil {
+			t.Fatalf("invalid settings accepted: %+v", settings)
 		}
 	}
 	var out bytes.Buffer
 	t.Setenv("GATEWAY_API_KEY", "")
-	if err := run(context.Background(), []string{"server", "run", "--database", filepath.Join(t.TempDir(), "db")}, &out, &out, func(string) string { return "" }); err == nil {
+	if err := runServer(context.Background(), t, testServerSettings(config.Server{Database: database()}), &out, &out); err == nil {
 		t.Fatal("missing key accepted")
-	}
-	if err := run(context.Background(), []string{"server", "run", "--help"}, &out, &out, func(string) string { return "" }); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -125,7 +130,7 @@ func TestServerProfileStartupReusesSyntheticRustInstallationRow(t *testing.T) {
 func TestLegacyDatabaseModeDoesNotInferSecurityProfile(t *testing.T) {
 	directory := t.TempDir()
 	databasePath := filepath.Join(directory, "arbitrary.sqlite")
-	_, stop := startServerCommand(t, "--database", databasePath, "--listen", "127.0.0.1:0")
+	_, stop := startServer(t, testServerSettings(config.Server{Database: databasePath}))
 	stop()
 	for _, name := range []string{"security.sqlite", ".security-owner.lock"} {
 		if _, err := os.Stat(filepath.Join(directory, name)); !os.IsNotExist(err) {
@@ -153,12 +158,11 @@ func TestProfileTLSListenerServesPersistentChainAndSANs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := filepath.Join(t.TempDir(), "amux-server.yml")
-	if err := os.WriteFile(config, []byte(fmt.Sprintf("profile: %q\nlisten: 127.0.0.1:0\nprofile-tls-name: [gateway.example.test, gateway.example.test]\n", profile)), 0600); err != nil {
+	configPath := filepath.Join(t.TempDir(), "amux-server.yml")
+	if err := os.WriteFile(configPath, []byte(fmt.Sprintf("profile: %q\nlisten: 127.0.0.1:0\nprofile-tls-name: [gateway.example.test, gateway.example.test]\n", profile)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"--config", config}
-	address, stop := startServerCommand(t, args...)
+	address, stop := startServerConfig(t, configPath)
 	t.Cleanup(stop)
 	rootPEM := readProfileFile(t, filepath.Join(profile, "root.pem"))
 	rootBlock, _ := pem.Decode(rootPEM)
@@ -195,7 +199,7 @@ func TestProfileTLSListenerServesPersistentChainAndSANs(t *testing.T) {
 		t.Fatal("TLS leaf did not rotate after the SANs changed")
 	}
 	stop()
-	restartedAddress, stop := startServerCommand(t, args...)
+	restartedAddress, stop := startServerConfig(t, configPath)
 	restartedLeaf := requestProfileTLS(t, restartedAddress, "localhost", pool, true)
 	if !bytes.Equal(firstLeaf, restartedLeaf.Raw) {
 		t.Fatal("TLS leaf changed on a restart with unchanged profile names")
@@ -221,8 +225,7 @@ func TestProfileTLSListenerServesPersistentChainAndSANs(t *testing.T) {
 func TestSecureProfileListenerRequiresEnrolledCertificate(t *testing.T) {
 	profile := t.TempDir()
 	instance := uuid.NewString()
-	address, stop := startServerCommand(t, "--profile", profile, "--profile-tls-name", "127.0.0.1",
-		"--secure-instance-id", instance, "--listen", "127.0.0.1:0", "--discovery-bind", "127.0.0.1:0")
+	address, stop := startSecureProfileServer(t, profile, instance)
 	defer stop()
 	var local struct {
 		InstanceID string `json:"instance_id"`
@@ -279,8 +282,7 @@ func TestSecureProfileListenerRequiresEnrolledCertificate(t *testing.T) {
 
 func TestSecureStatusAndNonceFencedShutdown(t *testing.T) {
 	profile := t.TempDir()
-	address, stop := startServerCommand(t, "--profile", profile, "--profile-tls-name", "127.0.0.1",
-		"--secure-instance-id", uuid.NewString(), "--listen", "127.0.0.1:0", "--discovery-bind", "127.0.0.1:0")
+	address, stop := startSecureProfileServer(t, profile, uuid.NewString())
 	defer stop()
 	var local struct {
 		URL string `json:"url"`
@@ -560,7 +562,7 @@ func TestServerProfileStartupFailureReleasesBothLocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	err := run(context.Background(), []string{"server", "run", "--profile", profile}, &out, &out, profileTestEnv)
+	err := runServer(context.Background(), t, testServerSettings(config.Server{Profile: profile}), &out, &out)
 	if err == nil {
 		t.Fatal("startup accepted a directory as security.sqlite")
 	}
@@ -578,18 +580,57 @@ func TestServerProfileStartupFailureReleasesBothLocks(t *testing.T) {
 
 func startProfileServer(t *testing.T, profile string) (string, func()) {
 	t.Helper()
-	return startServerCommand(t, "--profile", profile, "--listen", "127.0.0.1:0")
+	return startServer(t, testServerSettings(config.Server{Profile: profile}))
 }
 
-func startServerCommand(t *testing.T, serverArgs ...string) (string, func()) {
+// startSecureProfileServer starts an enrolled-certificate gateway on loopback.
+func startSecureProfileServer(t *testing.T, profile, instance string) (string, func()) {
+	t.Helper()
+	return startServer(t, testServerSettings(config.Server{Profile: profile, ProfileTLSNames: []string{"127.0.0.1"},
+		SecureInstance: instance, DiscoveryBind: "127.0.0.1:0"}))
+}
+
+// testServerSettings applies the server defaults and a loopback ephemeral listener.
+func testServerSettings(settings config.Server) config.Server {
+	defaults := config.DefaultServer()
+	settings.Listen, settings.KeyEnv = "127.0.0.1:0", defaults.KeyEnv
+	settings.RetentionDays, settings.BotRetentionDays = defaults.RetentionDays, defaults.BotRetentionDays
+	return settings
+}
+
+// runServer starts the gateway from settings the same way `amux server --config` does.
+func runServer(ctx context.Context, t *testing.T, settings config.Server, stdout, stderr io.Writer) error {
+	path := filepath.Join(t.TempDir(), "amux-server.yml")
+	if err := config.SaveServer(path, settings); err != nil {
+		return err
+	}
+	return runServerConfig(ctx, path, stdout, stderr)
+}
+
+func runServerConfig(ctx context.Context, path string, stdout, stderr io.Writer) error {
+	if err := config.LoadServer(path); err != nil {
+		return err
+	}
+	return server.Start(ctx, stdout, stderr)
+}
+
+func startServer(t *testing.T, settings config.Server) (string, func()) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "amux-server.yml")
+	if err := config.SaveServer(path, settings); err != nil {
+		t.Fatal(err)
+	}
+	return startServerConfig(t, path)
+}
+
+func startServerConfig(t *testing.T, path string) (string, func()) {
 	t.Helper()
 	t.Setenv("GATEWAY_API_KEY", profileTestEnv("GATEWAY_API_KEY"))
 	ctx, cancel := context.WithCancel(context.Background())
 	reader, writer := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		args := append([]string{"server", "run"}, serverArgs...)
-		err := run(ctx, args, writer, io.Discard, profileTestEnv)
+		err := runServerConfig(ctx, path, writer, io.Discard)
 		_ = writer.CloseWithError(err)
 		done <- err
 	}()

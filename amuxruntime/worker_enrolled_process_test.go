@@ -38,14 +38,13 @@ func TestHeadlessEnrolledWorkerProcessStartsAndResumesPairedProfile(t *testing.T
 	if err := serverStore.Close(); err != nil {
 		t.Fatal(err)
 	}
-	address, stopServer := startServerCommand(t, "--profile", serverProfile, "--profile-tls-name", "127.0.0.1",
-		"--secure-instance-id", uuid.NewString(), "--listen", "127.0.0.1:0", "--discovery-bind", "127.0.0.1:0")
+	address, stopServer := startSecureProfileServer(t, serverProfile, uuid.NewString())
 	defer stopServer()
-	var invitation bytes.Buffer
-	if err := run(context.Background(), []string{"server", "peering-key", "--profile", serverProfile}, &invitation, &bytes.Buffer{}, nil); err != nil {
+	invitation, err := ServerPeeringKey(ctx, serverProfile, false)
+	if err != nil {
 		t.Fatal(err)
 	}
-	paired, err := storage.PairRemote(ctx, t.TempDir(), "https://"+address, strings.TrimSpace(invitation.String()))
+	paired, err := storage.PairRemote(ctx, t.TempDir(), "https://"+address, invitation)
 	if err != nil {
 		t.Fatalf("pair remote worker profile: %v", err)
 	}
@@ -138,16 +137,15 @@ func TestHeadlessClientAcceptsAssignmentFromAnotherEnrolledPeer(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	address, stop := startServerCommand(t, "--profile", profile, "--profile-tls-name", "127.0.0.1",
-		"--secure-instance-id", uuid.NewString(), "--listen", "127.0.0.1:0", "--discovery-bind", "127.0.0.1:0")
+	address, stop := startSecureProfileServer(t, profile, uuid.NewString())
 	defer stop()
-	var key bytes.Buffer
-	if err := run(ctx, []string{"server", "peering-key", "--profile", profile}, &key, io.Discard, os.Getenv); err != nil {
+	key, err := ServerPeeringKey(ctx, profile, false)
+	if err != nil {
 		t.Fatal(err)
 	}
 	enroll := func() string {
 		t.Helper()
-		peer, err := storage.PairRemote(ctx, t.TempDir(), "https://"+address, strings.TrimSpace(key.String()))
+		peer, err := storage.PairRemote(ctx, t.TempDir(), "https://"+address, key)
 		if err != nil {
 			t.Fatal(err)
 		}

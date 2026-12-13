@@ -18,8 +18,7 @@ import (
 
 func TestGatewayClientForEnrolledManifestUsesPinnedIdentityAndEndpoint(t *testing.T) {
 	profile := t.TempDir()
-	address, stop := startServerCommand(t, "--profile", profile, "--profile-tls-name", "127.0.0.1",
-		"--secure-instance-id", uuid.NewString(), "--listen", "127.0.0.1:0", "--discovery-bind", "127.0.0.1:0")
+	address, stop := startSecureProfileServer(t, profile, uuid.NewString())
 	defer stop()
 	manifest := filepath.Join(profile, "local-client.json")
 	client, endpoint, err := gatewayclient.NewForProfile("https://"+address, manifest, "ignored-bearer")
@@ -64,8 +63,7 @@ func TestEnrolledMCPKeepsNativeTaskToolsAndCallsGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.Close()
-	address, stop := startServerCommand(t, "--profile", profile, "--profile-tls-name", "127.0.0.1",
-		"--secure-instance-id", uuid.NewString(), "--listen", "127.0.0.1:0", "--discovery-bind", "127.0.0.1:0")
+	address, stop := startSecureProfileServer(t, profile, uuid.NewString())
 	defer stop()
 	manifest := filepath.Join(profile, "local-client.json")
 	client, _, err := gatewayclient.NewForProfile("https://"+address, manifest, "")

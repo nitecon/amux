@@ -135,16 +135,15 @@ func TestConfiguredClientDrainsWorkersAfterCheckoutMoveOrExecutionExclusion(t *t
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	address, stopGateway := startServerCommand(t, "--profile", profile, "--profile-tls-name", "127.0.0.1",
-		"--secure-instance-id", uuid.NewString(), "--listen", "127.0.0.1:0", "--discovery-bind", "127.0.0.1:0")
+	address, stopGateway := startSecureProfileServer(t, profile, uuid.NewString())
 	defer stopGateway()
-	var invitation bytes.Buffer
-	if err := run(ctx, []string{"server", "peering-key", "--profile", profile}, &invitation, io.Discard, os.Getenv); err != nil {
+	invitation, err := ServerPeeringKey(ctx, profile, false)
+	if err != nil {
 		t.Fatal(err)
 	}
 	enroll := func() string {
 		t.Helper()
-		peer, err := storage.PairRemote(ctx, t.TempDir(), "https://"+address, strings.TrimSpace(invitation.String()))
+		peer, err := storage.PairRemote(ctx, t.TempDir(), "https://"+address, invitation)
 		if err != nil {
 			t.Fatal(err)
 		}
