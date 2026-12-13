@@ -28,8 +28,6 @@ type Config struct {
 	DeveloperInstructions      string
 	MCP                        *process.MCPConfig
 	OpenTimeout, CancelTimeout time.Duration
-	// Privileged accepts approval requests that also offer structured decisions.
-	Privileged bool
 }
 type turn struct {
 	id       string
