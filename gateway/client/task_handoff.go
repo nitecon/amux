@@ -58,10 +58,6 @@ func (c *Client) PreviewTaskHandoff(ctx context.Context, project, id, recipient,
 	if err != nil {
 		return nil, err
 	}
-	presence, err := c.Presence(ctx, project)
-	if err != nil {
-		return nil, err
-	}
 	var target *storage.RegisteredTargetIdentity
 	var observations []string
 	goal := func(value *string) string {
@@ -75,6 +71,10 @@ func (c *Client) PreviewTaskHandoff(ctx context.Context, project, id, recipient,
 			continue
 		}
 		if entry.Target.Origin.SessionID == recipient || (entry.Agent != nil && entry.Agent.ID == recipient) {
+			presence, err := c.presence(ctx, project, &entry.Target.Origin)
+			if err != nil {
+				return nil, err
+			}
 			var available bool
 			var matched bool
 			for _, candidate := range presence {

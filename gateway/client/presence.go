@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -19,8 +20,16 @@ func (c *Client) ReportPresence(ctx context.Context, report storage.PresenceRepo
 }
 
 func (c *Client) Presence(ctx context.Context, project string) ([]storage.AgentPresence, error) {
+	return c.presence(ctx, project, nil)
+}
+
+func (c *Client) presence(ctx context.Context, project string, execution *agent.Origin) ([]storage.AgentPresence, error) {
+	path := "/v1/projects/" + url.PathEscape(project) + "/worker-presence"
+	if execution != nil {
+		path += "?" + url.Values{"session_id": {execution.SessionID}, "instance_id": {execution.InstanceID}}.Encode()
+	}
 	var result []storage.AgentPresence
-	err := c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/worker-presence", nil, nil, &result)
+	err := c.do(ctx, http.MethodGet, path, nil, nil, &result)
 	return result, err
 }
 

@@ -3,9 +3,11 @@ package gateway
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/storage"
 )
@@ -50,11 +52,24 @@ func (a *Gateway) registerPresenceRoutes(mux *http.ServeMux) {
 		}{accepted})
 	})
 	mux.HandleFunc("GET /v1/projects/{ident}/worker-presence", func(w http.ResponseWriter, r *http.Request) {
-		if len(r.URL.Query()) != 0 {
-			writeError(w, http.StatusBadRequest, "presence query does not accept parameters")
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid presence query")
 			return
 		}
-		agents, err := a.store.Presence(r.Context(), r.PathValue("ident"))
+		project := r.PathValue("ident")
+		var agents []storage.AgentPresence
+		if len(query) == 0 {
+			agents, err = a.store.Presence(r.Context(), project)
+		} else {
+			session, sessionErr := uuid.Parse(query.Get("session_id"))
+			instance, instanceErr := uuid.Parse(query.Get("instance_id"))
+			if len(query) != 2 || len(query["session_id"]) != 1 || len(query["instance_id"]) != 1 || sessionErr != nil || instanceErr != nil {
+				writeError(w, http.StatusBadRequest, "presence lookup requires session_id and instance_id UUIDs")
+				return
+			}
+			agents, err = a.store.ExecutionPresence(r.Context(), project, session.String(), instance.String())
+		}
 		if err != nil {
 			presenceError(w, err)
 			return
