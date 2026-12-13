@@ -17,9 +17,6 @@ import (
 )
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
-	if len(args) > 0 && args[0] == "--generate-client-config" {
-		return generateClientConfig(args[1:], stdout, stderr)
-	}
 	if len(args) > 0 && args[0] == "--reload-config" {
 		if len(args) == 3 && args[1] == "--config" {
 			return requestClientReloadAt(ctx, args[2], stdout)
@@ -95,14 +92,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		}
 		return nil
 	}
-	if len(args) >= 2 && args[0] == "client" && args[1] == "enroll" {
-		return runClientEnroll(ctx, args[2:], os.Stdin, stdout, stderr)
-	}
 	if len(args) >= 2 && args[0] == "client" && args[1] == "run" {
 		return runHeadlessClient(ctx, args[2:], stdout, stderr)
-	}
-	if len(args) >= 2 && args[0] == "client" && args[1] == "renew" {
-		return runClientRenew(ctx, args[2:], stderr)
 	}
 	if len(args) >= 2 && args[0] == "server" && args[1] == "peering-key" {
 		return runServerPeeringKey(ctx, args[2:], stdout, stderr)

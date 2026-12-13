@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -46,5 +47,36 @@ func TestClientBootstrapMigratesExistingDeviceSettings(t *testing.T) {
 	}
 	if _, err := os.Stat(oldPath); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGenerateClientSplitsDeviceSettingsAndKeepsExistingFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	want := Client{
+		GatewayEndpoint: "https://gateway.example", APIKeyEnv: "GATEWAY_API_KEY",
+		ProjectsDirectory: dir, Providers: []string{"antigravity", "claude", "codex"},
+	}
+	if err := GenerateClient(path, want); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := ReadClient(path)
+	if err != nil || settings.GatewayEndpoint != want.GatewayEndpoint || settings.APIKeyEnv != want.APIKeyEnv || settings.ProjectsDirectory != dir {
+		t.Fatalf("generated settings %+v, error %v", settings, err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil || bytes.Contains(before, []byte("projects_directory")) {
+		t.Fatalf("bootstrap included device settings: %s (%v)", before, err)
+	}
+	device, err := os.ReadFile(filepath.Join(dir, "device.yaml"))
+	if err != nil || !bytes.Contains(device, []byte("projects_directory")) {
+		t.Fatalf("missing device settings: %s (%v)", device, err)
+	}
+	if err := GenerateClient(path, Client{GatewayEndpoint: "https://other.example", APIKeyEnv: "OTHER"}); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("generation overwrote an existing configuration: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("existing configuration changed: %v", err)
 	}
 }

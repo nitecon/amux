@@ -423,13 +423,11 @@ func verifySecureDiscovery(t *testing.T, admin *http.Client, secureURL, address 
 		t.Fatal("discovery and administrator invitation disagree on pinned trust or listener")
 	}
 	verifyRemoteEnrollment(t, secureURL, invitation.Invitation, discovery)
-	stateDir := t.TempDir()
-	var output bytes.Buffer
-	if err := runClientEnroll(context.Background(), []string{"--server", secureURL, "--state-dir", stateDir},
-		strings.NewReader(invitation.Invitation+"\n"), &output, io.Discard); err != nil {
+	paired, err := storage.PairRemote(context.Background(), t.TempDir(), secureURL, invitation.Invitation)
+	if err != nil {
 		t.Fatal(err)
 	}
-	manifest := strings.TrimSpace(output.String())
+	manifest := paired.ProfilePath
 	if filepath.Base(manifest) != "client-profile.json" {
 		t.Fatal("enrollment did not return the credential manifest path")
 	}
@@ -447,7 +445,7 @@ func verifySecureDiscovery(t *testing.T, admin *http.Client, secureURL, address 
 	if _, err := peerClient.Projects(context.Background()); err != nil {
 		t.Fatalf("the persisted peer profile could not access the gateway: %v", err)
 	}
-	if err := run(context.Background(), []string{"client", "renew", "--enrolled-profile", manifest}, io.Discard, io.Discard, func(string) string { return "" }); err != nil {
+	if err := storage.RenewPeerClientNow(context.Background(), manifest); err != nil {
 		t.Fatal(err)
 	}
 	renewed, err := storage.LoadPeerClientCredentials(manifest)
