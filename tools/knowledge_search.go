@@ -157,16 +157,23 @@ func (snapshot *KnowledgeSnapshot) Search(ctx context.Context, query string, opt
 // quoteHyphenatedKnowledgeTerms turns an unquoted term with an interior
 // hyphen, such as x-agent-memory-producer, into an FTS5 phrase. FTS5 does not
 // allow '-' inside a bareword and otherwise parses such a term as a column
-// filter. Quoted strings, column filters and other MATCH syntax stay raw.
+// filter. Only the term itself is quoted: an initial-token '^' and a prefix
+// '*' stay outside the phrase. Quoted strings, column filters and other MATCH
+// syntax, including its errors, stay raw.
 func quoteHyphenatedKnowledgeTerms(query string) string {
 	var out strings.Builder
 	quoted := false
 	term := func(word string) {
-		prefix := strings.HasSuffix(word, "*")
-		body := strings.TrimSuffix(word, "*")
-		if strings.Contains(body, ":") || strings.Index(body, "-") < 1 {
+		anchor := strings.HasPrefix(word, "^")
+		body := strings.TrimPrefix(word, "^")
+		prefix := strings.HasSuffix(body, "*")
+		body = strings.TrimSuffix(body, "*")
+		if strings.ContainsAny(body, ":^*") || strings.Index(body, "-") < 1 {
 			out.WriteString(word)
 			return
+		}
+		if anchor {
+			out.WriteByte('^')
 		}
 		out.WriteString(`"` + body + `"`)
 		if prefix {
@@ -175,7 +182,7 @@ func quoteHyphenatedKnowledgeTerms(query string) string {
 	}
 	start := -1
 	for i, r := range query {
-		boundary := quoted || r == '"' || r == '(' || r == ')' || r == '{' || r == '}' || unicode.IsSpace(r)
+		boundary := quoted || r == '"' || r == '(' || r == ')' || r == '{' || r == '}' || r == '+' || unicode.IsSpace(r)
 		if !boundary {
 			if start < 0 {
 				start = i

@@ -88,10 +88,31 @@ func TestKnowledgeSearchQuotesHyphenatedTerms(t *testing.T) {
 		"needle x-agent*":               `needle "x-agent"*`,
 		`"a-b" (c-d OR e) title:f-g -h`: `"a-b" ("c-d" OR e) title:f-g -h`,
 		`"unclosed x-y`:                 `"unclosed x-y`,
+		"^x-agent":                      `^"x-agent"`,
+		"^x-agent* a+b-c":               `^"x-agent"* a+"b-c"`,
 	} {
 		if got := quoteHyphenatedKnowledgeTerms(query); got != want {
 			t.Errorf("%q => %q, want %q", query, got, want)
 		}
+	}
+}
+
+func TestKnowledgeSearchKeepsInitialTokenAnchorOnHyphenatedTerm(t *testing.T) {
+	s := &KnowledgeSnapshot{Resources: []KnowledgeResource{
+		{URI: "okf://first", Namespace: "okf", Title: "First", Authority: "repository", Status: "stable", Body: "x agent"},
+		{URI: "okf://later", Namespace: "okf", Title: "Later", Authority: "repository", Status: "stable", Body: "later x agent"},
+	}}
+	for i := range s.Resources {
+		s.Resources[i].Document = &KnowledgeDocument{}
+		s.Resources[i].HasDocument = true
+	}
+	all, err := s.Search(t.Context(), "x-agent", KnowledgeSearchOptions{Limit: 10})
+	if err != nil || len(all) != 2 {
+		t.Fatalf("unanchored=%+v %v", all, err)
+	}
+	anchored, err := s.Search(t.Context(), "^x-agent", KnowledgeSearchOptions{Limit: 10})
+	if err != nil || len(anchored) != 1 || anchored[0].Resource.URI != "okf://first" {
+		t.Fatalf("anchored=%+v %v", anchored, err)
 	}
 }
 
