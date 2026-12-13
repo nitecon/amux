@@ -367,6 +367,16 @@ func (w *Worktrees) reportCleanupCandidates(ctx context.Context, options Cleanup
 	fingerprint := sha256.Sum256([]byte(notice))
 	encoded := hex.EncodeToString(fingerprint[:])
 	marker := filepath.Join(projectRoot, ".amux-cleanup-question")
+	// Serialize check, post and marker write across workers sharing this root.
+	// A pass that finds the lock held leaves reporting to the holder.
+	lock, err := projectid.OpenReservation(marker + ".lock")
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if projectid.TryReservationLock(lock) != nil {
+		return nil
+	}
 	if previous, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(previous)) == encoded {
 		return nil
 	}
