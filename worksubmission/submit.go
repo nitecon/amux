@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,7 +182,19 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 	if input.ResumeCommit != "" {
 		outcome, err = Resume(ctx, request, preferences, input.ResumeCommit, OpenGitHubPullRequest)
 	} else {
-		outcome, err = Submit(ctx, request, preferences, OpenGitHubPullRequest)
+		if repository != nil {
+			outcome, err = repository.committedSubmission(ctx, binding, paths, expectedRemoteCommit)
+			if err == nil && outcome != nil {
+				var submitted bool
+				submitted, err = previouslySubmitted(ctx, client, input.Project, taskID, outcome.Reference)
+				if submitted {
+					outcome = nil
+				}
+			}
+		}
+		if err == nil && outcome == nil {
+			outcome, err = Submit(ctx, request, preferences, OpenGitHubPullRequest)
+		}
 	}
 	if err != nil {
 		if binding != nil && binding.LargeRepository && strings.Contains(err.Error(), "kept locally and was not pushed") && !task.WaitingOnUser {
@@ -271,6 +284,27 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 		return receipt, fmt.Errorf("work was submitted as %s and the result was posted, but moving the task to User Review failed: %w", outcome.Reference, err)
 	}
 	return receipt, nil
+}
+
+// previouslySubmitted reports whether the task's submission comments, which the
+// gateway also uses as submission proof, already name commit.
+func previouslySubmitted(ctx context.Context, client *gatewayclient.Client, project, taskID, commit string) (bool, error) {
+	raw, err := client.TaskRead(ctx, project, taskID, math.MaxInt64)
+	if err != nil {
+		return false, err
+	}
+	var detail struct {
+		Comments []storage.TaskComment `json:"comments"`
+	}
+	if err := json.Unmarshal(raw, &detail); err != nil {
+		return false, err
+	}
+	for _, comment := range detail.Comments {
+		if comment.AuthorType == "agent" && strings.HasPrefix(comment.Content, "Work submitted: "+commit+"\n") {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func validateSubmissionComment(raw []byte, taskID, content string, origin agent.Origin) (*storage.TaskComment, error) {

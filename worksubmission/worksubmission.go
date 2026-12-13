@@ -575,6 +575,20 @@ func (r *repo) changedPaths(ctx context.Context, paths []string) ([]string, erro
 	if e != nil {
 		return nil, e
 	}
+	changed, e := r.uncommittedPaths(ctx)
+	if e != nil {
+		return nil, e
+	}
+	for _, f := range files {
+		if !changed[f] {
+			return nil, fmt.Errorf("%s has no changes to submit", f)
+		}
+	}
+	return files, nil
+}
+
+// uncommittedPaths lists working-tree and index changes relative to the root.
+func (r *repo) uncommittedPaths(ctx context.Context) (map[string]bool, error) {
 	b, e := r.gitRaw(ctx, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
 	if e != nil {
 		return nil, e
@@ -590,12 +604,7 @@ func (r *repo) changedPaths(ctx context.Context, paths []string) ([]string, erro
 			changed[strings.TrimPrefix(p, prefix)] = true
 		}
 	}
-	for _, f := range files {
-		if !changed[f] {
-			return nil, fmt.Errorf("%s has no changes to submit", f)
-		}
-	}
-	return files, nil
+	return changed, nil
 }
 
 type upstream struct{ remote, merge string }

@@ -162,6 +162,52 @@ func (r *repo) verifySubmissionBase(ctx context.Context, binding *storage.TaskCh
 	return expected, nil
 }
 
+// committedSubmission presents task commits that are already published on the
+// task branch, such as rework pushed after a review, as a new submission. It
+// returns nil when the listed files have uncommitted changes or HEAD carries
+// nothing new for them, so the ordinary commit path decides. The caller
+// rejects a HEAD that was already submitted.
+func (r *repo) committedSubmission(ctx context.Context, binding *storage.TaskCheckoutBinding, paths []string, tip string) (*Outcome, error) {
+	files, err := r.pathspecs(paths)
+	if err != nil {
+		return nil, err
+	}
+	head, err := r.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return nil, err
+	}
+	if head != tip {
+		return nil, nil
+	}
+	uncommitted, err := r.uncommittedPaths(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		if uncommitted[f] {
+			return nil, nil
+		}
+	}
+	target, err := r.fetchBranch(ctx, binding.Remote, binding.IntegrationTarget)
+	if err != nil {
+		return nil, err
+	}
+	if r.isAncestor(ctx, head, target) {
+		return nil, nil
+	}
+	diff, err := r.gitRaw(ctx, "diff", "--name-only", "-z", "--no-renames", "--relative", target+"..."+head)
+	if err != nil {
+		return nil, err
+	}
+	changed := nulSet(diff)
+	for _, f := range files {
+		if !changed[f] {
+			return nil, nil
+		}
+	}
+	return &Outcome{Reference: head, Files: files}, nil
+}
+
 func integrateTask(ctx context.Context, client *gatewayclient.Client, input Input, task storage.Task, binding *storage.TaskCheckoutBinding, repository *repo, preferPR bool) (Receipt, error) {
 	var receipt Receipt
 	submission := task.Submission

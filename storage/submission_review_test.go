@@ -134,3 +134,53 @@ func TestObsoleteSubmissionReviewCanCloseWithoutChangingSource(t *testing.T) {
 		}
 	}
 }
+
+// A current submission review records a verdict or nothing: a plain done is
+// refused even when its source no longer has a completion owner.
+func TestCurrentSubmissionReviewRequiresVerdict(t *testing.T) {
+	s := taskStore(t)
+	ctx := context.Background()
+	implementer := taskActor()
+	reviewer := *implementer
+	reviewer.SessionID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	reviewer.Provider = "claude"
+	source := makeTask(t, s, implementer)
+	if _, err := s.TransitionTask(ctx, "tasks", source.ID, "in_progress", implementer); err != nil {
+		t.Fatal(err)
+	}
+	parked, err := s.UpdateTaskWorkflow(ctx, "tasks", source.ID, TaskWorkflowUpdate{
+		Status: "user_review", ReviewAction: ptr("Review the published change"), Changeset: json.RawMessage(`["main.go"]`),
+	}, implementer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reviews []Task
+	if err := s.taskMutation(ctx, nil, func(tx *sql.Tx, _ *agent.Origin) error {
+		reviews, err = enqueueReviewStages(ctx, tx, parked, 1, []string{"submission"})
+		return err
+	}); err != nil || len(reviews) != 1 {
+		t.Fatalf("submission review: %+v %v", reviews, err)
+	}
+	review := reviews[0]
+	if _, err := s.TransitionTask(ctx, "tasks", review.ID, "in_progress", &reviewer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM task_completion_owners WHERE task_id=?", source.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, human := range []bool{false, true} {
+		actor := &reviewer
+		if human {
+			actor = nil
+		}
+		if done, err := s.UpdateTaskWorkflow(ctx, "tasks", review.ID, TaskWorkflowUpdate{
+			Status: "done", Changeset: json.RawMessage(`null`), Policy: TaskTransitionPolicy{HumanRequest: human},
+		}, actor); !errors.Is(err, ErrTaskConflict) {
+			t.Fatalf("human=%v: current review closed without a verdict: %+v %v", human, done, err)
+		}
+	}
+	var stage string
+	if err := s.db.QueryRowContext(ctx, "SELECT stage FROM task_reviews WHERE review_task_id=?", review.ID).Scan(&stage); err != nil || stage != "submission" {
+		t.Fatalf("refused closure changed the review stage: %q %v", stage, err)
+	}
+}

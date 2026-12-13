@@ -473,11 +473,13 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 			if err != nil {
 				return nil, err
 			}
-			if source != nil && source.Status == "user_review" && source.CompletionOwner != nil {
+			// A current submission review closes only with a recorded verdict;
+			// source transitions retire obsolete reviews themselves.
+			if source != nil {
 				return nil, fmt.Errorf("%w: finish this code review using task_finish_review, or release it with task_release if you cannot review it", ErrTaskConflict)
 			}
-			// Preserve the obsolete review without letting a later source completion
-			// reuse its ordinary closure as a code-review verdict.
+			// Preserve an earlier-cycle review without letting a later source
+			// completion reuse its ordinary closure as a code-review verdict.
 			if _, err := tx.ExecContext(ctx, `UPDATE task_reviews SET stage='obsolete'
 				WHERE review_task_id=? AND stage='submission'`, t.ID); err != nil {
 				return nil, err

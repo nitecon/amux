@@ -182,3 +182,75 @@ func TestResumeSubmissionAfterFastForwardToIntegrationTarget(t *testing.T) {
 		})
 	}
 }
+
+// Rework that is committed and pushed directly after a review is a new
+// submission: submit_work presents the published HEAD and opens a new review
+// instead of answering that the listed files have no changes.
+func TestSubmitTaskAcceptsPublishedReworkCommits(t *testing.T) {
+	isolateIntegrationGit(t)
+	ctx := t.Context()
+	f := newFixture(t)
+	store, client, repository, _ := integrationGateway(t, f)
+	if err := store.SetPluginEnabled(ctx, "review", true); err != nil {
+		t.Fatal(err)
+	}
+	author := agent.Origin{SessionID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", InstanceID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", Provider: "codex", OS: "linux"}
+	reviewer := author
+	reviewer.SessionID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	reviewer.Provider = "claude"
+	task, err := store.InsertTask(ctx, storage.TaskInsert{Project: "demo", Title: "Reworked", Reporter: "test"}, &author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.TransitionTask(ctx, "demo", task.ID, "in_progress", &author); err != nil {
+		t.Fatal(err)
+	}
+	branch := "amux/" + task.ID
+	f.git(t, f.root, "checkout", "-b", branch)
+	f.git(t, f.root, "push", "-u", "origin", branch)
+	if _, err := store.BindTaskCheckout(ctx, "demo", task.ID, storage.TaskCheckoutBinding{Repository: repository, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true}, &author); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.root, "task.txt"), "first\n")
+	first, err := SubmitTask(ctx, client, Input{Project: "demo", TaskID: task.ID, Root: f.root, Message: "First", Paths: []string{"task.txt"}, Origin: &author}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviews, err := store.TaskReviewChildren(ctx, "demo", task.ID)
+	if err != nil || len(reviews) != 1 {
+		t.Fatalf("first review: %+v %v", reviews, err)
+	}
+	if _, err := store.TransitionTask(ctx, "demo", reviews[0].ID, "in_progress", &reviewer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.FinishSubmissionReview(ctx, "demo", reviews[0].ID, "changes_requested", "Fix the content.", nil, &reviewer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.TransitionTask(ctx, "demo", task.ID, "in_progress", &author); err != nil {
+		t.Fatal(err)
+	}
+	input := Input{Project: "demo", TaskID: task.ID, Root: f.root, Message: "Again", Paths: []string{"task.txt"}, Origin: &author}
+	// Nothing new on the branch: the rejected commit is not resubmitted.
+	if _, err := SubmitTask(ctx, client, input, ""); err == nil || !strings.Contains(err.Error(), "no changes to submit") {
+		t.Fatalf("resubmitted the reviewed commit: %v", err)
+	}
+	write(t, filepath.Join(f.root, "task.txt"), "reworked\n")
+	f.git(t, f.root, "commit", "-am", "Rework pushed directly")
+	f.git(t, f.root, "push")
+	head := f.head(t)
+	receipt, err := SubmitTask(ctx, client, input, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Reference != head || receipt.Reference == first.Reference || f.head(t) != head {
+		t.Fatalf("receipt=%+v head=%s first=%s", receipt, head, first.Reference)
+	}
+	saved, err := client.Task(ctx, "demo", task.ID)
+	if err != nil || saved.Status != "user_review" || saved.Submission == nil || saved.Submission.Commit != head {
+		t.Fatalf("task=%+v err=%v", saved, err)
+	}
+	reviews, err = store.TaskReviewChildren(ctx, "demo", task.ID)
+	if err != nil || len(reviews) != 2 || reviews[1].Status != "todo" || reviews[1].CheckoutCommit != head {
+		t.Fatalf("new review: %+v %v", reviews, err)
+	}
+}
