@@ -86,13 +86,11 @@ once with **Update now**, `amux update`, or the install script.
 
 A running client (`amux headless`, including the local client that the desktop
 starts) checks GitHub for a newer stable release one minute after it starts and
-then every hour. When there is one, it downloads and verifies the package and
-installs it into its own installation directory with the same checks as
-`amux update`. The client keeps working on the old version while this happens.
-
-It then restarts itself on the new version, but only between provider turns:
-while any worker has a prompt claimed or running, the client waits and looks
-again every few seconds. New prompts that arrive during the restart stay queued
+then every hour. If any worker has claimed a prompt or is running a turn, the
+client waits and checks for idle workers every few seconds. Once idle, it holds
+new turns while it downloads and installs a newer release through the same
+verified path as `amux update`, then restarts on that release.
+New prompts that arrive during the restart stay queued
 and are picked up by the restarted client, which resumes the same tasks and
 provider sessions through the normal recovery path. On Linux and macOS the
 client replaces its own process and keeps its process ID, so a service manager
@@ -121,14 +119,7 @@ restart, shuts down cleanly and exits with status 0. Its supervisor must start
 it again; see [Operations](Operations.md#automatic-server-restart) for the
 systemd setting.
 
-The new executable gets on disk in one of two ways:
-
-- A server that runs from a portable release directory which its own account
-  can write installs the newest stable release itself, on the same schedule
-  and with the same verification as a client.
-- Any other server, such as the root-owned `/usr/local/bin/amux` of the
-  provided systemd unit, never downloads anything. It restarts at its next
-  hourly check after an operator or a deployment tool replaces its executable.
+The server downloads and verifies the newer release before installing it in the user-owned bundle under `/opt/amux`. The commands in `/usr/local/bin` link to that bundle.
 
 The server leaves at most once for each new executable. If the supervisor
 starts the old executable again, the server records a failure and keeps running

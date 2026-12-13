@@ -305,12 +305,12 @@ The command rejects a non-loopback listener without both TLS options, and startu
 
 These commands install the repository-provided service on a Linux systemd host. Run them as an administrator; they are instructions only and are not run by the repository build.
 
-Build and install the binary and service definition. Building the CLI requires Go and a C compiler on the build host:
+Install the release bundle and grant the service account ownership for automatic updates.
 
 ```sh
-make cli
-sudo install -o root -g root -m 0755 bin/amux /usr/local/bin/amux
+sh install.sh
 sudo useradd --system --home-dir /var/lib/amux --shell /usr/sbin/nologin amux
+sudo chown -R amux:amux /opt/amux
 sudo install -d -o root -g root -m 0755 /etc/amux
 sudo install -o root -g root -m 0644 deploy/amux-server.service /etc/systemd/system/amux-server.service
 sudo install -o root -g root -m 0644 deploy/amux-server.yml /etc/amux/amux-server.yml

@@ -7,6 +7,9 @@ Type=simple
 User=amux
 Group=amux
 EnvironmentFile=-/etc/amux/server.env
+ReadWritePaths=/opt/amux
+CacheDirectory=amux
+Environment=XDG_CACHE_HOME=/var/cache/amux
 StateDirectory=amux
 StateDirectoryMode=0700
 UMask=0077

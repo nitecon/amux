@@ -395,18 +395,16 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 		if auto == nil {
 			return false
 		}
-		restart, err := auto.Tick(ctx, time.Now(), func() bool {
+		restart, err := auto.TickWhenIdle(ctx, time.Now(), func() bool {
 			// Refresh the fleet policy with the startup loader before each check.
 			reload(nil)
 			return config.Get().FleetAutoUpdate
-		})
+		}, func() (bool, error) { return store.HoldWorkerTurns(ctx) })
 		if err != nil {
 			fmt.Fprintf(stderr, "auto update: %v\n", err)
 		}
 		if !restart {
-			return false
-		}
-		if held, err := store.HoldWorkerTurns(ctx); err != nil || !held {
+			store.ReleaseWorkerTurns()
 			return false
 		}
 		if err := auto.Restarting(ctx); err != nil {

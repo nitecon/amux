@@ -189,3 +189,21 @@ func TestAutoDoesNothingWhileThePolicyIsOffOrTheBuildIsNotARelease(t *testing.T)
 		t.Fatalf("reports = %v, want %v", got, want)
 	}
 }
+
+func TestAutoWaitsForIdleBeforeInstalling(t *testing.T) {
+	ctx, now := context.Background(), time.Unix(1000, 0)
+	fixture := &autoFixture{state: memoryState{}, diskVersion: "v1.0.0", disk: "old", published: "v1.0.1"}
+	auto := fixture.start(now, true)
+	idle := false
+	hold := func() (bool, error) { return idle, nil }
+	if restart, err := auto.TickWhenIdle(ctx, now, nil, hold); err != nil || restart || fixture.stages != 0 {
+		t.Fatalf("busy worker: restart=%t checks=%d err=%v", restart, fixture.stages, err)
+	}
+	if got := fixture.phases(); !reflect.DeepEqual(got, []string{"running v1.0.0>"}) {
+		t.Fatalf("busy worker reports = %v", got)
+	}
+	idle = true
+	if restart, err := auto.TickWhenIdle(ctx, now.Add(time.Second), nil, hold); err != nil || !restart || fixture.diskVersion != fixture.published {
+		t.Fatalf("idle worker: restart=%t installed=%s err=%v", restart, fixture.diskVersion, err)
+	}
+}

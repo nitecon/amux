@@ -188,17 +188,37 @@ func (r *autoUpdateRelease) bundle(t *testing.T, cli, version string) map[string
 // install writes the older release as a portable installation and returns its CLI.
 func (r *autoUpdateRelease) install(t *testing.T) string {
 	t.Helper()
-	directory := t.TempDir()
+	root := t.TempDir()
+	directory := filepath.Join(root, "opt", "amux")
+	if err := os.MkdirAll(directory, 0755); err != nil {
+		t.Fatal(err)
+	}
 	for name, content := range r.bundle(t, r.oldCLI, autoUpdateOld) {
 		if err := os.WriteFile(filepath.Join(directory, name), content, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return filepath.Join(directory, r.cliName)
+	cli := filepath.Join(directory, r.cliName)
+	if runtime.GOOS == "windows" {
+		return cli
+	}
+	bin := filepath.Join(root, "usr", "local", "bin")
+	if err := os.MkdirAll(bin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(bin, r.cliName)
+	if err := os.Symlink(cli, link); err != nil {
+		t.Fatal(err)
+	}
+	return link
 }
 
 // installedTag reads the installed release tag; it is empty while the installation cannot be read.
 func installedTag(cli string) string {
+	cli, err := filepath.EvalSymlinks(cli)
+	if err != nil {
+		return ""
+	}
 	var build update.Build
 	if data, err := os.ReadFile(filepath.Join(filepath.Dir(cli), "BUILD.json")); err == nil {
 		_ = json.Unmarshal(data, &build)
@@ -579,13 +599,12 @@ func clientAutoUpdate(t *testing.T, release *autoUpdateRelease) {
 		t.Fatalf("a release was downloaded while the server setting is off: %v", err)
 	}
 
-	// The server turns auto update on. The client installs the release, but
-	// its provider turn is still waiting for an approval, so it keeps running.
+	// Keep the provider turn open while the client observes the enabled policy.
 	stopGateway()
 	stopGateway = startGateway(true)
-	waitFor("client did not install the release", func() bool { return phases() == "running attempt installed" })
+	waitFor("client did not report its version", func() bool { return phases() == "running" })
 	time.Sleep(12 * time.Second)
-	if got := phases(); got != "running attempt installed" || runningBuild() != oldBuild || installedTag(cli) != autoUpdateNew {
+	if got := phases(); got != "running" || runningBuild() != oldBuild || installedTag(cli) != autoUpdateOld {
 		t.Fatalf("client restarted during a provider turn: reports %q, installed %s", got, installedTag(cli))
 	}
 	if marker(task.ID, "closed") != "" || marker(task.ID, "resumed") != "" {
@@ -599,7 +618,6 @@ func clientAutoUpdate(t *testing.T, release *autoUpdateRelease) {
 		return runningBuild() == newBuild
 	})
 	waitFor("restart was not reported", func() bool { return phases() == "running attempt installed restarting restarted" })
-	waitFor("provider session was not resumed", func() bool { return marker(task.ID, "resumed") == "native-headless" })
 	if runtime.GOOS == "windows" {
 		// Windows starts a new process; the old one must have ended cleanly.
 		select {
@@ -615,6 +633,7 @@ func clientAutoUpdate(t *testing.T, release *autoUpdateRelease) {
 	if err := operator.Enqueue(ctx, project, task.ID, uuid.NewString(), conversation.Command{Kind: "prompt", Text: "Continue after the update"}); err != nil {
 		t.Fatal(err)
 	}
+	waitFor("provider session was not resumed", func() bool { return marker(task.ID, "resumed") == "native-headless" })
 	waitFor("resumed conversation did not take the next prompt", func() bool {
 		approve(task.ID)
 		return strings.Count(marker(task.ID, "prompts"), "prompt") > prompts

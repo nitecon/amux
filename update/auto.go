@@ -94,6 +94,10 @@ func NewAuto(role string, install bool, state AutoState, report func(context.Con
 	if err != nil {
 		return nil, err
 	}
+	executable, err = filepath.EvalSymlinks(executable)
+	if err != nil {
+		return nil, err
+	}
 	digest, err := fileSHA256(executable)
 	if err != nil {
 		return nil, fmt.Errorf("identify running amux binary: %w", err)
@@ -141,25 +145,40 @@ func (a *Auto) Version() string { return a.version }
 // can wait for a safe moment and then call Restarting. A due check is skipped
 // when enabled, the host's current policy, reports false; nil always checks.
 func (a *Auto) Tick(ctx context.Context, now time.Time, enabled func() bool) (bool, error) {
+	return a.TickWhenIdle(ctx, now, enabled, nil)
+}
+
+// TickWhenIdle defers a due installation until the caller can hold worker turns.
+func (a *Auto) TickWhenIdle(ctx context.Context, now time.Time, enabled func() bool, hold func() (bool, error)) (bool, error) {
 	if a.pending != nil {
+		if hold != nil {
+			return hold()
+		}
 		return true, nil
 	}
 	if now.Before(a.next) {
 		return false, nil
 	}
 	// A failure waits for the next interval like any other check.
-	a.next = now.Add(a.every)
 	if enabled != nil && !enabled() {
+		a.next = now.Add(a.every)
 		return false, nil
 	}
+	if err := a.resume(ctx); err != nil {
+		a.next = now.Add(a.every)
+		return false, err
+	}
+	if hold != nil {
+		if held, err := hold(); err != nil || !held {
+			return false, err
+		}
+	}
+	a.next = now.Add(a.every)
 	err := a.check(ctx)
 	return a.pending != nil, err
 }
 
 func (a *Auto) check(ctx context.Context) error {
-	if err := a.resume(ctx); err != nil {
-		return err
-	}
 	version, digest, err := a.onDisk()
 	if err != nil {
 		return err
