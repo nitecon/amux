@@ -22,6 +22,7 @@ import (
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/update"
 	"github.com/nitecon/amux/worker"
 )
 
@@ -95,6 +96,10 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 		return err
 	}
 	defer store.Close()
+	auto, err := update.NewAuto("client", true, store, client.ReportUpdate)
+	if err != nil {
+		fmt.Fprintf(stderr, "auto update is unavailable: %v\n", err)
+	}
 	stopWorktreeReconciliation := startWorktreeReconciliation(ctx, store, client)
 	defer stopWorktreeReconciliation()
 	if settings.HostedGateway != nil && client.Endpoint() == config.LocalGatewayEndpoint {
@@ -384,6 +389,37 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 	if bindingErr == nil {
 		fmt.Fprintln(stdout, reconcile())
 	}
+	// restartForUpdate reports whether the client should stop now so that it
+	// restarts on the installed version. It waits while a provider turn runs.
+	restartForUpdate := func() bool {
+		if auto == nil {
+			return false
+		}
+		restart, err := auto.Tick(ctx, time.Now(), func() bool {
+			// Refresh the fleet policy with the startup loader before each check.
+			reload(nil)
+			return config.Get().FleetAutoUpdate
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "auto update: %v\n", err)
+		}
+		if !restart {
+			return false
+		}
+		if held, err := store.HoldWorkerTurns(ctx); err != nil || !held {
+			return false
+		}
+		if err := auto.Restarting(ctx); err != nil {
+			store.ReleaseWorkerTurns()
+			fmt.Fprintf(stderr, "auto update: %v\n", err)
+			return false
+		}
+		fmt.Fprintln(stdout, "Restarting on the installed amux update.")
+		return true
+	}
+	// A pending restart is retried often so it follows the end of a turn closely.
+	updateTick := time.NewTicker(5 * time.Second)
+	defer updateTick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -400,6 +436,10 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 			}
 			if bindingErr == nil {
 				reconcile()
+			}
+		case <-updateTick.C:
+			if restartForUpdate() {
+				return errRestartClient
 			}
 		case exit := <-exits:
 			run := active[exit.key]

@@ -27,27 +27,28 @@ import (
 var errRestartDesktop = errors.New("restart desktop")
 
 func Run(ctx context.Context, args []string) error {
-	err := run(ctx, args)
+	// The path of a replaced executable is only reliable before an update.
+	executable, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate desktop: %w", err)
+	}
+	err = run(ctx, executable, args)
 	if errors.Is(err, errRestartDesktop) {
-		return relaunchDesktop(args)
+		return relaunchDesktop(executable, args)
 	}
 	return err
 }
 
 // GLFW's desktop driver runs once per process. Relaunch only after run has
 // released the previous gateway, worker journal, and other application state.
-func relaunchDesktop(args []string) error {
-	executable, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("locate desktop for restart: %w", err)
-	}
+func relaunchDesktop(executable string, args []string) error {
 	if err := update.RelaunchDesktop(executable, args); err != nil {
 		return fmt.Errorf("restart desktop: %w", err)
 	}
 	return nil
 }
 
-func run(parent context.Context, args []string) error {
+func run(parent context.Context, executable string, args []string) error {
 	serverURL, enrolledProfile := "", ""
 	keyEnv := "GATEWAY_API_KEY"
 	configDirectory, err := os.UserConfigDir()
@@ -254,6 +255,19 @@ func run(parent context.Context, args []string) error {
 		return err
 	}
 
+	go followClientUpdate(ctx, executable, cliExecutable, clientConfigPath, func() {
+		fyne.Do(func() {
+			notice := "Amux was updated and is restarting."
+			if version := update.InstalledVersion(executable); version != "" {
+				notice = "Amux was updated to " + version + " and is restarting."
+			}
+			windowApp.SendNotification(fyne.NewNotification("Amux", notice))
+			restartRequested = true
+			view.Close()
+			cancel()
+			windowApp.Quit()
+		})
+	})
 	window := windowApp.NewWindow("Amux")
 	window.Resize(fyne.NewSize(1280, 820))
 	window.SetContent(view.Content())

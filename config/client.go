@@ -36,6 +36,10 @@ type Client struct {
 	ExcludedProjects   map[string]bool   `yaml:"excluded_projects,omitempty"`
 	ProjectURLs        []string          `yaml:"project_urls"`
 	Providers          []string          `yaml:"providers,omitempty"`
+	// AutoUpdate is this device's limit: false keeps it on its installed version.
+	AutoUpdate *bool `yaml:"auto_update,omitempty"`
+	// FleetAutoUpdate is the effective policy: the gateway enables it and this device has not opted out.
+	FleetAutoUpdate bool `yaml:"-"`
 }
 
 func DefaultClientPath() (string, error) {

@@ -31,6 +31,8 @@ type Server struct {
 	DiscordCategoryID         string       `yaml:"discord-category-id"`
 	ArtifactAuthEnforced      *bool        `yaml:"artifact-auth-enforced,omitempty"`
 	ArtifactBodySchemaEnabled *bool        `yaml:"artifact-body-schema-enabled,omitempty"`
+	// AutoUpdate lets enrolled clients and this server move to the newest release unattended.
+	AutoUpdate bool `yaml:"auto-update,omitempty"`
 }
 
 type GoogleConfig struct {
@@ -117,6 +119,7 @@ func DecodeServer(reader io.Reader) (Server, error) {
 		"discord-category-id":          &selected.DiscordCategoryID,
 		"artifact-auth-enforced":       &selected.ArtifactAuthEnforced,
 		"artifact-body-schema-enabled": &selected.ArtifactBodySchemaEnabled,
+		"auto-update":                  &selected.AutoUpdate,
 	}
 	values, err := decodeServerFields(reader)
 	if err != nil {
@@ -135,7 +138,9 @@ func DecodeServer(reader io.Reader) (Server, error) {
 }
 
 func setServerField(field any, node yaml.Node) error {
-	if setting, ok := field.(**bool); ok {
+	plain, isPlain := field.(*bool)
+	optional, isOptional := field.(**bool)
+	if isPlain || isOptional {
 		if node.Tag != "!!bool" {
 			return errors.New("must be a boolean")
 		}
@@ -143,7 +148,11 @@ func setServerField(field any, node yaml.Node) error {
 		if err := node.Decode(&value); err != nil {
 			return err
 		}
-		*setting = &value
+		if isPlain {
+			*plain = value
+		} else {
+			*optional = &value
+		}
 		return nil
 	}
 	if names, ok := field.(*[]string); ok && node.Kind == yaml.SequenceNode {

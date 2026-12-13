@@ -15,14 +15,18 @@ import (
 )
 
 func TestFleetSettingsIntersectDeviceProvidersAndRejectFailedReload(t *testing.T) {
-	var failed atomic.Bool
+	var failed, autoUpdate atomic.Bool
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/providers" || r.Header.Get("Authorization") != "Bearer fixture" {
+		if r.Method != http.MethodGet || (r.URL.Path != "/v1/providers" && r.URL.Path != "/v1/updates") || r.Header.Get("Authorization") != "Bearer fixture" {
 			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
 		}
 		if failed.Load() {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Path == "/v1/updates" {
+			fmt.Fprintf(w, `{"auto_update":%t,"installations":[],"events":[]}`, autoUpdate.Load())
 			return
 		}
 		fmt.Fprint(w, `[{"id":"antigravity","enabled":true},{"id":"claude","enabled":false},{"id":"codex","enabled":true}]`)
@@ -42,6 +46,30 @@ func TestFleetSettingsIntersectDeviceProvidersAndRejectFailedReload(t *testing.T
 	}
 	if got := config.Get().Providers; !slices.Equal(got, []string{"codex"}) {
 		t.Fatalf("effective fleet providers = %v", got)
+	}
+	if config.Get().FleetAutoUpdate {
+		t.Fatal("auto update is on although the gateway has it off")
+	}
+	autoUpdate.Store(true)
+	if err := config.LoadClientFleet(context.Background(), path, gateway); err != nil || !config.Get().FleetAutoUpdate {
+		t.Fatalf("gateway auto update not applied: %v", err)
+	}
+	optOut := false
+	settings.AutoUpdate = &optOut
+	if err := config.SaveClient(path, settings); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.LoadClientFleet(context.Background(), path, gateway); err != nil || config.Get().FleetAutoUpdate {
+		t.Fatalf("device opt-out not applied: %v", err)
+	}
+	autoUpdate.Store(false)
+	optIn := true
+	settings.AutoUpdate = &optIn
+	if err := config.SaveClient(path, settings); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.LoadClientFleet(context.Background(), path, gateway); err != nil || config.Get().FleetAutoUpdate {
+		t.Fatalf("a device setting enabled auto update without the gateway: %v", err)
 	}
 	failed.Store(true)
 	if err := config.LoadClientFleet(context.Background(), path, gateway); err == nil {

@@ -24,7 +24,10 @@ import (
 	"github.com/nitecon/amux/channels"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/controllers"
+	"github.com/nitecon/amux/fism"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/update"
+	"github.com/rs/zerolog/log"
 )
 
 // Gateway serves the configured HTTP API and owns its WebSocket sessions.
@@ -163,6 +166,7 @@ func New(store *storage.Store, apiKey string, config HandlerConfig) (*Gateway, e
 	api.registerUserAdminRoutes(mux)
 	api.registerPluginRoutes(mux)
 	api.registerProviderRoutes(mux)
+	api.registerUpdateRoutes(mux)
 	api.registerSkillRoutes(mux)
 	api.registerArtifactReadRoutes(mux)
 	api.registerArtifactWriteRoutes(mux)
@@ -436,7 +440,21 @@ func Start(ctx context.Context, stdout, _ io.Writer) error {
 			return err
 		}
 	}
-	builtins, err := NewGatewayFISM(store, retentionDays, botRetentionDays)
+	runtimeCtx, stopRuntime := context.WithCancel(ctx)
+	defer stopRuntime()
+	var builtins *GatewayFISM
+	var selfUpdate []fism.Controller
+	if options.AutoUpdate {
+		auto, err := update.NewAuto("server", true, store, func(ctx context.Context, report update.Report) error {
+			return acceptUpdateReport(ctx, store, builtins.Registry(), report)
+		})
+		if err != nil {
+			log.Warn().Err(err).Msg("server auto update is unavailable")
+		} else {
+			selfUpdate = append(selfUpdate, controllers.UpdateController(auto, stopRuntime))
+		}
+	}
+	builtins, err = NewGatewayFISM(store, retentionDays, botRetentionDays, selfUpdate...)
 	if err != nil {
 		return err
 	}
@@ -490,8 +508,6 @@ func Start(ctx context.Context, stdout, _ io.Writer) error {
 	} else if tlsConfig != nil {
 		listener = tls.NewListener(listener, tlsConfig)
 	}
-	runtimeCtx, stopRuntime := context.WithCancel(ctx)
-	defer stopRuntime()
 	routerDone := make(chan error, 1)
 	ready := make(chan struct{})
 	go func() {
