@@ -53,13 +53,33 @@ func putCurrentOKF(ctx context.Context, gateway RecordTransport, project, id str
 	if expectedGatewayRevision != nil && record.ServerRevision != *expectedGatewayRevision {
 		return nil, ErrRecordConflict
 	}
-	var root map[string]json.RawMessage
-	if json.Unmarshal(gatewayMemoryProvenance(record.Provenance), &root) != nil || root == nil {
-		return nil, ErrDocumentUpdateNeedsOKF
+	var (
+		root     map[string]json.RawMessage
+		state    currentSnapshot
+		snapshot *LegacySnapshot
+	)
+	stored := gatewayMemoryProvenance(record.Provenance)
+	if json.Unmarshal(stored, &root) == nil && root != nil {
+		if found, verified, handled, err := currentSnapshotFromProvenance(record, project, root); err == nil && handled {
+			state, snapshot = found, verified
+		}
 	}
-	state, snapshot, handled, err := currentSnapshotFromProvenance(record, project, root)
-	if err != nil || !handled || snapshot == nil {
-		return nil, ErrDocumentUpdateNeedsOKF
+	// A document stored without a snapshot that can be verified, such as one
+	// pushed by a sync client, gets one built from the stored record, exactly
+	// as a field update does. The put then replaces the document and records
+	// the snapshot in the same revision-checked write.
+	rebuilt := snapshot == nil
+	if rebuilt {
+		state, snapshot, err = rebuiltCurrentSnapshot(ctx, gateway, project, record)
+		if err != nil {
+			return nil, err
+		}
+		if root == nil {
+			root = map[string]json.RawMessage{}
+			if len(stored) != 0 {
+				root["_amux_prior_provenance"] = stored
+			}
+		}
 	}
 	if expectedSemanticRevision != nil && *expectedSemanticRevision != state.SemanticRevision {
 		return nil, ErrRecordConflict
@@ -94,17 +114,8 @@ func putCurrentOKF(ctx context.Context, gateway RecordTransport, project, id str
 		scope = "global"
 		ident = ""
 	}
-	candidate, err := RenderNormalizedOKFDocument(string(data), OKFRenderContext{ID: state.SourceID, Revision: state.SemanticRevision, MemoryType: typ, Scope: scope, ProjectIdent: ident})
-	if err != nil {
-		return nil, err
-	}
-	var oldEnvelope struct {
-		Document string `json:"document"`
-	}
-	if json.Unmarshal(record.OKF, &oldEnvelope) != nil {
-		return nil, ErrDocumentUpdateNeedsOKF
-	}
-	old, err := semanticParseConcept(oldEnvelope.Document)
+	// A record rebuilt from its fields alone has no document revision yet.
+	candidate, err := RenderNormalizedOKFDocument(string(data), OKFRenderContext{ID: state.SourceID, Revision: max(state.SemanticRevision, 1), MemoryType: typ, Scope: scope, ProjectIdent: ident})
 	if err != nil {
 		return nil, err
 	}
@@ -112,15 +123,31 @@ func putCurrentOKF(ctx context.Context, gateway RecordTransport, project, id str
 	if err != nil {
 		return nil, err
 	}
-	oldHash, err := old.codecHash()
-	if err != nil {
-		return nil, err
+	// A rebuilt snapshot is always written, so the record gains its snapshot
+	// even when the document itself is unchanged.
+	sameDocument := false
+	if !rebuilt {
+		var oldEnvelope struct {
+			Document string `json:"document"`
+		}
+		if err := json.Unmarshal(record.OKF, &oldEnvelope); err != nil {
+			return nil, fmt.Errorf("stored OKF envelope is unreadable: %w", err)
+		}
+		old, err := semanticParseConcept(oldEnvelope.Document)
+		if err != nil {
+			return nil, err
+		}
+		oldHash, err := old.codecHash()
+		if err != nil {
+			return nil, err
+		}
+		newHash, err := next.codecHash()
+		if err != nil {
+			return nil, err
+		}
+		sameDocument = oldHash == newHash
 	}
-	newHash, err := next.codecHash()
-	if err != nil {
-		return nil, err
-	}
-	result := &OKFPutResult{GatewayMemoryID: id, SemanticRevision: state.SemanticRevision, Changed: oldHash != newHash || !legacyJSONNull(snapshot.Fields["content_raw"]), DryRun: dryRun}
+	result := &OKFPutResult{GatewayMemoryID: id, SemanticRevision: state.SemanticRevision, Changed: !sameDocument || !legacyJSONNull(snapshot.Fields["content_raw"]), DryRun: dryRun}
 	if !result.Changed {
 		return result, nil
 	}
@@ -128,7 +155,7 @@ func putCurrentOKF(ctx context.Context, gateway RecordTransport, project, id str
 		return nil, fmt.Errorf("semantic revision overflow")
 	}
 	var updated *LegacySnapshot
-	if oldHash == newHash {
+	if sameDocument {
 		fields := make(map[string]json.RawMessage, len(snapshot.Fields))
 		for key, value := range snapshot.Fields {
 			fields[key] = value
@@ -183,7 +210,7 @@ func putCurrentOKF(ctx context.Context, gateway RecordTransport, project, id str
 	for _, tag := range tagsAny {
 		tags = append(tags, tag.(string))
 	}
-	if oldHash == newHash {
+	if sameDocument {
 		body, typ, tags = record.Content, record.MemoryType, record.Tags
 	}
 	base := record.ServerRevision

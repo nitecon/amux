@@ -148,6 +148,11 @@ Only pushed commits reach another machine. Handoff therefore means pushed:
 - The native MCP `submit_work` tool in a bound task conversation commits the
   listed paths and publishes them to the task branch. There is no public
   standalone submit-work CLI.
+- Before submitting, a task branch may be fast-forwarded to its current
+  integration target (normally `origin/main`) so gates run on that base.
+  `submit_work` verifies both published tips and rejects unrelated local
+  commits or a concurrent change to the task branch. It commits the listed
+  paths and publishes the fast-forward without rebasing the verified tree.
 - A reviewer reviews the recorded submitted commit in the review's own
   worktree. Uncommitted changes in the author's worktree are never part of the
   review.
