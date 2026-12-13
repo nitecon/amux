@@ -502,3 +502,95 @@ func TestCurrentMemoryUpdateKeepsSyncedDocumentSourcesAndLinks(t *testing.T) {
 		})
 	}
 }
+
+// A document stored by a sync client has no native snapshot. OKF put replaces
+// it, keeps the record's identity and the links the document does not own, and
+// leaves a snapshot behind. A stored document that cannot be carried over stops
+// the put with the recovery steps and nothing written.
+func TestOKFPutReplacesSyncedDocumentWithoutSnapshot(t *testing.T) {
+	ctx := t.Context()
+	store, client, _ := currentMemoryGateway(t, "documents")
+	if err := store.InsertProject(ctx, storage.Project{Ident: "documents", ChannelName: "documents", RoomID: "documents", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	push := func(content, hash, document string) storage.GatewayMemory {
+		t.Helper()
+		memoryType := "reference"
+		okf, err := json.Marshal(map[string]any{"version": 1, "format": "okf-markdown", "revision": 3, "semantic_hash": hash, "document": document})
+		if err != nil {
+			t.Fatal(err)
+		}
+		created, err := client.PushMemories(ctx, "documents", []memory.PushItem{{Content: &content, MemoryType: &memoryType, ConceptHash: &hash, OKF: okf}})
+		if err != nil || created == nil || len(created.Results) != 1 || created.Results[0].Action != "created" {
+			t.Fatalf("create memory=%+v err=%v", created, err)
+		}
+		record, err := memory.CurrentRecord(ctx, client, "documents", *created.Results[0].GatewayMemoryID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	curated := "x-agent-memory:\n  edges:\n  - target: memory://project/other\n    relation: derived_from\n    confidence: inferred\n    x-agent-memory-producer: curated\n"
+	before := push("Original document.", strings.Repeat("a", 64), "---\ntype: Runbook\ntitle: Route\n"+curated+"---\nOriginal document.")
+	replacement := "---\ntype: Runbook\ntitle: Rerouted\ntags: [replacement]\nx-agent-memory:\n  memory_type: reference\n---\nReplaced document."
+
+	stale := int64(2)
+	if _, err := memory.PutOKF(ctx, client, "documents", before.ID, &stale, strings.NewReader(replacement), false); !errors.Is(err, memory.ErrRecordConflict) {
+		t.Fatalf("stale semantic revision err=%v", err)
+	}
+	preview, err := memory.PutOKF(ctx, client, "documents", before.ID, nil, strings.NewReader(replacement), true)
+	if err != nil || !preview.Changed || !preview.DryRun {
+		t.Fatalf("preview=%+v err=%v", preview, err)
+	}
+	if unchanged, err := memory.CurrentRecord(ctx, client, "documents", before.ID); err != nil || unchanged.ServerRevision != before.ServerRevision || string(unchanged.OKF) != string(before.OKF) {
+		t.Fatalf("preview wrote: %+v err=%v", unchanged, err)
+	}
+	current := int64(3)
+	result, err := memory.PutOKF(ctx, client, "documents", before.ID, &current, strings.NewReader(replacement), false)
+	if err != nil || !result.Changed || result.SemanticRevision != 4 {
+		t.Fatalf("put=%+v err=%v", result, err)
+	}
+	after, err := memory.CurrentRecord(ctx, client, "documents", before.ID)
+	if err != nil || after.ID != before.ID || after.CreatedAt != before.CreatedAt || after.ServerRevision != before.ServerRevision+1 || after.Content != "Replaced document." || after.MemoryType != "reference" || !slices.Equal(after.Tags, []string{"replacement"}) {
+		t.Fatalf("after=%+v err=%v", after, err)
+	}
+	document, err := memory.CurrentOKFDocument(ctx, client, "documents", before.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kept := range []string{"type: Runbook\n", "title: Rerouted\n", "revision: 4\n", "target: memory://project/other\n    relation: derived_from\n    confidence: inferred\n", "x-agent-memory-producer: curated\n"} {
+		if !strings.Contains(document, kept) {
+			t.Fatalf("stored document lacks %q:\n%s", kept, document)
+		}
+	}
+	// The record now has a snapshot: the same document is a no-op, and a field
+	// update continues from it.
+	if again, err := memory.PutOKF(ctx, client, "documents", before.ID, nil, strings.NewReader(document), false); err != nil || again.Changed {
+		t.Fatalf("second put=%+v err=%v", again, err)
+	}
+	tags := []string{"later"}
+	if updated, err := memory.UpdateCurrent(ctx, client, "documents", before.ID, nil, nil, &tags); err != nil || updated.Action != "updated" {
+		t.Fatalf("update after put=%+v err=%v", updated, err)
+	}
+
+	// Putting the stored document back unchanged still repairs the record.
+	same := push("Same document.", strings.Repeat("b", 64), "---\ntype: Runbook\ntitle: Same\n---\nSame document.")
+	stored, err := memory.CurrentOKFDocument(ctx, client, "documents", same.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repaired, err := memory.PutOKF(ctx, client, "documents", same.ID, nil, strings.NewReader(stored), false); err != nil || !repaired.Changed || repaired.SemanticRevision != 4 {
+		t.Fatalf("repair put=%+v err=%v", repaired, err)
+	}
+	if again, err := memory.PutOKF(ctx, client, "documents", same.ID, nil, strings.NewReader(stored), false); err != nil || again.Changed {
+		t.Fatalf("put after repair=%+v err=%v", again, err)
+	}
+
+	broken := push("Broken document.", strings.Repeat("c", 64), "---\ntype: Runbook\nsources:\n- id: source-7\n  resource: https://a.example/guide\n- id: source-7\n  resource: https://b.example/guide\n---\nBroken document.")
+	if result, err := memory.PutOKF(ctx, client, "documents", broken.ID, nil, strings.NewReader(replacement), false); err == nil || !strings.Contains(err.Error(), "memory forget and memory okf put") {
+		t.Fatalf("unconvertible put=%+v err=%v", result, err)
+	}
+	if unchanged, err := memory.CurrentRecord(ctx, client, "documents", broken.ID); err != nil || unchanged.ServerRevision != broken.ServerRevision || string(unchanged.OKF) != string(broken.OKF) {
+		t.Fatalf("rejected put changed the record: %+v err=%v", unchanged, err)
+	}
+}

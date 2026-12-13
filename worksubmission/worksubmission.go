@@ -38,6 +38,8 @@ type Request struct {
 	Root, TaskID, Message string
 	Paths                 []string
 	NoRebase              bool
+	ExpectedRemoteCommit  string
+	IntegrationTarget     string
 }
 type Outcome struct {
 	Reference string
@@ -94,7 +96,7 @@ func Submit(ctx context.Context, req Request, prefs Preferences, open OpenPullRe
 		return nil, err
 	}
 	if prefs.Mode == CommitAndPush {
-		if _, err = repo.gitPaths(ctx, []string{"add", "--all"}, files); err != nil {
+		if err = repo.stagePaths(ctx, files); err != nil {
 			return nil, err
 		}
 		commitOutput, commitErr := repo.gitPathsRaw(ctx, []string{"-c", "core.abbrev=64", "-c", "color.ui=false", "commit", "--only", "--no-quiet", "--no-status", "-m", message}, files)
@@ -105,7 +107,7 @@ func Submit(ctx context.Context, req Request, prefs Preferences, open OpenPullRe
 		if commit == "" {
 			return nil, errors.New("git commit succeeded but its full commit ID was not reported; the commit was left local and was not published")
 		}
-		ref, e := repo.publishSubmission(ctx, up, commit, taskID, files, req.NoRebase)
+		ref, e := repo.publishSubmission(ctx, up, commit, taskID, files, req.NoRebase, req.ExpectedRemoteCommit)
 		if e != nil {
 			return nil, e
 		}
@@ -204,10 +206,22 @@ func Resume(ctx context.Context, req Request, prefs Preferences, commit string, 
 		return &Outcome{Reference: commit, Files: files}, nil
 	}
 	if !repo.isAncestor(ctx, parent, base) {
-		return nil, errors.New("resume would publish other local history; reconcile the commit parent with upstream first")
+		// Managed submissions may have been committed after a verified
+		// fast-forward to the target. Recover that publication without rebasing.
+		if !req.NoRebase || req.IntegrationTarget == "" {
+			return nil, errors.New("resume would publish other local history; reconcile the commit parent with upstream first")
+		}
+		target, err := repo.fetchBranch(ctx, up.remote, req.IntegrationTarget)
+		if err != nil {
+			return nil, err
+		}
+		if parent != target || !repo.isAncestor(ctx, base, parent) {
+			return nil, errors.New("resume commit parent must fast-forward the published task tip to the current integration target")
+		}
+		req.ExpectedRemoteCommit = base
 	}
 	if prefs.Mode == CommitAndPush {
-		ref, e := repo.publishSubmission(ctx, up, commit, taskID, files, req.NoRebase)
+		ref, e := repo.publishSubmission(ctx, up, commit, taskID, files, req.NoRebase, req.ExpectedRemoteCommit)
 		if e != nil {
 			return nil, e
 		}
@@ -396,14 +410,21 @@ func cleanEnv() []string {
 func (r *repo) run(ctx context.Context, args ...string) ([]byte, error) {
 	c := r.command(ctx, args...)
 	var out bytes.Buffer
+	var stderr bytes.Buffer
 	c.Stdout = &out
 	c.Stderr = io.Discard
+	if gitCommandName(args) == "add" {
+		c.Stderr = &stderr
+	}
 	if err := c.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		name := "git " + gitCommandName(args)
 		if exit, ok := err.(*exec.ExitError); ok {
+			if detail := strings.TrimSpace(stderr.String()); detail != "" {
+				return nil, fmt.Errorf("%s failed (exit status %d): %s", name, exit.ExitCode(), detail)
+			}
 			return nil, fmt.Errorf("%s failed (exit status %d)", name, exit.ExitCode())
 		}
 		return nil, fmt.Errorf("cannot run %s", name)
@@ -434,6 +455,30 @@ func (r *repo) gitRaw(ctx context.Context, args ...string) ([]byte, error) {
 func (r *repo) gitPaths(ctx context.Context, args []string, files []string) (string, error) {
 	out, err := r.gitPathsRaw(ctx, args, files)
 	return strings.TrimSpace(string(out)), err
+}
+
+func (r *repo) stagePaths(ctx context.Context, files []string) error {
+	deleted, err := r.gitRaw(ctx, "diff", "--cached", "--name-only", "--relative", "--no-renames", "--diff-filter=D", "-z")
+	if err != nil {
+		return err
+	}
+	stagedDeletions := nulSet(deleted)
+	paths := make([]string, 0, len(files))
+	for _, path := range files {
+		// git add rejects a path already removed from both the index and disk.
+		// A recreated file must still be added, including a dangling symlink.
+		if stagedDeletions[path] {
+			if _, err := os.Lstat(filepath.Join(r.root, path)); os.IsNotExist(err) {
+				continue
+			}
+		}
+		paths = append(paths, path)
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	_, err = r.gitPaths(ctx, []string{"add", "--all"}, paths)
+	return err
 }
 
 func (r *repo) gitPathsRaw(ctx context.Context, args []string, files []string) ([]byte, error) {
@@ -574,11 +619,21 @@ func (r *repo) isAncestor(ctx context.Context, a, b string) bool {
 	return e == nil
 }
 
-func (r *repo) publishSubmission(ctx context.Context, u upstream, commit, taskID string, files []string, noRebase bool) (string, error) {
+func (r *repo) publishSubmission(ctx context.Context, u upstream, commit, taskID string, files []string, noRebase bool, expected string) (string, error) {
 	if !noRebase {
 		return r.publish(ctx, u, commit, taskID, files)
 	}
-	if _, err := r.git(ctx, "push", "--", u.remote, commit+":"+u.merge); err != nil {
+	args := []string{"push"}
+	if expected != "" {
+		// The lease also rejects a concurrent advance already contained in
+		// commit. The ancestry check keeps this a fast-forward publication.
+		if !r.isAncestor(ctx, expected, commit) {
+			return "", fmt.Errorf("commit %s does not contain the expected remote tip; it was not pushed", commit)
+		}
+		args = append(args, "--force-with-lease="+u.merge+":"+expected)
+	}
+	args = append(args, "--", u.remote, commit+":"+u.merge)
+	if _, err := r.git(ctx, args...); err != nil {
 		return "", fmt.Errorf("commit %s is kept locally and was not pushed: %w", commit, err)
 	}
 	return commit, nil
@@ -779,7 +834,7 @@ func (r *repo) buildAndPushPR(ctx context.Context, u upstream, files []string, m
 	if _, e = stage.git(ctx, "read-tree", base); e != nil {
 		return PullRequest{}, e
 	}
-	if _, e = stage.gitPaths(ctx, []string{"add", "--all"}, files); e != nil {
+	if e = stage.stagePaths(ctx, files); e != nil {
 		return PullRequest{}, e
 	}
 	tree, e := stage.git(ctx, "write-tree")
