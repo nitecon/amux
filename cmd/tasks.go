@@ -16,7 +16,7 @@ import (
 func tasksCommand() *cli.Command {
 	// Each subcommand gets its own flag value.
 	project := func() cli.Flag {
-		return &cli.StringFlag{Name: "project", Usage: "Gateway project (defaults to the Amux-owned checkout containing the working directory)"}
+		return &cli.StringFlag{Name: "project", Usage: "Gateway project (defaults to AMUX_GATEWAY_PROJECT, then the Amux-owned checkout or task worktree containing the working directory)"}
 	}
 	// action checks the operand count, opens the configured gateway, and
 	// resolves the project unless the subcommand spans projects.
