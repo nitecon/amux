@@ -40,8 +40,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 
-	if len(os.Args) > 1 && ((os.Getenv("AMUX_MCP_PROCESS_TEST") == "1" && os.Args[1] == "mcp") ||
-		(os.Getenv("AMUX_MESSAGES_CLI_PROCESS_TEST") == "1" && os.Args[1] == "messages")) {
+	if len(os.Args) > 1 && os.Getenv("AMUX_MCP_PROCESS_TEST") == "1" && os.Args[1] == "mcp" {
 		if err := run(context.Background(), os.Args[1:], os.Stdout, os.Stderr, os.Getenv); err != nil {
 			fmt.Fprintln(os.Stderr, "amux:", err)
 			os.Exit(1)

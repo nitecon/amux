@@ -10,13 +10,13 @@ import (
 	"github.com/nitecon/amux/worksubmission"
 )
 
-func TestWorkSubmissionPreferencesCommandWritesOnlyWhenSetIsRequested(t *testing.T) {
+func TestWorkSubmissionPreferencesUpdateWritesBothFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "prefs.json")
 	if _, err := worksubmission.LoadPreferences(path); err != nil {
 		t.Fatal(err)
 	}
-	var output strings.Builder
-	if err := runWorkSubmissionSettings([]string{"--work-preferences", path, "set", "--mode", "pull_request", "--branch-prefix", "review/"}, &output, &output, func(string) string { return "" }); err != nil {
+	mode, prefix := worksubmission.PullRequestMode, "review/"
+	if _, err := worksubmission.UpdatePreferences(path, worksubmission.PreferencesChange{Mode: &mode, BranchPrefix: &prefix}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := worksubmission.LoadPreferences(path)
@@ -28,9 +28,14 @@ func TestWorkSubmissionPreferencesCommandWritesOnlyWhenSetIsRequested(t *testing
 func TestWorkSubmissionPreferencesConcurrentDisjointSetsKeepBothFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "prefs.json")
 	const count = 30
-	run := func(args ...string) error {
-		var output strings.Builder
-		return runWorkSubmissionSettings(append([]string{"--work-preferences", path, "set"}, args...), &output, &output, func(string) string { return "" })
+	setMode := func(mode string) error {
+		selected := worksubmission.Mode(mode)
+		_, err := worksubmission.UpdatePreferences(path, worksubmission.PreferencesChange{Mode: &selected})
+		return err
+	}
+	setPrefix := func(prefix string) error {
+		_, err := worksubmission.UpdatePreferences(path, worksubmission.PreferencesChange{BranchPrefix: &prefix})
+		return err
 	}
 	errs := make(chan error, 2)
 	go func() {
@@ -39,7 +44,7 @@ func TestWorkSubmissionPreferencesConcurrentDisjointSetsKeepBothFields(t *testin
 			if i%2 == 1 {
 				mode = "pull_request"
 			}
-			if err := run("--mode", mode); err != nil {
+			if err := setMode(mode); err != nil {
 				errs <- err
 				return
 			}
@@ -48,7 +53,7 @@ func TestWorkSubmissionPreferencesConcurrentDisjointSetsKeepBothFields(t *testin
 	}()
 	go func() {
 		for i := range count {
-			if err := run("--branch-prefix", fmt.Sprintf("p%d/", i)); err != nil {
+			if err := setPrefix(fmt.Sprintf("p%d/", i)); err != nil {
 				errs <- err
 				return
 			}
@@ -66,30 +71,7 @@ func TestWorkSubmissionPreferencesConcurrentDisjointSetsKeepBothFields(t *testin
 	}
 }
 
-func TestWorkSubmissionHelpIsAvailableWithoutServerOrPreferences(t *testing.T) {
-	for _, test := range []struct {
-		name string
-		args []string
-		want []string
-	}{
-		{"alias", []string{"submit-work", "--help"}, []string{"usage: amux submit-work", "--server", "--directory", "paths-file"}},
-		{"settings", []string{"work-submission", "--help"}, []string{"usage: amux work-submission", "--work-preferences", "--mode", "--branch-prefix"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			var stdout, stderr strings.Builder
-			if err := run(context.Background(), test.args, &stdout, &stderr, func(string) string { return "" }); err != nil {
-				t.Fatalf("help returned an error: %v", err)
-			}
-			if stdout.Len() != 0 {
-				t.Fatalf("help polluted stdout: %q", stdout.String())
-			}
-			for _, want := range test.want {
-				if !strings.Contains(stderr.String(), want) {
-					t.Fatalf("help output %q omitted %q", stderr.String(), want)
-				}
-			}
-		})
-	}
+func TestTaskSubmitWorkHelpIsAvailableWithoutServerOrPreferences(t *testing.T) {
 	var stdout, stderr strings.Builder
 	if err := runTasks(context.Background(), []string{"submit-work", "--help"}, &stdout, &stderr, func(string) string { return "" }); err != nil {
 		t.Fatalf("task submit-work help returned an error: %v", err)

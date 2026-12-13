@@ -10,7 +10,10 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
+	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worksubmission"
 )
 
 func TestEnrolledProfileConsoleCommands(t *testing.T) {
@@ -48,13 +51,12 @@ func TestEnrolledProfileConsoleCommands(t *testing.T) {
 
 	output.Reset()
 	stderr.Reset()
-	if err := runMessages(ctx, []string{"--project", "demo", "--enrolled-profile", manifest, "list"}, &output, &stderr, func(name string) string {
-		if name == "AMUX_GATEWAY_URL" {
-			return ""
-		}
-		return getenv(name)
-	}); err != nil {
-		t.Fatalf("messages list through enrolled profile: %v (%s)", err, stderr.String())
+	client, _, err := gatewayclient.NewForProfile("", manifest, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ListProjectMessageThreads(ctx, "demo", gatewayclient.ProjectMessageListQuery{State: "all"}); err != nil {
+		t.Fatalf("messages list through enrolled profile: %v", err)
 	}
 
 	ghDir := t.TempDir()
@@ -78,13 +80,10 @@ func TestEnrolledProfileConsoleCommands(t *testing.T) {
 	if out, err := exec.Command("git", "init", repo).CombinedOutput(); err != nil {
 		t.Fatalf("init fixture checkout: %v: %s", err, out)
 	}
-	output.Reset()
-	stderr.Reset()
-	err = runSubmitWorkAlias(ctx, []string{
-		"--enrolled-profile", manifest, "--project", "demo", "--directory", repo,
-		"--session", uuid.NewString(), "--instance", uuid.NewString(), "--provider", "codex", "--os", "linux",
-		uuid.NewString(), "fixture submission",
-	}, &output, &stderr, getenv)
+	_, err = worksubmission.SubmitTask(ctx, client, worksubmission.Input{
+		Project: "demo", Root: repo, TaskID: uuid.NewString(), Message: "fixture submission",
+		Origin: &agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"},
+	}, "")
 	if err == nil || !strings.Contains(err.Error(), "verify task ownership before reading paths") || !strings.Contains(err.Error(), "HTTP 404") {
 		t.Fatalf("submit-work did not reach enrolled task ownership verification: %v", err)
 	}

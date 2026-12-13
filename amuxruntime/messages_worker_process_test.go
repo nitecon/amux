@@ -14,6 +14,8 @@ import (
 	"time"
 
 	server "github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
+	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -40,7 +42,7 @@ func TestNativeMessagesWorkerCLIHelper(t *testing.T) {
 		fmt.Fprintln(os.Stderr, "native worker message fixture is missing project or body")
 		os.Exit(1)
 	}
-	if err := run(context.Background(), []string{"messages", "--project", project, "send", body}, os.Stdout, os.Stderr, os.Getenv); err != nil {
+	if err := sendNativeWorkerMessage(project, body); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -219,4 +221,22 @@ func TestNativeWorkerMessagesSendUsesSavedRunIdentityEnvironment(t *testing.T) {
 			t.Errorf("message request header %s=%q, want saved run value", name, got)
 		}
 	}
+}
+
+// sendNativeWorkerMessage publishes through the gateway client with the
+// identity and credentials the worker gave the provider environment.
+func sendNativeWorkerMessage(project, body string) error {
+	origin, err := agent.NormalizeOrigin(&agent.Origin{
+		SessionID: os.Getenv("AMUX_AGENT_SESSION_ID"), InstanceID: os.Getenv("AMUX_AGENT_INSTANCE_ID"),
+		Provider: os.Getenv("AMUX_AGENT_PROVIDER"), OS: os.Getenv("AMUX_AGENT_OS"),
+	})
+	if err != nil {
+		return err
+	}
+	client, err := gatewayclient.New(os.Getenv("AMUX_GATEWAY_URL"), os.Getenv(os.Getenv("AMUX_GATEWAY_API_KEY_ENV")), nil)
+	if err != nil {
+		return err
+	}
+	_, err = client.SendProjectMessage(context.Background(), project, gatewayclient.ProjectMessageInput{Body: &body}, *origin)
+	return err
 }
