@@ -88,8 +88,10 @@ func pinTaskCheckout(ctx context.Context, tx *sql.Tx, taskID, commit, branch str
 const retiredSubmissionReviewReason = "review was closed by amux because its source task left code review (reopened, cancelled, completed or integrated); no verdict is needed, stop work on this review"
 
 func retireSubmissionReviews(ctx context.Context, tx *sql.Tx, task *Task) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM tasks WHERE status NOT IN ('cancelled','done')
- AND id IN (SELECT review_task_id FROM task_reviews WHERE source_task_id=? AND stage='submission')`, task.ID)
+	rows, err := tx.QueryContext(ctx, `UPDATE tasks SET status='done',done_at=?1,updated_at=MAX(updated_at+1,?1),
+ started_at=NULL,owner_origin_json=NULL,owner_agent_id=NULL,review_action=NULL
+ WHERE status NOT IN ('cancelled','done') AND id IN (SELECT review_task_id FROM task_reviews WHERE source_task_id=?2 AND stage='submission')
+ RETURNING id`, time.Now().UnixMilli(), task.ID)
 	if err != nil {
 		return err
 	}
@@ -104,11 +106,6 @@ func retireSubmissionReviews(ctx context.Context, tx *sql.Tx, task *Task) error 
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status='done',done_at=?1,updated_at=MAX(updated_at+1,?1),
- started_at=NULL,owner_origin_json=NULL,owner_agent_id=NULL,review_action=NULL
- WHERE status NOT IN ('cancelled','done') AND id IN (SELECT review_task_id FROM task_reviews WHERE source_task_id=?2 AND stage='submission')`, time.Now().UnixMilli(), task.ID); err != nil {
 		return err
 	}
 	for _, id := range retired {
