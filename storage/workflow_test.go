@@ -130,6 +130,15 @@ func TestPriorReviewerRemainsEligibleForNextReviewRound(t *testing.T) {
 	ctx := context.Background()
 	owner := taskActor()
 	task := makeTask(t, s, owner)
+	// A prior owner handed the work back; ownership history must keep it excluded.
+	helper := *owner
+	helper.SessionID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	for _, origin := range []*agent.Origin{&helper, owner} {
+		raw, _ := json.Marshal(origin)
+		if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET owner_agent_id=?,owner_origin_json=? WHERE id=?", origin.SessionID, string(raw), task.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{Status: "done", Changeset: json.RawMessage(`["main.go"]`)}, owner); err != nil {
 		t.Fatal(err)
 	}
@@ -140,16 +149,21 @@ func TestPriorReviewerRemainsEligibleForNextReviewRound(t *testing.T) {
 	reviewer := *owner
 	reviewer.SessionID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	reviewer.Provider = "claude"
-	helper := *owner
-	helper.SessionID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
-	if _, err := s.AddTaskComment(ctx, "tasks", first[0].ID, "reviewer", "agent", "Reviewing", nil, &reviewer); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddTaskComment(ctx, "tasks", task.ID, "reviewer", "agent", "Reviewed published commit 088b5ea", nil, &reviewer); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddTaskComment(ctx, "tasks", task.ID, "helper", "agent", "Implemented part of the work", nil, &helper); err != nil {
-		t.Fatal(err)
+	bystander := *owner
+	bystander.SessionID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+	for _, c := range []struct {
+		taskID string
+		origin *agent.Origin
+		body   string
+	}{
+		{first[0].ID, &reviewer, "Reviewing"},
+		{task.ID, &reviewer, "Reviewed published commit 088b5ea"},
+		{first[0].ID, &helper, "Answering the reviewer about my change"},
+		{task.ID, &bystander, "Is this still needed?"},
+	} {
+		if _, err := s.AddTaskComment(ctx, "tasks", c.taskID, "agent", "agent", c.body, nil, c.origin); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET done_at=done_at+1 WHERE id=?", task.ID); err != nil {
 		t.Fatal(err)
@@ -159,7 +173,8 @@ func TestPriorReviewerRemainsEligibleForNextReviewRound(t *testing.T) {
 		t.Fatalf("second round %+v, %v", second, err)
 	}
 	for _, review := range second {
-		if hasLabel(review.Labels, "review-exclude:"+reviewer.SessionID) || !hasLabel(review.Labels, "review-exclude:"+helper.SessionID) || !hasLabel(review.Labels, "review-exclude:"+owner.SessionID) {
+		if hasLabel(review.Labels, "review-exclude:"+reviewer.SessionID) || hasLabel(review.Labels, "review-exclude:"+bystander.SessionID) ||
+			!hasLabel(review.Labels, "review-exclude:"+helper.SessionID) || !hasLabel(review.Labels, "review-exclude:"+owner.SessionID) {
 			t.Fatalf("second-round exclusions %+v", review.Labels)
 		}
 	}

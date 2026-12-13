@@ -82,15 +82,12 @@ func enqueueReviewStages(ctx context.Context, tx *sql.Tx, source *Task, cycle in
 			preferred = oppositeReviewProvider(*provider)
 		}
 	}
-	// Commenters on the source count as contributors, except sessions that
-	// only reviewed it: owning or commenting on an earlier review of this
-	// source marks review-only participation, which must not exhaust reviewers.
-	rows, err := tx.QueryContext(ctx, `SELECT c.session FROM (SELECT json_extract(origin_json,'$.session_id') AS session,created_at FROM task_comments
-		WHERE task_id=?1 AND author_type='agent' AND json_extract(origin_json,'$.session_id') IS NOT NULL) c
-		WHERE NOT EXISTS(SELECT 1 FROM task_reviews r JOIN tasks rt ON rt.id=r.review_task_id WHERE r.source_task_id=?1
-			AND (rt.owner_agent_id=c.session OR json_extract(rt.owner_origin_json,'$.session_id')=c.session
-			OR EXISTS(SELECT 1 FROM task_comments rc WHERE rc.task_id=rt.id AND json_extract(rc.origin_json,'$.session_id')=c.session)))
-		ORDER BY c.created_at`, source.ID)
+	// Contributors are every session that ever owned the source: only an owner
+	// can author or submit its work, and ownership history survives handoffs.
+	// Commenting alone, such as a prior reviewer's findings, does not count.
+	rows, err := tx.QueryContext(ctx, `SELECT json_extract(task_json,'$.owner_origin.session_id') FROM task_events
+		WHERE project_ident=? AND kind IN('task_created','task_assigned') AND json_valid(task_json)
+		AND json_extract(task_json,'$.id')=? AND json_extract(task_json,'$.owner_origin.session_id') IS NOT NULL ORDER BY id`, source.ProjectIdent, source.ID)
 	if err != nil {
 		return nil, err
 	}
