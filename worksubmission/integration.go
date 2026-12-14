@@ -340,7 +340,8 @@ func ReconcileExternalIntegrations(ctx context.Context, client *gatewayclient.Cl
 	var failures []error
 	for _, candidate := range candidates {
 		if candidate.Repository != identity.Upstream {
-			return fmt.Errorf("checkout does not match repository %s", candidate.Repository)
+			failures = append(failures, fmt.Errorf("task %s: checkout does not match repository %s", candidate.TaskID, candidate.Repository))
+			continue
 		}
 		tip, fetched := tips[candidate.Target]
 		if !fetched {
