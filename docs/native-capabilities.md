@@ -248,7 +248,9 @@ whose provider instance was rotated writes through it. The check runs again
 inside the write transaction, so an execution that loses its conversation
 after the request was admitted cannot commit. The writer is recorded in `source_agent_id`: the
 agent ID that `agent_identity` reports, or `user` for the human caller, with
-the machine name in `source_hostname`. A store, update, forget, OKF write,
+the machine name in `source_hostname`. A bound caller whose session is not
+registered, on an unenrolled (API-key) connection, is recorded by its session
+ID, and `--agent` then matches that session ID. A store, update, forget, OKF write,
 copy, move, or an import that creates or changes a record, records its caller;
 previews and unchanged retries record nothing. Reads carry the caller, record
 nothing and are not subject to the write check. On an enrolled gateway every

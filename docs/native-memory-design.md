@@ -124,9 +124,11 @@ time with an ID tie breaker, and neither increments access counts. They read
 one scope: the project given by `--project`, otherwise the bound worker's
 project, otherwise the project of the Amux-owned checkout containing the
 working directory; from any other directory they fail and name these options.
-`--scope global` reads the global scope instead and rejects `--project`. The
-legacy `--agent` filter remains unavailable until its
-descriptive source field is mapped separately from gateway source attribution.
+`--scope global` reads the global scope instead and rejects `--project`. Both
+accept `--agent` to match the recorded writer (`source_agent_id`, or `user`)
+or the descriptive agent; records written before callers were recorded match
+only by descriptive agent (see the memory `list` and `recall` paragraph in
+[native-capabilities.md](native-capabilities.md)).
 
 Imported structured memories can be edited when their complete current
 snapshot matches the canonical record and OKF envelope. The write carries the
