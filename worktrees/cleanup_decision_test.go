@@ -333,3 +333,55 @@ func TestCleanupRetriesQuestionResolutionAfterRemoval(t *testing.T) {
 		t.Fatalf("questions asked after recovery: %v", asked)
 	}
 }
+
+// A marker that cannot be read keeps the worktree, so the IDs it holds are not
+// lost; once it is readable again, removal resolves exactly that question.
+func TestCleanupKeepsWorktreeWhenQuestionMarkerIsUnreadable(t *testing.T) {
+	ctx := context.Background()
+	project, root, path := managedFixture(t, taskOne)
+	commitFile(t, path, "local", "only here", "unpublished work")
+	client, questions := closedTaskGateway(t)
+	options := runningUnrelatedTask(client, root)
+	if err := worktrees.New(project).Cleanup(ctx, options); err != nil {
+		t.Fatal(err)
+	}
+	if asked := questions.asked(); len(asked) != 1 {
+		t.Fatalf("questions asked: %v, want one", asked)
+	}
+	marker := strings.TrimSpace(runGitTest(t, path, "rev-parse", "--path-format=absolute", "--git-path", "amux-cleanup-question"))
+	if err := os.Chmod(marker, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(marker, 0600) })
+	if _, err := os.ReadFile(marker); err == nil {
+		t.Skip("file permissions do not restrict this user")
+	}
+
+	runGitTest(t, path, "push", "origin", "amux/"+taskOne)
+	if err := worktrees.New(project).Cleanup(ctx, options); err == nil {
+		t.Fatal("cleanup reported success with an unreadable question marker")
+	}
+	if !exists(path) {
+		t.Fatal("worktree was removed although its question marker could not be read")
+	}
+	if resolved := questions.resolutions(); len(resolved) != 0 {
+		t.Fatalf("resolved with an unreadable marker: %v", resolved)
+	}
+
+	if err := os.Chmod(marker, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := worktrees.New(project).Cleanup(ctx, options); err != nil {
+		t.Fatal(err)
+	}
+	if exists(path) {
+		t.Fatal("worktree was kept after its marker became readable")
+	}
+	want := taskOne + "/" + questions.ids[0]
+	if resolved := questions.resolutions(); len(resolved) != 1 || resolved[0] != want {
+		t.Fatalf("resolved questions %v, want [%s]", resolved, want)
+	}
+	if asked := questions.asked(); len(asked) != 1 {
+		t.Fatalf("questions asked: %v, want still one", asked)
+	}
+}

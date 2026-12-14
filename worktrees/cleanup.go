@@ -266,7 +266,12 @@ func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions,
 	if reason == "" {
 		// Record the questions asked about this worktree outside its Git
 		// directory before removal deletes the marker that lists them.
-		pending, err := w.recordPendingResolution(ctx, options.Project, task.ID, path, askedCleanupQuestions(ctx, path))
+		// An unreadable marker keeps the worktree so its IDs are not lost.
+		asked, err := askedCleanupQuestions(ctx, path)
+		if err != nil {
+			return false, "", err
+		}
+		pending, err := w.recordPendingResolution(ctx, options.Project, task.ID, path, asked)
 		if err != nil {
 			return false, "", err
 		}
@@ -375,7 +380,10 @@ func askCleanupQuestion(ctx context.Context, options CleanupOptions, task storag
 	}
 	fingerprint := sha256.Sum256([]byte(head + "\n" + reason))
 	encoded := hex.EncodeToString(fingerprint[:])
-	previous, asked := readCleanupMarker(marker)
+	previous, asked, err := readCleanupMarker(marker)
+	if err != nil {
+		return err
+	}
 	if previous == encoded {
 		return nil
 	}
@@ -401,11 +409,15 @@ func cleanupQuestionMarker(ctx context.Context, path string) (string, error) {
 }
 
 // readCleanupMarker returns the asked-state fingerprint and the IDs of the
-// questions asked about the worktree.
-func readCleanupMarker(marker string) (string, []string) {
+// questions asked about the worktree. Only a missing marker means nothing was
+// asked; any other read failure is returned.
+func readCleanupMarker(marker string) (string, []string, error) {
 	content, err := os.ReadFile(marker)
+	if os.IsNotExist(err) {
+		return "", nil, nil
+	}
 	if err != nil {
-		return "", nil
+		return "", nil, err
 	}
 	lines := strings.Split(strings.TrimSpace(string(content)), "\n")
 	var ids []string
@@ -414,18 +426,18 @@ func readCleanupMarker(marker string) (string, []string) {
 			ids = append(ids, line)
 		}
 	}
-	return lines[0], ids
+	return lines[0], ids, nil
 }
 
 // askedCleanupQuestions lists the IDs of the cleanup questions asked about a
 // worktree. Read it before removal, which deletes the worktree's Git directory.
-func askedCleanupQuestions(ctx context.Context, path string) []string {
+func askedCleanupQuestions(ctx context.Context, path string) ([]string, error) {
 	marker, err := cleanupQuestionMarker(ctx, path)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	_, ids := readCleanupMarker(marker)
-	return ids
+	_, ids, err := readCleanupMarker(marker)
+	return ids, err
 }
 
 func validQuestionID(value string) bool {
