@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -159,11 +160,17 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 		return receipt, fmt.Errorf("list at least one changed path to submit")
 	}
 	var submission *storage.TaskSubmission
-	expectedRemoteCommit := ""
+	expectedRemoteCommit, createBranch := "", false
+	var startBranches []string
 	if repository != nil {
+		// Reviews and integration evaluations keep their branch local until
+		// their first submission creates it.
+		if task.Submission == nil && !binding.LargeRepository && (task.IntegrationEvaluation || slices.Contains(task.Labels, "task-review")) {
+			startBranches = []string{binding.BaseBranch, binding.IntegrationTarget}
+		}
 		if input.ResumeCommit == "" {
 			var err error
-			expectedRemoteCommit, err = repository.verifySubmissionBase(ctx, binding)
+			expectedRemoteCommit, createBranch, err = repository.verifySubmissionBase(ctx, binding, startBranches)
 			if err != nil {
 				return receipt, err
 			}
@@ -173,7 +180,7 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 		preferences.Mode = CommitAndPush
 		submission = &storage.TaskSubmission{Remote: binding.Remote, Branch: binding.Branch, Target: binding.IntegrationTarget, Large: binding.LargeRepository}
 	}
-	request := Request{Root: root, TaskID: taskID, Message: input.Message, Paths: paths, NoRebase: binding != nil, ExpectedRemoteCommit: expectedRemoteCommit}
+	request := Request{Root: root, TaskID: taskID, Message: input.Message, Paths: paths, NoRebase: binding != nil, ExpectedRemoteCommit: expectedRemoteCommit, StartBranches: startBranches, CreateBranch: createBranch}
 	if binding != nil {
 		request.IntegrationTarget = binding.IntegrationTarget
 	}

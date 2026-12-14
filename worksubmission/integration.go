@@ -125,16 +125,6 @@ func (r *repo) fetchBranch(ctx context.Context, remote, branch string) (string, 
 	return commit, nil
 }
 
-// branchAbsent reports that the remote has never advertised the branch to this
-// checkout: no ref on the remote and no tracking ref left from an earlier one.
-func (r *repo) branchAbsent(ctx context.Context, remote, branch string) (bool, error) {
-	if _, err := r.git(ctx, "rev-parse", "--verify", "--quiet", "refs/remotes/"+remote+"/"+branch); err == nil {
-		return false, nil
-	}
-	advertised, err := r.git(ctx, "ls-remote", "--refs", "--", remote, "refs/heads/"+branch)
-	return advertised == "", err
-}
-
 func (r *repo) verifyPublished(ctx context.Context, remote, branch, commit string, exact bool) error {
 	tip, err := r.fetchBranch(ctx, remote, branch)
 	if err != nil {
@@ -146,40 +136,54 @@ func (r *repo) verifyPublished(ctx context.Context, remote, branch, commit strin
 	return nil
 }
 
-// A task may advance to the current integration target before its changes are
-// committed. Only that published tip is allowed beyond the known task tip.
-func (r *repo) verifySubmissionBase(ctx context.Context, binding *storage.TaskCheckoutBinding) (string, error) {
-	head, err := r.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+// unpublishedStart verifies that the remote lacks the task branch and that
+// commit is on one of the branches a deferred checkout may start from.
+func (r *repo) unpublishedStart(ctx context.Context, remote, branch, commit string, starts []string) error {
+	advertised, err := r.git(ctx, "ls-remote", "--refs", "--", remote, "refs/heads/"+branch)
 	if err != nil {
-		return "", err
+		return err
 	}
-	expected, err := r.git(ctx, "rev-parse", "--verify", "@{upstream}^{commit}")
-	if err != nil {
-		// A review or integration evaluation keeps its branch local until this
-		// first submission. It may only start from a commit origin already has.
-		if absent, absentErr := r.branchAbsent(ctx, binding.Remote, binding.Branch); absentErr != nil || !absent {
-			return "", err
-		}
-		for _, branch := range []string{binding.BaseBranch, binding.IntegrationTarget} {
-			if branch != "" && r.verifyPublished(ctx, binding.Remote, branch, head, false) == nil {
-				return "", nil
+	if advertised == "" {
+		for _, start := range starts {
+			if start != "" && r.verifyPublished(ctx, remote, start, commit, false) == nil {
+				return nil
 			}
 		}
-		return "", errors.New("submission HEAD must be published before the task branch is created")
+	}
+	return errors.New("the task branch can only be created from a commit its base branch has published")
+}
+
+// A task may advance to the current integration target before its changes are
+// committed. Only that published tip is allowed beyond the known task tip.
+// starts lists the branches a checkout whose publication was deferred may
+// begin from; create reports that this submission publishes the task branch.
+func (r *repo) verifySubmissionBase(ctx context.Context, binding *storage.TaskCheckoutBinding, starts []string) (expected string, create bool, err error) {
+	head, err := r.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return "", false, err
+	}
+	expected, err = r.git(ctx, "rev-parse", "--verify", "@{upstream}^{commit}")
+	if err != nil {
+		if len(starts) == 0 {
+			return "", false, err
+		}
+		// A review or integration evaluation keeps its branch local until this
+		// first submission. It may only start from a commit origin already has.
+		return "", true, r.unpublishedStart(ctx, binding.Remote, binding.Branch, head, starts)
 	}
 	if err := r.verifyPublished(ctx, binding.Remote, binding.Branch, expected, true); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if head != expected {
 		target, err := r.fetchBranch(ctx, binding.Remote, binding.IntegrationTarget)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		if head != target || !r.isAncestor(ctx, expected, head) {
-			return "", errors.New("submission HEAD must match the published task tip or fast-forward it to the current integration target")
+			return "", false, errors.New("submission HEAD must match the published task tip or fast-forward it to the current integration target")
 		}
 	}
-	return expected, nil
+	return expected, false, nil
 }
 
 func integrateTask(ctx context.Context, client *gatewayclient.Client, input Input, task storage.Task, binding *storage.TaskCheckoutBinding, repository *repo, preferPR bool) (Receipt, error) {
