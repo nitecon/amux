@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -349,14 +350,22 @@ func runGitTest(t *testing.T, dir string, args ...string) string {
 }
 
 func TestCleanupNamesStalledWorktreeAndFinishesTheRest(t *testing.T) {
-	for _, stall := range []struct{ match, operation string }{
-		{"ls-files", "git ls-files"},                               // slow walk of a large ignored target/ directory
-		{"ls-remote", "git ls-remote"},                             // unreachable remote while checking recovery
-		{"fetch", "git fetch"},                                     // stalled transfer while checking recovery
-		{"--absolute-git-dir", "git rev-parse --absolute-git-dir"}, // identification of the managed worktree
+	if runtime.GOOS == "windows" {
+		t.Skip("the injected Git wrapper is a POSIX shell script")
+	}
+	const hang, fatal = "exec sleep 60", "echo fatal: injected >&2; exit 128"
+	for _, stall := range []struct{ name, match, action, operation string }{
+		{"ls-files", "ls-files ", hang, "git ls-files"},                                // slow walk of a large ignored target/ directory
+		{"ls-remote", "ls-remote ", hang, "git ls-remote"},                             // unreachable remote while checking recovery
+		{"fetch", "fetch ", hang, "git fetch"},                                         // stalled transfer while checking recovery
+		{"config", "config --get branch.", hang, "git config --get branch."},           // stalled upstream read
+		{"merge-base", "merge-base ", hang, "git merge-base --is-ancestor"},            // stalled ancestry check
+		{"merge-base-fatal", "merge-base ", fatal, "git merge-base --is-ancestor"},     // ancestry check that cannot run
+		{"rev-parse", "--absolute-git-dir ", hang, "git rev-parse --absolute-git-dir"}, // identification of the managed worktree
 	} {
-		t.Run(stall.match, func(t *testing.T) {
-			restore := worktrees.SetWorktreeTimeoutForTest(time.Second)
+		t.Run(stall.name, func(t *testing.T) {
+			// Long enough for healthy Git on loaded CI; the stall never finishes.
+			restore := worktrees.SetWorktreeTimeoutForTest(5 * time.Second)
 			defer restore()
 			const count = 12
 			project, root, first := managedFixture(t, taskOne)
@@ -373,7 +382,7 @@ func TestCleanupNamesStalledWorktreeAndFinishesTheRest(t *testing.T) {
 				paths = append(paths, path)
 			}
 			stalled := paths[1] // sorts before most others, so a pass-wide stall would starve them
-			slowGit(t, stalled, stall.match)
+			slowGit(t, stalled, stall.match, stall.action)
 			client := testGateway(t, func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasSuffix(r.URL.Path, "/subtasks") {
 					_, _ = w.Write([]byte("[]"))
@@ -405,9 +414,9 @@ func TestCleanupNamesStalledWorktreeAndFinishesTheRest(t *testing.T) {
 	}
 }
 
-// slowGit puts a git wrapper first on PATH that hangs the named operation in
-// one worktree, like git on a large ignored target/ directory.
-func slowGit(t *testing.T, directory, operation string) {
+// slowGit puts a git wrapper first on PATH that runs action instead of Git for
+// calls in one worktree whose arguments contain match.
+func slowGit(t *testing.T, directory, match, action string) {
 	t.Helper()
 	real, err := exec.LookPath("git")
 	if err != nil {
@@ -415,9 +424,9 @@ func slowGit(t *testing.T, directory, operation string) {
 	}
 	bin := t.TempDir()
 	script := fmt.Sprintf(`#!/bin/sh
-case " $* " in *" %s "*" %s "*) exec sleep 60;; esac
+case " $* " in *" %s "*"%s"*) %s;; esac
 exec %q "$@"
-`, directory, operation, real)
+`, directory, match, action, real)
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}

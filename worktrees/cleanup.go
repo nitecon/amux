@@ -385,8 +385,7 @@ func (w *Worktrees) verifiedMergedTarget(ctx context.Context, task storage.Task,
 		ref := "refs/heads/" + branch
 		if _, err := cleanupGit(ctx, w.directory, "ls-remote", "--exit-code", "--refs", "origin", ref); err != nil {
 			// Exit status 2 means the branch is absent; anything else is a failed lookup.
-			var exit *exec.ExitError
-			if errors.As(err, &exit) && exit.ExitCode() == 2 {
+			if gitExited(err, 2) {
 				continue
 			}
 			return err
@@ -395,8 +394,13 @@ func (w *Worktrees) verifiedMergedTarget(ctx context.Context, task storage.Task,
 		if _, err := cleanupGit(ctx, w.directory, "fetch", "--no-tags", "origin", "+"+ref+":"+tracking); err != nil {
 			return err
 		}
-		if _, err := cleanupGit(ctx, w.directory, "merge-base", "--is-ancestor", task.MergedCommit, tracking); err == nil {
+		_, err := cleanupGit(ctx, w.directory, "merge-base", "--is-ancestor", task.MergedCommit, tracking)
+		if err == nil {
 			return nil
+		}
+		// Exit status 1 means not an ancestor; anything else is a failed check.
+		if !gitExited(err, 1) {
+			return err
 		}
 	}
 	return notRecoverable("recorded integration commit is not reachable from the live target or default branch")
@@ -495,13 +499,19 @@ func (w *Worktrees) recoverable(ctx context.Context, path string, task storage.T
 	if branch == "" {
 		return notRecoverable("task branch has no upstream")
 	}
-	// git config exits nonzero for a missing key; a deadline is caught by the caller.
+	// git config --get exits 1 for a missing key; anything else is a failed read.
 	remote, err := cleanupGit(ctx, path, "config", "--get", "branch."+branch+".remote")
-	if err != nil || remote == "" || remote == "." {
+	if err != nil && !gitExited(err, 1) {
+		return err
+	}
+	if remote == "" || remote == "." {
 		return notRecoverable("task branch has no remote upstream")
 	}
 	mergeRef, err := cleanupGit(ctx, path, "config", "--get", "branch."+branch+".merge")
-	if err != nil || !strings.HasPrefix(mergeRef, "refs/heads/") {
+	if err != nil && !gitExited(err, 1) {
+		return err
+	}
+	if !strings.HasPrefix(mergeRef, "refs/heads/") {
 		return notRecoverable("task branch has no remote merge ref")
 	}
 	remoteTip, err := cleanupGit(ctx, path, "ls-remote", "--refs", remote, mergeRef)
@@ -516,14 +526,28 @@ func (w *Worktrees) recoverable(ctx context.Context, path string, task storage.T
 	if _, err := cleanupGit(ctx, path, "fetch", "--no-tags", remote, "+"+mergeRef+":"+tracking); err != nil {
 		return err
 	}
+	// The fetch just wrote the tracking ref, so failing to read it is a failed operation.
 	trackingTip, err := cleanupGit(ctx, path, "rev-parse", "--verify", tracking)
-	if err != nil || trackingTip != sha {
+	if err != nil {
+		return err
+	}
+	if trackingTip != sha {
 		return notRecoverable("remote task branch moved during fetch")
 	}
+	// Exit status 1 means not an ancestor; anything else is a failed check.
 	if _, err := cleanupGit(ctx, path, "merge-base", "--is-ancestor", "HEAD", tracking); err != nil {
+		if !gitExited(err, 1) {
+			return err
+		}
 		return notRecoverable("task commits are not on the live remote branch")
 	}
 	return nil
+}
+
+// gitExited reports whether Git ran to completion with the documented status.
+func gitExited(err error, status int) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == status
 }
 
 func noGitOperation(ctx context.Context, path string) error {
