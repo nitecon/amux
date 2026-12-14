@@ -18,7 +18,7 @@ func packagingRun(ctx context.Context, root, sha, branch string) (CIRun, error) 
 	defer cancel()
 	for {
 		runs, err := readRepositoryCI(ctx, root, "nitecon/amux", sha)
-		if err != nil && !errors.Is(err, errNoCIRuns) {
+		if err != nil && !errors.Is(err, errNoCIRuns) && ctx.Err() == nil {
 			return CIRun{}, err
 		}
 		var latest CIRun
@@ -32,7 +32,8 @@ func packagingRun(ctx context.Context, root, sha, branch string) (CIRun, error) 
 		}
 		select {
 		case <-ctx.Done():
-			return CIRun{}, fmt.Errorf("packaging push run unavailable for %s on %s: %w", sha, branch, ctx.Err())
+			// GitHub reads the push trigger from the pushed branch, so a branch based on an older main never gets a run.
+			return CIRun{}, fmt.Errorf("no packaging push run for %s on %s; merge the current main into the task branch and resubmit so GitHub creates the push run: %w", sha, branch, ctx.Err())
 		case <-time.After(2 * time.Second):
 		}
 	}
