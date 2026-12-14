@@ -491,7 +491,9 @@ func (w *Worktrees) unpublishedReview(ctx context.Context, path string, task sto
 		return fmt.Errorf("task checkout binding has no required commit")
 	}
 	head, err := cleanupGit(ctx, path, "rev-parse", "--verify", "HEAD")
-	if err != nil || head != binding.RequiredCommit {
+	// An integration evaluation starts at the base branch tip, which may be
+	// ahead of the required commit; the origin check below still covers it.
+	if err != nil || head != binding.RequiredCommit && !task.IntegrationEvaluation {
 		return fmt.Errorf("worktree head is not the required commit")
 	}
 	if err := New(path).ValidatePushRepository(ctx, binding.Repository); err != nil {

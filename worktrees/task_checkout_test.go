@@ -209,7 +209,7 @@ func TestReviewUsesExactCommitOnSurvivingTarget(t *testing.T) {
 	}
 	request := TaskCheckoutRequest{
 		Path: path, Branch: "amux/" + filepath.Base(path), BaseBranch: "amux/retired",
-		BaseCommit: submitted, ExactBase: true, BaseFallback: "main",
+		BaseCommit: submitted, ExactBase: true, DeferPublication: true, BaseFallback: "main",
 	}
 	lease, err := New(directory).EnsureTaskCheckout(ctx, request)
 	if err != nil {
@@ -240,6 +240,96 @@ func TestReviewUsesExactCommitOnSurvivingTarget(t *testing.T) {
 			lease.Close()
 		}
 		t.Fatalf("large checkout reviewed an advanced HEAD: %v", err)
+	}
+}
+
+// An integration evaluation starts at the tip of a base branch origin already
+// has, so its branch stays local until work submission pushes a correction.
+func TestIntegrationEvaluationStaysLocalAtBaseTip(t *testing.T) {
+	ctx := t.Context()
+	origin, directory := t.TempDir(), t.TempDir()
+	fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
+	fixtureGit(t, directory, "init", "--initial-branch=main")
+	fixtureGit(t, directory, "remote", "add", "origin", origin)
+	commit := func(message string) string {
+		t.Helper()
+		fixtureGit(t, directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", message)
+		head, err := gitValue(ctx, directory, "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return head
+	}
+	integrated := commit("integrated")
+	started := commit("later")
+	fixtureGit(t, directory, "push", "origin", "main")
+	path, err := TaskWorktreePath(t.TempDir(), "demo", uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := TaskCheckoutRequest{
+		Path: path, Branch: "amux/" + filepath.Base(path), BaseBranch: "main",
+		BaseCommit: integrated, DeferPublication: true,
+	}
+	ensure := func(step, want string) {
+		t.Helper()
+		lease, err := New(directory).EnsureTaskCheckout(ctx, request)
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		lease.Close()
+		if head, err := gitValue(ctx, path, "rev-parse", "HEAD"); err != nil || head != want {
+			t.Fatalf("%s: HEAD = %s, want %s, error=%v", step, head, want, err)
+		}
+		if remote, err := gitValue(ctx, directory, "ls-remote", "--refs", "origin", "refs/heads/"+request.Branch); err != nil || remote != "" {
+			t.Fatalf("%s: evaluation branch was published without a commit of its own: %q %v", step, remote, err)
+		}
+	}
+	ensure("create", started)
+	if merge, err := gitValue(ctx, path, "config", "branch."+request.Branch+".merge"); err != nil || merge != "refs/heads/"+request.Branch {
+		t.Fatalf("evaluation upstream = %q, %v", merge, err)
+	}
+	// Resuming keeps the checkout and its pending edits where it started, even
+	// after the base branch moves on.
+	request.Published = true
+	latest := commit("after the evaluation started")
+	fixtureGit(t, directory, "push", "origin", "main")
+	draft := filepath.Join(path, "draft")
+	if err := os.WriteFile(draft, []byte("correction"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	request.OwnedFollowUp = true
+	ensure("resume with pending edits", started)
+	if err := os.Remove(draft); err != nil {
+		t.Fatal(err)
+	}
+	request.OwnedFollowUp = false
+	ensure("resume", started)
+	// A lost worktree is recreated from the base branch.
+	fixtureGit(t, directory, "worktree", "remove", "--force", path)
+	fixtureGit(t, directory, "branch", "-D", request.Branch)
+	ensure("recreate", latest)
+	// A commit origin lacks is never discarded or published by the checkout.
+	fixtureGit(t, path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "correction")
+	if lease, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "unpublished or divergent commits") {
+		if lease != nil {
+			lease.Close()
+		}
+		t.Fatalf("local evaluation commit response = %v", err)
+	}
+	// Work submission publishes the correction; later resumes follow that tip.
+	fixtureGit(t, path, "push", "origin", request.Branch)
+	corrected, err := gitValue(ctx, path, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := New(directory).EnsureTaskCheckout(ctx, request)
+	if err != nil {
+		t.Fatalf("resume published correction: %v", err)
+	}
+	lease.Close()
+	if tip, err := remoteBranchTip(ctx, directory, request.Branch); err != nil || tip != corrected {
+		t.Fatalf("published correction = %s, want %s, error=%v", tip, corrected, err)
 	}
 }
 

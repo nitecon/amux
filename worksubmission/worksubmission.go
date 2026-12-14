@@ -200,7 +200,17 @@ func Resume(ctx context.Context, req Request, prefs Preferences, commit string, 
 	}
 	base, err := repo.git(ctx, "rev-parse", "--verify", "@{upstream}^{commit}")
 	if err != nil {
-		return nil, err
+		// The first push of a branch kept local until submission was rejected.
+		// Retry it when the commit's parent is on the remote already.
+		absent, absentErr := repo.branchAbsent(ctx, up.remote, up.branch())
+		if absentErr != nil || !absent || !req.NoRebase {
+			return nil, err
+		}
+		unpublished, listErr := repo.git(ctx, "rev-list", "--max-count=1", parent, "--not", "--remotes="+up.remote)
+		if listErr != nil || unpublished != "" {
+			return nil, errors.New("resume would publish other local history; reconcile the commit parent with upstream first")
+		}
+		base = parent
 	}
 	if repo.isAncestor(ctx, commit, base) {
 		return &Outcome{Reference: commit, Files: files}, nil

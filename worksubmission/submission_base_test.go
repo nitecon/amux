@@ -182,3 +182,66 @@ func TestResumeSubmissionAfterFastForwardToIntegrationTarget(t *testing.T) {
 		})
 	}
 }
+
+// A review or integration evaluation starts on a branch origin does not have
+// yet. Its first submission creates that branch at the new commit.
+func TestSubmitTaskCreatesUnpublishedBranchOnFirstCommit(t *testing.T) {
+	isolateIntegrationGit(t)
+	f := newFixture(t)
+	store, client, repository, _ := integrationGateway(t, f)
+	origin := agent.Origin{SessionID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", InstanceID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", Provider: "codex", OS: "linux"}
+	task, err := store.InsertTask(t.Context(), storage.TaskInsert{Project: "demo", Title: "Evaluation", Reporter: "test"}, &origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.TransitionTask(t.Context(), "demo", task.ID, "in_progress", &origin); err != nil {
+		t.Fatal(err)
+	}
+	branch := "amux/" + task.ID
+	base := f.head(t)
+	f.git(t, f.root, "checkout", "-b", branch)
+	f.git(t, f.root, "config", "branch."+branch+".remote", "origin")
+	f.git(t, f.root, "config", "branch."+branch+".merge", "refs/heads/"+branch)
+	binding := storage.TaskCheckoutBinding{Repository: repository, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true}
+	if _, err := client.BindTaskCheckout(t.Context(), "demo", task.ID, binding, origin); err != nil {
+		t.Fatal(err)
+	}
+	// Local history origin does not have may not start the branch.
+	f.git(t, f.root, "commit", "--allow-empty", "-m", "Local only")
+	write(t, filepath.Join(f.root, "task.txt"), "correction\n")
+	input := Input{Project: "demo", TaskID: task.ID, Root: f.root, Message: "Correct the integration", Paths: []string{"task.txt"}, Origin: &origin}
+	if _, err := SubmitTask(t.Context(), client, input, ""); err == nil {
+		t.Fatal("unpublished local history started the task branch")
+	}
+	if tip := f.git(t, f.remote, "for-each-ref", "refs/heads/"+branch); tip != "" {
+		t.Fatalf("rejected submission published %q", tip)
+	}
+	f.git(t, f.root, "reset", "--soft", base)
+	// A rejected first push leaves the commit local; resuming publishes it.
+	hook := filepath.Join(f.remote, "hooks", "pre-receive")
+	write(t, hook, "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(hook, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SubmitTask(t.Context(), client, input, ""); err == nil || !strings.Contains(err.Error(), "kept locally and was not pushed") {
+		t.Fatalf("rejected push error=%v", err)
+	}
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	input.Message, input.ResumeCommit = "", f.head(t)
+	receipt, err := SubmitTask(t.Context(), client, input, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parent := f.git(t, f.root, "rev-parse", receipt.Reference+"^"); parent != base || receipt.Reference != input.ResumeCommit {
+		t.Fatalf("parent=%s base=%s receipt=%+v", parent, base, receipt)
+	}
+	if tip := f.git(t, f.remote, "rev-parse", "refs/heads/"+branch); tip != receipt.Reference {
+		t.Fatalf("published=%s receipt=%+v", tip, receipt)
+	}
+	saved, err := client.Task(t.Context(), "demo", task.ID)
+	if err != nil || saved.Submission == nil || saved.Submission.Commit != receipt.Reference {
+		t.Fatalf("task=%+v err=%v", saved, err)
+	}
+}

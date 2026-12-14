@@ -125,6 +125,16 @@ func (r *repo) fetchBranch(ctx context.Context, remote, branch string) (string, 
 	return commit, nil
 }
 
+// branchAbsent reports that the remote has never advertised the branch to this
+// checkout: no ref on the remote and no tracking ref left from an earlier one.
+func (r *repo) branchAbsent(ctx context.Context, remote, branch string) (bool, error) {
+	if _, err := r.git(ctx, "rev-parse", "--verify", "--quiet", "refs/remotes/"+remote+"/"+branch); err == nil {
+		return false, nil
+	}
+	advertised, err := r.git(ctx, "ls-remote", "--refs", "--", remote, "refs/heads/"+branch)
+	return advertised == "", err
+}
+
 func (r *repo) verifyPublished(ctx context.Context, remote, branch, commit string, exact bool) error {
 	tip, err := r.fetchBranch(ctx, remote, branch)
 	if err != nil {
@@ -145,7 +155,17 @@ func (r *repo) verifySubmissionBase(ctx context.Context, binding *storage.TaskCh
 	}
 	expected, err := r.git(ctx, "rev-parse", "--verify", "@{upstream}^{commit}")
 	if err != nil {
-		return "", err
+		// A review or integration evaluation keeps its branch local until this
+		// first submission. It may only start from a commit origin already has.
+		if absent, absentErr := r.branchAbsent(ctx, binding.Remote, binding.Branch); absentErr != nil || !absent {
+			return "", err
+		}
+		for _, branch := range []string{binding.BaseBranch, binding.IntegrationTarget} {
+			if branch != "" && r.verifyPublished(ctx, binding.Remote, branch, head, false) == nil {
+				return "", nil
+			}
+		}
+		return "", errors.New("submission HEAD must be published before the task branch is created")
 	}
 	if err := r.verifyPublished(ctx, binding.Remote, binding.Branch, expected, true); err != nil {
 		return "", err
