@@ -71,6 +71,8 @@ func (w *Worktrees) Cleanup(ctx context.Context, options CleanupOptions) error {
 	}
 	managed := options.ManagedCount
 	if managed == 0 {
+		// Best-effort count for pressure only; the loop below reports any
+		// worktree whose inspection fails, with its path and Git operation.
 		for _, entry := range entries {
 			if !entry.IsDir() {
 				continue
@@ -223,11 +225,8 @@ func pressureReached(worktrees, slots int) bool { return slots > 0 && worktrees 
 func (w *Worktrees) reconcileWorktree(parent context.Context, options CleanupOptions, taskID, path string) (bool, string, error) {
 	ctx, cancel := context.WithTimeout(parent, worktreeTimeout)
 	defer cancel()
-	if !New(path).IsManagedWorktree(ctx) {
-		if ctx.Err() != nil {
-			return false, "", fmt.Errorf("inspect managed worktree: %w", ctx.Err())
-		}
-		return false, "", nil
+	if managed, err := New(path).managedWorktree(ctx); err != nil || !managed {
+		return false, "", err
 	}
 	return w.removeCandidate(ctx, options, taskID, path)
 }
@@ -265,14 +264,17 @@ func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions,
 		return false, "", nil
 	}
 	defer mutation.Close()
-	if !checkout.IsManagedWorktree(ctx) {
-		return false, "", nil
+	if managed, err := checkout.managedWorktree(ctx); err != nil || !managed {
+		return false, "", err
 	}
 	mainGit, err := cleanupCommonGitDirectory(ctx, w.directory)
 	if err != nil {
 		return false, "", err
 	}
 	worktreeGit, err := cleanupCommonGitDirectory(ctx, path)
+	if err != nil && ctx.Err() != nil {
+		return false, "", err
+	}
 	if err != nil || filepath.Clean(mainGit) != filepath.Clean(worktreeGit) {
 		return false, "", nil
 	}
@@ -294,8 +296,8 @@ func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions,
 	if !completed {
 		return false, "", nil
 	}
-	if !checkout.IsManagedWorktree(ctx) {
-		return false, "", nil
+	if managed, err := checkout.managedWorktree(ctx); err != nil || !managed {
+		return false, "", err
 	}
 	status, err := checkout.ReadWorktreeStatus(ctx)
 	if err != nil {
@@ -312,7 +314,12 @@ func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions,
 		return false, candidateNote(*task, path, "ignored user files: "+ignored), nil
 	}
 	if err := w.recoverable(ctx, path, *task, options); err != nil {
-		return false, candidateNote(*task, path, "commits are not recoverable from the remote"), nil
+		// Only a completed check retains the worktree quietly; a Git or gateway
+		// failure, or any check cut short by the deadline, fails the pass.
+		if !errors.Is(err, errNotRecoverable) || ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+			return false, "", err
+		}
+		return false, candidateNote(*task, path, err.Error()), nil
 	}
 	if _, err := cleanupGit(ctx, w.directory, "worktree", "remove", "--", path); err != nil {
 		return false, "", err
@@ -377,17 +384,22 @@ func (w *Worktrees) verifiedMergedTarget(ctx context.Context, task storage.Task,
 	for _, branch := range targets {
 		ref := "refs/heads/" + branch
 		if _, err := cleanupGit(ctx, w.directory, "ls-remote", "--exit-code", "--refs", "origin", ref); err != nil {
-			continue
+			// Exit status 2 means the branch is absent; anything else is a failed lookup.
+			var exit *exec.ExitError
+			if errors.As(err, &exit) && exit.ExitCode() == 2 {
+				continue
+			}
+			return err
 		}
 		tracking := "refs/remotes/origin/" + branch
 		if _, err := cleanupGit(ctx, w.directory, "fetch", "--no-tags", "origin", "+"+ref+":"+tracking); err != nil {
-			continue
+			return err
 		}
 		if _, err := cleanupGit(ctx, w.directory, "merge-base", "--is-ancestor", task.MergedCommit, tracking); err == nil {
 			return nil
 		}
 	}
-	return fmt.Errorf("recorded integration commit is not reachable from the live target or default branch")
+	return notRecoverable("recorded integration commit is not reachable from the live target or default branch")
 }
 
 func candidateNote(task storage.Task, path, reason string) string {
@@ -466,21 +478,31 @@ func (w *Worktrees) closedTreeInProject(ctx context.Context, options CleanupOpti
 
 func closed(status string) bool { return status == "done" || status == "cancelled" }
 
+// errNotRecoverable marks a completed check that keeps a worktree, as opposed
+// to a Git or gateway operation that failed before the check could finish.
+var errNotRecoverable = errors.New("commits are not recoverable from the remote")
+
+func notRecoverable(reason string) error { return fmt.Errorf("%w: %s", errNotRecoverable, reason) }
+
 func (w *Worktrees) recoverable(ctx context.Context, path string, task storage.Task, options CleanupOptions) error {
 	if err := noGitOperation(ctx, path); err != nil {
 		return err
 	}
 	branch, err := cleanupGit(ctx, path, "branch", "--show-current")
-	if err != nil || branch == "" {
-		return fmt.Errorf("task branch has no upstream")
+	if err != nil {
+		return err
 	}
+	if branch == "" {
+		return notRecoverable("task branch has no upstream")
+	}
+	// git config exits nonzero for a missing key; a deadline is caught by the caller.
 	remote, err := cleanupGit(ctx, path, "config", "--get", "branch."+branch+".remote")
 	if err != nil || remote == "" || remote == "." {
-		return fmt.Errorf("task branch has no remote upstream")
+		return notRecoverable("task branch has no remote upstream")
 	}
 	mergeRef, err := cleanupGit(ctx, path, "config", "--get", "branch."+branch+".merge")
 	if err != nil || !strings.HasPrefix(mergeRef, "refs/heads/") {
-		return fmt.Errorf("task branch has no remote merge ref")
+		return notRecoverable("task branch has no remote merge ref")
 	}
 	remoteTip, err := cleanupGit(ctx, path, "ls-remote", "--refs", remote, mergeRef)
 	if err != nil {
@@ -496,10 +518,10 @@ func (w *Worktrees) recoverable(ctx context.Context, path string, task storage.T
 	}
 	trackingTip, err := cleanupGit(ctx, path, "rev-parse", "--verify", tracking)
 	if err != nil || trackingTip != sha {
-		return fmt.Errorf("remote task branch moved during fetch")
+		return notRecoverable("remote task branch moved during fetch")
 	}
 	if _, err := cleanupGit(ctx, path, "merge-base", "--is-ancestor", "HEAD", tracking); err != nil {
-		return fmt.Errorf("task commits are not recoverable from the live remote")
+		return notRecoverable("task commits are not on the live remote branch")
 	}
 	return nil
 }
@@ -511,7 +533,7 @@ func noGitOperation(ctx context.Context, path string) error {
 			return err
 		}
 		if _, err := os.Lstat(gitPath); !os.IsNotExist(err) {
-			return fmt.Errorf("Git operation %s is in progress", operation)
+			return notRecoverable("Git operation " + operation + " is in progress")
 		}
 	}
 	return nil
@@ -519,27 +541,42 @@ func noGitOperation(ctx context.Context, path string) error {
 
 func (w *Worktrees) recoverableAfterMerge(ctx context.Context, path, branch string, task storage.Task, options CleanupOptions) error {
 	if !eligibleForBranchRetirement(task) || task.Submission.Branch != branch {
-		return fmt.Errorf("task branch is not present on its remote")
+		return notRecoverable("task branch is not present on its remote")
 	}
 	head, err := cleanupGit(ctx, path, "rev-parse", "--verify", "HEAD")
-	if err != nil || head != task.Submission.Commit {
-		return fmt.Errorf("worktree head is not the verified submitted commit")
+	if err != nil {
+		return err
+	}
+	if head != task.Submission.Commit {
+		return notRecoverable("worktree head is not the verified submitted commit")
 	}
 	binding, err := options.Client.TaskCheckoutBinding(ctx, options.Project, task.ID)
-	if err != nil || binding == nil || binding.LargeRepository {
-		return fmt.Errorf("task checkout binding is unavailable")
+	if err != nil {
+		return fmt.Errorf("load checkout binding: %w", err)
+	}
+	if binding == nil || binding.LargeRepository {
+		return notRecoverable("task checkout binding is unavailable")
 	}
 	checkout := New(path)
 	if err := checkout.ValidatePushRepository(ctx, binding.Repository); err != nil {
+		return fmt.Errorf("%w: %w", errNotRecoverable, err)
+	}
+	if err := checkout.verifiedMergedTarget(ctx, task, binding); err != nil {
 		return err
 	}
-	return checkout.verifiedMergedTarget(ctx, task, binding)
+	return nil
 }
 
 func cleanupGit(ctx context.Context, directory string, args ...string) (string, error) {
 	gitArgs := append([]string{"-C", directory, "-c", "core.fsmonitor=false"}, args...)
-	output, err := exec.CommandContext(ctx, "git", gitArgs...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, "git", gitArgs...)
+	// Children such as ssh may hold the output pipes after git is killed.
+	cmd.WaitDelay = time.Second
+	output, err := cmd.CombinedOutput()
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), ctx.Err())
+		}
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
 	}
 	return strings.TrimSpace(string(output)), nil

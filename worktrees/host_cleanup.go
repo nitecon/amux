@@ -36,6 +36,8 @@ func CleanupHost(ctx context.Context, client CleanupClient, pools []storage.Work
 			if readErr != nil {
 				return readErr
 			}
+			// Best-effort count for pressure only; Cleanup reports any worktree whose
+			// inspection fails, with its path and Git operation.
 			for _, entry := range entries {
 				if entry.IsDir() && New(filepath.Join(candidateRoot, project, entry.Name())).IsManagedWorktree(ctx) {
 					managedCount++

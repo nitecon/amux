@@ -703,15 +703,34 @@ func markManagedWorktree(ctx context.Context, directory string) error {
 }
 
 func (w *Worktrees) IsManagedWorktree(ctx context.Context) bool {
+	managed, _ := w.managedWorktree(ctx)
+	return managed
+}
+
+// managedWorktree is IsManagedWorktree for callers that must tell an
+// unmanaged directory apart from Git inspection that timed out.
+func (w *Worktrees) managedWorktree(ctx context.Context) (bool, error) {
 	directory := w.directory
 	gitDir, err := gitValue(ctx, directory, "rev-parse", "--absolute-git-dir")
 	if err != nil {
-		return false
+		return false, inspectionError("git rev-parse --absolute-git-dir", err)
 	}
 	common, err := commonGitDirectory(ctx, directory)
-	if err != nil || gitDir == common || !filepathWithin(filepath.Join(common, "worktrees"), gitDir) {
-		return false
+	if err != nil {
+		return false, inspectionError("git rev-parse --git-common-dir", err)
+	}
+	if gitDir == common || !filepathWithin(filepath.Join(common, "worktrees"), gitDir) {
+		return false, nil
 	}
 	marker, err := os.Lstat(filepath.Join(gitDir, managedWorktreeMarker))
-	return err == nil && marker.Mode().IsRegular()
+	return err == nil && marker.Mode().IsRegular(), nil
+}
+
+// inspectionError keeps Git timeouts and cancellation; any other failure means
+// the directory is not an inspectable checkout.
+func inspectionError(operation string, err error) error {
+	if projectid.IsGitContextError(err) {
+		return fmt.Errorf("%s: %w", operation, err)
+	}
+	return nil
 }
