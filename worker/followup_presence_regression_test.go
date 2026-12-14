@@ -112,9 +112,20 @@ func TestPoolTakesNewWorkWhileTaskIsBlocked(t *testing.T) {
 	testPoolFollowUpPresence(t, "block_priority")
 }
 
+// A pool restarted after task_block, with the slot still attached to the run,
+// returns the slot instead of waiting in checkout, then takes other work.
+func TestPoolRestartReturnsSlotOfBlockedTask(t *testing.T) {
+	testPoolFollowUpPresence(t, "block_restart")
+}
+
+// The owner clearing its own blocker resumes the detached saved session.
+func TestPoolResumesTaskWhenOwnerClearsBlocker(t *testing.T) {
+	testPoolFollowUpPresence(t, "block_owner_clear")
+}
+
 func testPoolFollowUpPresence(t *testing.T, interruption string) {
-	blockMode := interruption == "block" || interruption == "block_priority"
-	priorityMode := interruption == "question_priority" || interruption == "block_priority"
+	blockMode := strings.HasPrefix(interruption, "block")
+	priorityMode := interruption == "question_priority" || interruption == "block_priority" || interruption == "block_restart"
 	questionMode := interruption == "question" || priorityMode || blockMode
 	setup := t.Context()
 	remote, err := storage.Open(setup, filepath.Join(t.TempDir(), "remote.db"))
@@ -292,7 +303,29 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 		if err = remote.BlockTask(ctx, pool.Project, task.ID, *detail.Task.OwnerOrigin, "host has no cgo compiler"); err != nil {
 			t.Fatal(err)
 		}
-		close(firstRelease)
+		if interruption == "block_restart" {
+			// Stop before the turn ends, so the slot stays attached to the run.
+			stop()
+			select {
+			case <-done:
+				poolStopped = true
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			slots, err := local.WorkerPoolSlots(ctx, pool.ID)
+			if err != nil || len(slots) != 1 || slots[0].RunID != first.ID {
+				t.Fatalf("slot was not attached to the blocked run at restart: %+v %v", slots, err)
+			}
+			close(firstRelease)
+			poolCtx, stop = context.WithCancel(ctx)
+			done = make(chan error, 1)
+			poolStopped = false
+			go func() {
+				done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: time.Second})
+			}()
+		} else {
+			close(firstRelease)
+		}
 	} else if questionMode {
 		wantStatus = "in_progress"
 		question, err = remote.AskTaskQuestion(ctx, pool.Project, task.ID, "Which branch?", nil, detail.Task.OwnerOrigin)
@@ -340,11 +373,13 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 			t.Fatalf("competing task was not assigned: %+v %v", assigned, err)
 		}
 		held, err := remote.Task(ctx, pool.Project, task.ID)
-		if err != nil || held.Task.OwnerOrigin == nil || *held.Task.OwnerOrigin != *detail.Task.OwnerOrigin || !held.Task.Waiting() {
+		if err != nil || held.Task.OwnerOrigin == nil || held.Task.OwnerOrigin.SessionID != detail.Task.OwnerOrigin.SessionID || !held.Task.Waiting() {
 			t.Fatalf("waiting task lost its owner or hold: %+v %v", held, err)
 		}
 	}
-	if blockMode {
+	if interruption == "block_owner_clear" {
+		err = remote.BlockTask(ctx, pool.Project, task.ID, *detail.Task.OwnerOrigin, "")
+	} else if blockMode {
 		_, err = remote.AddTaskComment(ctx, pool.Project, task.ID, "user", "user", "The toolchain is installed now.", nil, nil)
 	} else if question != nil {
 		_, err = remote.AnswerTaskQuestion(ctx, pool.Project, task.ID, question.ID, "Use main.")

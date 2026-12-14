@@ -709,7 +709,7 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 			}
 		}
 		if questionID == "" && authorType == "user" && actor == nil && IsExternalBlock(t.CheckoutBlock) && IsActiveTaskStatus(t.Status) && strings.TrimSpace(content) != "" {
-			if err := clearBlockOnUserComment(ctx, tx, t, result); err != nil {
+			if err := clearExternalBlock(ctx, tx, t, "a user comment", result); err != nil {
 				return err
 			}
 		}

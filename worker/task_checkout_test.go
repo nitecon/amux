@@ -432,9 +432,9 @@ func startedDelegationInspection(t *testing.T, ctx context.Context, remote *stor
 	return parent, delegated
 }
 
-// A saved or recovered run that can check out its task must not clear an
-// external blocker: it holds until a user comment, the owner or reassignment
-// clears it.
+// Checkout must not clear an external blocker as a resolved prerequisite. A
+// standalone run waits until a user comment, the owner or reassignment clears
+// it; a pooled run returns its slot instead (TestPoolRestartReturnsSlotOfBlockedTask).
 func TestCheckoutKeepsExternalBlockerUntilItClears(t *testing.T) {
 	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", false, http.DefaultTransport)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

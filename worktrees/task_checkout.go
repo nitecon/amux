@@ -31,6 +31,9 @@ type TaskCheckoutRequest struct {
 	ExactBase                      bool
 	BaseFallback                   string
 	RecoveryBranch, RecoveryCommit string
+	// DeferPublication keeps a new branch local until work submission pushes
+	// its first commit, because the checkout starts at a commit origin has.
+	DeferPublication bool
 }
 
 // WorktreeRoot returns the durable root shared by provisioning and maintenance.
@@ -422,7 +425,7 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 		}
 		recovered = request.RecoveryCommit
 	}
-	if tip == "" && recovered == "" && (request.Published || request.LargeRepository) {
+	if tip == "" && recovered == "" && (request.Published && !request.DeferPublication || request.LargeRepository) {
 		return fmt.Errorf("published branch %q is missing from origin", branch)
 	}
 	publishedTip := tip
@@ -470,6 +473,13 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 				base = request.BaseCommit
 			}
 		}
+		if exists && intent == nil && tip == "" && request.DeferPublication && !request.ExactBase {
+			// A resumed checkout that was never published stays where it started
+			// unless it has commits the base branch lacks.
+			if _, err := gitValue(ctx, directory, "merge-base", "--is-ancestor", head, base); err == nil {
+				base = head
+			}
+		}
 	}
 	if tip != "" && tip != base {
 		if _, err := gitValue(ctx, directory, "merge-base", "--is-ancestor", tip, base); err != nil {
@@ -480,7 +490,7 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 		return errors.New("checkout creation intent does not match the current base")
 	}
 	if dirty {
-		if head != base || head != tip {
+		if head != base || head != tip && (tip != "" || !request.DeferPublication) {
 			return fmt.Errorf("checkout at %s has pending changes and requires a different published commit", path)
 		}
 		return nil
@@ -557,8 +567,8 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 			return err
 		}
 	}
-	if tip == "" && request.ExactBase && !request.LargeRepository {
-		// A review starts at a commit origin already has. Pushing the branch now
+	if tip == "" && request.DeferPublication && !request.LargeRepository {
+		// The checkout starts at a commit origin already has. Pushing the branch now
 		// would only start a duplicate CI run for that commit, so record the
 		// upstream and let work submission create the branch with its first commit.
 		for key, value := range map[string]string{"remote": "origin", "merge": ref} {

@@ -156,6 +156,9 @@ func (s *Store) SetTaskCheckoutBlock(ctx context.Context, project, id string, ac
 		if _, err := readAgentAttribution(ctx, tx, task.ProjectIdent, *normalized); err != nil {
 			return err
 		}
+		if reason == "" && IsExternalBlock(task.CheckoutBlock) {
+			return clearExternalBlock(ctx, tx, task, "the owner", nil)
+		}
 		if reason == "" {
 			resolved, err := resolveCheckoutQuestions(ctx, tx, id)
 			if err != nil {
@@ -341,14 +344,19 @@ func taskHandoffResult(ctx context.Context, q queryer, project, taskID string, p
 	return &task, nil
 }
 
-// clearBlockOnUserComment resumes a blocked task: the user's comment clears the
-// blocker and is queued to the owner like an answered question.
-func clearBlockOnUserComment(ctx context.Context, tx *sql.Tx, task *Task, comment *TaskComment) error {
+// clearExternalBlock resumes a blocked task once: it drops the blocker and
+// queues prompt (or, without one, the clearing note) to the owner's saved
+// session, the same way an answered question wakes it.
+func clearExternalBlock(ctx context.Context, tx *sql.Tx, task *Task, by string, prompt *TaskComment) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM task_checkout_blocks WHERE task_id=?", task.ID); err != nil {
 		return err
 	}
-	if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", "External blocker cleared by a user comment; the task resumes with its owner.", nil, nil); err != nil {
+	note, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", "External blocker cleared by "+by+"; the task resumes with its owner.", nil, nil)
+	if err != nil {
 		return err
 	}
-	return queueAnsweredTask(ctx, tx, task, comment)
+	if prompt == nil {
+		prompt = note
+	}
+	return queueAnsweredTask(ctx, tx, task, prompt)
 }

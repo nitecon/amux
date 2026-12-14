@@ -386,3 +386,46 @@ func TestCleanupRemovesUnpublishedReviewAtRequiredCommit(t *testing.T) {
 		t.Fatalf("unpublished review worktree remains: %v", err)
 	}
 }
+
+func TestCleanupRemovesUnpublishedIntegrationEvaluationAheadOfRequiredCommit(t *testing.T) {
+	ctx := context.Background()
+	project, root, path := managedFixture(t, taskOne)
+	branch := "amux/" + taskOne
+	runGitTest(t, project, "push", "origin", ":"+branch)
+	required := strings.TrimSpace(runGitTest(t, project, "rev-parse", "main"))
+	// The evaluation started at a base branch tip beyond the commit it evaluates.
+	runGitTest(t, project, "commit", "--allow-empty", "-m", "later")
+	runGitTest(t, project, "push", "origin", "main")
+	runGitTest(t, path, "merge", "--ff-only", "main")
+	remote := strings.TrimSpace(runGitTest(t, project, "remote", "get-url", "origin"))
+	canonical, sshURL := "github.com/example/demo", "ssh://git@github.com/example/demo.git"
+	runGitTest(t, project, "config", "url.file://"+remote+".insteadOf", sshURL)
+	runGitTest(t, project, "remote", "set-url", "origin", sshURL)
+	var evaluation atomic.Bool
+	client := testGateway(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/projects/demo/tasks", strings.HasSuffix(r.URL.Path, "/subtasks"), strings.HasSuffix(r.URL.Path, "/task-branch-retirements"):
+			_, _ = w.Write([]byte("[]"))
+		case strings.HasSuffix(r.URL.Path, "/checkout-binding"):
+			_ = json.NewEncoder(w).Encode(storage.TaskCheckoutBinding{Repository: canonical, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main",
+				Published: true, BaseBranch: "main", RequiredCommit: required, IntegrationTarget: "main"})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": taskOne, "project_ident": "demo", "title": "review", "status": "done", "integration_evaluation": evaluation.Load()})
+		}
+	})
+	checkouts := worktrees.New(project)
+	options := worktrees.CleanupOptions{Client: client, Root: root, Project: "demo"}
+	if err := checkouts.Cleanup(ctx, options); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("review worktree away from its required commit was removed: %v", err)
+	}
+	evaluation.Store(true)
+	if err := checkouts.Cleanup(ctx, options); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("unpublished integration evaluation worktree remains: %v", err)
+	}
+}

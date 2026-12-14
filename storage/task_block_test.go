@@ -88,12 +88,16 @@ func TestBlockedTaskResumesOnUserComment(t *testing.T) {
 }
 
 func TestBlockedTaskResumesWhenOwnerClears(t *testing.T) {
-	s, task, _ := blockedFixture(t, time.Now().Add(-time.Minute))
-	if err := s.BlockTask(context.Background(), "tasks", task.ID, *task.OwnerOrigin, ""); err != nil {
-		t.Fatal(err)
-	}
-	if reason := blockReason(t, s, task.ID); reason != nil {
-		t.Fatalf("owner clear left blocker: %q", *reason)
+	s, task, conv := blockedFixture(t, time.Now().Add(-time.Minute))
+	// The first clear wakes the saved session once; a repeated clear is a no-op.
+	for range 2 {
+		if err := s.BlockTask(context.Background(), "tasks", task.ID, *task.OwnerOrigin, ""); err != nil {
+			t.Fatal(err)
+		}
+		if reason := blockReason(t, s, task.ID); reason != nil {
+			t.Fatalf("owner clear left blocker: %q", *reason)
+		}
+		assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id='"+conv+"' AND kind='prompt' AND state='queued'", int64(1))
 	}
 }
 

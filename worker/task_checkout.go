@@ -352,6 +352,7 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 		request.IntegrationTarget = task.Submission.Target
 	}
 	request.ExactBase = slices.Contains(task.Labels, "task-review") && !task.IntegrationEvaluation
+	request.DeferPublication = request.ExactBase || task.IntegrationEvaluation
 	if request.ExactBase {
 		request.BaseFallback = binding.IntegrationTarget
 		if binding.RequiredCommit != "" {

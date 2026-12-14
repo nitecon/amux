@@ -347,6 +347,17 @@ func Run(parent context.Context, config Config) (runErr error) {
 	if err := recordLifecycle(ctx, config, phase, "worker_starting", nil); err != nil {
 		return err
 	}
+	if config.takeover != nil && !config.followUp {
+		// A pooled run recovered after its task was blocked returns its slot,
+		// as at turn end; a user comment or the owner's clear resumes it.
+		task, err := retryValue(ctx, func() (*storage.Task, error) { return config.Client.Task(ctx, r.Project, r.ConversationID) })
+		if err != nil {
+			return err
+		}
+		if storage.IsExternalBlock(task.CheckoutBlock) {
+			return errPoolWaiting
+		}
+	}
 	checkoutLease, err = taskCheckoutRecovered(ctx, config.Client, r, config.checkoutReserved, config.followUp, recoveredRestart)
 	if err != nil {
 		if parent.Err() != nil {

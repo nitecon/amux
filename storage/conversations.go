@@ -471,6 +471,14 @@ func (s *Store) ResumeThread(ctx context.Context, project, id, previousInstance 
 			if _, err = tx.ExecContext(ctx, `UPDATE tasks SET owner_origin_json=?,routing_json=?,updated_at=? WHERE id=? AND project_ident=? AND status IN ('in_progress','stalled')`, string(ownerJSON), string(routing), time.Now().UnixMilli(), c.TaskID, c.ProjectIdent); err != nil {
 				return err
 			}
+			// The owner's external blocker follows its session across instance
+			// rotation; a checkout prerequisite stays with its execution.
+			if previous, err := json.Marshal(c.Owner); err != nil {
+				return err
+			} else if _, err = tx.ExecContext(ctx, `UPDATE task_checkout_blocks SET owner_json=? WHERE task_id=? AND owner_json=? AND reason GLOB ?`,
+				string(ownerJSON), c.TaskID, string(previous), externalBlockPrefix+"*"); err != nil {
+				return err
+			}
 			if err = transferTargetRegistration(ctx, tx, c.ProjectIdent, c.Owner, actor, string(ownerJSON)); err != nil {
 				return err
 			}

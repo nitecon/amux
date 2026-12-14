@@ -452,11 +452,13 @@ Rules carried over from the desktop:
   stored in `task_checkout_blocks` with an `External: ` reason prefix, so worker
   checkout never clears or overwrites it as a checkout prerequisite. The status
   stays `in_progress`, the board shows it as blocked, pings pause and, as for an
-  open question, the pool run ends and the owner's slot takes other work. A user
-  comment clears the blocker and is queued to the owner like an answer, with the
-  same recovery window (an offline owner, or one that does not resume within it,
-  loses the task). The owner can clear it with an empty reason, and any owner
-  change drops it. There is no polling. For work that actually started and stalled, the old agent
+  open question, the pool run ends (also when a restarted pool recovers the run)
+  and the owner's slot takes other work. The blocker follows its owner's session
+  across instance rotation. A user comment clears the blocker and is queued to
+  the owner like an answer, with the same recovery window (an offline owner, or
+  one that does not resume within it, loses the task). The owner can clear it
+  with an empty reason, which queues one continuation to its saved session; any
+  owner change drops it. There is no polling. For work that actually started and stalled, the old agent
   session is excluded from automatic reassignment even after instance rotation;
   OS, goal and project eligibility still apply. Existing task-change and comment
   release-guard resets still apply. Revoked conversations retain
