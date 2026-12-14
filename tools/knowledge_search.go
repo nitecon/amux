@@ -157,7 +157,9 @@ func (snapshot *KnowledgeSnapshot) Search(ctx context.Context, query string, opt
 // quoteHyphenatedKnowledgeTerms turns an unquoted term with an interior
 // hyphen, such as x-agent-memory-producer, into an FTS5 phrase. FTS5 does not
 // allow '-' inside a bareword and otherwise parses such a term as a column
-// filter. Only the term itself is quoted: an initial-token '^' and a prefix
+// filter. Only a term of FTS5 bareword characters and interior hyphens is
+// rewritten, so other punctuation still reaches SQLite and is rejected. Only
+// the term itself is quoted: an initial-token '^' and a prefix
 // '*' stay outside the phrase. Quoted strings, column filters and other MATCH
 // syntax, including its errors, stay raw.
 func quoteHyphenatedKnowledgeTerms(query string) string {
@@ -168,7 +170,7 @@ func quoteHyphenatedKnowledgeTerms(query string) string {
 		body := strings.TrimPrefix(word, "^")
 		prefix := strings.HasSuffix(body, "*")
 		body = strings.TrimSuffix(body, "*")
-		if strings.ContainsAny(body, ":^*") || strings.Index(body, "-") < 1 {
+		if !hyphenatedKnowledgeBareword(body) {
 			out.WriteString(word)
 			return
 		}
@@ -202,6 +204,20 @@ func quoteHyphenatedKnowledgeTerms(query string) string {
 		term(query[start:])
 	}
 	return out.String()
+}
+
+// hyphenatedKnowledgeBareword reports whether term is FTS5 bareword
+// characters (letters, digits, '_', non-ASCII) joined by interior hyphens.
+func hyphenatedKnowledgeBareword(term string) bool {
+	if !strings.Contains(term, "-") || strings.HasPrefix(term, "-") || strings.HasSuffix(term, "-") {
+		return false
+	}
+	for _, r := range term {
+		if r != '-' && r != '_' && r < utf8.RuneSelf && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // Imported producer segments are source data. Their text may deliberately

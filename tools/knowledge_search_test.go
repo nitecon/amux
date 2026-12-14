@@ -89,6 +89,7 @@ func TestKnowledgeSearchQuotesHyphenatedTerms(t *testing.T) {
 		`"a-b" (c-d OR e) title:f-g -h`: `"a-b" ("c-d" OR e) title:f-g -h`,
 		`"unclosed x-y`:                 `"unclosed x-y`,
 		"^x-agent":                      `^"x-agent"`,
+		"x-agent! x-":                   "x-agent! x-",
 		"^x-agent* a+b-c":               `^"x-agent"* a+"b-c"`,
 	} {
 		if got := quoteHyphenatedKnowledgeTerms(query); got != want {
@@ -113,6 +114,9 @@ func TestKnowledgeSearchKeepsInitialTokenAnchorOnHyphenatedTerm(t *testing.T) {
 	anchored, err := s.Search(t.Context(), "^x-agent", KnowledgeSearchOptions{Limit: 10})
 	if err != nil || len(anchored) != 1 || anchored[0].Resource.URI != "okf://first" {
 		t.Fatalf("anchored=%+v %v", anchored, err)
+	}
+	if got, err := s.Search(t.Context(), "x-agent!", KnowledgeSearchOptions{Limit: 10}); err == nil {
+		t.Fatalf("invalid punctuation accepted: %+v", got)
 	}
 }
 
