@@ -97,12 +97,17 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 				task.ProjectIdent, task.ID, owner.SessionID, owner.InstanceID, owner.Provider, owner.OS).Scan(&taskActionAt); err != nil {
 				return err
 			}
-			if nativeOwner && !task.WaitingOnUser {
+			if nativeOwner && !task.Waiting() {
+				// An answer, or a user comment that cleared an external blocker, is
+				// queued to the owner with the comment ID as its prompt ID.
 				var answered int64
-				if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(q.answered_at),0)
+				if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(at),0) FROM (SELECT q.answered_at AS at
  FROM task_questions q LEFT JOIN amux_thread_commands c ON c.conversation_id=q.task_id AND c.id=q.answer_comment_id
  WHERE q.task_id=? AND q.answer_comment_id IS NOT NULL AND json_extract(q.origin_json,'$.session_id')=? AND q.answered_at>=COALESCE(?,0)
- AND (c.state='queued' OR (c.id IS NULL AND q.answered_at>?))`, task.ID, owner.SessionID, task.StartedAt, max(providerAt, taskActionAt)).Scan(&answered); err != nil {
+ AND (c.state='queued' OR (c.id IS NULL AND q.answered_at>?))
+ UNION ALL SELECT m.created_at FROM task_comments m JOIN amux_thread_commands c ON c.conversation_id=m.task_id AND c.id=m.id
+ WHERE m.task_id=? AND m.author_type='user' AND c.kind='prompt' AND c.state='queued' AND m.created_at>=COALESCE(?,0))`,
+					task.ID, owner.SessionID, task.StartedAt, max(providerAt, taskActionAt), task.ID, task.StartedAt).Scan(&answered); err != nil {
 					return err
 				}
 				if answered != 0 {
@@ -115,7 +120,7 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 						}
 					}
 					if !online || now-answered >= 3*taskQuietMS {
-						if err := requeueStalledTask(ctx, tx, task, *owner, nil, now, "The answer is available. The previous owner is offline or did not resume within the recovery window."); err != nil {
+						if err := requeueStalledTask(ctx, tx, task, *owner, nil, now, "The user's reply is available. The previous owner is offline or did not resume within the recovery window."); err != nil {
 							return err
 						}
 						ownershipChanged = true

@@ -105,7 +105,7 @@ func (s *Store) AdoptWorkerTask(ctx context.Context, project, taskID string, ori
 		if err != nil {
 			return nil, err
 		}
-		if candidate == nil || candidate.WaitingOnUser || candidate.OwnerOrigin == nil {
+		if candidate == nil || candidate.Waiting() || candidate.OwnerOrigin == nil {
 			continue
 		}
 		owner, err := agent.NormalizeOrigin(candidate.OwnerOrigin)

@@ -550,7 +550,7 @@ func (a *Gateway) executeTaskTool(ctx context.Context, project string, actor *ag
 		if err := decodeField(fields, "reason", &reason, true); err != nil {
 			return nil, "", err
 		}
-		if e := a.store.SetTaskCheckoutBlock(ctx, project, id, *actor, reason); e != nil {
+		if e := a.store.BlockTask(ctx, project, id, *actor, reason); e != nil {
 			return nil, "", e
 		}
 		value, e := a.store.Task(ctx, project, id)

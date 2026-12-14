@@ -108,11 +108,34 @@ func verifyTaskHandoffProof(ctx context.Context, q queryer, task *Task, proof *T
 	return nil
 }
 
-// SetTaskCheckoutBlock persists an external blocker (a checkout prerequisite
-// or any condition outside the agent, see task_block) for the current
-// execution. While set, the stall monitor pauses and the owner's slot is free.
-// It clears on an empty reason, a user comment or an owner change; clearing or
-// changing it cannot affect a successor.
+// externalBlockPrefix marks a task_checkout_blocks reason recorded by the
+// owner with task_block, so it is never mistaken for a checkout prerequisite
+// that the worker resolves or overwrites itself.
+const externalBlockPrefix = "External: "
+
+// IsExternalBlock reports whether a block reason was recorded with task_block.
+func IsExternalBlock(reason *string) bool {
+	return reason != nil && strings.HasPrefix(*reason, externalBlockPrefix)
+}
+
+// BlockReason is a block reason as shown to people.
+func BlockReason(reason string) string {
+	return strings.TrimPrefix(reason, externalBlockPrefix)
+}
+
+// BlockTask records (or, with an empty reason, clears) an external blocker for
+// the owning execution. While it is set the stall monitor pauses and the
+// owner's slot is free; a user comment, the owner clearing it or an owner
+// change resumes the task.
+func (s *Store) BlockTask(ctx context.Context, project, id string, actor agent.Origin, reason string) error {
+	if reason = strings.TrimSpace(reason); reason != "" {
+		reason = externalBlockPrefix + reason
+	}
+	return s.SetTaskCheckoutBlock(ctx, project, id, actor, reason)
+}
+
+// SetTaskCheckoutBlock persists a checkout prerequisite or an external blocker
+// for the current execution. Clearing or changing it cannot affect a successor.
 func (s *Store) SetTaskCheckoutBlock(ctx context.Context, project, id string, actor agent.Origin, reason string) error {
 	project = projectid.NormalizeIdent(project)
 	reason = strings.TrimSpace(reason)
@@ -324,7 +347,7 @@ func clearBlockOnUserComment(ctx context.Context, tx *sql.Tx, task *Task, commen
 	if _, err := tx.ExecContext(ctx, "DELETE FROM task_checkout_blocks WHERE task_id=?", task.ID); err != nil {
 		return err
 	}
-	if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", "Blocker cleared by a user comment; the task resumes with its owner.", nil, nil); err != nil {
+	if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", "External blocker cleared by a user comment; the task resumes with its owner.", nil, nil); err != nil {
 		return err
 	}
 	return queueAnsweredTask(ctx, tx, task, comment)

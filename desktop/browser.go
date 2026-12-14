@@ -687,7 +687,7 @@ func (b *Browser) buildUI() {
 		if t.WaitingOnUser {
 			status.Text = waitingOnUserLabel
 			status.Color = theme.Color(theme.ColorNameWarning)
-		} else if t.CheckoutBlock != nil {
+		} else if storage.IsExternalBlock(t.CheckoutBlock) {
 			status.Text = blockedLabel
 			status.Color = theme.Color(theme.ColorNameWarning)
 		}
@@ -2049,8 +2049,8 @@ func (b *Browser) applyTaskDetail(project, task string, generation uint64, detai
 	meta := browserStatusLabel(detail.Task.Status)
 	if detail.Task.WaitingOnUser {
 		meta = waitingOnUserLabel + " · " + meta
-	} else if detail.Task.CheckoutBlock != nil {
-		meta = blockedLabel + ": " + *detail.Task.CheckoutBlock + " · " + meta
+	} else if storage.IsExternalBlock(detail.Task.CheckoutBlock) {
+		meta = blockedLabel + ": " + storage.BlockReason(*detail.Task.CheckoutBlock) + " · " + meta
 	}
 	if detail.Task.TaskType != "" {
 		meta += " · " + detail.Task.TaskType

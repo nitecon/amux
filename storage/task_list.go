@@ -32,7 +32,7 @@ type TaskSummary struct {
 	DelegatedToTaskID       *string         `json:"delegated_to_task_id"`
 	DelegationReady         bool            `json:"delegation_ready"`
 	WaitingOnUser           bool            `json:"waiting_on_user"`
-	// CheckoutBlock is the external blocker reason recorded with task_block.
+	// CheckoutBlock is the checkout prerequisite or task_block reason.
 	CheckoutBlock *string `json:"checkout_block,omitempty"`
 }
 

@@ -92,6 +92,13 @@ type Task struct {
 	// WaitingOnUser reports an unanswered task_ask question; ownership is unchanged.
 	WaitingOnUser bool `json:"waiting_on_user"`
 }
+
+// Waiting reports a task that keeps its owner but holds no execution slot: it
+// has an open question or an external blocker recorded with task_block.
+func (t Task) Waiting() bool {
+	return t.WaitingOnUser || IsExternalBlock(t.CheckoutBlock)
+}
+
 type TaskComment struct {
 	Attribution *agent.Attribution `json:"attribution,omitempty"`
 	ID          string             `json:"id"`
@@ -701,7 +708,7 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 				return err
 			}
 		}
-		if questionID == "" && authorType == "user" && actor == nil && t.CheckoutBlock != nil && IsActiveTaskStatus(t.Status) && strings.TrimSpace(content) != "" {
+		if questionID == "" && authorType == "user" && actor == nil && IsExternalBlock(t.CheckoutBlock) && IsActiveTaskStatus(t.Status) && strings.TrimSpace(content) != "" {
 			if err := clearBlockOnUserComment(ctx, tx, t, result); err != nil {
 				return err
 			}

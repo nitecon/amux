@@ -196,7 +196,9 @@ func waitForRecoveredTaskCheckout(ctx context.Context, client *gatewayclient.Cli
 				}
 			}
 		}
-		if task.WaitingOnUser && !checkoutQuestion && (!inspection || task.CheckoutBlock == nil) {
+		// An external blocker is the owner's hold: wait for it to clear and never
+		// clear or overwrite it as a checkout prerequisite.
+		if storage.IsExternalBlock(task.CheckoutBlock) || task.WaitingOnUser && !checkoutQuestion && (!inspection || task.CheckoutBlock == nil) {
 			if reserved != nil {
 				_ = reserved.Close()
 				reserved = nil

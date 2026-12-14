@@ -557,6 +557,17 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 			return err
 		}
 	}
+	if tip == "" && request.ExactBase && !request.LargeRepository {
+		// A review starts at a commit origin already has. Pushing the branch now
+		// would only start a duplicate CI run for that commit, so record the
+		// upstream and let work submission create the branch with its first commit.
+		for key, value := range map[string]string{"remote": "origin", "merge": ref} {
+			if _, err := gitValue(ctx, path, "config", "branch."+branch+"."+key, value); err != nil {
+				return fmt.Errorf("set upstream for task branch %q: %w", branch, err)
+			}
+		}
+		return finishHandoff(handoffMarker)
+	}
 	if tip != base {
 		args := []string{"push", "--set-upstream"}
 		if tip == "" {

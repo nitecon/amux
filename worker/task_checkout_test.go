@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worktrees"
@@ -240,33 +241,8 @@ func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {
 	defer local.Close()
 	defer host.Close()
 	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
-	if err := remote.InsertProject(ctx, storage.Project{Ident: "receiver", ChannelName: "receiver", Kind: "adhoc"}); err != nil {
-		t.Fatal(err)
-	}
-	parent, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "Operations parent", Reporter: "test"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := remote.UpdateTaskWorkflow(ctx, pool.Project, parent.ID, storage.TaskWorkflowUpdate{
-		Status: "done", Changeset: json.RawMessage("null"), Policy: storage.TaskTransitionPolicy{HumanRequest: true},
-	}, nil); err != nil {
-		t.Fatal(err)
-	}
-	delegated, err := remote.DelegateTask(ctx, storage.TaskDelegationInput{
-		SourceProject: pool.Project, TargetProject: "receiver", Title: "Inspect", Reporter: "test", ParentID: &parent.ID,
-	}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := remote.UpdateTaskWorkflow(ctx, "receiver", delegated.TargetTask.ID, storage.TaskWorkflowUpdate{
-		Status: "done", Changeset: json.RawMessage("null"), Policy: storage.TaskTransitionPolicy{HumanRequest: true},
-	}, nil); err != nil {
-		t.Fatal(err)
-	}
+	parent, delegated := startedDelegationInspection(t, ctx, remote, pool.Project, slot.Owner)
 	id := delegated.SourceTask.ID
-	if _, err := remote.TransitionTask(ctx, pool.Project, id, "in_progress", &slot.Owner); err != nil {
-		t.Fatal(err)
-	}
 	reason := "parent task " + parent.ID + " has no published checkout branch"
 	if err := remote.SetTaskCheckoutBlock(ctx, pool.Project, id, slot.Owner, reason); err != nil {
 		t.Fatal(err)
@@ -420,5 +396,72 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	priorBinding.BaseBranch, priorBinding.IntegrationTarget = "main", "main"
 	if err != nil || recorded == nil || *recorded != priorBinding {
 		t.Fatalf("large repository policy changed an existing branch binding: %+v, %v", recorded, err)
+	}
+}
+
+// startedDelegationInspection returns a completed delegation whose sender task
+// is in progress for owner; checking it out needs no worktree.
+func startedDelegationInspection(t *testing.T, ctx context.Context, remote *storage.Store, project string, owner agent.Origin) (*storage.Task, *storage.TaskDelegationResult) {
+	t.Helper()
+	if err := remote.InsertProject(ctx, storage.Project{Ident: "receiver", ChannelName: "receiver", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := remote.InsertTask(ctx, storage.TaskInsert{Project: project, Title: "Operations parent", Reporter: "test"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.UpdateTaskWorkflow(ctx, project, parent.ID, storage.TaskWorkflowUpdate{
+		Status: "done", Changeset: json.RawMessage("null"), Policy: storage.TaskTransitionPolicy{HumanRequest: true},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	delegated, err := remote.DelegateTask(ctx, storage.TaskDelegationInput{
+		SourceProject: project, TargetProject: "receiver", Title: "Inspect", Reporter: "test", ParentID: &parent.ID,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.UpdateTaskWorkflow(ctx, "receiver", delegated.TargetTask.ID, storage.TaskWorkflowUpdate{
+		Status: "done", Changeset: json.RawMessage("null"), Policy: storage.TaskTransitionPolicy{HumanRequest: true},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.TransitionTask(ctx, project, delegated.SourceTask.ID, "in_progress", &owner); err != nil {
+		t.Fatal(err)
+	}
+	return parent, delegated
+}
+
+// A saved or recovered run that can check out its task must not clear an
+// external blocker: it holds until a user comment, the owner or reassignment
+// clears it.
+func TestCheckoutKeepsExternalBlockerUntilItClears(t *testing.T) {
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", false, http.DefaultTransport)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	defer remote.Close()
+	defer local.Close()
+	defer host.Close()
+	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	_, delegated := startedDelegationInspection(t, ctx, remote, pool.Project, slot.Owner)
+	id := delegated.SourceTask.ID
+	if err := remote.BlockTask(ctx, pool.Project, id, slot.Owner, "waiting on the release service"); err != nil {
+		t.Fatal(err)
+	}
+	run := storage.WorkerRun{Project: pool.Project, Owner: slot.Owner, Directory: pool.Directory}
+	held, stop := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer stop()
+	if lease, err := waitForRecoveredTaskCheckout(held, client, &run, id, nil, false, true); !errors.Is(err, context.DeadlineExceeded) || lease != nil {
+		t.Fatalf("checkout did not hold for the external blocker: lease=%v err=%v", lease, err)
+	}
+	task, err := client.Task(ctx, pool.Project, id)
+	if err != nil || !storage.IsExternalBlock(task.CheckoutBlock) || storage.BlockReason(*task.CheckoutBlock) != "waiting on the release service" {
+		t.Fatalf("checkout changed the external blocker: %+v, %v", task, err)
+	}
+	if _, err := remote.AddTaskComment(ctx, pool.Project, id, "user", "user", "The release service is back.", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if lease, err := waitForRecoveredTaskCheckout(ctx, client, &run, id, nil, false, true); err != nil || lease != nil {
+		t.Fatalf("checkout did not resume after the blocker cleared: lease=%v err=%v", lease, err)
 	}
 }

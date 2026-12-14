@@ -448,12 +448,15 @@ Rules carried over from the desktop:
   (`waiting_on_user`), the controller keeps its progress window fresh so the
   task keeps its owner and is exempt from stalled-work pings and requeue;
   answering the question starts a fresh progress window. A task blocked on a
-  condition outside the agent is recorded with `task_block {id, reason}` (stored
-  in `task_checkout_blocks` with the worker's checkout blocks): the status stays
-  `in_progress`, the board shows it as blocked, pings pause and the owner's slot
-  is free. A user comment clears the blocker and is queued to the owner like an
-  answer, the owner can clear it with an empty reason, and any owner change
-  drops it. There is no polling. For work that actually started and stalled, the old agent
+  condition outside the agent is recorded with `task_block {id, reason}`. It is
+  stored in `task_checkout_blocks` with an `External: ` reason prefix, so worker
+  checkout never clears or overwrites it as a checkout prerequisite. The status
+  stays `in_progress`, the board shows it as blocked, pings pause and, as for an
+  open question, the pool run ends and the owner's slot takes other work. A user
+  comment clears the blocker and is queued to the owner like an answer, with the
+  same recovery window (an offline owner, or one that does not resume within it,
+  loses the task). The owner can clear it with an empty reason, and any owner
+  change drops it. There is no polling. For work that actually started and stalled, the old agent
   session is excluded from automatic reassignment even after instance rotation;
   OS, goal and project eligibility still apply. Existing task-change and comment
   release-guard resets still apply. Revoked conversations retain

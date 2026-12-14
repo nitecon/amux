@@ -219,6 +219,21 @@ func TestReviewUsesExactCommitOnSurvivingTarget(t *testing.T) {
 	if head, err := gitValue(ctx, path, "rev-parse", "HEAD"); err != nil || head != submitted {
 		t.Fatalf("review HEAD = %s, want %s, error=%v", head, submitted, err)
 	}
+	// Publishing the review branch at an already-published commit would only
+	// start duplicate CI, so origin gains the branch with its first own commit.
+	if remote, err := gitValue(ctx, directory, "ls-remote", "--refs", "origin", "refs/heads/"+request.Branch); err != nil || remote != "" {
+		t.Fatalf("review branch was published before it had a commit: %q %v", remote, err)
+	}
+	if merge, err := gitValue(ctx, path, "config", "branch."+request.Branch+".merge"); err != nil || merge != "refs/heads/"+request.Branch {
+		t.Fatalf("review upstream = %q, %v", merge, err)
+	}
+	resume := request
+	resume.Published, resume.RecoveryBranch, resume.RecoveryCommit = true, request.BaseBranch, submitted
+	lease, err = New(directory).EnsureTaskCheckout(ctx, resume)
+	if err != nil {
+		t.Fatalf("resume unpublished review: %v", err)
+	}
+	lease.Close()
 	request.Branch, request.BaseBranch, request.LargeRepository = "main", "main", true
 	if lease, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), submitted) {
 		if lease != nil {
