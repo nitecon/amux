@@ -2,6 +2,7 @@ package worktrees
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,6 +25,7 @@ func newResumeFixture(t *testing.T) *resumeFixture {
 	fixtureGit(t, f.origin, "init", "--bare", "--initial-branch=main")
 	fixtureGit(t, f.directory, "init", "--initial-branch=main")
 	fixtureGit(t, f.directory, "remote", "add", "origin", f.origin)
+	setFixtureIdentity(t, f.directory)
 	if err := os.WriteFile(filepath.Join(f.directory, "tracked"), []byte("base\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -46,6 +48,7 @@ func newResumeFixture(t *testing.T) *resumeFixture {
 		t.Fatal(err)
 	}
 	fixtureGit(t, f.peer, "clone", f.origin, ".")
+	setFixtureIdentity(t, f.peer)
 	if err := os.WriteFile(filepath.Join(f.peer, "tracked"), []byte("main advanced\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -61,9 +64,29 @@ func newResumeFixture(t *testing.T) *resumeFixture {
 	return f
 }
 
+// setFixtureIdentity configures the repository (and its linked worktrees) so
+// commits, merges and rebases never depend on the host's Git configuration.
+func setFixtureIdentity(t *testing.T, directory string) {
+	t.Helper()
+	fixtureGit(t, directory, "config", "user.name", "Fixture")
+	fixtureGit(t, directory, "config", "user.email", "fixture@example.test")
+}
+
 func (f *resumeFixture) commit(t *testing.T, directory, message string) {
 	t.Helper()
-	fixtureGit(t, directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", message)
+	fixtureGit(t, directory, "commit", "--allow-empty", "-m", message)
+}
+
+// expectConflict requires a Git command to stop on a content conflict, so a
+// setup failure is never mistaken for the intended conflicted state.
+func expectConflict(t *testing.T, path string, args ...string) {
+	t.Helper()
+	command := exec.CommandContext(t.Context(), "git", args...)
+	command.Dir = path
+	output, err := command.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "CONFLICT") {
+		t.Fatalf("fixture git %s did not stop on a conflict: %v\n%s", args, err, output)
+	}
 }
 
 // resume starts the checkout twice, as a restart after an answered question
@@ -137,9 +160,7 @@ func TestTaskCheckoutResumesInProgressMerge(t *testing.T) {
 	f.commit(t, f.path, "task work")
 	fixtureGit(t, f.path, "fetch", "origin")
 	// The merge conflicts on tracked; Git exits non-zero and leaves MERGE_HEAD.
-	if _, err := gitValue(ctx, f.path, "-c", "merge.autostash=false", "merge", "--no-ff", "--no-commit", "origin/main"); err == nil {
-		t.Fatal("fixture merge did not conflict")
-	}
+	expectConflict(t, f.path, "-c", "merge.autostash=false", "merge", "--no-ff", "--no-commit", "origin/main")
 	unmerged, err := gitValue(ctx, f.path, "ls-files", "--unmerged")
 	if err != nil || unmerged == "" {
 		t.Fatalf("fixture has no conflict: %q %v", unmerged, err)
@@ -165,7 +186,7 @@ func TestTaskCheckoutResumesWhenHeadAndPublishedBranchDiffer(t *testing.T) {
 		fixtureGit(t, f.path, "add", "tracked")
 		f.commit(t, f.path, "local work")
 		fixtureGit(t, f.path, "fetch", "origin")
-		if _, err := gitValue(t.Context(), f.path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "merge", "-X", "ours", "origin/main"); err != nil {
+		if _, err := gitValue(t.Context(), f.path, "merge", "-X", "ours", "origin/main"); err != nil {
 			t.Fatal(err)
 		}
 		f.resume(t, f.request, "task work\n")
@@ -197,9 +218,7 @@ func TestTaskCheckoutResumesInProgressRebase(t *testing.T) {
 	f.commit(t, f.path, "task work")
 	fixtureGit(t, f.path, "fetch", "origin")
 	// The rebase stops on the conflict with HEAD detached.
-	if _, err := gitValue(ctx, f.path, "-c", "rebase.autostash=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "rebase", "origin/main"); err == nil {
-		t.Fatal("fixture rebase did not stop")
-	}
+	expectConflict(t, f.path, "-c", "rebase.autostash=false", "rebase", "origin/main")
 	if _, err := gitValue(ctx, f.path, "symbolic-ref", "HEAD"); err == nil {
 		t.Fatal("fixture rebase did not detach HEAD")
 	}
