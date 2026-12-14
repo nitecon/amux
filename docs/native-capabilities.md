@@ -81,7 +81,8 @@ automatic memory context; they can run `amux memory search`, `context` or `get`
 explicitly. Retrieval failure preserves ordinary guidance and task dispatch.
 It no longer launches the memory helper. Bound MCP search/store/get/update use gateway records, even
 with the helper absent. Get resolves current full IDs and prefixes across
-authorized scopes, reports ambiguous/missing inputs per item, and accepts
+authorized scopes, including imported records that a later memory superseded,
+reports ambiguous/missing inputs per item, and accepts
 1–100 IDs per call. Duplicate aliases count the resolved record once. Mutation
 preflight does not count as a read, and mutation errors retain conflict receipts.
 These tools return native JSON records and receipts. Explicit global stores
@@ -705,7 +706,10 @@ of at least four characters and batches of up to 100 inputs, with explicit
 misses and ambiguities; without `--project` or `--scope` it looks in every scope
 the caller may read. With either flag that scope is searched first and decides
 a prefix shared across scopes, and an ID or prefix missing there is then looked
-up in the other readable scopes. `move` and `copy`
+up in the other readable scopes. A full ID or unique prefix also resolves
+imported records that a later memory superseded, which `list` and the
+`projects` live count leave out, so `get` can return a record from a project
+whose live count is zero. `move` and `copy`
 default an omitted `--source-project` or `--target-project` to the resolved
 project. Listing
 and prefix lookup follow revision pages; writes
