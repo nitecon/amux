@@ -204,6 +204,12 @@ and a temporary index so the caller's checkout stays unchanged. That unbound
 Rust-compatible preferences file. Native workers pass the pinned checkout and
 configured preference path to their MCP child. The managed settings contain no
 credentials; Git and `gh` use the host's configured noninteractive authentication.
+For nitecon/amux task branches, submission and integration also gate on the
+packaging push run for the exact commit, including an `amux/integration/...`
+candidate ref for new merge commits; see
+[packaging CI for amux task branches](gateway-cli.md#packaging-ci-for-amux-task-branches).
+That lookup needs `gh` on the worker host authenticated with read access to
+GitHub Actions.
 The Fyne browser's **Work submission settings** section edits this same file
 with explicit Save and Cancel.
 

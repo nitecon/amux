@@ -157,6 +157,19 @@ conflicts. If recovery reports a retained stash, preserve its recorded ID.
 Resolve and restore the staged and unstaged work before dropping only that
 verified stash; do not clear the stash list or discard unrelated drafts.
 
+#### Packaging CI for amux task branches
+
+This applies only when the bound repository is `github.com/nitecon/amux` and
+the task branch starts with `amux/`; other projects are unaffected. The
+submission result comment ends with `Packaging run: <run URL>`, or, if the run
+lookup fails within 20 seconds, `Packaging lookup failed (...). Exact commit
+checks: https://github.com/nitecon/amux/commit/<sha>/checks`. The reviewer must
+require a successful packaging push run for the submitted SHA: while it is
+queued or running, monitor the linked checks; if it is absent after five
+minutes, or still pending after the workflow timeout (60 minutes), record the
+SHA and checks URL and return the task for CI repair; return failed or
+cancelled runs with the run URL.
+
 ### Integrating an approved submission
 
 After approval, or after Done when automatic review is disabled, an assigned
@@ -166,6 +179,20 @@ integrates it into the recorded target. If the target has moved or publication
 is uncertain, inspect the task and remote state before retrying. A successful
 integration still requires the independent evaluation and review workflow to
 finish before the source task is done.
+
+For [amux task branches](#packaging-ci-for-amux-task-branches), integration
+also requires a successful packaging push run for the submitted commit. When
+the merge produces a new commit, the worker pushes it to
+`amux/integration/<task branch suffix>/<sha>` and publishes exactly that
+commit to the target only after its packaging run also succeeds. The candidate
+ref is removed after a verified integration or when the target moved; a pending
+candidate is kept for retry. The lookup uses `gh api` on the worker host.
+
+- `packaging still running; monitor the run then retry integration`: wait for
+  the run to finish, then retry `submit_work` with `integrate: true`. No user
+  question is raised.
+- `no packaging push run for <sha> on <branch>; ...`: merge the current main
+  into the task branch and resubmit so GitHub creates the push run.
 
 If the integration push succeeded but its gateway update was unconfirmed,
 verify the remote commit and task state, then retry `submit_work` with the same
