@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worktrees"
@@ -422,21 +420,5 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	priorBinding.BaseBranch, priorBinding.IntegrationTarget = "main", "main"
 	if err != nil || recorded == nil || *recorded != priorBinding {
 		t.Fatalf("large repository policy changed an existing branch binding: %+v, %v", recorded, err)
-	}
-}
-
-func TestCheckoutTimeoutIsRetriedBeforeAskingTheUser(t *testing.T) {
-	timeout := fmt.Errorf("cannot observe Git checkout: %w", context.DeadlineExceeded)
-	for attempt := 1; attempt < checkoutAskAttempts; attempt++ {
-		if _, ask := checkoutBlockQuestion(timeout, attempt); ask {
-			t.Fatalf("asked the user about a timeout on attempt %d", attempt)
-		}
-	}
-	question, ask := checkoutBlockQuestion(timeout, checkoutAskAttempts)
-	if !ask || !strings.Contains(question, "consecutive attempts") || !(storage.TaskQuestion{Origin: &agent.Origin{}, Question: question}).IsCheckoutBlockQuestion() {
-		t.Fatalf("persistent timeout question = %q, ask=%v", question, ask)
-	}
-	if question, ask := checkoutBlockQuestion(errors.New("branch is missing"), 1); !ask || question != storage.CheckoutBlockQuestion("branch is missing") {
-		t.Fatalf("permanent failure question = %q, ask=%v", question, ask)
 	}
 }

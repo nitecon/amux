@@ -219,7 +219,7 @@ func findIndexedSymbols(ctx context.Context, index *storage.CodeIndex, query, fi
 }
 
 // SymbolLookup extracts an exact symbol from the highest-ranked index result.
-func SymbolLookup(ctx context.Context, gateway IndexGateway, project, directory, name string) (string, error) {
+func SymbolLookup(ctx context.Context, gateway IndexGateway, project, directory, name, kind string) (string, error) {
 	index, err := currentIndex(ctx, gateway, project, directory)
 	if err != nil {
 		return "", err
@@ -237,7 +237,11 @@ func SymbolLookup(ctx context.Context, gateway IndexGateway, project, directory,
 		return "", fmt.Errorf("checkout identity changed after indexing")
 	}
 	directory = checkout.Directory
-	matches, err := findIndexedSymbols(ctx, index, name, "", nil, 10)
+	var kindFilter *string
+	if kind != "" {
+		kindFilter = &kind
+	}
+	matches, err := findIndexedSymbols(ctx, index, name, "", kindFilter, 10)
 	if err != nil {
 		return "", err
 	}
@@ -258,7 +262,7 @@ func SymbolLookup(ctx context.Context, gateway IndexGateway, project, directory,
 			return "", fmt.Errorf("checkout file %s changed after indexing", file.Path)
 		}
 		for _, symbol := range symbols {
-			if symbol.Name == name {
+			if symbol.Name == name && (kind == "" || symbol.Kind == kind) {
 				ObserveKnowledgePaths(ctx, gateway, project, directory, []string{file.Path})
 				return renderSymbol(source, symbol), nil
 			}

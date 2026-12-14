@@ -56,14 +56,14 @@ func TestReviewClaimPreferredProviderBlocksWorseClaim(t *testing.T) {
 	}
 }
 
-func TestReviewClaimUnavailablePreferredPeerDoesNotBlock(t *testing.T) {
+func TestReviewClaimWaitsForOnlinePreferredPeer(t *testing.T) {
 	checks := []struct {
 		name   string
 		mutate func(*PresenceAgent)
 	}{
 		{name: "busy", mutate: func(p *PresenceAgent) { p.Busy = true }},
 		{name: "draft", mutate: func(p *PresenceAgent) { p.Draft = true }},
-		{name: "expired", mutate: func(p *PresenceAgent) { p.LastActivityAt = nil }},
+		{name: "unknown activity", mutate: func(p *PresenceAgent) { p.LastActivityAt = nil }},
 		{name: "wrong os", mutate: func(p *PresenceAgent) { p.Origin.OS = "windows" }},
 		{name: "other project", mutate: func(p *PresenceAgent) { p.ProjectIdent = "other" }},
 	}
@@ -82,9 +82,10 @@ func TestReviewClaimUnavailablePreferredPeerDoesNotBlock(t *testing.T) {
 			preferred := assignmentOrigin("33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444", "claude", "linux")
 			report := reviewPresence(preferred, "tasks", now)
 			check.mutate(&report)
-			reportAssignmentPresence(t, s, now, "reviewers", 1, report)
-			if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", taskActor()); err != nil {
-				t.Fatalf("fallback claim blocked by unavailable preferred peer: %v", err)
+			reportAssignmentPresence(t, s, now, "reviewers", 1, report, reviewPresence(*taskActor(), "tasks", now))
+			_, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", taskActor())
+			if (err == nil) != (check.name == "other project") {
+				t.Fatalf("claim with %s peer: %v", check.name, err)
 			}
 		})
 	}
@@ -99,6 +100,7 @@ func TestReviewClaimUsesWallClockForPeerLivenessBetweenTicks(t *testing.T) {
 	staleReportAt := time.Now().Add(-time.Duration(presenceGoneAfter+1_000) * time.Millisecond)
 	report := reviewPresence(peer, "tasks", staleReportAt)
 	reportAssignmentPresence(t, s, staleReportAt, "reviewers", 1, report)
+	reportAssignmentPresence(t, s, time.Now(), "candidate", 1, reviewPresence(*taskActor(), "tasks", time.Now()))
 	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", taskActor()); err != nil {
 		t.Fatalf("expired preferred peer blocked fallback before the next reconciliation tick: %v", err)
 	}
@@ -110,6 +112,7 @@ func TestReviewClaimContributorFallbackAndPreferredIndependentReviewer(t *testin
 	now := time.UnixMilli(1_800_000_000_000)
 	source := reviewProviderSource(t, s, "codex")
 	contributor := taskActor()
+	reportAssignmentPresence(t, s, now, "candidate", 1, reviewPresence(*contributor, "tasks", now))
 	task := reviewTask(t, s, []string{"task-review", "review-of:" + source.ID, "review-provider:claude", "review-exclude:" + contributor.SessionID})
 	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", contributor); err != nil {
 		t.Fatalf("contributor fallback without an available peer: %v", err)
@@ -144,6 +147,7 @@ func TestReviewClaimExistingOwnerRetrySurvivesBetterPeerAndCanRelease(t *testing
 	source := reviewProviderSource(t, s, "codex")
 	task := reviewTask(t, s, []string{"task-review", "review-of:" + source.ID, "review-provider:claude"})
 	owner := taskActor()
+	reportAssignmentPresence(t, s, now, "candidate", 1, reviewPresence(*owner, "tasks", now))
 	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", owner); err != nil {
 		t.Fatalf("fallback initial claim: %v", err)
 	}

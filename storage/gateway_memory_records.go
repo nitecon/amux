@@ -17,6 +17,11 @@ func (s *Store) WithGatewayMemoryTx(ctx context.Context, fn func(*GatewayMemoryT
 		return err
 	}
 	defer tx.Rollback()
+	if execution, ok := ctx.Value(actionExecutionKey{}).(actionExecution); ok {
+		if _, err := validateActionOwner(ctx, tx, execution.origin, execution.conversation); err != nil {
+			return err
+		}
+	}
 	if err := fn(&GatewayMemoryTx{tx: tx}); err != nil {
 		return err
 	}

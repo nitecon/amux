@@ -159,13 +159,12 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 		return receipt, fmt.Errorf("list at least one changed path to submit")
 	}
 	var submission *storage.TaskSubmission
+	expectedRemoteCommit := ""
 	if repository != nil {
 		if input.ResumeCommit == "" {
-			head, err := repository.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+			var err error
+			expectedRemoteCommit, err = repository.verifySubmissionBase(ctx, binding)
 			if err != nil {
-				return receipt, err
-			}
-			if err := repository.verifyPublished(ctx, binding.Remote, binding.Branch, head, true); err != nil {
 				return receipt, err
 			}
 		}
@@ -174,7 +173,10 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 		preferences.Mode = CommitAndPush
 		submission = &storage.TaskSubmission{Remote: binding.Remote, Branch: binding.Branch, Target: binding.IntegrationTarget, Large: binding.LargeRepository}
 	}
-	request := Request{Root: root, TaskID: taskID, Message: input.Message, Paths: paths, NoRebase: binding != nil}
+	request := Request{Root: root, TaskID: taskID, Message: input.Message, Paths: paths, NoRebase: binding != nil, ExpectedRemoteCommit: expectedRemoteCommit}
+	if binding != nil {
+		request.IntegrationTarget = binding.IntegrationTarget
+	}
 	var outcome *Outcome
 	if input.ResumeCommit != "" {
 		outcome, err = Resume(ctx, request, preferences, input.ResumeCommit, OpenGitHubPullRequest)
@@ -198,6 +200,20 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 	}
 	receipt = Receipt{TaskID: taskID, Reference: outcome.Reference, Files: outcome.Files}
 	comment := submissionComment(outcome)
+	taskPackaging := binding != nil && requiresPackaging(binding.Repository, binding.Branch)
+	if taskPackaging {
+		run, err := packagingRun(ctx, repository.root, outcome.Reference, binding.Branch)
+		link := ""
+		if err == nil {
+			link = "Packaging run: " + packagingURL(run)
+		} else {
+			link = fmt.Sprintf("Packaging lookup failed (%v). Exact commit checks: https://github.com/nitecon/amux/commit/%s/checks", err, outcome.Reference)
+		}
+		if len(comment)+len(link)+2 > maxTaskCommentBytes {
+			comment = "Work submitted: " + outcome.Reference
+		}
+		comment += "\n\n" + link
+	}
 	if input.ConversationID != "" {
 		arguments, _ := json.Marshal(map[string]string{"id": taskID, "body": comment})
 		result, commentErr := client.CallTaskToolWithGoal(ctx, input.Project, input.ConversationID, *input.Origin, input.Goal, "task_comment", arguments)
@@ -234,6 +250,9 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 		receipt.CommentID = saved.ID
 	}
 	action := "Review the submitted work at " + outcome.Reference + " and accept it if complete."
+	if taskPackaging {
+		action += " Require a successful packaging push run for this SHA. While queued or running, monitor the linked checks. If absent after five minutes, or still pending after the workflow timeout, record the SHA and checks URL and return the task for CI repair. Return failed or cancelled runs with the run URL."
+	}
 	expectedStatus := "in_progress"
 	update := storage.TaskWorkflowUpdate{
 		Status: "user_review", ExpectedStatus: &expectedStatus, ReviewAction: &action, SubmissionCommentID: receipt.CommentID, Submission: submission,

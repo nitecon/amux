@@ -286,32 +286,35 @@ func validStoreSource(agent, sourceFile *string) bool {
 	return (agent == nil || utf8.ValidString(*agent)) && (sourceFile == nil || utf8.ValidString(*sourceFile))
 }
 
-// UpdateCurrent replaces supplied current fields using the revision read from
-// the gateway. Omitted type and tags stay unchanged. Document-backed content
-// cannot change without a coordinated OKF edit.
+// UpdateCurrent replaces the supplied fields of one current record using the
+// revision read from the gateway; omitted fields stay unchanged. It is the
+// single update path for the CLI and MCP adapters. A document-backed record
+// has its OKF document rewritten in the same write.
 func UpdateCurrent(ctx context.Context, gateway RecordTransport, project, id string, content *string, memoryType *string, tags *[]string) (PushResult, error) {
+	if content == nil && memoryType == nil && tags == nil {
+		return PushResult{}, errors.New("memory update requires at least one of content, memory type or tags")
+	}
+	if content != nil && strings.TrimSpace(*content) == "" {
+		return PushResult{}, errors.New("memory content cannot be empty")
+	}
 	project = projectid.NormalizeIdent(project)
+	if memoryType != nil {
+		if _, err := normalizedGatewayMemoryType(*memoryType, project == GlobalScopeIdent); err != nil {
+			return PushResult{}, err
+		}
+	}
 	current, err := CurrentRecord(ctx, gateway, project, id)
 	if err != nil {
 		return PushResult{}, err
+	}
+	if len(current.OKF) != 0 || current.ConceptHash != nil {
+		return updateStructuredCurrent(ctx, gateway, project, current, content, memoryType, tags)
 	}
 	updatedContent := current.Content
 	if content != nil {
 		updatedContent = *content
 	}
-	if content != nil && strings.TrimSpace(updatedContent) == "" {
-		return PushResult{}, errors.New("memory content cannot be empty")
-	}
-	if len(current.OKF) != 0 || current.ConceptHash != nil {
-		result, handled, err := updateStructuredCurrent(ctx, gateway, project, current, content, memoryType, tags)
-		if handled || err != nil {
-			return result, err
-		}
-	}
 	contentChanged := updatedContent != current.Content
-	if !contentChanged {
-		content = nil
-	}
 	if memoryType != nil {
 		normalizedType := strings.ToLower(strings.TrimSpace(*memoryType))
 		if normalizedType == current.MemoryType {
@@ -329,9 +332,6 @@ func UpdateCurrent(ctx context.Context, gateway RecordTransport, project, id str
 		} else {
 			tags = &normalizedTags
 		}
-	}
-	if (len(current.OKF) != 0 || current.ConceptHash != nil) && (contentChanged || memoryType != nil || tagsChanged) {
-		return PushResult{}, ErrDocumentUpdateNeedsOKF
 	}
 	if !contentChanged && memoryType == nil && !tagsChanged {
 		id, revision, hash := current.ID, current.ServerRevision, current.ContentHash
@@ -373,15 +373,11 @@ func ForgetCurrent(ctx context.Context, gateway RecordTransport, project, id str
 	})
 }
 
-// recordPushSource forwards the record's existing gateway source metadata on
-// mutation because this command has no new authenticated agent attribution.
-// It preserves the recorded origin; it does not claim that origin edited the
-// record again.
+// recordPushSource forwards the record's existing client link fields on
+// mutation. The gateway records the authenticated caller of the mutation as
+// the source agent, so the previous agent and hostname are not forwarded.
 func recordPushSource(record storage.GatewayMemory) PushSource {
-	return PushSource{
-		AgentID: record.SourceAgentID, Hostname: record.SourceHostname,
-		ClientID: record.SourceClient, ClientVersion: record.SourceClientVersion,
-	}
+	return PushSource{ClientID: record.SourceClient, ClientVersion: record.SourceClientVersion}
 }
 
 func gatewayMemoryProvenance(value any) json.RawMessage {

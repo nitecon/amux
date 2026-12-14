@@ -98,7 +98,14 @@ func TestPoolFollowUpRecoversLostResumeAcknowledgement(t *testing.T) {
 	}
 }
 
+func TestPoolResumesAnsweredQuestion(t *testing.T) { testPoolFollowUpPresence(t, "question") }
+
+func TestPoolResumesAnsweredQuestionBeforeNewWork(t *testing.T) {
+	testPoolFollowUpPresence(t, "question_priority")
+}
+
 func testPoolFollowUpPresence(t *testing.T, interruption string) {
+	questionMode := interruption == "question" || interruption == "question_priority"
 	setup := t.Context()
 	remote, err := storage.Open(setup, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
@@ -171,7 +178,9 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 		t.Fatal(err)
 	}
 	firstRelease := make(chan struct{})
-	close(firstRelease)
+	if !questionMode {
+		close(firstRelease)
+	}
 	followRelease := make(chan struct{})
 	opened := make(chan storage.WorkerRun, 2)
 	sessions := make(chan *poolFixtureSession, 2)
@@ -266,9 +275,20 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 	if err != nil || detail.Task.OwnerOrigin == nil {
 		t.Fatalf("task %+v %v", detail, err)
 	}
-	review := "review submitted work"
-	if _, err = remote.UpdateTaskWorkflow(ctx, pool.Project, task.ID, storage.TaskWorkflowUpdate{Status: "user_review", ReviewAction: &review, Changeset: json.RawMessage("null")}, detail.Task.OwnerOrigin); err != nil {
-		t.Fatal(err)
+	var question *storage.TaskQuestion
+	wantStatus := "user_review"
+	if questionMode {
+		wantStatus = "in_progress"
+		question, err = remote.AskTaskQuestion(ctx, pool.Project, task.ID, "Which branch?", nil, detail.Task.OwnerOrigin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		close(firstRelease)
+	} else {
+		review := "review submitted work"
+		if _, err = remote.UpdateTaskWorkflow(ctx, pool.Project, task.ID, storage.TaskWorkflowUpdate{Status: "user_review", ReviewAction: &review, Changeset: json.RawMessage("null")}, detail.Task.OwnerOrigin); err != nil {
+			t.Fatal(err)
+		}
 	}
 	wait("idle slot", func() (bool, error) {
 		slots, e := local.WorkerPoolSlots(ctx, pool.ID)
@@ -277,8 +297,48 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 		}
 		return len(slots) == 1 && slots[0].RunID == "", nil
 	})
-	if err = client.Enqueue(ctx, pool.Project, first.ConversationID, uuid.NewString(), conversation.Command{Kind: "prompt", Text: "follow up"}); err != nil {
+	if interruption == "question_priority" {
+		stop()
+		select {
+		case <-done:
+			poolStopped = true
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		queued, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "New work competing with answered task", Reporter: "user"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slots, err := local.WorkerPoolSlots(ctx, pool.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := poolPresence(ctx, PoolConfig{Store: local, Client: client}, *pool, slots[0], false); err != nil {
+			t.Fatal(err)
+		}
+		if err := remote.ReconcileAssignments(ctx, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		assigned, err := remote.Task(ctx, pool.Project, queued.ID)
+		if err != nil || assigned.Task.OwnerOrigin == nil {
+			t.Fatalf("competing task was not assigned: %+v %v", assigned, err)
+		}
+	}
+	if question != nil {
+		_, err = remote.AnswerTaskQuestion(ctx, pool.Project, task.ID, question.ID, "Use main.")
+	} else {
+		err = client.Enqueue(ctx, pool.Project, first.ConversationID, uuid.NewString(), conversation.Command{Kind: "prompt", Text: "follow up"})
+	}
+	if err != nil {
 		t.Fatal(err)
+	}
+	if interruption == "question_priority" {
+		poolCtx, stop = context.WithCancel(ctx)
+		done = make(chan error, 1)
+		poolStopped = false
+		go func() {
+			done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: time.Second})
+		}()
 	}
 	wait("resumed provider", func() (bool, error) { return len(opened) > 0, nil })
 	resumed := <-opened
@@ -317,7 +377,7 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 	args, _ := json.Marshal(map[string]string{"id": task.ID, "body": "follow-up comment"})
 	result, commentErr := client.CallTaskTool(ctx, pool.Project, first.ConversationID, resumed.Owner, "task_comment", args)
 	detail, err = remote.Task(ctx, pool.Project, task.ID)
-	if err != nil || detail.Task.Status != "user_review" {
+	if err != nil || detail.Task.Status != wantStatus {
 		t.Fatalf("task status changed: %+v %v", detail, err)
 	}
 	if commentErr != nil || result.IsError {
@@ -331,6 +391,11 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 	}
 	if !found {
 		t.Fatal(fmt.Sprintf("active resumed instance not advertised: owner=%+v presence=%+v", resumed.Owner, presence))
+	}
+	if question != nil {
+		if _, err := remote.AskTaskQuestion(ctx, pool.Project, task.ID, "Which merge target?", nil, &resumed.Owner); err != nil {
+			t.Fatal(err)
+		}
 	}
 	close(followRelease)
 	followReleased = true
@@ -353,7 +418,7 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 		}
 		return false, nil
 	})
-	if interruption != "" {
+	if interruption != "" && !questionMode {
 		slots, err := local.WorkerPoolSlots(ctx, pool.ID)
 		if err != nil || len(slots) != 1 || slots[0].Owner != resumed.Owner {
 			t.Fatalf("expected resumed owner in idle slot: %+v %v", slots, err)

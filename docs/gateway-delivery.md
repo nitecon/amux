@@ -96,15 +96,19 @@ decisions should be raised with `task_ask`; **User review** remains available
 when parking a task for the user to take over or return later. Do not repeat
 completed deployments merely to reconcile ticket state.
 
-An explicit agent release also records that execution's session and instance for
-the task. Automatic assignment skips the unchanged task for that execution,
-including after terminal output or a server restart. Other eligible executions
-can take it; an eligible native task conversation can call `task_claim` with
+While a task waits on an open question, its owner can finish the current turn
+and take another assignment. An answer resumes the saved conversation once the
+slot is idle. If the owner is gone or cannot resume within the 15-minute
+recovery window, the gateway returns the answered task to the queue.
+
+An explicit release records the session and instance for the task. Automatic
+assignment skips the unchanged task for that session across instance changes
+and server restarts. Other eligible sessions can take it. An eligible native
+task conversation can call `task_claim` with
 the task `id` under normal ownership rules. Task edits (title, description, specification, labels, goal,
 routing or rank), moving to Done, Cancelled or User review, or a new comment from
 another execution or the user clear the guard. The releasing execution's own
-comments and automatic assignment comments do not clear it. A fresh execution
-instance is eligible.
+comments and automatic assignment comments do not clear it.
 
 For an execution dependency, keep the existing result subscription on the
 handoff (`notify_results: true` or an authorized `task_set_requester`), record
@@ -197,29 +201,6 @@ or submitting a typed reply posts a user task comment quoting the question
 through the existing user-comment notification, and starts a fresh stalled-work
 progress window once no questions remain open.
 
-A question lives only while its task stays in the state it was asked in: active
-and owned by the asking session. When any task change releases, reassigns, parks
-(User review), completes or cancels the task, the gateway closes its open
-questions in the same transaction. Each closed question keeps its record and
-points at a system task comment stating the reason
-(`Question closed without an answer because the task …`), so it leaves the open
-list and the task stops reporting `waiting_on_user`. An answer submitted for a
-question closed this way is posted as a user comment, recorded as that
-question's decision, and does not move the task; the close comment stays in the
-thread. A second user answer to any question returns a conflict.
-
-Asking is idempotent per task, question and options. `task_ask` returns the
-existing question when it is still open. When the state machine closed it
-unanswered (for example the task was reassigned or released), the same question
-reopens for the current owner with a system comment, keeping its ID, so the user
-is not prompted twice. When the user already decided it, whether while it was
-open or after it was closed and whoever owned the task then, the asker receives
-that question with the decision in `answer` and nothing is asked; to get a new
-decision the owner must ask a different question. The generated checkout-block
-question is the exception: its answer reports a fix, so a block that persists
-is asked about again. The worker retries a checkout timeout
-six times, five seconds apart, before asking about it.
-
 HTTP API routes for questions:
 
 - `POST /v1/projects/{ident}/tasks/{id}/questions`: record a question
@@ -283,15 +264,12 @@ questions use `task_confirm_mutation` followed by `task_set_changeset` with
 transition. See [file changes and task transitions](gateway-cli.md#file-changes-and-task-transitions)
 for the MCP fields and confirmation workflow.
 
-Review assignment is best effort: prefer an available agent from the
-other provider in the same project with the required OS and goal, then prefer
-agents outside the contributor/commenter metadata. Busy, drafting, occupied,
-refusing, incompatible or disconnected agents do not hold the queue indefinitely.
-If only the same provider or a previous contributor can take the review, it is
-assigned with a required context reset. The desktop sends `/clear`, waits five
-seconds, re-verifies the process and input, then injects the review. This overrides
-the optional clear-on-new-task setting. Clients advertise `review_context_clear`;
-older clients cannot receive a fallback that they cannot safely clear.
+Review assignment prefers an independent reviewer from the requested provider.
+An online independent reviewer from that provider keeps the review queued even
+when busy. A contributor may take a fallback review only as the sole online
+project session. Fallbacks require the receiving client to advertise
+`review_context_clear`. Integration evaluations always require independence.
+These checks also apply to claims, reassignment, handoffs, and owner recovery.
 Reviews use the same FIFO assignment
 as other work, except that each ordinary assignment in a project is followed by
 the oldest eligible queued review, if there is one. The server creates at most one

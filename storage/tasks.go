@@ -141,27 +141,8 @@ func (s *Store) taskMutation(ctx context.Context, origin *agent.Origin, mutate f
 		return err
 	}
 	defer tx.Rollback()
-	if fence, ok := ctx.Value(conversationFenceKey{}).(conversationFence); ok {
-		if origin == nil {
-			return ErrTaskOwnership
-		}
-		conversation, err := readConversation(ctx, tx, fence.project, fence.conversation)
-		if err != nil {
-			if errors.Is(err, ErrConversationNotFound) {
-				return ErrTaskOwnership
-			}
-			return err
-		}
-		if conversation.Owner != *origin {
-			return ErrTaskOwnership
-		}
-		revoked, err := conversationRevoked(ctx, tx, conversation.ID)
-		if err != nil {
-			return err
-		}
-		if revoked {
-			return ErrTaskOwnership
-		}
+	if err := validateConversationOwner(ctx, tx, origin); err != nil {
+		return err
 	}
 	var raw any
 	if origin != nil {
@@ -180,9 +161,6 @@ func (s *Store) taskMutation(ctx context.Context, origin *agent.Origin, mutate f
 	if err := mutate(tx, origin); err != nil {
 		return err
 	}
-	if err := closeStrandedTaskQuestions(ctx, tx); err != nil {
-		return err
-	}
 	if _, err := tx.ExecContext(ctx, "UPDATE task_mutation_context SET origin_json=NULL WHERE id=1"); err != nil {
 		return err
 	}
@@ -199,11 +177,11 @@ const taskSelect = `t.id,t.project_ident,t.title,t.description,t.details,t.statu
  (SELECT json_object('id',p.id,'project_ident',p.project_ident,'title',p.title) FROM task_subtasks s JOIN tasks p ON p.id=s.parent_id WHERE s.child_id=t.id),t.review_action,t.task_type,t.changeset_json,
  (SELECT origin_json FROM task_completion_owners WHERE task_id=t.id),
  (t.kind='delegated' AND EXISTS(SELECT 1 FROM task_delegations d JOIN tasks target ON target.id=d.target_task_id AND target.project_ident=d.target_project_ident WHERE d.source_project_ident=t.project_ident AND d.source_task_id=t.id AND target.status='done')),
- (t.status IN ('in_progress','stalled') AND EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=t.id AND q.answered_at IS NULL)),
+ (t.status NOT IN ('done','cancelled') AND EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=t.id AND q.answered_at IS NULL)),
  (SELECT json_object('operation_id',h.operation_id,'previous',json(h.previous_json),'published_commit',h.published_commit,
  'instructions',h.instructions,'forced',json(CASE WHEN h.forced=1 THEN 'true' ELSE 'false' END))
  FROM task_handoffs h WHERE h.task_id=t.id ORDER BY h.created_at DESC,h.rowid DESC LIMIT 1),
- (SELECT submission_json FROM task_integrations WHERE task_id=t.id),
+ (SELECT submission_json FROM task_integrations WHERE task_id=t.id AND withdrawn_submission_commit IS NULL),
  COALESCE((SELECT pending FROM task_integrations WHERE task_id=t.id),0),
  COALESCE((SELECT merged_commit FROM task_integrations WHERE task_id=t.id),''),
  COALESCE((SELECT commit_sha FROM task_checkout_commits WHERE task_id=t.id),''),
@@ -495,17 +473,24 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status=?,owner_agent_id=?,owner_origin_json=?,started_at=?,updated_at=? WHERE id=? AND project_ident=?", status, ownerID, ownerJSON, started, time.Now().UnixMilli(), id, t.ProjectIdent); err != nil {
 		return nil, err
 	}
-	// Imported release triggers predate stalled. Preserve those triggers while
-	// applying the same exact-execution guard to this new active state.
-	if status == "todo" && t.Status == "stalled" && actor != nil {
-		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO assignment_releases(task_id,session_id,instance_id) VALUES(?,?,?)", t.ID, actor.SessionID, actor.InstanceID); err != nil {
+
+	// A reviewer that releases a review is not offered that review again.
+	if exclude := "review-exclude:"; status == "todo" && actor != nil && t.OwnerOrigin != nil && hasLabel(t.Labels, "task-review") {
+		labels := t.Labels
+		for _, marker := range []string{exclude + actor.SessionID, "review-declined:" + actor.SessionID} {
+			if !hasLabel(labels, marker) {
+				labels = append(labels, marker)
+			}
+		}
+		raw, _ := json.Marshal(labels)
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET labels=? WHERE id=?", string(raw), t.ID); err != nil {
 			return nil, err
 		}
 	}
-	// A reviewer that releases a review is not offered that review again.
-	if exclude := "review-exclude:"; status == "todo" && actor != nil && t.OwnerOrigin != nil && hasLabel(t.Labels, "task-review") && !hasLabel(t.Labels, exclude+actor.SessionID) {
-		labels, _ := json.Marshal(append(t.Labels, exclude+actor.SessionID))
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET labels=? WHERE id=?", string(labels), t.ID); err != nil {
+	// Updating review labels clears older release records. Record this release
+	// after all task edits, including releases from the stalled state.
+	if status == "todo" && actor != nil && t.OwnerOrigin != nil && *t.OwnerOrigin == *actor {
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO assignment_releases(task_id,session_id,instance_id) VALUES(?,?,?)", t.ID, actor.SessionID, actor.InstanceID); err != nil {
 			return nil, err
 		}
 	}
@@ -666,7 +651,6 @@ func (s *Store) AnswerTaskQuestion(ctx context.Context, project, taskID, questio
 
 func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorType, content string, hostname *string, origin *agent.Origin, questionID string) (*TaskComment, error) {
 	var result *TaskComment
-	questionOpen := false
 	err := s.taskMutation(ctx, origin, func(tx *sql.Tx, actor *agent.Origin) error {
 		t, err := readTask(ctx, tx, project, id)
 		if err != nil {
@@ -686,9 +670,7 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 				return ErrTaskOwnership
 			}
 		}
-		// An answer never moves the task: an open question belongs to an active
-		// task, and a late answer to a closed one is kept as a comment only.
-		if questionID == "" && t.Status == "user_review" && authorType == "user" && actor == nil && strings.TrimSpace(content) != "" {
+		if t.Status == "user_review" && authorType == "user" && actor == nil && strings.TrimSpace(content) != "" {
 			if err := ordinaryWorkflowTask(ctx, tx, t); err == nil {
 				if err := resumeTaskOnUserComment(ctx, tx, t); err != nil {
 					return err
@@ -701,8 +683,8 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 			if authorType != "user" || actor != nil {
 				return fmt.Errorf("%w: only the user can answer a question", ErrTaskOwnership)
 			}
-			var question string
-			if question, questionOpen, err = taskQuestionForAnswer(ctx, tx, id, questionID); err != nil {
+			question, err := openTaskQuestionText(ctx, tx, id, questionID)
+			if err != nil {
 				return err
 			}
 			content = TaskAnswerComment(question, content)
@@ -711,14 +693,16 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 		if err != nil || authorType == "system" {
 			return err
 		}
-		if questionOpen {
+		if questionID != "" {
 			if err := answerTaskQuestion(ctx, tx, id, questionID, result.ID, result.CreatedAt); err != nil {
 				return err
 			}
-		} else if questionID != "" {
-			// A decision given after the state machine closed the question is still
-			// the decision for that question: the next asker receives it.
-			if _, err := tx.ExecContext(ctx, "UPDATE task_questions SET answer_comment_id=? WHERE id=? AND task_id=?", result.ID, questionID, id); err != nil {
+			if err := queueAnsweredTask(ctx, tx, t, result); err != nil {
+				return err
+			}
+		}
+		if questionID == "" && authorType == "user" && actor == nil && t.CheckoutBlock != nil && IsActiveTaskStatus(t.Status) && strings.TrimSpace(content) != "" {
+			if err := clearBlockOnUserComment(ctx, tx, t, result); err != nil {
 				return err
 			}
 		}
@@ -740,5 +724,8 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 		}
 		return nil
 	})
+	if err == nil && questionID != "" {
+		s.wakeConversations()
+	}
 	return result, err
 }

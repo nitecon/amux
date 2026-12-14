@@ -24,6 +24,7 @@ import (
 
 func TestMemoryRecordCommandsUseAuthenticatedGatewayAndEmitJSON(t *testing.T) {
 	ctx := t.Context()
+	clearWorkerBinding(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -95,7 +96,7 @@ func TestMemoryRecordCommandsUseAuthenticatedGatewayAndEmitJSON(t *testing.T) {
 		Agent      *string `json:"agent"`
 		SourceFile *string `json:"source_file"`
 	}
-	if err := json.Unmarshal([]byte(provenance.Current.Snapshot), &snapshot); err != nil || snapshot.Agent == nil || *snapshot.Agent != "agent: Ω " || snapshot.SourceFile == nil || *snapshot.SourceFile != "../missing file.md" || record.SourceAgentID != nil {
+	if err := json.Unmarshal([]byte(provenance.Current.Snapshot), &snapshot); err != nil || snapshot.Agent == nil || *snapshot.Agent != "agent: Ω " || snapshot.SourceFile == nil || *snapshot.SourceFile != "../missing file.md" || record.SourceAgentID == nil || *record.SourceAgentID != "user" {
 		t.Fatalf("snapshot=%+v record=%+v err=%v", snapshot, record, err)
 	}
 
@@ -333,4 +334,13 @@ func runMemoryCLI(ctx context.Context, args ...string) (string, error) {
 	fullArgs := append([]string{"amux"}, args...)
 	err := command.Run(ctx, fullArgs)
 	return output.String(), err
+}
+
+// clearWorkerBinding makes a test run as a plain terminal even when the test
+// process itself was started by a bound worker.
+func clearWorkerBinding(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{"AMUX_AGENT_SESSION_ID", "AMUX_AGENT_INSTANCE_ID", "AMUX_AGENT_PROVIDER", "AMUX_AGENT_OS", "AMUX_AGENT_CONVERSATION_ID"} {
+		t.Setenv(key, "")
+	}
 }

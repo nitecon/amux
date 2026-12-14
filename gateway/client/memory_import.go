@@ -15,7 +15,7 @@ func (c *Client) ImportCurrentMemories(ctx context.Context, project string, requ
 		return nil, ErrInvalidMemoryProject
 	}
 	var response memory.ImportCurrentResponse
-	if err := c.do(ctx, http.MethodPost, memoriesPath(project)+"/import", request, nil, &response); err != nil {
+	if err := c.doWithHeaders(ctx, http.MethodPost, memoriesPath(project)+"/import", request, memoryWriteHeaders(), &response); err != nil {
 		return nil, err
 	}
 	if response.ProjectIdent != projectid.NormalizeIdent(project) || len(response.Results) != len(request.Memories) || response.ServerRevision < 0 {

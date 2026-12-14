@@ -14,9 +14,11 @@ import (
 // A zero limit returns all matching records.
 type CurrentFilter struct {
 	MemoryType string
-	Agent      *string
-	Tags       []string
-	Limit      int
+	// Agent matches the gateway agent that last wrote the record (its source
+	// agent ID, or "user" for a human caller) or its descriptive agent.
+	Agent *string
+	Tags  []string
+	Limit int
 }
 
 // FilterCurrentRecords reads one explicitly selected scope and orders matches
@@ -47,7 +49,8 @@ func FilterCurrentRecords(ctx context.Context, gateway RecordTransport, project 
 			if err != nil {
 				return nil, err
 			}
-			if agent == nil || *agent != *filter.Agent {
+			writer := record.SourceAgentID
+			if (agent == nil || *agent != *filter.Agent) && (writer == nil || *writer != *filter.Agent) {
 				continue
 			}
 		}

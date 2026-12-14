@@ -22,7 +22,7 @@ func (c *Client) CreateMemoryOKF(ctx context.Context, project string, req memory
 		Created          *bool  `json:"created"`
 		DryRun           *bool  `json:"dry_run"`
 	}
-	if err := c.do(ctx, http.MethodPost, memoriesPath(project)+"/okf-create", req, nil, &wire); err != nil {
+	if err := c.doWithHeaders(ctx, http.MethodPost, memoriesPath(project)+"/okf-create", req, memoryWriteHeaders(), &wire); err != nil {
 		return nil, err
 	}
 	if wire.Created == nil || wire.DryRun == nil {

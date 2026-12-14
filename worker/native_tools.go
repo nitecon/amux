@@ -144,7 +144,7 @@ func (s *identitySession) Prompt(ctx context.Context, text string) (string, erro
 func nativeMCPEnvVars(apiKeyEnv string) []string {
 	names := []string{
 		"AMUX_AGENT_SESSION_ID", "AMUX_AGENT_INSTANCE_ID", "AMUX_AGENT_PROVIDER", "AMUX_AGENT_OS",
-		"AMUX_AGENT_PROJECT", "AMUX_GATEWAY_PROJECT", "AMUX_GATEWAY_URL", "AMUX_GATEWAY_API_KEY_ENV",
+		"AMUX_AGENT_CONVERSATION_ID", "AMUX_AGENT_PROJECT", "AMUX_GATEWAY_PROJECT", "AMUX_GATEWAY_URL", "AMUX_GATEWAY_API_KEY_ENV",
 		"AMUX_BUNDLED_DIR", "AMUX_DESKTOP_GUIDANCE", "HOME", "USERPROFILE",
 		"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST",
 		"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "GIT_ASKPASS", "SSH_AUTH_SOCK",
@@ -172,6 +172,7 @@ func nativeProviderEnv(inherited []string, run storage.WorkerRun, apiKeyEnv stri
 		{"AMUX_AGENT_INSTANCE_ID", run.Owner.InstanceID},
 		{"AMUX_AGENT_PROVIDER", run.Owner.Provider},
 		{"AMUX_AGENT_OS", run.Owner.OS},
+		{"AMUX_AGENT_CONVERSATION_ID", run.ConversationID},
 		{"AMUX_AGENT_PROJECT", run.Directory},
 		{"AMUX_GATEWAY_PROJECT", run.Project},
 		{"AMUX_GATEWAY_URL", run.Server},

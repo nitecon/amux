@@ -88,7 +88,7 @@ func TestAdhocSelectedRootReferenceParity(t *testing.T) {
 				}
 			}
 			want := run("symbol", "InnerOnly")
-			got, err := SymbolLookup(t.Context(), g, "local", nested, "InnerOnly")
+			got, err := SymbolLookup(t.Context(), g, "local", nested, "InnerOnly", "")
 			if err != nil || got != want {
 				t.Fatalf("symbol native=%q ref=%q err=%v", got, want, err)
 			}

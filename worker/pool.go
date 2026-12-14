@@ -241,16 +241,38 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		scan = ready
 		changes = config.Store.WorkerTaskChanges()
 	}
-	startFollowUp := func(polled bool) error {
+	startFollowUp := func(polled, answeredOnly bool) error {
 		if !polled || retryNow().Before(followUpRetryAt) {
 			return nil
 		}
-		id, err := pendingPoolFollowUp(ctx, config, pool, slot)
+		id, err := pendingPoolFollowUp(ctx, config, pool, slot, answeredOnly)
 		if err != nil {
 			log.Warn().Str("project", pool.Project).Err(err).Msg("could not check task conversation follow-ups")
 			return nil
 		}
 		if id == "" {
+			return nil
+		}
+		saved, err := config.Store.WorkerRun(ctx, id)
+		if err != nil {
+			return err
+		}
+		task, err := config.Client.Task(ctx, pool.Project, saved.ConversationID)
+		if err != nil {
+			return err
+		}
+		if task.OwnerOrigin != nil && *task.OwnerOrigin == saved.Owner && storage.IsActiveTaskStatus(task.Status) {
+			if task.WaitingOnUser {
+				return nil
+			}
+			if err := config.Store.ResumeWaitingPoolRun(ctx, pool.ID, slot.ID, id, slot.Owner, saved.Owner); err != nil {
+				return err
+			}
+			slot.RunID = id
+			scan = ready
+			return nil
+		}
+		if answeredOnly {
 			return nil
 		}
 		if err := report(ctx, slot, true); err != nil {
@@ -285,6 +307,17 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			activeCancel = nil
 			if ctx.Err() != nil {
 				return nil
+			}
+			if errors.Is(err, errPoolWaiting) {
+				if err := config.Store.FinishWorkerPoolRun(ctx, pool.ID, slot.ID, slot.RunID, time.Now()); err != nil {
+					return err
+				}
+				slot.RunID, activeTask = "", ""
+				if err := report(ctx, slot, false); err != nil {
+					return err
+				}
+				scan = ready
+				continue
 			}
 			if taskErr := checkPoolTask(ctx, config, &slot, activeTask); !errors.Is(taskErr, errPoolTaskFinished) {
 				if err != nil || taskErr != nil {
@@ -429,6 +462,14 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				return nil
 			default:
 			}
+			// An answered task keeps its saved run and takes the next idle turn
+			// ahead of a new assignment. Active work is handled above.
+			if err := startFollowUp(true, true); err != nil {
+				return err
+			}
+			if slot.RunID != "" {
+				continue
+			}
 			var pending storage.PendingWorkerTask
 			if config.StreamAssignments {
 				pending, err = config.Store.PendingWorkerTask(ctx, pool.Server, pool.Project, slot.Owner)
@@ -436,7 +477,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 					return err
 				}
 				if pending.TaskID == "" {
-					if err := startFollowUp(polled); err != nil {
+					if err := startFollowUp(polled, false); err != nil {
 						return err
 					}
 					continue
@@ -476,7 +517,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 					scan = ready
 					continue
 				}
-				if err := startFollowUp(polled); err != nil {
+				if err := startFollowUp(polled, false); err != nil {
 					return err
 				}
 				continue
@@ -518,7 +559,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 // Only resume conversations with a recovery journal on this host. A slot may
 // have processed other tasks since this run, so its current instance is only
 // used for discovery. Run takes over from the saved conversation instance.
-func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.WorkerPool, slot storage.WorkerPoolSlot) (string, error) {
+func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.WorkerPool, slot storage.WorkerPoolSlot, answeredOnly bool) (string, error) {
 	ids, err := config.Client.PendingTaskConversations(ctx, pool.Project, slot.Owner)
 	var response *gatewayclient.HTTPError
 	if errors.As(err, &response) && response.Status == 404 {
@@ -543,11 +584,25 @@ func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.Wo
 			continue
 		}
 		if run.NativeSessionID == "" {
+			// Empty-thread recovery follows the normal adoption path. Only a
+			// saved native session can be attached as an answered waiting run.
+			if answeredOnly {
+				continue
+			}
 			recovered, err := missingThreadRestarted(ctx, config.Client, run)
 			if err != nil {
 				return "", err
 			}
 			if !recovered {
+				continue
+			}
+		}
+		if answeredOnly {
+			task, err := config.Client.Task(ctx, pool.Project, run.ConversationID)
+			if err != nil {
+				return "", err
+			}
+			if task.OwnerOrigin == nil || *task.OwnerOrigin != run.Owner || !storage.IsActiveTaskStatus(task.Status) || task.WaitingOnUser {
 				continue
 			}
 		}
@@ -557,6 +612,7 @@ func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.Wo
 }
 
 var errPoolTaskFinished = errors.New("worker pool task is no longer owned and active")
+var errPoolWaiting = errors.New("idle worker is waiting for a task answer")
 
 func gatewayErrorCode(err error, code string) bool {
 	var response *gatewayclient.HTTPError

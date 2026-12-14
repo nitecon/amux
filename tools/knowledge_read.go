@@ -10,6 +10,15 @@ import (
 
 // Card returns the compact card for a resource in this checkout snapshot.
 func (snapshot *KnowledgeSnapshot) Card(ctx context.Context, query string) (string, error) {
+	return snapshot.card(ctx, query, false)
+}
+
+// CardJSON returns the full resource, its direct edges and access count.
+func (snapshot *KnowledgeSnapshot) CardJSON(ctx context.Context, query string) (string, error) {
+	return snapshot.card(ctx, query, true)
+}
+
+func (snapshot *KnowledgeSnapshot) card(ctx context.Context, query string, asJSON bool) (string, error) {
 	item, err := snapshot.Resolve(query)
 	if err != nil {
 		return "", err
@@ -17,7 +26,7 @@ func (snapshot *KnowledgeSnapshot) Card(ctx context.Context, query string) (stri
 	if item == nil {
 		return "", fmt.Errorf("knowledge resource %q was not found", query)
 	}
-	card, err := snapshot.renderCard(ctx, item, nil)
+	card, err := snapshot.renderCard(ctx, item, nil, asJSON)
 	if err != nil {
 		return "", err
 	}
@@ -26,7 +35,7 @@ func (snapshot *KnowledgeSnapshot) Card(ctx context.Context, query string) (stri
 	if !available {
 		return card, nil
 	}
-	return snapshot.renderCard(ctx, item, &value)
+	return snapshot.renderCard(ctx, item, &value, asJSON)
 }
 
 func knowledgeResourceData(raw json.RawMessage) (knowledgeGitResource, error) {

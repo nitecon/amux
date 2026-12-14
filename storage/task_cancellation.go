@@ -180,6 +180,9 @@ func (s *Store) CancelTask(ctx context.Context, project, id string, reason strin
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status='cancelled',updated_at=? WHERE id=? AND project_ident=?", now, id, task.ProjectIdent); err != nil {
 			return err
 		}
+		if err := retireSubmissionReviews(ctx, tx, task); err != nil {
+			return err
+		}
 		task, err = readTask(ctx, tx, project, id)
 		if err != nil {
 			return err

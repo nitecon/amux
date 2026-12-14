@@ -88,6 +88,9 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 	if err != nil || !enabled {
 		return err
 	}
+	if err := releaseIneligibleReviewOffers(ctx, tx, nowMS); err != nil {
+		return err
+	}
 	candidates, err := assignmentReadyCandidates(ctx, tx, nowMS)
 	if err != nil {
 		return err
@@ -157,7 +160,16 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 				return err
 			}
 			if registry != nil {
-				const comment = "Automatically assigned by amux to an idle agent. Evaluate whether this task is still required. If a user decision is needed, claim it and ask with task_ask. Close obsolete work with a reason; otherwise start execution. Respect platform requirements."
+				comment := "Automatically assigned by amux to an idle agent. Evaluate whether this task is still required. If a user decision is needed, claim it and ask with task_ask. Close obsolete work with a reason; otherwise start execution. Respect platform requirements."
+				var reviewID, stage string
+				err := tx.QueryRowContext(ctx, `SELECT review_task_id,stage FROM task_reviews
+					WHERE source_task_id=? ORDER BY source_done_at DESC LIMIT 1`, task.ID).Scan(&reviewID, &stage)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if stage == "changes_requested" {
+					comment = fmt.Sprintf("Automatically assigned by amux to address review decision changes_requested from review task %s. Read the review summary in that task's comments (also copied to this task) for the required corrections. Make the corrections and publish with submit_work. Respect platform requirements.", reviewID)
+				}
 				if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", comment, nil, nil); err != nil {
 					return err
 				}
@@ -170,6 +182,46 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 				}
 			}
 			break
+		}
+	}
+	return nil
+}
+
+// Recheck reservations before computing busy sessions. Review policy can change
+// after an offer, but reviews that have already started retain their owner.
+func releaseIneligibleReviewOffers(ctx context.Context, tx *sql.Tx, nowMS int64) error {
+	rows, err := tx.QueryContext(ctx, "SELECT "+taskSelect+` FROM tasks t
+		WHERE t.status='todo' AND t.owner_origin_json IS NOT NULL
+		AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(t.labels) THEN t.labels ELSE '[]' END) WHERE value='task-review')`)
+	if err != nil {
+		return err
+	}
+	var tasks []*Task
+	for rows.Next() {
+		task, err := scanTask(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		tasks = append(tasks, task)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		if err := ensureReviewer(ctx, tx, task, task.OwnerOrigin); err != nil {
+			if !errors.Is(err, ErrTaskConflict) {
+				return err
+			}
+			// The task update also removes its stale assignment offer.
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET owner_agent_id=NULL,owner_origin_json=NULL,started_at=NULL,updated_at=?
+				WHERE id=? AND status='todo'`, nowMS, task.ID); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -209,6 +261,8 @@ func assignmentReadyCandidates(ctx context.Context, q queryer, observed int64) (
 	busy := make(map[string]bool)
 	rows, err := q.QueryContext(ctx, `SELECT DISTINCT json_extract(owner_origin_json,'$.session_id') FROM tasks
  WHERE (status IN ('in_progress','stalled') OR (status='todo' AND EXISTS(SELECT 1 FROM assignment_offers o WHERE o.task_id=tasks.id))) AND owner_origin_json IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=tasks.id AND q.answered_at IS NULL)
+ AND NOT EXISTS(SELECT 1 FROM task_checkout_blocks b WHERE b.task_id=tasks.id AND b.owner_json=tasks.owner_origin_json)
  UNION SELECT session_id FROM amux_fleet_threads`)
 	if err != nil {
 		return nil, err
@@ -299,6 +353,9 @@ func queuedAssignmentTasks(ctx context.Context, q queryer, project, session stri
 }
 
 func assignmentEligible(ctx context.Context, q queryer, task Task, candidate assignmentCandidate) (bool, error) {
+	if hasLabel(task.Labels, "review-declined:"+candidate.origin.SessionID) {
+		return false, nil
+	}
 	if task.Status != "todo" ||
 		(task.OwnerAgentID != nil && task.OwnerOrigin == nil) ||
 		task.Routing == nil || !json.Valid(task.Routing) {
@@ -332,43 +389,11 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	if !taskplatform.Matches(task.Labels, candidate.origin.OS) {
 		return false, nil
 	}
-	// Automatic assignment waits for a preferred reviewer that is online. An
-	// excluded session reviews only when it is the project's sole session, and a
-	// wrong-provider session only when no preferred reviewer is online.
-	rank, err := reviewRank(ctx, q, &task, candidate.origin)
-	if err != nil {
+	if err := ensureReviewer(ctx, q, &task, &candidate.origin); err != nil {
+		if errors.Is(err, ErrTaskConflict) {
+			return false, nil
+		}
 		return false, err
-	}
-	if rank != (reviewPreference{}) {
-		if !candidate.presence.ReviewContextClear {
-			return false, nil
-		}
-		rows, err := q.QueryContext(ctx, `SELECT DISTINCT session_id,provider FROM amux_presence_agents
-			WHERE project_ident=? AND state!='gone' AND session_id!=?`, candidate.presence.ProjectIdent, candidate.origin.SessionID)
-		if err != nil {
-			return false, err
-		}
-		var others []agent.Origin
-		for rows.Next() {
-			var other agent.Origin
-			if err := rows.Scan(&other.SessionID, &other.Provider); err != nil {
-				rows.Close()
-				return false, err
-			}
-			others = append(others, other)
-		}
-		if err := rows.Close(); err != nil {
-			return false, err
-		}
-		if rank.Contributor && len(others) > 0 {
-			return false, nil
-		}
-		for _, other := range others {
-			peer, err := reviewRank(ctx, q, &task, other)
-			if err != nil || peer == (reviewPreference{}) {
-				return false, err
-			}
-		}
 	}
 	if task.OwnerOrigin != nil && (task.OwnerOrigin.SessionID != candidate.origin.SessionID || task.OwnerOrigin.InstanceID != candidate.origin.InstanceID) {
 		return false, nil
@@ -382,7 +407,7 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 		}
 	}
 	var reworkSession sql.NullString
-	err = q.QueryRowContext(ctx, `SELECT session_id FROM amux_review_rework WHERE source_task_id=?`, task.ID).Scan(&reworkSession)
+	err := q.QueryRowContext(ctx, `SELECT session_id FROM amux_review_rework WHERE source_task_id=?`, task.ID).Scan(&reworkSession)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
@@ -404,7 +429,7 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 		}
 	}
 	var released bool
-	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM assignment_releases WHERE task_id=? AND session_id=? AND instance_id=?) OR EXISTS(SELECT 1 FROM task_recovery_sessions WHERE task_id=? AND session_id=?)", task.ID, candidate.origin.SessionID, candidate.origin.InstanceID, task.ID, candidate.origin.SessionID).Scan(&released); err != nil {
+	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM assignment_releases WHERE task_id=? AND session_id=?) OR EXISTS(SELECT 1 FROM task_recovery_sessions WHERE task_id=? AND session_id=?)", task.ID, candidate.origin.SessionID, task.ID, candidate.origin.SessionID).Scan(&released); err != nil {
 		return false, err
 	}
 	return !released, nil

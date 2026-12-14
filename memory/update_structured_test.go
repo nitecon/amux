@@ -117,7 +117,7 @@ func TestStructuredUpdateBootstrapsThenRetainsCurrentSnapshot(t *testing.T) {
 
 func TestStructuredUpdateNoopAndCASConflict(t *testing.T) {
 	gateway, _, record := structuredFixture(t)
-	result, err := UpdateCurrent(t.Context(), gateway, "alpha", record.ID, nil, nil, nil)
+	result, err := UpdateCurrent(t.Context(), gateway, "alpha", record.ID, &record.Content, nil, nil)
 	if err != nil || result.Action != "unchanged" || gateway.writes != 0 {
 		t.Fatalf("noop=%+v %v writes=%d", result, err, gateway.writes)
 	}
@@ -140,7 +140,7 @@ func TestStructuredUpdateNoopAndCASConflict(t *testing.T) {
 	}
 }
 
-func TestStructuredUpdateRejectsCorruptCurrentState(t *testing.T) {
+func TestStructuredUpdateRebuildsCorruptCurrentState(t *testing.T) {
 	gateway, _, record := structuredFixture(t)
 	if err := gateway.store.WithGatewayMemoryTx(t.Context(), func(tx *storage.GatewayMemoryTx) error {
 		var root map[string]json.RawMessage
@@ -157,10 +157,7 @@ func TestStructuredUpdateRejectsCorruptCurrentState(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	content := "must not write"
-	if _, err := UpdateCurrent(t.Context(), gateway, "alpha", record.ID, &content, nil, nil); !errors.Is(err, ErrDocumentUpdateNeedsOKF) || gateway.writes != 0 {
-		t.Fatalf("corrupt state error=%v writes=%d", err, gateway.writes)
-	}
+	assertRebuiltUpdate(t, gateway, record, "replacement content")
 }
 
 func TestStructuredUpdateExplicitEmptyTagsIsSemanticChange(t *testing.T) {
@@ -192,7 +189,7 @@ func TestStructuredUpdateExplicitEmptyTagsIsSemanticChange(t *testing.T) {
 	}
 }
 
-func TestStructuredUpdateRejectsSnapshotContentDivergence(t *testing.T) {
+func TestStructuredUpdateRebuildsSnapshotContentDivergence(t *testing.T) {
 	gateway, _, record := structuredFixture(t)
 	if err := gateway.store.WithGatewayMemoryTx(t.Context(), func(tx *storage.GatewayMemoryTx) error {
 		record.Content = "inconsistent"
@@ -201,9 +198,34 @@ func TestStructuredUpdateRejectsSnapshotContentDivergence(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	content := "must not write"
-	if _, err := UpdateCurrent(t.Context(), gateway, "alpha", record.ID, &content, nil, nil); !errors.Is(err, ErrDocumentUpdateNeedsOKF) || gateway.writes != 0 {
-		t.Fatalf("inconsistent state error=%v writes=%d", err, gateway.writes)
+	assertRebuiltUpdate(t, gateway, record, "replacement content")
+}
+
+// assertRebuiltUpdate checks that a record whose stored snapshot cannot be
+// trusted is updated once and left with a snapshot matching its stored fields.
+func assertRebuiltUpdate(t *testing.T, gateway *structuredFixtureTransport, before storage.GatewayMemory, content string) {
+	t.Helper()
+	result, err := UpdateCurrent(t.Context(), gateway, "alpha", before.ID, &content, nil, nil)
+	if err != nil || result.Action != "updated" || gateway.writes != 1 {
+		t.Fatalf("update=%+v %v writes=%d", result, err, gateway.writes)
+	}
+	after, err := CurrentRecord(t.Context(), gateway, "alpha", before.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Content != content || after.MemoryType != before.MemoryType || !reflect.DeepEqual(after.Tags, before.Tags) || after.CreatedAt != before.CreatedAt || after.ServerRevision != before.ServerRevision+1 {
+		t.Fatalf("after=%+v before=%+v", after, before)
+	}
+	var root map[string]json.RawMessage
+	var current currentSnapshot
+	if json.Unmarshal(gatewayMemoryProvenance(after.Provenance), &root) != nil || json.Unmarshal(root[currentSnapshotKey], &current) != nil {
+		t.Fatal("missing current snapshot")
+	}
+	if _, err := verifiedCurrentSnapshot(after, "alpha", current); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := root[importProvenanceKey]; !found {
+		t.Fatal("import provenance was dropped")
 	}
 }
 
@@ -261,7 +283,7 @@ func TestStructuredUpdateTypePreservesSourceSpellingAndGatewayNormalization(t *t
 	}
 }
 
-func TestStructuredUpdateWithoutFieldsClearsSupersession(t *testing.T) {
+func TestStructuredUpdateWithUnchangedFieldsClearsSupersession(t *testing.T) {
 	store := searchFixtureStore(t)
 	item := importFixture("a36b4afa-be55-4436-8449-a9bb94df2372")
 	item.SnapshotJSON = strings.Replace(item.SnapshotJSON, `"superseded_by":null`, `"superseded_by":"old-target"`, 1)
@@ -272,7 +294,7 @@ func TestStructuredUpdateWithoutFieldsClearsSupersession(t *testing.T) {
 		t.Fatalf("import=%+v %v", response, err)
 	}
 	gateway := &structuredFixtureTransport{store: store}
-	result, err := UpdateCurrent(t.Context(), gateway, "alpha", item.LegacyID, nil, nil, nil)
+	result, err := UpdateCurrent(t.Context(), gateway, "alpha", item.LegacyID, &item.Content, nil, nil)
 	if err != nil || result.Action != "updated" || gateway.writes != 1 {
 		t.Fatalf("update=%+v %v writes=%d", result, err, gateway.writes)
 	}

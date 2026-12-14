@@ -38,8 +38,8 @@ func TestSourceToolsPathReferenceParity(t *testing.T) {
 		args []string
 		call func() (string, error)
 	}{
-		{"symbols", []string{"symbols", "alias/../code.go"}, func() (string, error) { return Symbols(t.Context(), root, "alias/../code.go") }},
-		{"symbol", []string{"symbol", "Target", "--file", "alias/../code.go"}, func() (string, error) { return Symbol(t.Context(), root, "Target", "alias/../code.go") }},
+		{"symbols", []string{"symbols", "alias/../code.go"}, func() (string, error) { return Symbols(t.Context(), root, "alias/../code.go", "") }},
+		{"symbol", []string{"symbol", "Target", "--file", "alias/../code.go"}, func() (string, error) { return Symbol(t.Context(), root, "Target", "alias/../code.go", "") }},
 		{"bundle", []string{"okf", "validate", "alias/.."}, func() (string, error) { return ValidateKnowledgeBundle(t.Context(), root, "alias/..") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -108,8 +108,11 @@ func verifyTaskHandoffProof(ctx context.Context, q queryer, task *Task, proof *T
 	return nil
 }
 
-// SetTaskCheckoutBlock persists a checkout prerequisite for the current
-// execution. Clearing or changing it cannot affect a successor.
+// SetTaskCheckoutBlock persists an external blocker (a checkout prerequisite
+// or any condition outside the agent, see task_block) for the current
+// execution. While set, the stall monitor pauses and the owner's slot is free.
+// It clears on an empty reason, a user comment or an owner change; clearing or
+// changing it cannot affect a successor.
 func (s *Store) SetTaskCheckoutBlock(ctx context.Context, project, id string, actor agent.Origin, reason string) error {
 	project = projectid.NormalizeIdent(project)
 	reason = strings.TrimSpace(reason)
@@ -131,9 +134,7 @@ func (s *Store) SetTaskCheckoutBlock(ctx context.Context, project, id string, ac
 			return err
 		}
 		if reason == "" {
-			resolved, err := tx.ExecContext(ctx, `UPDATE task_questions SET answered_at=?
- WHERE task_id=? AND answered_at IS NULL AND origin_json IS NOT NULL AND json_array_length(options_json)=0
- AND question GLOB ?`, time.Now().UnixMilli(), id, checkoutQuestionPrefix+"?*"+checkoutQuestionSuffix)
+			resolved, err := resolveCheckoutQuestions(ctx, tx, id)
 			if err != nil {
 				return err
 			}
@@ -253,7 +254,7 @@ func recoveryTarget(ctx context.Context, tx *sql.Tx, task *Task, owner agent.Ori
 func handoffTargetHasCapacity(ctx context.Context, q queryer, task *Task, target agent.Origin) (bool, error) {
 	var busy bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks
- WHERE id<>? AND project_ident=? AND status IN ('todo','in_progress','stalled')
+ WHERE id<>? AND project_ident=? AND NOT EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=tasks.id AND q.answered_at IS NULL) AND status IN ('todo','in_progress','stalled')
  AND json_extract(owner_origin_json,'$.session_id')=?)`, task.ID, task.ProjectIdent, target.SessionID).Scan(&busy)
 	return !busy, err
 }
@@ -315,4 +316,16 @@ func taskHandoffResult(ctx context.Context, q queryer, project, taskID string, p
 		return nil, err
 	}
 	return &task, nil
+}
+
+// clearBlockOnUserComment resumes a blocked task: the user's comment clears the
+// blocker and is queued to the owner like an answered question.
+func clearBlockOnUserComment(ctx context.Context, tx *sql.Tx, task *Task, comment *TaskComment) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM task_checkout_blocks WHERE task_id=?", task.ID); err != nil {
+		return err
+	}
+	if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", "Blocker cleared by a user comment; the task resumes with its owner.", nil, nil); err != nil {
+		return err
+	}
+	return queueAnsweredTask(ctx, tx, task, comment)
 }

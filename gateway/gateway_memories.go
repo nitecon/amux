@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,26 +11,32 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/memory"
+	"github.com/nitecon/amux/storage"
 )
 
 const gatewayMemoryOKFCapability = "okf-markdown-v1"
+
+// conversationHeader names the conversation of a bound execution on requests
+// whose path does not.
+const conversationHeader = "X-Agent-Conversation-Id"
 
 func (a *Gateway) registerGatewayMemoryReadRoutes(mux *http.ServeMux) {
 	a.registerGatewayMemoryMoveRoutes(mux)
 	a.registerGatewayMemoryCopyRoutes(mux)
 	a.registerGatewayMemoryOKFCreateRoutes(mux)
-	mux.HandleFunc("GET /v1/projects/{ident}/memories", a.listGatewayMemories)
-	mux.HandleFunc("GET /v1/projects/{ident}/memories/{id}", a.readGatewayMemory)
-	mux.HandleFunc("POST /v1/projects/{ident}/memories/pull", a.pullGatewayMemories)
-	mux.HandleFunc("POST /v1/projects/{ident}/memories/search", a.retrieveGatewayMemories)
-	mux.HandleFunc("POST /v1/projects/{ident}/memories/rebuild", a.rebuildGatewayMemorySearch)
+	mux.HandleFunc("GET /v1/projects/{ident}/memories", memoryRead(a.listGatewayMemories))
+	mux.HandleFunc("GET /v1/projects/{ident}/memories/{id}", memoryRead(a.readGatewayMemory))
+	mux.HandleFunc("POST /v1/projects/{ident}/memories/pull", memoryRead(a.pullGatewayMemories))
+	mux.HandleFunc("POST /v1/projects/{ident}/memories/search", memoryRead(a.retrieveGatewayMemories))
+	mux.HandleFunc("POST /v1/projects/{ident}/memories/rebuild", memoryRead(a.rebuildGatewayMemorySearch))
 	mux.HandleFunc("POST /v1/projects/{ident}/memories/prune", a.pruneGatewayMemories)
 	mux.HandleFunc("POST /v1/projects/{ident}/memories/import", a.importCurrentMemories)
 	mux.HandleFunc("POST /v1/projects/{ident}/memories", a.pushGatewayMemories)
 	mux.HandleFunc("POST /v1/projects/{ident}/memories/push", a.pushGatewayMemories)
-	mux.HandleFunc("GET /v1/memories/projects", a.discoverGatewayMemoryProjects)
+	mux.HandleFunc("GET /v1/memories/projects", memoryRead(a.discoverGatewayMemoryProjects))
 	mux.HandleFunc("GET /v1/memories/capabilities", gatewayMemoryCapabilities)
 }
 
@@ -61,19 +68,81 @@ func (a *Gateway) pushGatewayMemories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ident := projectid.NormalizeIdent(r.PathValue("ident"))
-	source := memory.PushSource{
-		AgentID: optionalMemoryHeader(r, "X-Agent-ID"), Hostname: optionalMemoryHeader(r, "X-Agent-Hostname"),
-		ClientID: optionalMemoryHeader(r, "X-Memory-Client-ID"), ClientVersion: optionalMemoryHeader(r, "X-Memory-Client-Version"),
+	r, source, ok := a.memoryCaller(w, r)
+	if !ok {
+		return
 	}
 	if source.ClientID == nil {
-		source.ClientID = source.AgentID
+		// Earlier clients named their link identity in this header.
+		source.ClientID = optionalMemoryHeader(r, "X-Agent-ID")
 	}
 	response, err := memory.Push(r.Context(), a.store, ident, source, request.Memories)
 	if err != nil {
+		if memoryCallerRejected(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "memory push failed")
 		return
 	}
 	writeJSON(w, response)
+}
+
+// memoryCaller attributes a memory write. Complete X-Agent origin headers name
+// a bound agent, validated like a task mutation and resolved to its registered
+// identity; X-Agent-Conversation-Id names the conversation that fences it. A
+// request without an origin comes from the human caller, recorded as "user"
+// like human task comments. The returned request carries the execution, so the
+// memory transaction validates it again before writing.
+func (a *Gateway) memoryCaller(w http.ResponseWriter, r *http.Request) (*http.Request, memory.PushSource, bool) {
+	origin, err := agentOrigin(r.Header)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return r, memory.PushSource{}, false
+	}
+	id := "user"
+	if origin != nil {
+		conversation := strings.TrimSpace(r.Header.Get(conversationHeader))
+		if conversation != "" && uuid.Validate(conversation) != nil {
+			writeError(w, http.StatusBadRequest, "invalid "+conversationHeader)
+			return r, memory.PushSource{}, false
+		}
+		attribution, err := a.store.AgentForAction(r.Context(), *origin, conversation)
+		if err != nil {
+			taskError(w, err)
+			return r, memory.PushSource{}, false
+		}
+		id = origin.SessionID
+		if attribution != nil {
+			id = attribution.AgentID
+		}
+		r = r.WithContext(storage.WithActionExecution(r.Context(), *origin, conversation))
+	}
+	return r, memory.PushSource{
+		AgentID: &id, Hostname: optionalMemoryHeader(r, "X-Agent-Hostname"),
+		ClientID: optionalMemoryHeader(r, "X-Memory-Client-ID"), ClientVersion: optionalMemoryHeader(r, "X-Memory-Client-Version"),
+	}, true
+}
+
+// memoryCallerRejected answers a write whose execution was refused by the
+// in-transaction check.
+func memoryCallerRejected(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, storage.ErrTaskOwnership) {
+		return false
+	}
+	taskError(w, err)
+	return true
+}
+
+// memoryRead rejects malformed caller identity before a read. Reads record no
+// caller, so a well-formed request is served exactly as before.
+func memoryRead(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, err := agentOrigin(r.Header); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		next(w, r)
+	}
 }
 
 func optionalMemoryHeader(r *http.Request, name string) *string {

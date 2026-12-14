@@ -160,15 +160,26 @@ Thread-list/inbox UI remains pending.
 The native project-message CLI is `amux tools comms`:
 
 ```sh
+# From a registered project checkout or managed task worktree; no worker needed.
+amux tools comms list --state unresolved --limit 50
+# From any directory, select the project explicitly.
 amux tools comms --project demo list --state unresolved --limit 50
-amux tools comms --project demo send --subject 'Review handoff' 'Review context and findings, inline.'
-amux tools comms --project demo recv
-amux tools comms --project demo confirm 81
+# Inside a bound Amux worker.
+amux tools comms send --subject 'Review handoff' 'Review context and findings, inline.'
+amux tools comms recv
+amux tools comms confirm 81
 ```
 
-`list` needs a project but no worker identity. Mutations require the bound native
-worker identity; an explicit `--agent-id` must match the bound session. Project
-selection defaults to the worker's bound project or `AMUX_GATEWAY_PROJECT`.
+Project selection uses, in order: an explicit `comms --project ID`; the bound
+worker's `AMUX_GATEWAY_PROJECT`; the Amux-owned checkout containing the working
+directory (a managed task worktree, a checkout listed under `projects` in the
+device settings, or a checkout bound by the running client). From any other
+directory the command fails and names these options. `list` needs a resolved
+project but no worker identity, so it also runs from an Amux-owned checkout in a
+plain terminal. `recv` and every write (`send`, `reply`, `action`, `confirm`,
+`resolve`) require the bound native worker identity; checkout resolution never
+substitutes for it. An explicit `--agent-id` must match the bound session, and
+a `--project` that differs from the worker's bound project is rejected.
 Message IDs are positive gateway-local integers. `list` returns thread summaries;
 use the native MCP `project_message_thread` tool to read the full thread. A lost
 send/reply/action response is uncertain; inspect the thread list before manually
@@ -391,16 +402,16 @@ Manage schedules from any machine with a configured client profile
 (`~/.amux/config.yaml`). Every command prints JSON.
 
 ```sh
-~/amux/amux schedule add --project sre --name hourly-loop \
+amux schedule add --project sre --name hourly-loop \
   --cron "0 * * * *" --timezone America/New_York \
   --title "SRE hourly loop" \
   --specification-file /path/to/specification.md \
   --label os:linux
-~/amux/amux schedule list --project sre
-~/amux/amux schedule runs --project sre --name hourly-loop --limit 24
-~/amux/amux schedule pause --project sre --name hourly-loop
-~/amux/amux schedule resume --project sre --name hourly-loop
-~/amux/amux schedule remove --project sre --name hourly-loop
+amux schedule list --project sre
+amux schedule runs --project sre --name hourly-loop --limit 24
+amux schedule pause --project sre --name hourly-loop
+amux schedule resume --project sre --name hourly-loop
+amux schedule remove --project sre --name hourly-loop
 ```
 
 `--cron` takes a five-field expression (minute, hour, day of month, month, day
@@ -437,8 +448,8 @@ did, and the server log (`journalctl -u amux-server`) for one
 check that an enrolled worker pool for the project is connected and matches
 the task's OS label.
 
-Schedules require a gateway and a client CLI from the first release after
-v0.13.5. Workers need no change beyond the enrolled pool they already run.
+Schedules require both the gateway and the client CLI to run v0.13.6 or later.
+Workers need no change beyond the enrolled pool they already run.
 
 ## Worker pools
 

@@ -20,6 +20,9 @@ type CopyRequest struct {
 	TargetProject   string `json:"target_project"`
 	BaseRevision    int64  `json:"base_gateway_revision"`
 	DryRun          bool   `json:"dry_run,omitempty"`
+	// Source is the authenticated caller recorded on each copy. The gateway
+	// handler sets it; it is never read from the wire.
+	Source PushSource `json:"-"`
 }
 type CopyItem struct {
 	SourceID        string `json:"source_id"`
@@ -128,6 +131,7 @@ func Copy(ctx context.Context, store *storage.Store, source string, req CopyRequ
 			if err != nil {
 				return err
 			}
+			req.Source.stamp(&copied)
 			if req.DryRun {
 				result.Items = append(result.Items, CopyItem{SourceID: record.ID})
 				continue

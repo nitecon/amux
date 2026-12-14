@@ -13,7 +13,7 @@ func knowledgeCommand() *cli.Command {
 		&cli.StringFlag{Name: "project", Usage: "Gateway project (defaults to the bound worker or Amux-owned checkout; a local snapshot elsewhere)"},
 		&cli.StringFlag{Name: "import-directory", Usage: "Relative checkout path of a completed knowledge import"},
 	}, Commands: []*cli.Command{
-		{Name: "get", Usage: "Show a compact knowledge card", ArgsUsage: "RESOURCE", Action: runKnowledgeCommand},
+		{Name: "get", Usage: "Show a compact knowledge card", ArgsUsage: "RESOURCE", Flags: []cli.Flag{&cli.BoolFlag{Name: "json", Usage: "Emit the full resource, its direct edges and access count as JSON"}}, Action: runKnowledgeCommand},
 		{Name: "graph", Usage: "Traverse links within the selected knowledge source", ArgsUsage: "RESOURCE", Flags: []cli.Flag{
 			&cli.StringFlag{Name: "relation", Aliases: []string{"r"}},
 			&cli.StringFlag{Name: "direction", Aliases: []string{"d"}, Value: "both", Usage: "Direction: in, out, or both"},
@@ -47,7 +47,9 @@ func runKnowledgeCommand(ctx context.Context, cmd *cli.Command) error {
 		if e != nil {
 			return e
 		}
-		if cmd.Name == "get" {
+		if cmd.Name == "get" && cmd.Bool("json") {
+			output, err = catalog.CardJSON(ctx, query)
+		} else if cmd.Name == "get" {
 			output, err = catalog.Card(ctx, query)
 		} else {
 			output, err = catalog.Graph(ctx, query, tools.GraphOptions{Relation: cmd.String("relation"), Direction: cmd.String("direction"), Depth: cmd.Int("depth"), Limit: cmd.Int("limit")})
@@ -66,7 +68,9 @@ func runKnowledgeCommand(ctx context.Context, cmd *cli.Command) error {
 		if e != nil {
 			return e
 		}
-		if cmd.Name == "get" {
+		if cmd.Name == "get" && cmd.Bool("json") {
+			output, err = catalog.CardJSON(ctx, query)
+		} else if cmd.Name == "get" {
 			output, err = catalog.Card(ctx, query)
 		} else {
 			output, err = catalog.Graph(ctx, query, tools.GraphOptions{Relation: cmd.String("relation"), Direction: cmd.String("direction"), Depth: cmd.Int("depth"), Limit: cmd.Int("limit")})

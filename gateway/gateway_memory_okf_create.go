@@ -32,8 +32,14 @@ func (a *Gateway) createGatewayMemoryOKF(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid OKF create request")
 		return
 	}
+	if r, req.Source, ok = a.memoryCaller(w, r); !ok {
+		return
+	}
 	result, err := memory.CreateOrBootstrapOKF(r.Context(), a.store, project, req)
 	if err != nil {
+		if memoryCallerRejected(w, err) {
+			return
+		}
 		switch {
 		case errors.Is(err, memory.ErrOKFCreateRequest):
 			writeError(w, http.StatusBadRequest, err.Error())

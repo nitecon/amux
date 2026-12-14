@@ -242,7 +242,7 @@ func nativeDriveChild(t *testing.T) {
 			result.Tree, err = Tree(ctx, directory, drive, 1, 20)
 		}
 		if err == nil {
-			result.Symbols, err = Symbols(ctx, directory, drive+"sample.go")
+			result.Symbols, err = Symbols(ctx, directory, drive+"sample.go", "")
 		}
 		if err == nil {
 			result.TreeDot, err = Tree(ctx, directory, drive+".", 1, 20)

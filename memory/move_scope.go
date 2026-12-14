@@ -16,6 +16,9 @@ type MoveScopeRequest struct {
 	TargetProject string `json:"target_project"`
 	BaseRevision  int64  `json:"base_scope_revision"`
 	Apply         bool   `json:"apply"`
+	// Source is the authenticated caller recorded on each moved record. The
+	// gateway handler sets it; it is never read from the wire.
+	Source PushSource `json:"-"`
 }
 type MoveScopeItem struct {
 	GatewayMemoryID string `json:"gateway_memory_id"`
@@ -108,6 +111,7 @@ func MoveScope(ctx context.Context, store *storage.Store, source string, req Mov
 			if err != nil {
 				return err
 			}
+			req.Source.stamp(&moved)
 			item := MoveScopeItem{GatewayMemoryID: record.ID}
 			if req.Apply {
 				err = tx.MoveMemory(ctx, source, target, record.ID, record.ServerRevision, sourceClock, targetClock, moved)

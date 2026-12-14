@@ -102,7 +102,10 @@ func TestStoreCurrentUncertainReceiptDoesNotRetryOrAttachSourceHeaders(t *testin
 	if err == nil || !strings.Contains(err.Error(), "uncertain") || calls != 2 {
 		t.Fatalf("err=%v calls=%d", err, calls)
 	}
-	for _, key := range []string{"X-Agent-Id", "X-Agent-Hostname", "X-Memory-Client-Id", "X-Memory-Client-Version"} {
+	if observed[0].Get("X-Agent-Hostname") != observed[1].Get("X-Agent-Hostname") {
+		t.Fatalf("hostname differs: %v", observed)
+	}
+	for _, key := range []string{"X-Agent-Id", "X-Memory-Client-Id", "X-Memory-Client-Version"} {
 		if observed[0].Get(key) != observed[1].Get(key) || observed[1].Get(key) != "" {
 			t.Fatalf("source header %s differs: %v", key, observed)
 		}
