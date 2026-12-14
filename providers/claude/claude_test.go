@@ -135,6 +135,12 @@ func runFixture() int {
 			if !send(map[string]any{"type": "system", "subtype": "init", "session_id": sessionID}) {
 				return 27
 			}
+			if os.Getenv("AMUX_CLAUDE_ERROR_RESULT") == "1" {
+				if !send(map[string]any{"type": "result", "subtype": "success", "session_id": sessionID, "is_error": true, "result": "Prompt is too long", "errors": []string{"automatic compaction failed"}}) {
+					return 46
+				}
+				continue
+			}
 			if frame.Message.Content == "cancel" {
 				continue
 			}
@@ -448,5 +454,18 @@ func TestClaudeMissingResumeClassification(t *testing.T) {
 				t.Fatalf("classification %v, want missing=%v", err, test.missing)
 			}
 		})
+	}
+}
+
+func TestFailedTurnErrorCarriesProviderCause(t *testing.T) {
+	session, _ := startFixture(t, "saved-session", "AMUX_CLAUDE_ERROR_RESULT=1")
+	_, err := session.Prompt(context.Background(), "hello")
+	if err == nil {
+		t.Fatal("Prompt() succeeded; expected the provider failure")
+	}
+	for _, want := range []string{"session saved-session", "status success", "Prompt is too long", "automatic compaction failed"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Prompt() error = %q; missing %q", err, want)
+		}
 	}
 }
