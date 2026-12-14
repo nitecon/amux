@@ -32,6 +32,8 @@ type cleanupQuestions struct {
 	ids      []string
 	resolved []string
 	agents   int
+	// failResolve makes the gateway reject resolutions, as during an outage.
+	failResolve bool
 }
 
 func (q *cleanupQuestions) resolutions() []string {
@@ -70,6 +72,11 @@ func closedTaskGateway(t *testing.T) (*gatewayclient.Client, *cleanupQuestions) 
 			_ = json.NewEncoder(w).Encode(storage.TaskQuestion{ID: id})
 		case strings.HasSuffix(r.URL.Path, "/resolve") && r.Method == http.MethodPost:
 			questions.mu.Lock()
+			if questions.failResolve {
+				questions.mu.Unlock()
+				http.Error(w, "gateway unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			parts := strings.Split(r.URL.Path, "/")
 			questions.resolved = append(questions.resolved, parts[len(parts)-4]+"/"+parts[len(parts)-2])
 			questions.mu.Unlock()
@@ -273,5 +280,56 @@ func TestCleanupRetriesUnreachableRemoteWithoutQuestion(t *testing.T) {
 	}
 	if asked := questions.asked(); len(asked) != 0 {
 		t.Errorf("questions asked on %v for an unreachable remote", asked)
+	}
+}
+
+// A resolution that fails after the worktree is removed is kept outside the
+// removed worktree and retried by a later pass, including from a new process.
+func TestCleanupRetriesQuestionResolutionAfterRemoval(t *testing.T) {
+	ctx := context.Background()
+	project, root, path := managedFixture(t, taskOne)
+	commitFile(t, path, "local", "only here", "unpublished work")
+	client, questions := closedTaskGateway(t)
+	options := runningUnrelatedTask(client, root)
+	if err := worktrees.New(project).Cleanup(ctx, options); err != nil {
+		t.Fatal(err)
+	}
+	if asked := questions.asked(); len(asked) != 1 || asked[0] != taskOne {
+		t.Fatalf("questions asked on %v, want one on %s", asked, taskOne)
+	}
+
+	// Publish without answering, then remove while the gateway is down.
+	runGitTest(t, path, "push", "origin", "amux/"+taskOne)
+	questions.mu.Lock()
+	questions.failResolve = true
+	questions.mu.Unlock()
+	if err := worktrees.New(project).Cleanup(ctx, options); err == nil {
+		t.Fatal("cleanup reported success although the question was not resolved")
+	}
+	if exists(path) {
+		t.Fatal("published worktree was not removed")
+	}
+	if err := worktrees.New(project).Cleanup(ctx, options); err == nil {
+		t.Fatal("later pass during the outage reported success")
+	}
+	if resolved := questions.resolutions(); len(resolved) != 0 {
+		t.Fatalf("resolved during the outage: %v", resolved)
+	}
+
+	// A later pass from a fresh instance resolves exactly that question once.
+	questions.mu.Lock()
+	questions.failResolve = false
+	questions.mu.Unlock()
+	for pass := 0; pass < 2; pass++ {
+		if err := worktrees.New(project).Cleanup(ctx, options); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := taskOne + "/" + questions.ids[0]
+	if resolved := questions.resolutions(); len(resolved) != 1 || resolved[0] != want {
+		t.Fatalf("resolved questions %v, want [%s]", resolved, want)
+	}
+	if asked := questions.asked(); len(asked) != 1 {
+		t.Fatalf("questions asked after recovery: %v", asked)
 	}
 }

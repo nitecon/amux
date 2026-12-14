@@ -51,6 +51,9 @@ func (w *Worktrees) Cleanup(ctx context.Context, options CleanupOptions) error {
 	}
 	projectRoot := filepath.Join(options.Root, options.Project)
 	var errs []error
+	if err := w.reconcilePendingResolutions(ctx, options); err != nil {
+		errs = append(errs, err)
+	}
 	if options.RetireBranches {
 		if err := w.retireCompletedBranches(ctx, options); err != nil {
 			errs = append(errs, err)
@@ -261,18 +264,19 @@ func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions,
 		return false, "", err
 	}
 	if reason == "" {
-		asked := askedCleanupQuestions(ctx, path)
+		// Record the questions asked about this worktree outside its Git
+		// directory before removal deletes the marker that lists them.
+		pending, err := w.recordPendingResolution(ctx, options.Project, task.ID, path, askedCleanupQuestions(ctx, path))
+		if err != nil {
+			return false, "", err
+		}
 		if _, err := cleanupGit(ctx, w.directory, "worktree", "remove", "--", path); err != nil {
 			return false, "", err
 		}
-		// The questions asked about this worktree no longer have a subject.
-		var errs []error
-		for _, id := range asked {
-			if err := options.Client.ResolveHousekeepingQuestion(ctx, options.Project, task.ID, id); err != nil {
-				errs = append(errs, fmt.Errorf("resolve cleanup question %s: %w", id, err))
-			}
+		if pending == "" {
+			return true, "", nil
 		}
-		return true, "", errors.Join(errs...)
+		return true, "", resolvePending(ctx, options, pending)
 	}
 	if pressure {
 		err = askCleanupQuestion(ctx, options, *task, path, reason)
@@ -546,4 +550,89 @@ func cleanupCommonGitDirectory(ctx context.Context, directory string) (string, e
 		return "", err
 	}
 	return projectid.CanonicalDirectory(path)
+}
+
+// Pending resolutions live in the shared Git directory, which outlives the
+// removed worktree, until the gateway acknowledges them. Each file is named
+// after its task and holds the project, the worktree path and the question IDs.
+const pendingResolutionDirectory = "amux-cleanup-resolutions"
+
+func (w *Worktrees) pendingResolutionDirectory(ctx context.Context) (string, error) {
+	common, err := cleanupCommonGitDirectory(ctx, w.directory)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(common, pendingResolutionDirectory), nil
+}
+
+// recordPendingResolution saves the question IDs to resolve once the worktree
+// is gone. It returns the record's path, or empty when nothing was asked.
+func (w *Worktrees) recordPendingResolution(ctx context.Context, project, taskID, path string, ids []string) (string, error) {
+	if len(ids) == 0 {
+		return "", nil
+	}
+	directory, err := w.pendingResolutionDirectory(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return "", err
+	}
+	record := filepath.Join(directory, taskID)
+	content := strings.Join(append([]string{project, taskID, path}, ids...), "\n") + "\n"
+	return record, os.WriteFile(record, []byte(content), 0600)
+}
+
+// reconcilePendingResolutions retries recorded resolutions for this project
+// whose worktree no longer exists, such as after a gateway failure or restart.
+func (w *Worktrees) reconcilePendingResolutions(ctx context.Context, options CleanupOptions) error {
+	directory, err := w.pendingResolutionDirectory(ctx)
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(directory)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		if err := resolvePending(ctx, options, filepath.Join(directory, entry.Name())); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// resolvePending resolves a record's questions once its worktree is confirmed
+// gone, then deletes the record. Resolution is idempotent, so a failure keeps
+// the whole record for a later pass.
+func resolvePending(ctx context.Context, options CleanupOptions, record string) error {
+	content, err := os.ReadFile(record)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(strings.TrimSpace(string(content)), "\n")
+	if len(lines) < 3 || lines[0] != options.Project {
+		return nil
+	}
+	taskID, path := lines[1], lines[2]
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		return err // The worktree still exists; its next removal retries.
+	}
+	var errs []error
+	for _, id := range lines[3:] {
+		if !validQuestionID(id) {
+			continue
+		}
+		if err := options.Client.ResolveHousekeepingQuestion(ctx, options.Project, taskID, id); err != nil {
+			errs = append(errs, fmt.Errorf("resolve cleanup question %s: %w", id, err))
+		}
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	return os.Remove(record)
 }

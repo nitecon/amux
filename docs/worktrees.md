@@ -231,6 +231,10 @@ Amux keeps the worktree and asks again only after either changes. The marker
 also keeps the IDs of the questions asked about the worktree; once the user
 publishes or discards the work and cleanup removes the worktree, Amux resolves
 exactly those questions with a system comment and leaves other questions open.
+Before removal, cleanup copies the IDs to a record in the shared Git directory
+(`amux-cleanup-resolutions/<task>`), which outlives the worktree. If the gateway
+cannot be reached, later passes and restarts retry the record once the worktree
+is confirmed gone, and delete it after the gateway acknowledges.
 With
 zero configured slots, completion cleanup still applies. Open tasks, User review
 tasks and parents with open descendants are preserved even under disk pressure.
