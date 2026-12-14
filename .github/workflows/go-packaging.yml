@@ -3,9 +3,13 @@ name: amux packaging
 on:
   pull_request:
   push:
-    branches: [main, go-rebuild, 'mvp/**']
+    branches: [main, go-rebuild, 'mvp/**', 'amux/**']
     tags: ['v*']
   workflow_dispatch:
+
+concurrency:
+  group: packaging-${{ startsWith(github.ref, 'refs/heads/amux/') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/amux/') }}
 
 permissions:
   contents: read
@@ -118,6 +122,7 @@ jobs:
           # not open the GUI or prove that a graphical session can render it.
           bin/amux-desktop${{ matrix.ext }} --help
       - name: Assemble and smoke test portable install
+        if: ${{ !startsWith(github.ref, 'refs/heads/amux/') }}
         shell: bash
         env:
           AMUX_RELEASE_GITHUB_TOKEN: ${{ github.token }}
@@ -143,6 +148,7 @@ jobs:
             tar -tzf "dist/amux-skill-$package_id.tar.gz"
           fi
       - name: Verify upgrade with the shipped updater
+        if: ${{ !startsWith(github.ref, 'refs/heads/amux/') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -154,12 +160,13 @@ jobs:
           fi
           python scripts/test_release_handoff.py "$directory/amux-${{ matrix.platform }}-$RELEASE_TAG.${{ matrix.archive }}" --source-bin bin
       - name: Build the one-time conversation importer
-        if: github.ref_type != 'tag' || github.ref == 'refs/tags/v0.12.0'
+        if: ${{ !startsWith(github.ref, 'refs/heads/amux/') && (github.ref_type != 'tag' || github.ref == 'refs/tags/v0.12.0') }}
         shell: bash
         run: |
           go build -trimpath -o "dist/amux-migrate-v0.12.0-${{ matrix.platform }}${{ matrix.ext }}" ./cmd/migrate-v0.12.0
           "dist/amux-migrate-v0.12.0-${{ matrix.platform }}${{ matrix.ext }}" -help
       - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/heads/amux/') }}
         with:
           name: amux-${{ matrix.platform }}-${{ github.sha }}
           path: |
