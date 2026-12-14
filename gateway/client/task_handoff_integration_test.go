@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -19,7 +20,7 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
-func TestPublishedTaskHandoffRoundTrip(t *testing.T) {
+func TestPublishedTaskHandoffRoundTripWithLargeHistory(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
@@ -45,10 +46,13 @@ func TestPublishedTaskHandoffRoundTrip(t *testing.T) {
 	windows := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "claude", OS: "windows"}
 	// The recipient restarted many times before its current instance; that
 	// history must not reach the preview or make the recipient ambiguous.
-	const restarts = 50
+	const restarts = 128
 	for sequence := int64(1); sequence <= restarts; sequence++ {
 		earlier := windows
 		earlier.InstanceID = uuid.NewString()
+		if _, err := store.RegisterTarget(ctx, "portable", storage.TargetRegistration{Origin: earlier, Generation: earlier.InstanceID, CanonicalRemote: &repository}, time.Now().Add(-5*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: windows.SessionID, Sequence: sequence, Agents: []storage.PresenceAgent{
 			{ProjectIdent: "portable", Origin: earlier, AutoAssign: true, ExecutionIdle: true, ReviewContextClear: true, Generation: &earlier.InstanceID},
 		}}); err != nil {
@@ -114,6 +118,36 @@ func TestPublishedTaskHandoffRoundTrip(t *testing.T) {
 	binding := storage.TaskCheckoutBinding{Repository: repository, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true}
 	if _, err := client.BindTaskCheckout(ctx, "portable", task.ID, binding, linux); err != nil {
 		t.Fatal(err)
+	}
+
+	// Legal individual comments can together exceed the client's 5 MiB limit.
+	// The handoff needs the current revision and owner, not this history.
+	for range 96 {
+		if _, err := store.AddTaskComment(ctx, "portable", task.ID, "user", "user", strings.Repeat("x", 65536), nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	taskURL := "/v1/projects/portable/tasks/" + task.ID
+	for _, path := range []string{taskURL, taskURL + "?comments=0", taskURL + "/checkout-binding", "/v1/projects", "/v1/projects/portable/task-targets", "/v1/projects/portable/worker-presence"} {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Header.Set("Authorization", "Bearer fixture")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("GET %s: HTTP %d", path, response.Code)
+		}
+		size := response.Body.Len()
+		t.Logf("GET %s: %d response bytes", path, size)
+		if path == taskURL {
+			if size <= 5<<20 {
+				t.Fatalf("comment history did not exceed the wire limit: %d bytes", size)
+			}
+		} else if size > 32<<10 {
+			t.Fatalf("preview response grew with historical records: GET %s: %d bytes", path, size)
+		}
+	}
+	if _, err := client.TaskDetail(ctx, "portable", task.ID); !errors.Is(err, ErrResponseTooLarge) {
+		t.Fatalf("full task history error = %v; want %v", err, ErrResponseTooLarge)
 	}
 
 	preview, err := client.PreviewTaskHandoff(ctx, "portable", task.ID, windows.SessionID, checkout, "Run on Windows.", linux)
