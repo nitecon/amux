@@ -492,8 +492,10 @@ transaction. Credentials remain in the inherited environment.
 Managed submissions record an exact published commit. Review approval, or a
 Done request when automatic review is disabled, queues integration for the
 last contributor when available. The integration assignment invokes MCP
-`submit_work` with `task_id` and `integrate: true`. A stale target requires a
-new fetch and verification. Pull request mode uses GitHub for managed
+`submit_work` with `task_id` and `integrate: true`. When the target has moved,
+the tool fetches and merges it into the task worktree, and publication waits
+until the agent verifies the combined result and runs the same call again;
+the agent does not commit. Pull request mode uses GitHub for managed
 integration, and a remotely rejected direct push can fall back to a pull
 request. Large repositories always publish directly to the default branch.
 

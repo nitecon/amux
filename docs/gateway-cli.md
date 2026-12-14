@@ -114,8 +114,16 @@ verified stash; do not clear the stash list or discard unrelated drafts.
 After approval, or after Done when automatic review is disabled, an assigned
 integrator uses `submit_work` with `task_id` and `integrate: true` from the
 bound task conversation. The worker verifies the published task commit and
-integrates it into the recorded target. If the target has moved or publication
-is uncertain, inspect the task and remote state before retrying. A successful
+integrates it into the recorded target. The tool fetches the target itself. If
+the target has moved, it merges the new target into the task worktree and
+returns without publishing. Resolve any conflicts and stage them with
+`git add`, verify the combined result, and do not commit; then run the same
+`submit_work` call again to conclude the merge and publish. In pull request
+mode, and when a rejected direct push falls back to a pull request, the
+verified merge is published on `<task branch>-integration` as the pull request
+head while the task branch stays at the approved submission; see
+[Merge on completion](worktrees.md#merge-on-completion). If publication is
+uncertain, inspect the task and remote state before retrying. A successful
 integration still requires the independent evaluation and review workflow to
 finish before the source task is done.
 
