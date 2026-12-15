@@ -20,9 +20,6 @@ func (b *Browser) saveConversationLaunchPreferences(provider string, prefs Conve
 	}
 	b.prefs.ConversationLaunch[conversationLaunchKey(workspaceSelectionKey(b.prefKey, b.activeWorkspaceID), provider)] = prefs
 	b.persist()
-	if b.workerPanel != nil {
-		b.workerPanel.refreshLaunchSummary()
-	}
 }
 
 func providerLaunchCommand(id string, prefs providers.Preferences) ([]string, error) {

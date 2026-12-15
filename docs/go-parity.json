@@ -1060,17 +1060,17 @@
       "source": "src/desktop_workspace.rs",
       "line": 677,
       "test": "local_checkout_menu_uses_git_origin_and_recovers_missing_checkout_from_binding",
-      "status": "ported",
-      "go_test": "desktop/worker_panel_test.go::TestWorkspaceCheckoutAttachmentRequiresGitAndExactProjectBinding;desktop/worker_panel_test.go::TestMissingWorkspaceCheckoutOffersOnlyMatchingReportedMachineOrigins;desktop/worker_panel_test.go::TestMissingCheckoutRecoveryClonesSelectedMachineOriginAndPersistsBinding",
-      "disposition": "Attaches a verified local checkout with its configured Git origin and offers only matching machine report sources after checkout loss. Fyne uses explicit source selection and a separate Clone checkout action. The recovery fixture clones a local reported origin into the saved projects directory and verifies the exact workspace binding after preferences reload."
+      "status": "partial",
+      "go_test": "desktop/project_checkout_test.go::TestProjectCheckoutUsesExactLocationAndReusesExistingFolder; identity/project/clone_test.go::TestCloneOriginReadsConfiguredURLWithoutCanonicalizingOrLeakingHTTPCredentials",
+      "disposition": "The project checkout page supports attaching a verified local checkout or cloning from a chosen Git URL. Machine-report source selection and the corresponding recovery flow were part of the retired worker panel."
     },
     {
       "source": "src/desktop_workspace.rs",
       "line": 733,
       "test": "local_project_discovery_lists_only_immediate_checkouts_without_modifying_them",
       "status": "ported",
-      "go_test": "identity/project/local_checkout_test.go::TestDiscoverLocalCheckoutsListsImmediateCheckoutsReadOnly; identity/project/local_checkout_test.go::TestDiscoverLocalCheckoutsMissingOrEmptyParent; desktop/worker_panel_test.go::TestWorkerPanelDiscoverySelectionOnlyFillsCheckoutField",
-      "disposition": "Go discovery verifies sorted immediate checkouts, paths containing spaces, optional normalized origins, unchanged Git configuration and an empty result for missing parents. The Fyne worker panel selects a discovered checkout without starting a worker."
+      "go_test": "identity/project/local_checkout_test.go::TestDiscoverLocalCheckoutsListsImmediateCheckoutsReadOnly; identity/project/local_checkout_test.go::TestDiscoverLocalCheckoutsMissingOrEmptyParent; desktop/project_checkout_test.go::TestProjectsDirectoryDiscoveryMatchesGatewayByOrigin",
+      "disposition": "Go discovery verifies sorted immediate checkouts, paths containing spaces, optional normalized origins, unchanged Git configuration and an empty result for missing parents. The desktop matches discovered checkouts to gateway projects by origin."
     },
     {
       "source": "src/desktop_workspace.rs",
@@ -7113,14 +7113,12 @@
     "evidence": "storage/task_workflow_precondition_test.go;gateway/client/task_workflow_race_test.go"
   },
   "desktop_worker_pools": {
-    "engine": "One desktop WorkerManager owns one existing worker.RunPool lifetime; no second scheduler, CLI worker wrapper or terminal. Slots, active run journals, exact native sessions and registration/retry semantics reuse the headless engine.",
-    "configuration": "Select a gateway project, existing local checkout, Antigravity ACP/Codex app-server/Claude stream-json, 1-32 slots and optional goal. Resume by saved pool ID reloads immutable server/project/checkout/provider/command/slots/goal and rejects another gateway. Registration validates actual local identity before availability.",
-    "persistence": "Saved pool/slot/run storage contains no gateway credential. Endpoint-scoped navigation preferences remember the last acknowledged saved pool ID; older preference files remain readable. A failed unverified resume cannot replace the last valid ID, and late receipts preserve newer typed IDs. Reopening does not automatically launch workers.",
-    "lifetime": "Stop is asynchronous for the UI and joins the native engine. Closing requests cancellation without blocking the UI; Browser.Wait and manager Close join provider shutdown before SQLite/profile lock release. Stop preserves active run recovery records rather than completing tasks.",
-    "errors": "Failure snapshots retain requested/known saved pool identity and preserve genuine provider errors, including standalone cancellation/deadline errors. Manager-caused cancellation is a clean stop. Local task-tools executable resolution uses an explicit path, sibling amux or PATH, never the desktop executable as an MCP server.",
-    "verification": "Real local server/store/Fyne tests cover creating scoped pools, stop/resume after editing all new-pool fields and switching projects, stable slot identities, saved ID restore without autostart, failed-resume preference protection and gated active-provider shutdown. Manager tests cover one active lifetime, immutable snapshots and visible synthetic native failures. No live provider calls. Native interactive controls and full platform runtime remain unverified. Window-backed software capture and bounds checks verify wrapped saved identity/status separation after an acknowledgement; layout refresh occurs only on changed text.",
-    "remaining": "Existing checkout only; no local discovery/clone UI, saved pool list, delegated/session controls, complete source workspace launch semantics or native interactive verification.",
-    "evidence": "desktop/worker_manager_test.go;desktop/worker_panel_test.go;desktop/browser_worker_integration_test.go;desktop/navigation_preferences_test.go;desktopapp/worker_tools_test.go;worker/pool_registration_integration_test.go"
+    "engine": "The shared client owns worker pools and the assignment stream. The desktop attaches to the client and uses gateway-backed conversations and approvals.",
+    "configuration": "The shared client reconciles local checkout bindings and fleet provider settings. The desktop updates checkout bindings and execution exclusions through the client control API.",
+    "persistence": "The client journal persists worker pools, slots, and native session recovery records.",
+    "lifetime": "Client shutdown cancels and joins worker execution. Closing the desktop leaves the shared client available.",
+    "verification": "Tests cover headless startup, client attachment, assignment inbox bootstrap, checkout validation, and gateway approval notices.",
+    "evidence": "cmd/headless_test.go;desktopapp/local_client_test.go;worker/task_stream_test.go;worker/pool_registration_integration_test.go;desktop/approval_notices_test.go"
   },
   "desktop_plugin_settings": {
     "controls": "Collapsed server-wide plugin settings panel in the Projects column reads assignment/notifier/reminder/review/reclaim from the existing authenticated API. Toggles save immediately; values remain server-confirmed rather than optimistic defaults. These remote management controls allow a separate headless server to be configured without an embedded desktop.",

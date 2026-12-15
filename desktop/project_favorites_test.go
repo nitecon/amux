@@ -208,7 +208,7 @@ func TestBrowserProjectResolutionReconcilesSavedCheckoutFavorite(t *testing.T) {
 	if matchingProject == nil {
 		t.Fatal("matching gateway project disappeared from inventory")
 	}
-	if err := validateWorkspaceCheckoutProject(*matchingProject, resolved); err != nil {
+	if err := projectid.ValidateBinding(matchingProject.Kind, matchingProject.CanonicalRemote, resolved); err != nil {
 		t.Fatalf("fixture checkout is not an exact project match: %v", err)
 	}
 	if !b.bindWorkspaceCheckoutWithOrigin(workspaceID, binding, "zzz-verified", resolved.Directory, origin) {

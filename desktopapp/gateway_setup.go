@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 )
 
@@ -25,14 +24,6 @@ func amuxCLIPath() (string, error) {
 		return path, nil
 	}
 	return os.Executable()
-}
-
-func startSecureGateway(ctx context.Context, profile, instanceID, advertisedHost string, remoteHosting bool) (string, string, func(), error) {
-	cli, err := amuxCLIPath()
-	if err != nil {
-		return "", "", nil, err
-	}
-	return gateway.StartProcess(ctx, cli, profile, instanceID, advertisedHost, remoteHosting, os.Stderr)
 }
 
 func requestServerPeeringKey(ctx context.Context, profile string, copyCurrent bool) (string, error) {

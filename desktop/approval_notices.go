@@ -11,21 +11,18 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worker"
 )
 
 type approvalNotice struct {
 	run     storage.WorkerRun
 	title   string
-	local   *storage.Conversation
 	options []conversation.PermissionOption
 	resolve func(context.Context, string, string) error
 }
 
 type approvalKey struct {
-	project, conversation, instance, request string
+	project, conversation, request string
 }
 
 func approvalNotification(project, provider, title string) *fyne.Notification {
@@ -34,94 +31,6 @@ func approvalNotification(project, provider, title string) *fyne.Notification {
 		title = "Agent requests approval"
 	}
 	return fyne.NewNotification("Approval needed: "+title, project+" · "+providerConversationLabel(provider)+" · Open Events to review")
-}
-
-func (b *Browser) watchApprovals(open worker.Open, local *storage.Conversation) worker.Open {
-	if open == nil {
-		open = worker.OpenNative
-	}
-	return func(ctx context.Context, run storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
-		key := approvalKey{project: run.Project, conversation: run.ConversationID, instance: run.Owner.InstanceID}
-		active := &approvalSession{}
-		report := func(event conversation.Event) {
-			request := key
-			request.request = event.RequestID
-			b.dispatch(func() {
-				if b.closing {
-					return
-				}
-				switch event.Kind {
-				case "permission":
-					if request.request == "" {
-						return
-					}
-					if _, exists := b.approvalNotices[request]; exists {
-						return
-					}
-					title := strings.TrimSpace(event.Title)
-					if title == "" {
-						title = "Agent requests approval"
-					}
-					if b.approvalNotices == nil {
-						b.approvalNotices = make(map[approvalKey]approvalNotice)
-					}
-					notice := approvalNotice{run: run, title: title, local: local}
-					b.approvalNotices[request] = notice
-					if app := fyne.CurrentApp(); app != nil {
-						app.SendNotification(approvalNotification(run.Project, run.Owner.Provider, title))
-					}
-				case "permission_resolved":
-					delete(b.approvalNotices, request)
-				case "turn_completed", "closed":
-					for pending := range b.approvalNotices {
-						if pending.project == key.project && pending.conversation == key.conversation && pending.instance == key.instance {
-							delete(b.approvalNotices, pending)
-						}
-					}
-				}
-				b.refreshApprovalNotices()
-			})
-		}
-		session, err := open(ctx, run, func(eventCtx context.Context, event conversation.Event) error {
-			if err := sink(eventCtx, event); err != nil {
-				return err
-			}
-			switch event.Kind {
-			case "permission", "permission_resolved", "turn_completed":
-				report(event)
-			}
-			return nil
-		})
-		if err != nil {
-			report(conversation.Event{Kind: "closed"})
-			return nil, err
-		}
-		active.Session, active.report = session, report
-		return active, nil
-	}
-}
-
-type approvalSession struct {
-	providers.Session
-	report func(conversation.Event)
-}
-
-func (s *approvalSession) ResolvePermission(ctx context.Context, requestID, optionID string) error {
-	if err := s.Session.ResolvePermission(ctx, requestID, optionID); err != nil {
-		return err
-	}
-	s.report(conversation.Event{Kind: "permission_resolved", RequestID: requestID})
-	return nil
-}
-
-func (s *approvalSession) Prompt(ctx context.Context, text string) (string, error) {
-	defer s.report(conversation.Event{Kind: "turn_completed"})
-	return s.Session.Prompt(ctx, text)
-}
-
-func (s *approvalSession) Close() error {
-	defer s.report(conversation.Event{Kind: "closed"})
-	return s.Session.Close()
 }
 
 func (b *Browser) refreshApprovalNotices() {
@@ -217,10 +126,6 @@ func (b *Browser) openApprovalConversation(notice approvalNotice) {
 		b.setMainView("Conversations")
 		b.openStandaloneConversation(chat)
 	}
-	if notice.local != nil {
-		open(*notice.local)
-		return
-	}
 	b.launch(func(ctx context.Context) {
 		chat, err := b.client.Conversation(ctx, notice.run.Project, notice.run.ConversationID)
 		b.dispatch(func() {
@@ -279,7 +184,7 @@ func (b *Browser) applyServerApprovals(pending []storage.ConversationApproval, e
 		unseen := make(map[approvalKey]bool, len(pending))
 		for _, approval := range pending {
 			event := approval.Event
-			key := approvalKey{approval.Project, event.ConversationID, "gateway", event.ID}
+			key := approvalKey{approval.Project, event.ConversationID, event.ID}
 			unseen[key] = true
 			if _, ok := b.approvalNotices[key]; ok {
 				continue
@@ -302,7 +207,7 @@ func (b *Browser) applyServerApprovals(pending []storage.ConversationApproval, e
 			}
 		}
 		for key := range b.approvalNotices {
-			if key.instance == "gateway" && !unseen[key] {
+			if !unseen[key] {
 				delete(b.approvalNotices, key)
 			}
 		}

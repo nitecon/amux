@@ -296,14 +296,7 @@ func toolsCommand() *cli.Command {
 }
 
 func configuredGateway() (*gatewayclient.Client, error) {
-	path, err := config.DefaultClientPath()
-	if err != nil {
-		return nil, err
-	}
-	if err := config.LoadClient(path); err != nil {
-		return nil, err
-	}
-	client, err := gatewayclient.FromConfig()
+	client, err := loadCommandGateway()
 	if err != nil {
 		return nil, err
 	}
@@ -645,8 +638,8 @@ func toolsCommsCommand() *cli.Command {
 		if path, e := config.DefaultClientPath(); e == nil {
 			if settings, e := config.ReadClient(path); e == nil {
 				endpoint = settings.GatewayEndpoint
-				if _, effective, e := gatewayclient.NewForProfile(settings.GatewayEndpoint, settings.EnrolledProfile, os.Getenv(settings.APIKeyEnv)); e == nil {
-					endpoint, configured = effective, true
+				if client, e := gatewayclient.FromSettings(settings); e == nil {
+					endpoint, configured = client.Endpoint(), true
 				}
 			}
 		}

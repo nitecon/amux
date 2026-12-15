@@ -92,7 +92,7 @@ jobs:
           docker build -t amux-native-ci .
           docker run --rm amux-native-ci --help
           docker run --rm -v "$PWD/tools/tools.go:/sample.go:ro" amux-native-ci tools symbols /sample.go
-      - name: Resolve package version and prepare build directory
+      - name: Resolve package version
         shell: bash
         run: |
           set -euo pipefail
@@ -103,17 +103,9 @@ jobs:
           fi
           go run ./cmd/amux-release check-tag "$tag"
           printf 'RELEASE_TAG=%s\n' "$tag" >> "$GITHUB_ENV"
-          mkdir -p bin
-      - name: Build Amux
+      - name: Build Amux launchers
         shell: bash
-        run: go build -tags desktop -trimpath -ldflags "-s -w -X main.version=${RELEASE_TAG#v}" -o "bin/amux${{ matrix.ext }}" ./cmd
-      - name: Preserve desktop launcher
-        if: runner.os != 'Windows'
-        run: cp bin/amux bin/amux-desktop
-      - name: Build Windows desktop
-        if: runner.os == 'Windows'
-        shell: bash
-        run: go build -tags desktop -trimpath -ldflags "-H=windowsgui -s -w -X main.version=${RELEASE_TAG#v}" -o bin/amux-desktop.exe ./cmd
+        run: sh scripts/build-launchers.sh bin "${RELEASE_TAG#v}"
       - name: Desktop CLI argument smoke
         shell: bash
         run: |

@@ -69,6 +69,11 @@ func DecodeClient(reader io.Reader) (Client, error) {
 	return config, nil
 }
 
+// APIKey reads the bearer credential selected by the client settings.
+func (config Client) APIKey() string {
+	return os.Getenv(config.APIKeyEnv)
+}
+
 func (config Client) Validate() error {
 	if config.EnrolledProfile != "" {
 		if !filepath.IsAbs(config.EnrolledProfile) || config.APIKeyEnv != "" {

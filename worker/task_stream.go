@@ -10,7 +10,7 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
-// WatchAssignments owns the desktop's single gateway subscription. It
+// WatchAssignments owns the client's gateway subscription. It
 // acknowledges only after the local worker inbox and cursor commit together.
 func WatchAssignments(ctx context.Context, store *storage.Store, client *gatewayclient.Client) {
 	server := client.Endpoint()

@@ -14,10 +14,19 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
-	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/clientcontrol"
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 )
+
+func localCheckoutAvailable(directory string) bool {
+	info, err := os.Stat(directory)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(directory, ".git"))
+	return err == nil
+}
 
 type projectMenuRow struct {
 	widget.BaseWidget
@@ -145,9 +154,6 @@ func (b *Browser) setProjectsDirectory(value string) {
 	if b.projectsDirectoryEntry != nil {
 		b.projectsDirectoryEntry.SetText(value)
 	}
-	if b.workerPanel != nil && b.workerPanel.discoveryParent.Text != value {
-		b.workerPanel.discoveryParent.SetText(value)
-	}
 	b.persist()
 	b.scanProjectCheckouts()
 }
@@ -235,7 +241,6 @@ func (b *Browser) showLocalCheckouts(found []projectid.LocalCheckout) {
 	if b.projects != nil {
 		b.applyProjectFilter()
 		b.updateSelectedProjectStatus()
-		b.updateAutomaticWorkerScopes()
 	}
 }
 
@@ -273,9 +278,6 @@ func (b *Browser) restoreProjectCheckout(project string) {
 	if binding.Directory != "" && localCheckoutAvailable(binding.Directory) {
 		b.selection.CheckoutPath = binding.Directory
 		b.selection.CheckoutOrigin = binding.Origin
-		if b.workerPanel != nil {
-			b.workerPanel.restoreWorkspaceCheckout()
-		}
 	}
 }
 
@@ -416,9 +418,6 @@ func (b *Browser) openProjectCheckout(project storage.ProjectOverview) {
 				if b.checkoutPage.Objects[0] != page || !b.bindWorkspaceCheckoutWithOrigin(workspace, revision, project.Ident, identity.Directory, origin) {
 					status.SetText("The active workspace or project changed. Open checkout again to attach this folder.")
 					return
-				}
-				if b.workerPanel != nil {
-					b.workerPanel.restoreWorkspaceCheckout()
 				}
 				if b.clientConfigPath == "" {
 					b.scanProjectCheckouts()

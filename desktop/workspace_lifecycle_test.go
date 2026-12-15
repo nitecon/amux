@@ -30,11 +30,8 @@ func TestBrowserWorkspaceAddSwitchClosePersistsProjectBinding(t *testing.T) {
 	waitBrowser(t, fixture.callbacks, func() bool { return projectExists(b.projectItems, "beta") })
 
 	first := b.activeWorkspaceID
-	manager := &fakeWorkerPanelManager{snapshot: WorkerManagerSnapshot{State: WorkerManagerIdle}}
-	b.workerPanel = newWorkerPanel(b, manager)
 	firstCheckout := filepath.Join(t.TempDir(), "demo-checkout")
 	b.selection.CheckoutPath = firstCheckout
-	b.workerPanel.checkout.SetText(firstCheckout)
 	b.persist()
 	b.projectSearch.SetText("demo")
 	b.taskSearch.SetText("First")
@@ -61,11 +58,11 @@ func TestBrowserWorkspaceAddSwitchClosePersistsProjectBinding(t *testing.T) {
 	b.persist()
 
 	selectWorkspaceID(t, b, first)
-	if b.selectedProject != "demo" || b.projectSearch.Text != "demo" || b.taskSearch.Text != "First" || b.statusSelect.Selected != "Queued" || b.workerPanel.checkout.Text != firstCheckout {
+	if b.selectedProject != "demo" || b.projectSearch.Text != "demo" || b.taskSearch.Text != "First" || b.statusSelect.Selected != "Queued" || b.selection.CheckoutPath != firstCheckout {
 		t.Fatalf("switch did not restore first workspace selection: project=%q project-filter=%q task-filter=%q status=%q", b.selectedProject, b.projectSearch.Text, b.taskSearch.Text, b.statusSelect.Selected)
 	}
 	selectWorkspaceID(t, b, second)
-	if b.selectedProject != "beta" || b.projectSearch.Text != "beta" || b.taskSearch.Text != "Beta task" || b.statusSelect.Selected != "All" || b.workerPanel.checkout.Text != secondCheckout {
+	if b.selectedProject != "beta" || b.projectSearch.Text != "beta" || b.taskSearch.Text != "Beta task" || b.statusSelect.Selected != "All" || b.selection.CheckoutPath != secondCheckout {
 		t.Fatalf("switch did not restore second workspace selection: project=%q project-filter=%q task-filter=%q status=%q", b.selectedProject, b.projectSearch.Text, b.taskSearch.Text, b.statusSelect.Selected)
 	}
 	b.projectSearch.SetText("")
@@ -75,7 +72,7 @@ func TestBrowserWorkspaceAddSwitchClosePersistsProjectBinding(t *testing.T) {
 			break
 		}
 	}
-	if b.selection.CheckoutPath != "" || b.prefs.Selections[workspaceSelectionKey(b.prefKey, second)].CheckoutPath != "" || b.workerPanel.checkout.Text != "" {
+	if b.selection.CheckoutPath != "" || b.prefs.Selections[workspaceSelectionKey(b.prefKey, second)].CheckoutPath != "" {
 		t.Fatalf("changing project retained the previous checkout binding: selection=%+v", b.selection)
 	}
 	fynetest.Tap(b.workspaceClose)

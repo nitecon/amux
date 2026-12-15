@@ -34,8 +34,8 @@ func Run(ctx context.Context, args []string) error {
 	return err
 }
 
-// GLFW's desktop driver runs once per process. Relaunch only after run has
-// released the previous gateway, worker journal, and other application state.
+// GLFW's desktop driver runs once per process. Relaunch after run has released
+// the desktop's application state.
 func relaunchDesktop(args []string) error {
 	executable, err := os.Executable()
 	if err != nil {
@@ -104,13 +104,15 @@ func run(parent context.Context, args []string) error {
 	}
 	if !existingClientConfig && gatewayPrefs.Mode == desktop.GatewayModeClient {
 		serverURL = gatewayPrefs.Endpoint
-		enrolledProfile = gatewayPrefs.EnrolledProfile
+		enrolledProfile, err = filepath.Abs(gatewayPrefs.EnrolledProfile)
+		if err != nil {
+			return err
+		}
 	}
 	workPreferencesPath, err := worksubmission.OptionalPreferencesPath(clientSettings.WorkPreferences, os.Getenv("AMUX_WORK_SUBMISSION_PREFERENCES"))
 	if err != nil {
 		return fmt.Errorf("resolve work submission preferences: %w", err)
 	}
-	key := os.Getenv(keyEnv)
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	managedClient := false
@@ -158,18 +160,9 @@ func run(parent context.Context, args []string) error {
 			return err
 		}
 	}
-	if enrolledProfile == "" && key == "" {
-		return fmt.Errorf("gateway API credential is not configured in %s", keyEnv)
-	}
-	var client *gatewayclient.Client
-	if enrolledProfile != "" {
-		enrolledProfile, err = filepath.Abs(enrolledProfile)
-		if err == nil {
-			client, err = gatewayclient.NewEnrolledFromManifest(serverURL, enrolledProfile)
-		}
-	} else {
-		client, err = gatewayclient.New(serverURL, key, nil)
-	}
+	client, err := gatewayclient.FromSettings(config.Client{
+		GatewayEndpoint: serverURL, EnrolledProfile: enrolledProfile, APIKeyEnv: keyEnv,
+	})
 	if err != nil {
 		return err
 	}

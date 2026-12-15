@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/nitecon/amux/config"
-	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/urfave/cli/v3"
 )
 
@@ -20,14 +18,7 @@ func fleetCommand() *cli.Command {
 			if err := noArguments(cmd); err != nil {
 				return err
 			}
-			path, err := config.DefaultClientPath()
-			if err != nil {
-				return err
-			}
-			if err := config.LoadClient(path); err != nil {
-				return err
-			}
-			client, err := gatewayclient.FromConfig()
+			client, err := loadCommandGateway()
 			if err != nil {
 				return err
 			}

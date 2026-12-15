@@ -33,7 +33,6 @@ const (
 // BrowserConfig configures the existing-project/task/conversation browser.
 type BrowserConfig struct {
 	ClientConfigPath    string
-	AutoTaskAgents      bool
 	Client              *gatewayclient.Client
 	Project             string
 	PreferencesPath     string
@@ -41,7 +40,6 @@ type BrowserConfig struct {
 	GatewaySetup        *GatewaySetupConfig
 	AppControls         fyne.CanvasObject
 	Dispatch            func(func())
-	WorkerManager       *WorkerManager
 	NewWindow           func(string) fyne.Window
 	NotifyGlobal        func(string)
 }
@@ -93,7 +91,6 @@ type Browser struct {
 	taskMeta                                                 *widget.Label
 	conversations                                            *widget.List
 	projectConversationList                                  *widget.List
-	automaticWorkerScopes                                    chan []automaticWorkerScope
 	approvalNotices                                          map[approvalKey]approvalNotice
 	approvalRows                                             *fyne.Container
 	conversationAgents                                       *fyne.Container
@@ -118,7 +115,6 @@ type Browser struct {
 	taskWorkflow                                        *taskWorkflow
 	taskHeaderActions                                   fyne.CanvasObject
 	taskAssignment                                      *taskAssignment
-	workerPanel                                         *workerPanel
 	worktreeStatus                                      *worktreeStatusView
 	workspaceFiles                                      *workspaceFilesPane
 	newTaskAccordion                                    *widget.Accordion
@@ -316,12 +312,6 @@ func NewBrowser(config BrowserConfig) (*Browser, error) {
 	if config.GatewaySetup != nil {
 		b.gatewaySettings = newGatewaySettingsPanel(*config.GatewaySetup)
 	}
-	if config.AutoTaskAgents && config.WorkerManager != nil {
-		b.automaticWorkerScopes = make(chan []automaticWorkerScope, 1)
-	}
-	if config.WorkerManager != nil {
-		b.workerPanel = newWorkerPanel(b, config.WorkerManager)
-	}
 	b.workspaceIDs = append([]string(nil), prefs.WorkspaceIDs[b.prefKey]...)
 	if len(b.workspaceIDs) == 0 {
 		id := uuid.NewString()
@@ -356,9 +346,6 @@ func NewBrowser(config BrowserConfig) (*Browser, error) {
 			b.selection.CheckoutOrigin = nil
 		}
 		b.selection.Project = b.projectOverride
-	}
-	if b.workerPanel != nil {
-		b.workerPanel.restoreWorkspaceCheckout()
 	}
 	b.prefs = prefs
 	b.selection.Status = normalizeBrowserStatus(b.selection.Status)
@@ -948,9 +935,6 @@ func (b *Browser) buildUI() {
 	b.providerSettings.setRoot(b.root)
 	b.workSubmissionSettings.setRoot(b.root)
 	b.refreshWorkspaceSelector()
-	if b.workerPanel != nil {
-		b.workerPanel.setRoot(b.root)
-	}
 	initialView := b.selection.MainView
 	if initialView == "" {
 		initialView = "Tasks"
@@ -978,21 +962,6 @@ func (b *Browser) Start(parent context.Context) {
 		b.refreshWorktreeStatus()
 		b.refreshOnUI()
 	})
-	if b.workerPanel != nil {
-		if manager, ok := b.workerPanel.manager.(*WorkerManager); ok {
-			manager.open = b.watchApprovals(manager.open, nil)
-		}
-		startErr := b.workerPanel.manager.Start(ctx)
-		b.dispatch(func() { b.workerPanel.lifetimeStarted(ctx, startErr) })
-	}
-	if b.automaticWorkerScopes != nil {
-		manager := b.workerPanel.manager.(*WorkerManager)
-		b.launchWithTimeout(0, func(ctx context.Context) {
-			manager.runAutomaticWorkers(ctx, b.automaticWorkerScopes, func(status string) {
-				b.dispatch(func() { b.workerPanel.automaticStatus.SetText(status) })
-			}, providerAvailable)
-		})
-	}
 	if b.notifyGlobal != nil {
 		b.launchWithTimeout(0, b.watchGlobalNotifications)
 	}
@@ -1136,18 +1105,12 @@ func (b *Browser) Close() {
 	}
 	b.closing = true
 	cancel := b.cancel
-	if b.workerPanel != nil {
-		b.wg.Add(1)
-	}
 	children := make([]*UI, 0, len(b.chats))
 	for _, child := range b.chats {
 		children = append(children, child)
 	}
 	b.mu.Unlock()
 	b.dispatch(b.closeTaskWindow)
-	if b.workerPanel != nil {
-		b.dispatch(b.workerPanel.close)
-	}
 	if b.worktreeStatus != nil {
 		b.dispatch(b.worktreeStatus.close)
 	}
@@ -1166,12 +1129,6 @@ func (b *Browser) Close() {
 	if cancel != nil {
 		cancel()
 	}
-	if b.workerPanel != nil {
-		go func() {
-			defer b.wg.Done()
-			_ = b.workerPanel.manager.Close()
-		}()
-	}
 	for _, child := range children {
 		child.Close()
 	}
@@ -1179,9 +1136,6 @@ func (b *Browser) Close() {
 
 func (b *Browser) Wait() {
 	b.wg.Wait()
-	if b.workerPanel != nil {
-		_ = b.workerPanel.manager.Wait()
-	}
 	b.mu.Lock()
 	children := make([]*UI, 0, len(b.chats))
 	for _, child := range b.chats {
@@ -1265,9 +1219,6 @@ func (b *Browser) refreshOnUI() {
 				b.checkoutItems = nil
 			}
 			b.applyProjects(items, err)
-			if checkoutErr != nil && b.workerPanel != nil && b.selection.CheckoutPath != "" && !localCheckoutAvailable(b.selection.CheckoutPath) && err == nil {
-				b.workerPanel.discoveryStatus.SetText("Checkout is missing; machine-reported recovery sources are unavailable.")
-			}
 		})
 	})
 	b.mu.Lock()
@@ -1328,12 +1279,8 @@ func (b *Browser) applyProjects(items []storage.ProjectOverview, err error) {
 		return
 	}
 	b.projectItems = items
-	b.updateAutomaticWorkerScopes()
 	if b.reconcileWorkspaceProjectFavorites() {
 		b.persist()
-	}
-	if b.workerPanel != nil {
-		b.workerPanel.refreshRecoverySources()
 	}
 	b.applyProjectFilter()
 	b.updateSelectedProjectStatus()
@@ -1385,9 +1332,6 @@ func (b *Browser) selectProject(project string) {
 	if b.selection.Project != "" && b.selection.Project != project {
 		b.selection.CheckoutPath = ""
 		b.selection.CheckoutOrigin = nil
-		if b.workerPanel != nil {
-			b.workerPanel.restoreWorkspaceCheckout()
-		}
 	}
 	desiredTask, desiredConversation := b.selection.Task, b.selection.Conversation
 	b.projectGen++
@@ -1427,9 +1371,6 @@ func (b *Browser) selectProject(project string) {
 	if b.reconcileWorkspaceProjectFavorites() {
 		b.persist()
 		b.applyProjectFilter()
-	}
-	if b.workerPanel != nil {
-		b.workerPanel.refreshRecoverySources()
 	}
 	if preserveSaved {
 		b.selection.Task = desiredTask
@@ -1575,9 +1516,6 @@ func (b *Browser) selectWorkspace(id string) {
 	b.activeWorkspaceID = id
 	b.selection = b.prefs.Selections[workspaceSelectionKey(b.prefKey, id)]
 	b.refreshConversationLaunchControls()
-	if b.workerPanel != nil {
-		b.workerPanel.restoreWorkspaceCheckout()
-	}
 	b.selection.Status = normalizeBrowserStatus(b.selection.Status)
 	project := b.selection.Project
 	b.updatingNavigationWidgets = true
@@ -2383,7 +2321,6 @@ func (b *Browser) toggleFavoriteFor(project string) {
 		return
 	}
 	toggleProjectFavorite(b.prefs.Favorites, keys)
-	b.updateAutomaticWorkerScopes()
 	b.selectedProjectFavorite.SetText(b.favoriteText(b.selectedProject))
 	b.applyProjectFilter()
 	b.persist()

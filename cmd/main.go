@@ -9,7 +9,9 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/desktopapp"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -19,6 +21,13 @@ import (
 var (
 	version = "source"
 )
+
+func loadCommandGateway() (*gatewayclient.Client, error) {
+	if err := config.LoadDefaultClient(); err != nil {
+		return nil, err
+	}
+	return gatewayclient.FromConfig()
+}
 
 func setLogger() {
 	zerolog.TimeFieldFormat = time.RFC3339Nano

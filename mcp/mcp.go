@@ -83,15 +83,12 @@ func Start(ctx context.Context, transport sdk.Transport, binding Binding) error 
 	}
 	var settings config.Client
 	if binding.Native {
-		path, err := config.DefaultClientPath()
-		if err != nil {
-			return err
-		}
-		if err := config.LoadClient(path); err != nil {
+		if err := config.LoadDefaultClient(); err != nil {
 			return fmt.Errorf("load MCP client connectivity: %w", err)
 		}
 		settings = config.Get()
-		client, _, err = gatewayclient.NewForProfile(settings.GatewayEndpoint, settings.EnrolledProfile, os.Getenv(settings.APIKeyEnv))
+		var err error
+		client, err = gatewayclient.FromSettings(settings)
 		if err != nil {
 			return err
 		}

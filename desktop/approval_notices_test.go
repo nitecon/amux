@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -10,7 +9,6 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/identity/agent"
-	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -61,40 +59,31 @@ func TestApprovalWatchFailureRemainsVisibleWithoutPendingRequests(t *testing.T) 
 	}
 }
 
-func TestProviderApprovalSurfacesInEventsBeforeOpeningChat(t *testing.T) {
+func TestGatewayApprovalSurfacesInEventsBeforeOpeningChat(t *testing.T) {
 	app := fynetest.NewApp()
-	defer app.Quit()
+	t.Cleanup(app.Quit)
 	b := &Browser{
-		dispatch:        func(fn func()) { fn() },
 		mainViewButtons: map[string]*widget.Button{"Events": widget.NewButton("Events", nil)},
 		approvalRows:    container.NewVBox(),
 		approvalBanner:  container.NewVBox(),
 	}
-	ctx := context.Background()
-	var emit conversation.Sink
-	open := b.watchApprovals(func(_ context.Context, _ storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
-		emit = sink
-		return &transcriptFixtureSession{done: make(chan struct{})}, nil
-	}, nil)
-	run := storage.WorkerRun{Project: "demo", ConversationID: "conversation", Owner: agent.Origin{InstanceID: "instance", Provider: "antigravity"}}
-	session, err := open(ctx, run, func(context.Context, conversation.Event) error { return nil })
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		if err := emit(ctx, conversation.Event{Kind: "permission", RequestID: "approval", Title: "Run hostname"}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	pending := []storage.ConversationApproval{{
+		Project: "demo",
+		Owner:   agent.Origin{Provider: "antigravity"},
+		Event: storage.ConversationEvent{
+			ID: "approval", ConversationID: "conversation",
+			Event: conversation.Event{Kind: "permission", Title: "Run hostname"},
+		},
+	}}
+	b.applyServerApprovals(pending, nil)
+	b.applyServerApprovals(pending, nil)
 	if len(b.approvalNotices) != 1 || len(b.approvalRows.Objects) != 2 || b.mainViewButtons["Events"].Text != "Events · 1 approval" {
 		t.Fatal("pending approval was not shown exactly once in Events")
 	}
 	if !b.approvalBanner.Visible() || findSettingsButton(b.approvalBanner, "Open conversation") == nil {
 		t.Fatal("pending approval did not display an actionable banner")
 	}
-	if err := session.ResolvePermission(ctx, "approval", "allow"); err != nil {
-		t.Fatal(err)
-	}
+	b.applyServerApprovals(nil, nil)
 	if len(b.approvalNotices) != 0 || len(b.approvalRows.Objects) != 0 || b.mainViewButtons["Events"].Text != "Events" {
 		t.Fatal("resolved approval remained in Events")
 	}

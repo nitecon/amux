@@ -25,15 +25,12 @@ stage=$(mktemp -d "$PWD/bin/.build-binaries.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 
 echo 'Building macOS arm64'
-GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 \
-    "$go_command" build -trimpath -tags desktop -o "$stage/amux" ./cmd
-cp "$stage/amux" "$stage/amux-desktop"
+GOOS=darwin GOARCH=arm64 GO="$go_command" \
+    sh scripts/build-launchers.sh "$stage"
 
 echo 'Building Windows amd64'
-GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC="$windows_cc" \
-    "$go_command" build -trimpath -tags desktop -o "$stage/amux.exe" ./cmd
-GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC="$windows_cc" \
-    "$go_command" build -trimpath -tags desktop -ldflags "-H=windowsgui" -o "$stage/amux-desktop.exe" ./cmd
+GOOS=windows GOARCH=amd64 CC="$windows_cc" GO="$go_command" \
+    sh scripts/build-launchers.sh "$stage"
 
 echo 'Building Linux amd64'
 go_version=$(awk '$1 == "go" {print $2; exit}' go.mod)
@@ -45,8 +42,7 @@ fi
 docker run "${docker_args[@]}" "golang:$go_version-bookworm" sh -ec '
     apt-get update -qq
     apt-get install -y -qq gcc libgl1-mesa-dev libwayland-dev libxkbcommon-dev xorg-dev >/tmp/amux-build-deps.log
-    CGO_ENABLED=1 go build -buildvcs=false -trimpath -tags desktop -o /out/amux.bin ./cmd
-    cp /out/amux.bin /out/amux-desktop.bin
+    GOFLAGS=-buildvcs=false sh scripts/build-launchers.sh /out "" .bin
     /out/amux.bin headless --help >/dev/null 2>&1
     /out/amux-desktop.bin --help >/dev/null 2>&1
 '

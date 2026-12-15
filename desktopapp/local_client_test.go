@@ -101,8 +101,9 @@ func TestAttachReusesRunningClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	var outdated atomic.Bool
+	var replaceOnShutdown atomic.Bool
 	var shutdowns atomic.Int32
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	control := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-secret" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -115,13 +116,18 @@ func TestAttachReusesRunningClient(t *testing.T) {
 			fmt.Fprintln(w, endpoint)
 		case r.Method == http.MethodPost && r.URL.Path == "/shutdown":
 			shutdowns.Add(1)
+			if replaceOnShutdown.Load() {
+				outdated.Store(false)
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 			http.Error(w, "test shutdown refused", http.StatusServiceUnavailable)
 		default:
 			http.NotFound(w, r)
 		}
 	})}
-	go server.Serve(listener)
-	defer server.Close()
+	go control.Serve(listener)
+	defer control.Close()
 	if err := os.WriteFile(settings+".control", []byte(listener.Addr().String()+"\ntest-secret\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +141,20 @@ func TestAttachReusesRunningClient(t *testing.T) {
 	}
 	if err := startOrAttachClient(ctx, cli, settings, endpoint); err == nil || !strings.Contains(err.Error(), "test shutdown refused") || shutdowns.Load() != 1 {
 		t.Fatalf("outdated client restart returned %v with %d shutdown calls", err, shutdowns.Load())
+	}
+
+	// Another launcher can take the lock and start the expected build while
+	// this caller is waiting for the outdated client to stop.
+	lock, err := server.LockProfile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	replaceOnShutdown.Store(true)
+	waitCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := startOrAttachClient(waitCtx, cli, settings, endpoint); err != nil || shutdowns.Load() != 2 {
+		t.Fatalf("attach during concurrent restart returned %v with %d shutdown calls", err, shutdowns.Load())
 	}
 }
 

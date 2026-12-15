@@ -83,21 +83,36 @@ func stopClientForUpdate(ctx context.Context, settings string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := clientcontrol.Request(ctx, settings, http.MethodPost, "/shutdown", nil); err != nil {
+	lock, err := shutdownClientAndLockProfile(ctx, settings, nil)
+	if err != nil {
 		return fmt.Errorf("stop local client for update: %w", err)
+	}
+	return lock.Close()
+}
+
+// shutdownClientAndLockProfile returns the acquired lock to the caller. If a
+// replacement check succeeds while the profile is locked, it returns no lock.
+func shutdownClientAndLockProfile(ctx context.Context, path string, replacementReady func(context.Context) (bool, error)) (*os.File, error) {
+	if _, err := clientcontrol.Request(ctx, path, http.MethodPost, "/shutdown", nil); err != nil {
+		return nil, fmt.Errorf("request client shutdown: %w", err)
 	}
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
-	for {
-		if lock, err := gateway.LockProfile(settings); err == nil {
-			return lock.Close()
+	for ctx.Err() == nil {
+		if lock, err := gateway.LockProfile(path); err == nil {
+			return lock, nil
+		}
+		if replacementReady != nil {
+			if ready, err := replacementReady(ctx); err != nil || ready {
+				return nil, err
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("wait for local client to stop: %w", ctx.Err())
 		case <-tick.C:
 		}
 	}
+	return nil, fmt.Errorf("wait for client profile lock: %w", ctx.Err())
 }
 
 // Switch an existing client only when the desktop's gateway selection changed.
@@ -164,16 +179,9 @@ func writeClientConfig(ctx context.Context, path, enrollment, endpoint, preferen
 	if lockErr != nil && switchGateway && hadConfig {
 		waitCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		if _, err := clientcontrol.Request(waitCtx, path, http.MethodPost, "/shutdown", nil); err != nil {
-			return fmt.Errorf("stop previous local client: %w", err)
-		}
-		for lockErr != nil {
-			select {
-			case <-waitCtx.Done():
-				return fmt.Errorf("waiting for previous local client: %w", waitCtx.Err())
-			case <-time.After(100 * time.Millisecond):
-				lock, lockErr = gateway.LockProfile(path)
-			}
+		lock, lockErr = shutdownClientAndLockProfile(waitCtx, path, nil)
+		if lockErr != nil {
+			return fmt.Errorf("stop previous local client: %w", lockErr)
 		}
 	}
 	if lockErr != nil {
@@ -199,7 +207,7 @@ func startOrAttachClient(ctx context.Context, cli, path, endpoint string) error 
 	if err != nil {
 		return fmt.Errorf("identify companion amux binary: %w", err)
 	}
-	probe := func() (reachable, matches bool, err error) {
+	probe := func(ctx context.Context) (reachable, matches bool, err error) {
 		probeCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 		defer cancel()
 		response, err := clientcontrol.Open(probeCtx, path, http.MethodGet, "/status", nil)
@@ -216,31 +224,24 @@ func startOrAttachClient(ctx context.Context, cli, path, endpoint string) error 
 		}
 		return true, response.Header.Get(clientcontrol.BuildHeader) == expected, nil
 	}
-	reachable, matches, err := probe()
+	reachable, matches, err := probe(ctx)
 	if err != nil || matches {
 		return err
 	}
 	if reachable {
 		restartCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		if _, err := clientcontrol.Request(restartCtx, path, http.MethodPost, "/shutdown", nil); err != nil {
+		lock, err := shutdownClientAndLockProfile(restartCtx, path, func(ctx context.Context) (bool, error) {
+			_, matches, err := probe(ctx)
+			return matches, err
+		})
+		if err != nil {
 			return fmt.Errorf("restart outdated local client: %w", err)
 		}
-		for {
-			lock, err := gateway.LockProfile(path)
-			if err == nil {
-				_ = lock.Close()
-				break
-			}
-			if _, matches, err := probe(); err != nil || matches {
-				return err
-			}
-			select {
-			case <-restartCtx.Done():
-				return fmt.Errorf("wait for outdated local client to stop: %w", restartCtx.Err())
-			case <-time.After(100 * time.Millisecond):
-			}
+		if lock == nil {
+			return nil
 		}
+		_ = lock.Close()
 	}
 	command := exec.Command(cli, "headless")
 	hideClientWindow(command)
@@ -266,7 +267,7 @@ func startOrAttachClient(ctx context.Context, cli, path, endpoint string) error 
 		case <-deadline.C:
 			return fmt.Errorf("local client did not become ready; see %s", log.Name())
 		case <-tick.C:
-			if reachable, matches, err := probe(); err != nil || matches {
+			if reachable, matches, err := probe(ctx); err != nil || matches {
 				return err
 			} else if reachable {
 				return fmt.Errorf("local client started with a different build; see %s", log.Name())
