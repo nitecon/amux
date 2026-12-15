@@ -9,10 +9,9 @@
 # Go structure and startup
 
 - Use clearly named packages outside `internal/` and avoid stuttering names. Put the public entry point in `<package>/<package>.go` by default. The CLI uses `cmd/main.go` and the provider interface and registry live in `providers/provider.go`.
-- Keep agent-tools functionality in the single `tools/` package and memory functionality in the single `memory/` package. CLI, MCP, and gateway handlers are thin adapters to those packages. Do not split ownership into packages such as `tools-client` or `tools-runtime`.
 - Keep persistence in `storage/`, limited to saving and loading data (CRUD). Domain decisions, parsing, ranking, and runtime orchestration belong in the owning packages.
-- Define commands with urfave/cli v3 under `cmd`. Commands parse invocation arguments, load configuration as needed, and call the owning package's entry point. Use zerolog for application logging.
-- Keep function inputs unambiguous. The owning package reads active configuration from `config` and environment values with `os.Getenv`. Callers pass inputs they own, such as context, streams, or a typed session binding.
+- Define commands with urfave/cli v3 under `cmd`. Commands parse invocation arguments, load configuration as needed, and call the owning package's entry point. Use zerolog for application logging. The cmd/ package is for command line routing there should not be any application logic within this package.
+- Keep function inputs unambiguous. The owning package reads active configuration from `config` and environment values with `os.Getenv`. Callers pass inputs they own, such as context, streams, or a typed session binding.  All config must be done as part of config package... No other package may load config or use os. package to get config details.
 
 # Configuration
 
@@ -36,3 +35,29 @@ See the [state machine design](docs/StateMachine.md) for implementation details.
 - Keep stdio MCP serving and tool registration in `mcp`. Initialize the official MCP Go SDK transport from `cmd`. MCP arguments carry session-specific values. MCP reads the same home configuration as the client.
 - Keep provider code under `providers/`. Register each provider in `providers/provider.go` and use the shared `Provider` and `Session` interfaces. Keep protocol details in each adapter and shared process and RPC code in `providers/process` and `providers/rpc`.
 - For Go changes, run both `go build ./...` and the relevant tests. Compile affected build-tag variants and verify packaging when moving packages that the build depends on.
+
+# Global Requirements
+- Use interfaces for classes whenever possible so we can properly sub class and abstract functionality as such focus on using Reader/Writer pattern.
+- Do not create several tests files for a single package.  The test files must match go files directly.
+
+# Testing
+- Use table driven tests unless it is not possible, ensure using the following structure with logging:
+```go
+func TestAdd(t *testing.T) {
+	tests := []struct {
+		name string
+		a, b int
+		want int
+	}{
+		{name: "positive numbers", a: 2, b: 3, want: 5},
+		{name: "negative numbers", a: -2, b: -3, want: -5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Add(tt.a, tt.b); got != tt.want {
+				t.Errorf("Add(%d, %d)\n Recv: %#v\n Want %#v", tt.a, tt.b, got, tt.want)
+			}
+		})
+	}
+}
+```
