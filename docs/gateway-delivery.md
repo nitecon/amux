@@ -101,7 +101,7 @@ and take another assignment. An answer resumes the saved conversation once the
 slot is idle. If the owner is gone or cannot resume within the 15-minute
 recovery window, the gateway returns the answered task to the queue.
 
-An explicit release records the session and instance for the task. Automatic
+An explicit release of an ordinary task records the session and instance. Automatic
 assignment skips the unchanged task for that session across instance changes
 and server restarts. Other eligible sessions can take it. An eligible native
 task conversation can call `task_claim` with
@@ -109,6 +109,10 @@ the task `id` under normal ownership rules. Task edits (title, description, spec
 routing or rank), moving to Done, Cancelled or User review, or a new comment from
 another execution or the user clear the guard. The releasing execution's own
 comments and automatic assignment comments do not clear it.
+
+Releasing an owned review, with or without a reason, adds `review-declined:<session>`.
+This permanently excludes that session from automatic assignment and explicit
+`task_claim` for that review, even after task edits or comments.
 
 For an execution dependency, keep the existing result subscription on the
 handoff (`notify_results: true` or an authorized `task_set_requester`), record

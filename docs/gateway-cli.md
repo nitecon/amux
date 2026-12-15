@@ -88,6 +88,11 @@ executor; delivery is checked against the exact native execution.
 
 ## File changes and task transitions
 
+To decline a review you own, call `task_release` with its `id` and a `reason`
+of 1 to 4096 bytes. Only an owned review accepts this optional argument. The
+gateway records the reason as a comment and sets `changeset` to `null`.
+The release records no verdict and leaves the source task unchanged.
+
 When `task_done`, `task_release`, or `task_user_review` asks for a changeset,
 provide `changeset` as the full array of modified, added, and deleted paths, or
 JSON `null` when no files changed. If the server asks for a separate

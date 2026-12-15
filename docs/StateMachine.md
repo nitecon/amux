@@ -341,13 +341,16 @@ Rules carried over from the desktop:
   the claim; the next tick revalidates idle sessions and offers queued work.
   The refusing session is skipped until its terminal reports new output, so
   other idle sessions receive the task instead of the same refusal repeating.
-  An explicit agent release instead skips that unchanged task for the releasing
+  An explicit release of an ordinary task skips that unchanged task for the releasing
   session and instance, durably across server restarts and terminal output.
   Other executions and explicit claims remain eligible. Task content/routing/
   rank edits, Done/Cancelled/User review or another execution's/user's comment reset this guard;
   own comments and automatic assignment comments do not. Existing dependency
   result subscriptions remain active, and callers reclaim released work once
   readiness is established (see [caller workflow](gateway-delivery.md#queued-work-assignment)).
+  Releasing an owned review, with or without a reason, adds `review-declined:<session>`.
+  This permanently excludes that session from automatic assignment and explicit
+  `task_claim` for that review, even after task edits or comments.
   Ordinary queued work prefers Codex when an available Codex report matches
   the project, OS, goal and routing requirements. Busy, occupied, drafting and
   refusing Codex agents do not block an available Claude agent. Explicit
@@ -382,8 +385,10 @@ Rules carried over from the desktop:
   confirmation still applies to agents. Claim, release and submission retain
   their ownership rules; credential-bound dispatch tasks use their dedicated API.
   Closing an unfinished delegation tracker leaves its target open and unaccepted.
-  A current submission-review child must finish through `task_finish_review`
-  while its source awaits code review. An obsolete child can close through Done
+  The gateway refuses `task_done` for an independent evaluation or a current
+  submission review whose source awaits code review. Use `task_finish_review`
+  to record a verdict or `task_release` with a reason to decline.
+  An obsolete child can close through Done
   when its source has left that state or a newer submission review supersedes it.
   Closing that child neither approves nor changes the source. The closure guard
   and verdict handler resolve the current submission through the same lookup.
