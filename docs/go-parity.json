@@ -6735,7 +6735,7 @@
     },
     "security_overrides": {
       "golang.org/x/image": "v0.45.0",
-      "golang.org/x/net": "v0.62.0",
+      "golang.org/x/net": "v0.64.0",
       "golang.org/x/text": "v0.43.0",
       "reason": "Fyne requested older versions with reported decoder/parser advisories. Pinned compatible patched versions and verified tagged desktop govulncheck."
     }

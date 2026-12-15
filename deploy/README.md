@@ -262,7 +262,7 @@ Build the standalone server image from the repository root:
 docker build -t amux-server:local .
 ```
 
-The image uses Go 1.26.11 and a C compiler to build a statically linked `./cmd` with CGO enabled, then copies the binary into a `scratch` runtime. It runs as UID/GID 65532, keeps SQLite state under `/data`, and includes license notices at `/usr/share/licenses/amux/LICENSE`. The Go base image is version tagged; no immutable digest or security audit is claimed here.
+The image uses Go 1.26.12 and a C compiler to build a statically linked `./cmd` with CGO enabled, then copies the binary into a `scratch` runtime. It runs as UID/GID 65532, keeps SQLite state under `/data`, and includes license notices at `/usr/share/licenses/amux/LICENSE`. The Go base image is version tagged; no immutable digest or security audit is claimed here.
 
 Create a private environment file on the host (outside the build context) containing `GATEWAY_API_KEY=<strong-secret>`, then start a loopback-only instance on a Linux host:
 

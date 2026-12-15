@@ -1,6 +1,6 @@
 # Build from source
 
-Use Go 1.26.11 or newer and run the commands from the repository root. The desktop uses Fyne and requires a C compiler and platform graphics dependencies. See the [packaging workflow](../.github/workflows/go-packaging.yml) for the Linux packages and Windows UCRT64 compiler used in CI. On macOS, install the Xcode command-line tools.
+Use Go 1.26.12 or newer and run the commands from the repository root. The desktop uses Fyne and requires a C compiler and platform graphics dependencies. See the [packaging workflow](../.github/workflows/go-packaging.yml) for the Linux packages and Windows UCRT64 compiler used in CI. On macOS, install the Xcode command-line tools.
 
 ## Build and run
 

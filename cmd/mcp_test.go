@@ -28,26 +28,27 @@ func TestMCPCommandRejectsClientConfigurationFlags(t *testing.T) {
 }
 
 func TestMCPCommandStopsCleanlyWhenInputIsIdle(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	if err := config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{
-		GatewayEndpoint: "http://127.0.0.1:7913",
-		APIKeyEnv:       "GATEWAY_API_KEY",
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
+	t.Setenv("AMUX_DESKTOP_GUIDANCE", "")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	input, writer := io.Pipe()
-	defer input.Close()
-	defer writer.Close()
+	requests, send := io.Pipe()
+	responses, reply := io.Pipe()
+	defer requests.Close()
+	defer send.Close()
+	defer responses.Close()
+	defer reply.Close()
 	done := make(chan error, 1)
 	go func() {
-		cmd := newMCPCommand(&sdk.IOTransport{Reader: input, Writer: nopWriteCloser{io.Discard}})
+		cmd := newMCPCommand(&sdk.IOTransport{Reader: requests, Writer: reply})
 		done <- cmd.Run(ctx, []string{"amux"})
 	}()
+
+	client := sdk.NewClient(&sdk.Implementation{Name: "amux-test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &sdk.IOTransport{Reader: responses, Writer: send}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
 	cancel()
 	select {
 	case err := <-done:
@@ -58,10 +59,6 @@ func TestMCPCommandStopsCleanlyWhenInputIsIdle(t *testing.T) {
 		t.Fatal("MCP command did not stop")
 	}
 }
-
-type nopWriteCloser struct{ io.Writer }
-
-func (nopWriteCloser) Close() error { return nil }
 
 func TestManagedMCPUsesSDKStdioAndScopesAgentIdentity(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
