@@ -197,6 +197,13 @@ prevents a direct push, ask a task question and keep the task blocked.
    serves both sets of work and fixes, commits, and pushes any failure under
    its current task. Keep the task pending until the merge and evaluation pass.
 
+During periodic reconciliation, each host checks its configured, non-excluded
+projects for merges made outside Amux. For each candidate, the host fetches the
+target branch and checks whether the submitted or withdrawn commit is an ancestor
+of its tip. On a match, Amux records the observed tip and creates a single
+independent evaluation of that commit. When the evaluation passes, the source
+task completes.
+
 A changed default branch does not reopen review of the existing submission.
 The independent evaluation checks the integrated result. Approval remains tied
 to the submitted task commit. Ask a task question if a checkout, conflict, or

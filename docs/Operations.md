@@ -232,14 +232,12 @@ deliveries preserve obligations without blocking task completion. Streaming
 uses `github.com/coder/websocket` with durable cursors and connection fences.
 Plugins now have a shared channel bus with independent bounded subscriptions.
 
-Submission-review cards that became obsolete after their source was reopened or
-resubmitted can be closed without a verdict on updated servers. The source stays
-unchanged and no approval is recorded. Current submission reviews still require
-`task_finish_review`. Obsolete submission mappings remain in history but are
-excluded from later review selection and promotion. If an old review rejects
-both verdict and ordinary closure, upgrade the server containing the stale-review
-closure fix; do not reopen the source or manufacture an approval to retire its
-obsolete review.
+When a source task reopens, is cancelled, completes, or has its submission
+integrated outside Amux, the server automatically marks each open submission
+review Done and adds a system comment explaining the closure. Retiring a
+review records no verdict and leaves the source task unchanged. The server
+keeps obsolete review mappings in history and excludes them from later review
+selection and promotion. Current submission reviews require `task_finish_review`.
 
 The server publishes 30-second ticks for reconciliation; plugins read
 committed state through owned subscriptions. Slow subscribers must resubscribe and
