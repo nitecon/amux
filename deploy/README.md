@@ -76,8 +76,8 @@ transcripts, and their pending writes remain in scope for preservation.
 #### Optional legacy transcript retention
 
 Deployments choosing to retain their pre-v0.12 conversations can use the
-separately shipped `migrate-v0.12.0` importer from the checksummed release
-assets. The steps below apply only to those deployments.
+`amux migrate conversations` command. The steps below apply only to those
+deployments.
 
 The importer requires the Release B schema, so first install the matching
 Release B server and clients. Start just the gateway to initialize its schema.
@@ -108,7 +108,7 @@ all database changes. Include an explicit mapping file for standalone conversati
 cannot be resolved from existing enrollment data:
 
 ```sh
-./amux-migrate-v0.12.0-linux-x86_64 --database /path/to/application.sqlite \
+amux migrate conversations --database /path/to/application.sqlite \
   --worker-journal /path/to/device-1/workers.db \
   --worker-journal /path/to/device-2/workers.db \
   --archive-root /path/to/collected/transcripts \

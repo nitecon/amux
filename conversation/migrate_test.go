@@ -1,15 +1,16 @@
-package main
+package conversation
 
 import (
 	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/google/uuid"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func TestCutoverDryRunRollbackVerificationAndRestart(t *testing.T) {
@@ -74,7 +75,7 @@ func TestCutoverDryRunRollbackVerificationAndRestart(t *testing.T) {
 			t.Fatalf("%s: count %d, want %d: %v", table, n, want, err)
 		}
 	}
-	if err = run(ctx, path, "", "", []string{root}, false, io.Discard); err != nil {
+	if err = migrate(ctx, path, "", "", []string{root}, false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	counts("amux_conversations", 2)
@@ -82,7 +83,7 @@ func TestCutoverDryRunRollbackVerificationAndRestart(t *testing.T) {
 	if _, err = db.Exec(`CREATE TRIGGER fail_verification AFTER INSERT ON amux_thread_events BEGIN UPDATE amux_thread_events SET event_json='{}' WHERE conversation_id=NEW.conversation_id AND sequence=NEW.sequence; END`); err != nil {
 		t.Fatal(err)
 	}
-	if err = run(ctx, path, "", "", []string{root}, true, io.Discard); err == nil {
+	if err = migrate(ctx, path, "", "", []string{root}, true, io.Discard); err == nil {
 		t.Fatal("corrupt destination passed verification")
 	}
 	counts("amux_conversations", 2)
@@ -93,7 +94,7 @@ func TestCutoverDryRunRollbackVerificationAndRestart(t *testing.T) {
 	if _, err = db.Exec("DROP TRIGGER fail_verification"); err != nil {
 		t.Fatal(err)
 	}
-	if err = run(ctx, path, "", "", []string{root}, true, io.Discard); err != nil {
+	if err = migrate(ctx, path, "", "", []string{root}, true, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	counts("amux_conversations", 0)
@@ -113,7 +114,7 @@ func TestCutoverDryRunRollbackVerificationAndRestart(t *testing.T) {
 		}
 	}
 	rows.Close()
-	if err = run(ctx, path, "", "", []string{root}, true, io.Discard); err != nil {
+	if err = migrate(ctx, path, "", "", []string{root}, true, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	counts("amux_thread_events", 4)

@@ -93,7 +93,7 @@ func newCommand() *cli.Command {
 		},
 		Commands: []*cli.Command{updateCommand(), fleetCommand(), conversationCommand(), scheduleCommand(), tasksCommand(),
 			toolsCommand(),
-			memoryCommand(), serverCommand(), headlessCommand(),
+			memoryCommand(), serverCommand(), headlessCommand(), migrateCommand(),
 		},
 	}
 	return cmd

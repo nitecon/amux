@@ -102,7 +102,7 @@ CI or local packaging checks is not evidence that the release has been
 deployed and verified on staging or production.
 
 For Release B, identity and the new transcript schema are milestones 4 and 5.
-The separate, versioned `migrate-v0.12.0` importer remains an optional product
+The `amux migrate conversations` importer remains an optional product
 capability for deployments that choose to migrate history. The operator
 authorized discarding the pre-v0.12 transcripts for this fleet. No physical
 deletion was performed, and the transcripts are not available in Release B.
