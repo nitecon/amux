@@ -56,7 +56,8 @@ seconds after startup. On each tick, `presence` evaluates agents before the
 queued work without another activity or task event.
 
 The server's `assignment` plugin gives each idle agent (no terminal output for 30
-seconds, no draft, no owned in-progress task) the oldest eligible queued task in
+seconds, no draft, no owned in-progress task other than those waiting on an
+open question) the oldest eligible queued task in
 its project. Creation time defines FIFO. Eligibility respects the task's OS label,
 review exclusion, explicit User review, goal, delegation, owner and exact session
 routing. The server claims the task as that agent through the normal task store,
@@ -97,8 +98,10 @@ when parking a task for the user to take over or return later. Do not repeat
 completed deployments merely to reconcile ticket state.
 
 While a task waits on an open question, its owner can finish the current turn
-and take another assignment. An answer resumes the saved conversation once the
-slot is idle. If the owner is gone or cannot resume within the 15-minute
+and take another assignment or accept an eligible handoff. If an answer arrives
+during active work, the slot finishes that work. On its next idle turn, a managed
+pool slot resumes an eligible answered task with a saved native conversation
+before taking new queued work. If the owner is gone or cannot resume within the 15-minute
 recovery window, the gateway returns the answered task to the queue.
 
 An explicit release records the session and instance for the task. Automatic
@@ -269,7 +272,9 @@ An online independent reviewer from that provider keeps the review queued even
 when busy. A contributor may take a fallback review only as the sole online
 project session. Fallbacks require the receiving client to advertise
 `review_context_clear`. Integration evaluations always require independence.
-These checks also apply to claims, reassignment, handoffs, and owner recovery.
+The online-peer and fresh-context checks apply when admitting a new fallback
+reviewer, including through a claim, reassignment or handoff. An active fallback
+reviewer can resume its owned review under the usual ownership checks.
 Reviews use the same FIFO assignment
 as other work, except that each ordinary assignment in a project is followed by
 the oldest eligible queued review, if there is one. The server creates at most one
@@ -280,6 +285,11 @@ workflow, even when they report file changes.
 On the host in Server mode, Settings > Gateway > Task automation switches
 automatic reviews off or on for every project on that server (the
 `plugin.review.enabled` setting); queued reviews remain available.
+
+A review waits for its active parent to publish a commit. If the parent is done
+or cancelled and the gateway cannot resolve a submitted commit, it moves the
+review to **User review**, records the reason and clears ownership. The same
+rule applies when the gateway reconciles an already blocked review.
 
 Reviews inspect the source task, its comments and actual changes. They follow
 KISS/YAGNI, create tasks only for concrete actionable defects, and avoid edits,
