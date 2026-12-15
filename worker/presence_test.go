@@ -77,60 +77,76 @@ func (s *waitingPresenceSession) Close() error {
 }
 
 func TestStandaloneWorkerStopsWhenTaskIsReassigned(t *testing.T) {
-	remote, local, _, host, pool, slot := poolRegistrationFixture(t, t.Context(), "", false, http.DefaultTransport)
-	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
-	defer cancel()
-	defer remote.Close()
-	defer local.Close()
-	defer host.Close()
-	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
-	task, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "reassigned standalone", Reporter: "test"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := remote.TransitionTask(ctx, pool.Project, task.ID, "in_progress", &slot.Owner); err != nil {
-		t.Fatal(err)
-	}
-	conv, err := remote.CreateConversation(ctx, pool.Project, task.ID, &slot.Owner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := storage.WorkerRun{ID: uuid.NewString(), Server: host.URL, Project: pool.Project, ConversationID: conv.ID, Directory: pool.Directory, Owner: slot.Owner}
-	if err := local.SaveWorkerRun(ctx, run); err != nil {
-		t.Fatal(err)
-	}
-	provider := &waitingPresenceSession{done: make(chan struct{})}
-	opened := make(chan agent.Origin, 1)
-	done := make(chan error, 1)
-	go func() {
-		done <- Run(ctx, Config{Store: local, Client: mustPoolClient(t, host.URL, http.DefaultTransport), RunID: run.ID, AdvertisePresence: true, Open: func(_ context.Context, current storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
-			opened <- current.Owner
-			return provider, nil
-		}})
-	}()
-	var owner agent.Origin
-	select {
-	case owner = <-opened:
-	case err := <-done:
-		t.Fatalf("worker exited: %v", err)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	if _, err := remote.TransitionTask(ctx, pool.Project, task.ID, "todo", &owner); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
+	for _, duringOpen := range []bool{false, true} {
+		name := "running"
+		if duringOpen {
+			name = "provider_start"
 		}
-	case <-ctx.Done():
-		t.Fatal("standalone worker did not stop after reassignment")
-	}
-	select {
-	case <-provider.done:
-	default:
-		t.Fatal("provider was not closed")
+		t.Run(name, func(t *testing.T) {
+			remote, local, _, host, pool, slot := poolRegistrationFixture(t, t.Context(), "", false, http.DefaultTransport)
+			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+			defer cancel()
+			defer remote.Close()
+			defer local.Close()
+			defer host.Close()
+			defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+			task, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "reassigned standalone", Reporter: "test"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := remote.TransitionTask(ctx, pool.Project, task.ID, "in_progress", &slot.Owner); err != nil {
+				t.Fatal(err)
+			}
+			conv, err := remote.CreateConversation(ctx, pool.Project, task.ID, &slot.Owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := storage.WorkerRun{ID: uuid.NewString(), Server: host.URL, Project: pool.Project, ConversationID: conv.ID, Directory: pool.Directory, Owner: slot.Owner}
+			if err := local.SaveWorkerRun(ctx, run); err != nil {
+				t.Fatal(err)
+			}
+			provider := &waitingPresenceSession{done: make(chan struct{})}
+			opened := make(chan agent.Origin, 1)
+			done := make(chan error, 1)
+			go func() {
+				done <- Run(ctx, Config{Store: local, Client: mustPoolClient(t, host.URL, http.DefaultTransport), RunID: run.ID, AdvertisePresence: true, Open: func(openCtx context.Context, current storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
+					opened <- current.Owner
+					if duringOpen {
+						// Keep foreground I/O active until reassignment cancels the run,
+						// so Run returns before reaching its main-loop cause checks.
+						<-openCtx.Done()
+						return nil, openCtx.Err()
+					}
+					return provider, nil
+				}})
+			}()
+			var owner agent.Origin
+			select {
+			case owner = <-opened:
+			case err := <-done:
+				t.Fatalf("worker exited: %v", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if _, err := remote.TransitionTask(ctx, pool.Project, task.ID, "todo", &owner); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal("standalone worker did not stop after reassignment")
+			}
+			if !duringOpen {
+				select {
+				case <-provider.done:
+				default:
+					t.Fatal("provider was not closed")
+				}
+			}
+		})
 	}
 }
 

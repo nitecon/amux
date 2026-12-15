@@ -266,12 +266,17 @@ func Run(parent context.Context, config Config) (runErr error) {
 	}
 	ctx, cancelRun := context.WithCancelCause(parent)
 	defer func() {
-		// Foreground I/O may report cancellation after a background failure
-		// cancels the run, before the main loop can consume that failure.
+		// Foreground I/O may report cancellation before the main loop can
+		// handle the background cause. Reassignment is an expected stop;
+		// other background failures must retain their original cause.
 		cause := context.Cause(ctx)
 		backgroundFailure = cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) && !errors.Is(cause, errPoolTaskFinished)
-		if errors.Is(runErr, context.Canceled) && cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, errPoolTaskFinished) {
-			runErr = errors.Join(runErr, cause)
+		if errors.Is(runErr, context.Canceled) {
+			if errors.Is(cause, errPoolTaskFinished) {
+				runErr = nil
+			} else if cause != nil && !errors.Is(cause, context.Canceled) {
+				runErr = errors.Join(runErr, cause)
+			}
 		}
 	}()
 	stop := func() { cancelRun(nil) }
