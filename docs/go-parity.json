@@ -1,5 +1,5 @@
 {
-  "purpose": "Behavioral parity inventory for the Go rebuild. Pending is not parity. For each test identify the Go equivalent or the user-required replacement with evidence before removing its Rust source. Line numbers refer to the source snapshot.",
+  "purpose": "Behavioral parity inventory for the Go rebuild. Pending is not parity. For each test identify the Go equivalent or the user-required replacement with evidence before removing its Rust source. Line numbers refer to the source snapshot. References to amuxruntime are historical and can be inspected at Go revision 8fe818bf74bd25733bf410c89963d58ce7a5cbb4.",
   "source_revision": "f181ab3da09eddc9b0200df52be4be6181f2ce4a",
   "requirements": {
     "refactor_acceptance": {

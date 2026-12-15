@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 
-	"github.com/nitecon/amux/amuxruntime"
+	"github.com/nitecon/amux/client"
 	"github.com/urfave/cli/v3"
 )
 
@@ -20,7 +20,7 @@ func headlessCommand() *cli.Command {
 			if err := noArguments(cmd); err != nil {
 				return err
 			}
-			return amuxruntime.StartClient(ctx, cmd.String("state"), cmd.Writer, cmd.ErrWriter)
+			return client.Start(ctx, cmd.String("state"), cmd.Writer, cmd.ErrWriter)
 		},
 	}
 }

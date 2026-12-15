@@ -2,12 +2,30 @@ package client
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 
 	"github.com/nitecon/amux/storage"
 )
+
+// taskScheduleError names the cause of the statuses the schedule routes
+// return, since transport errors carry no response text.
+func taskScheduleError(err error) error {
+	var response *HTTPError
+	if !errors.As(err, &response) {
+		return err
+	}
+	switch response.Status {
+	case http.StatusNotFound:
+		return fmt.Errorf("project or task schedule not found; the gateway may also predate task schedules: %w", err)
+	case http.StatusConflict:
+		return fmt.Errorf("a task schedule with this name already exists in the project: %w", err)
+	}
+	return err
+}
 
 func taskSchedulePath(project string, name ...string) string {
 	path := "/v1/projects/" + url.PathEscape(project) + "/schedules"
@@ -19,13 +37,18 @@ func taskSchedulePath(project string, name ...string) string {
 
 func (c *Client) TaskSchedules(ctx context.Context, project string) ([]storage.TaskSchedule, error) {
 	var schedules []storage.TaskSchedule
-	return schedules, c.do(ctx, http.MethodGet, taskSchedulePath(project), nil, nil, &schedules)
+	err := c.do(ctx, http.MethodGet, taskSchedulePath(project), nil, nil, &schedules)
+	return schedules, taskScheduleError(err)
 }
 
 func (c *Client) CreateTaskSchedule(ctx context.Context, project string, input storage.TaskScheduleInput) (*storage.TaskSchedule, error) {
+	input, err := storage.NormalizeTaskScheduleInput(input)
+	if err != nil {
+		return nil, err
+	}
 	var schedule storage.TaskSchedule
 	if err := c.do(ctx, http.MethodPost, taskSchedulePath(project), input, nil, &schedule); err != nil {
-		return nil, err
+		return nil, taskScheduleError(err)
 	}
 	return &schedule, nil
 }
@@ -33,16 +56,17 @@ func (c *Client) CreateTaskSchedule(ctx context.Context, project string, input s
 func (c *Client) SetTaskScheduleEnabled(ctx context.Context, project, name string, enabled bool) (*storage.TaskSchedule, error) {
 	var schedule storage.TaskSchedule
 	if err := c.do(ctx, http.MethodPatch, taskSchedulePath(project, name), map[string]bool{"enabled": enabled}, nil, &schedule); err != nil {
-		return nil, err
+		return nil, taskScheduleError(err)
 	}
 	return &schedule, nil
 }
 
 func (c *Client) DeleteTaskSchedule(ctx context.Context, project, name string) error {
-	return c.do(ctx, http.MethodDelete, taskSchedulePath(project, name), nil, nil, nil)
+	return taskScheduleError(c.do(ctx, http.MethodDelete, taskSchedulePath(project, name), nil, nil, nil))
 }
 
 func (c *Client) TaskScheduleRuns(ctx context.Context, project, name string, limit int) ([]storage.TaskScheduleRun, error) {
 	var runs []storage.TaskScheduleRun
-	return runs, c.do(ctx, http.MethodGet, taskSchedulePath(project, name, "runs")+"?limit="+strconv.Itoa(limit), nil, nil, &runs)
+	err := c.do(ctx, http.MethodGet, taskSchedulePath(project, name, "runs")+"?limit="+strconv.Itoa(limit), nil, nil, &runs)
+	return runs, taskScheduleError(err)
 }

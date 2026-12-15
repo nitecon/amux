@@ -87,3 +87,17 @@ func TestToolsOKFOperandPinnedParity(t *testing.T) {
 		})
 	}
 }
+
+func TestAmuxProcessHelper(t *testing.T) {
+	if os.Getenv("AMUX_GO_CLI_TEST") != "1" {
+		return
+	}
+	for i, arg := range os.Args {
+		if arg == "--" {
+			os.Args = append([]string{"amux"}, os.Args[i+1:]...)
+			main()
+			return
+		}
+	}
+	os.Exit(2)
+}

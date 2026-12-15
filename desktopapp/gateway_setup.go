@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nitecon/amux/amuxruntime"
 	"github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 )
 
 func amuxCLIPath() (string, error) {
@@ -36,7 +36,7 @@ func startSecureGateway(ctx context.Context, profile, instanceID, advertisedHost
 }
 
 func requestServerPeeringKey(ctx context.Context, profile string, copyCurrent bool) (string, error) {
-	return amuxruntime.ServerPeeringKey(ctx, profile, copyCurrent)
+	return gatewayclient.ServerPeeringKey(ctx, profile, copyCurrent)
 }
 
 // endpointIsThisHost reports whether a gateway endpoint names this machine:

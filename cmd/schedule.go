@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nitecon/amux/amuxruntime"
 	"github.com/nitecon/amux/config"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 	"github.com/urfave/cli/v3"
 )
@@ -20,7 +20,7 @@ func scheduleCommand() *cli.Command {
 	name := func() cli.Flag {
 		return &cli.StringFlag{Name: "name", Required: true, Usage: "Schedule name, unique in the project"}
 	}
-	action := func(run func(context.Context, *cli.Command) (any, error)) cli.ActionFunc {
+	action := func(run func(context.Context, *cli.Command, *gatewayclient.Client) (any, error)) cli.ActionFunc {
 		return func(ctx context.Context, cmd *cli.Command) error {
 			if err := noArguments(cmd); err != nil {
 				return err
@@ -32,7 +32,11 @@ func scheduleCommand() *cli.Command {
 			if err := config.LoadClient(path); err != nil {
 				return err
 			}
-			result, err := run(ctx, cmd)
+			client, err := gatewayclient.FromConfig()
+			if err != nil {
+				return err
+			}
+			result, err := run(ctx, cmd, client)
 			if err != nil {
 				return err
 			}
@@ -42,8 +46,8 @@ func scheduleCommand() *cli.Command {
 		}
 	}
 	setEnabled := func(enabled bool) cli.ActionFunc {
-		return action(func(ctx context.Context, cmd *cli.Command) (any, error) {
-			return amuxruntime.SetTaskScheduleEnabled(ctx, cmd.String("project"), cmd.String("name"), enabled)
+		return action(func(ctx context.Context, cmd *cli.Command, client *gatewayclient.Client) (any, error) {
+			return client.SetTaskScheduleEnabled(ctx, cmd.String("project"), cmd.String("name"), enabled)
 		})
 	}
 	return &cli.Command{Name: "schedule", Usage: "Start saved tasks on a cron schedule", Commands: []*cli.Command{{
@@ -56,7 +60,7 @@ func scheduleCommand() *cli.Command {
 			&cli.StringFlag{Name: "specification-file", Usage: "Read the specification from FILE"},
 			&cli.StringSliceFlag{Name: "label", Usage: "Task label, such as os:linux; repeat for more"},
 		},
-		Action: action(func(ctx context.Context, cmd *cli.Command) (any, error) {
+		Action: action(func(ctx context.Context, cmd *cli.Command, client *gatewayclient.Client) (any, error) {
 			specification := cmd.String("specification")
 			if file := cmd.String("specification-file"); file != "" {
 				if specification != "" {
@@ -68,15 +72,15 @@ func scheduleCommand() *cli.Command {
 				}
 				specification = string(raw)
 			}
-			return amuxruntime.CreateTaskSchedule(ctx, cmd.String("project"), storage.TaskScheduleInput{
+			return client.CreateTaskSchedule(ctx, cmd.String("project"), storage.TaskScheduleInput{
 				Name: cmd.String("name"), Cron: cmd.String("cron"), Timezone: cmd.String("timezone"),
 				Title: cmd.String("title"), Specification: specification, Labels: cmd.StringSlice("label"),
 			})
 		}),
 	}, {
 		Name: "list", Usage: "List the project's schedules", Flags: []cli.Flag{project()},
-		Action: action(func(ctx context.Context, cmd *cli.Command) (any, error) {
-			return amuxruntime.TaskSchedules(ctx, cmd.String("project"))
+		Action: action(func(ctx context.Context, cmd *cli.Command, client *gatewayclient.Client) (any, error) {
+			return client.TaskSchedules(ctx, cmd.String("project"))
 		}),
 	}, {
 		Name: "pause", Usage: "Stop starting tasks until resumed", Flags: []cli.Flag{project(), name()}, Action: setEnabled(false),
@@ -84,14 +88,14 @@ func scheduleCommand() *cli.Command {
 		Name: "resume", Usage: "Continue from the next occurrence", Flags: []cli.Flag{project(), name()}, Action: setEnabled(true),
 	}, {
 		Name: "remove", Usage: "Delete a schedule and its run records; started tasks are kept", Flags: []cli.Flag{project(), name()},
-		Action: action(func(ctx context.Context, cmd *cli.Command) (any, error) {
-			return map[string]bool{"deleted": true}, amuxruntime.DeleteTaskSchedule(ctx, cmd.String("project"), cmd.String("name"))
+		Action: action(func(ctx context.Context, cmd *cli.Command, client *gatewayclient.Client) (any, error) {
+			return map[string]bool{"deleted": true}, client.DeleteTaskSchedule(ctx, cmd.String("project"), cmd.String("name"))
 		}),
 	}, {
 		Name: "runs", Usage: "Show recent occurrences, newest first, with each started task's status",
 		Flags: []cli.Flag{project(), name(), &cli.IntFlag{Name: "limit", Value: 20, Usage: "Occurrences to show, up to 500"}},
-		Action: action(func(ctx context.Context, cmd *cli.Command) (any, error) {
-			return amuxruntime.TaskScheduleRuns(ctx, cmd.String("project"), cmd.String("name"), cmd.Int("limit"))
+		Action: action(func(ctx context.Context, cmd *cli.Command, client *gatewayclient.Client) (any, error) {
+			return client.TaskScheduleRuns(ctx, cmd.String("project"), cmd.String("name"), cmd.Int("limit"))
 		}),
 	}}}
 }
