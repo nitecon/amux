@@ -10,6 +10,7 @@ on:
       - 'scripts/inference-proof-scratch.sh'
       - 'scripts/inference-proof-production-image.sh'
       - 'Dockerfile'
+      - '.dockerignore'
       - 'packaging/**'
       - '.github/workflows/native-inference-proof.yml'
   push:
@@ -21,6 +22,7 @@ on:
       - 'scripts/inference-proof-scratch.sh'
       - 'scripts/inference-proof-production-image.sh'
       - 'Dockerfile'
+      - '.dockerignore'
       - 'packaging/**'
       - '.github/workflows/native-inference-proof.yml'
 
