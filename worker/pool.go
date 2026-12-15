@@ -321,7 +321,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			}
 			if taskErr := checkPoolTask(ctx, config, &slot, activeTask); !errors.Is(taskErr, errPoolTaskFinished) {
 				if err != nil || taskErr != nil {
-					return errors.Join(err, taskErr)
+					return fmt.Errorf("task %s: %w", activeTask, errors.Join(err, taskErr))
 				}
 				return fmt.Errorf("saved worker run ended unexpectedly")
 			}

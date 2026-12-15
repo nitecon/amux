@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nitecon/amux/testfixture"
 )
@@ -40,6 +41,17 @@ func TestPackagingRequiresLatestMatchingPush(t *testing.T) {
 				t.Fatalf("unexpected packaging result: %v", err)
 			}
 		})
+	}
+}
+
+func TestPackagingAbsentRunExplainsResubmit(t *testing.T) {
+	const branch = "amux/test"
+	testfixture.InstallGH(t, "nitecon/amux", `{"workflow_runs":[]}`, packagingEndpoint(reportCITestSHA))
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	err := requireSuccessfulPackaging(ctx, t.TempDir(), reportCITestSHA, branch)
+	if err == nil || !strings.Contains(err.Error(), "merge the current main into the task branch and resubmit") || !strings.Contains(err.Error(), branch) {
+		t.Fatalf("absent run error = %v", err)
 	}
 }
 

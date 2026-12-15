@@ -40,6 +40,10 @@ type Request struct {
 	NoRebase              bool
 	ExpectedRemoteCommit  string
 	IntegrationTarget     string
+	// StartBranches is set for a task whose branch stays local until its first
+	// submission. CreateBranch requires the remote to still lack that branch.
+	StartBranches []string
+	CreateBranch  bool
 }
 type Outcome struct {
 	Reference string
@@ -107,7 +111,7 @@ func Submit(ctx context.Context, req Request, prefs Preferences, open OpenPullRe
 		if commit == "" {
 			return nil, errors.New("git commit succeeded but its full commit ID was not reported; the commit was left local and was not published")
 		}
-		ref, e := repo.publishSubmission(ctx, up, commit, taskID, files, req.NoRebase, req.ExpectedRemoteCommit)
+		ref, e := repo.publishSubmission(ctx, up, commit, taskID, files, req.NoRebase, req.ExpectedRemoteCommit, req.CreateBranch)
 		if e != nil {
 			return nil, e
 		}
@@ -200,7 +204,15 @@ func Resume(ctx context.Context, req Request, prefs Preferences, commit string, 
 	}
 	base, err := repo.git(ctx, "rev-parse", "--verify", "@{upstream}^{commit}")
 	if err != nil {
-		return nil, err
+		// The first push of a branch kept local until submission was rejected.
+		// Retry it when the commit's parent is on a branch it may start from.
+		if len(req.StartBranches) == 0 || !req.NoRebase {
+			return nil, err
+		}
+		if err := repo.unpublishedStart(ctx, up.remote, up.branch(), parent, req.StartBranches); err != nil {
+			return nil, err
+		}
+		base, req.CreateBranch = parent, true
 	}
 	if repo.isAncestor(ctx, commit, base) {
 		return &Outcome{Reference: commit, Files: files}, nil
@@ -221,7 +233,7 @@ func Resume(ctx context.Context, req Request, prefs Preferences, commit string, 
 		req.ExpectedRemoteCommit = base
 	}
 	if prefs.Mode == CommitAndPush {
-		ref, e := repo.publishSubmission(ctx, up, commit, taskID, files, req.NoRebase, req.ExpectedRemoteCommit)
+		ref, e := repo.publishSubmission(ctx, up, commit, taskID, files, req.NoRebase, req.ExpectedRemoteCommit, req.CreateBranch)
 		if e != nil {
 			return nil, e
 		}
@@ -619,12 +631,15 @@ func (r *repo) isAncestor(ctx context.Context, a, b string) bool {
 	return e == nil
 }
 
-func (r *repo) publishSubmission(ctx context.Context, u upstream, commit, taskID string, files []string, noRebase bool, expected string) (string, error) {
+func (r *repo) publishSubmission(ctx context.Context, u upstream, commit, taskID string, files []string, noRebase bool, expected string, create bool) (string, error) {
 	if !noRebase {
 		return r.publish(ctx, u, commit, taskID, files)
 	}
 	args := []string{"push"}
-	if expected != "" {
+	if create {
+		// An empty expected value rejects the push if the branch has appeared.
+		args = append(args, "--force-with-lease="+u.merge+":")
+	} else if expected != "" {
 		// The lease also rejects a concurrent advance already contained in
 		// commit. The ancestry check keeps this a fast-forward publication.
 		if !r.isAncestor(ctx, expected, commit) {

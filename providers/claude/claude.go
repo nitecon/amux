@@ -421,6 +421,20 @@ func (s *Session) readLoop() {
 	s.mu.Unlock()
 }
 
+// turnFailure keeps the provider's own explanation so operator logs and
+// context-limit handling can see why a turn failed.
+func turnFailure(sessionID, status, result string, details []string) error {
+	cause := strings.TrimSpace(strings.Join(append([]string{result}, details...), "; "))
+	cause = strings.Trim(cause, "; ")
+	if cause == "" {
+		cause = "no provider detail"
+	}
+	if len(cause) > 1000 {
+		cause = strings.ToValidUTF8(cause[:1000], "") + "…"
+	}
+	return fmt.Errorf("Claude turn failed (session %s, status %s): %s", sessionID, status, cause)
+}
+
 func readErrOrClosed(err error) error {
 	if err != nil {
 		return err
@@ -442,6 +456,7 @@ func (s *Session) handleLine(line []byte) error {
 		Result               string          `json:"result"`
 		IsError              bool            `json:"is_error"`
 		StartupFailureReason string          `json:"startup_failure_reason"`
+		Errors               []string        `json:"errors"`
 	}
 	if err := json.Unmarshal(line, &message); err != nil {
 		return fmt.Errorf("invalid Claude stream-json frame: %w", err)
@@ -521,7 +536,7 @@ func (s *Session) handleLine(line []byte) error {
 			a.ended = true
 			var turnErr error
 			if message.IsError || strings.HasPrefix(status, "error") {
-				turnErr = fmt.Errorf("Claude turn failed")
+				turnErr = turnFailure(message.SessionID, status, message.Result, message.Errors)
 			}
 			a.done <- turnResult{status: status, err: turnErr}
 		}

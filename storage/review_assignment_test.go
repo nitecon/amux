@@ -282,3 +282,56 @@ func TestSoleReviewerReleaseSurvivesExclusionLabelAndInstanceChange(t *testing.T
 		t.Fatalf("unchanged review returned to releasing session: %v", detail.Task.OwnerOrigin)
 	}
 }
+
+// Only a reviewer's own release (or decline) may hard-exclude its session.
+// Handoff, reassignment and user requeues must leave the prior owner eligible.
+func TestOnlyVoluntaryReviewReleaseAddsHardDecline(t *testing.T) {
+	ctx := context.Background()
+	now := time.UnixMilli(1_800_000_000_000)
+	s := taskStore(t)
+	if _, err := s.db.ExecContext(ctx, "UPDATE projects SET kind='adhoc' WHERE ident='tasks'"); err != nil {
+		t.Fatal(err)
+	}
+	first := assignmentOrigin("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "claude", "linux")
+	second := assignmentOrigin("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "claude", "linux")
+	task := reviewAssignmentTask(t, s)
+	declined := func(session string) bool {
+		t.Helper()
+		got, err := s.Task(ctx, "tasks", task.ID)
+		if err != nil || got == nil {
+			t.Fatalf("review = %+v, %v", got, err)
+		}
+		return hasLabel(got.Task.Labels, "review-declined:"+session)
+	}
+
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", &first); err != nil {
+		t.Fatal(err)
+	}
+	registered, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: second, Generation: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReassignTask(ctx, "tasks", task.ID, first, registered.Target, now); err != nil {
+		t.Fatalf("reassign review: %v", err)
+	}
+	if declined(first.SessionID) {
+		t.Fatal("reassignment must not hard-exclude the previous reviewer")
+	}
+
+	if _, err := s.ApplyTaskTransition(ctx, "tasks", task.ID, "todo", nil, TaskTransitionPolicy{HumanRequest: true}); err != nil {
+		t.Fatalf("user requeue: %v", err)
+	}
+	if declined(second.SessionID) {
+		t.Fatal("a user requeue must not hard-exclude the owning reviewer")
+	}
+
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", &second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "todo", &second); err != nil {
+		t.Fatal(err)
+	}
+	if !declined(second.SessionID) || declined(first.SessionID) {
+		t.Fatal("only the reviewer's own release should add the hard decline")
+	}
+}
