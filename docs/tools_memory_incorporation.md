@@ -112,7 +112,7 @@ Verify a fresh enrolled client on another machine can retrieve the same project 
 
 **Preflight.** YAGNI limits the importer to supported source formats and data used by the shipped tools or required for compatibility. DRY requires reuse of gateway memory validation, canonical project mapping, and existing import or sync receipts. KISS favors a read-only source snapshot and resumable writes through the enrolled gateway.
 
-- Add `amux --migrate memory` to the standard CLI. Resolve the existing agent-memory store and the configured Go gateway, with explicit source and gateway selection available for multiple installations. Use existing enrolled credentials. A missing source, ambiguous project mapping, or unsupported gateway capability must produce an actionable error.
+- Add `amux migrate memory` to the standard CLI. Resolve the existing agent-memory store and the configured Go gateway, with explicit source and gateway selection available for multiple installations. Use existing enrolled credentials. A missing source, ambiguous project mapping, or unsupported gateway capability must produce an actionable error.
 - Import durable content, IDs or stable legacy ID mappings, project and global scopes, types, tags, timestamps, links, and deletion records. Preserve sync identities and revisions where compatible, and map them explicitly where gateway revisions are authoritative. Rebuild search data if the old index or embeddings are incompatible.
 - Verify by executing the original tool against a seeded pinned-format store, running the migration command, then calling the native tools from a second enrolled client. Compare reads, search, and gateway records. Repeat after a partial failure and prove no duplicate records, silent conflict overwrites, or resurrected tombstones. Verify that the original store stays unchanged.
 
@@ -120,7 +120,7 @@ Verify a fresh enrolled client on another machine can retrieve the same project 
 
 **Preflight.** YAGNI requires inventorying the legacy data and importing only durable records needed for the shipped tools. DRY requires reuse of the code indexer, native OKF parser, and migration reporting conventions from Milestone 6. KISS favors rebuilding derived indexes from the mapped checkout and importing only durable records that cannot be recovered from source.
 
-- Add `amux --migrate tools` to the standard CLI. Discover the existing agent-tools data and associated checkout, or accept an explicit source. Resolve the gateway project before writing. Report imported, skipped, rebuilt, and conflicted records.
+- Add `amux migrate tools` to the standard CLI. Discover the existing agent-tools data and associated checkout, or accept an explicit source. Resolve the gateway project before writing. Report imported, skipped, rebuilt, and conflicted records.
 - Preserve durable resource IDs, metadata and relationships. Keep source-backed
   OKF in its existing files where possible. Import database-backed knowledge
   into project files with Git history, without new resource/version tables.

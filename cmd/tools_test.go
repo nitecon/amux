@@ -1671,7 +1671,7 @@ func TestSplitToolsShortValues(t *testing.T) {
 		{"amux tools sed --replace -C1 --regex a file", "amux tools sed --replace -C1 --regex a file"},
 		{"amux tools grep -- -C1", "amux tools grep -- -C1"},
 		{"amux tools grep -Z1 needle", "amux tools grep -Z1 needle"},
-		{"amux --migrate tools grep -C1", "amux --migrate tools grep -C1"},
+		{"amux migrate tools grep -C1", "amux migrate tools grep -C1"},
 		{"amux memory search -l5 query", "amux memory search -l5 query"},
 	} {
 		got := splitToolsShortValues(newCommand(), strings.Fields(tc.in))
