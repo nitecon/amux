@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/tasks/schedule"
 	"github.com/rs/zerolog/log"
 )
 
@@ -46,7 +47,7 @@ func (a *Gateway) createTaskSchedule(w http.ResponseWriter, r *http.Request) {
 	if !readTaskRequest(w, r, &input) {
 		return
 	}
-	schedule, err := a.store.CreateTaskSchedule(r.Context(), r.PathValue("ident"), input, time.Now().UnixMilli())
+	schedule, err := schedule.Create(r.Context(), a.store, r.PathValue("ident"), input, time.Now().UnixMilli())
 	if err != nil {
 		taskScheduleError(w, err)
 		return
@@ -65,7 +66,7 @@ func (a *Gateway) setTaskScheduleEnabled(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "enabled is required")
 		return
 	}
-	schedule, err := a.store.SetTaskScheduleEnabled(r.Context(), r.PathValue("ident"), r.PathValue("name"), *request.Enabled, time.Now().UnixMilli())
+	schedule, err := schedule.SetEnabled(r.Context(), a.store, r.PathValue("ident"), r.PathValue("name"), *request.Enabled, time.Now().UnixMilli())
 	if err != nil {
 		taskScheduleError(w, err)
 		return
@@ -103,7 +104,7 @@ func (a *Gateway) listTaskScheduleRuns(w http.ResponseWriter, r *http.Request) {
 // server log shows every start, skip, miss, and failure.
 func reconcileTaskSchedules(store *storage.Store) func(context.Context, int64) error {
 	return func(ctx context.Context, nowMS int64) error {
-		runs, err := store.ReconcileTaskSchedules(ctx, nowMS)
+		runs, err := schedule.Reconcile(ctx, store, nowMS)
 		for _, run := range runs {
 			entry := log.Info()
 			if run.Outcome != storage.TaskScheduleStarted {

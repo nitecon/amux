@@ -6,16 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
-	"strings"
+
 	"time"
-	_ "time/tzdata" // Schedules name IANA zones on hosts without a zone database.
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/taskplatform"
-	"github.com/robfig/cron/v3"
 )
 
 const (
@@ -38,8 +34,6 @@ var (
 	ErrTaskScheduleInput    = errors.New("invalid task schedule")
 	ErrTaskScheduleNotFound = errors.New("task schedule not found")
 	ErrTaskScheduleExists   = errors.New("task schedule already exists")
-
-	taskScheduleName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 )
 
 // TaskSchedule is a saved project task that starts a new task at each cron
@@ -105,34 +99,6 @@ func migrateTaskSchedules(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// parseTaskScheduleTiming validates a five-field cron expression (or a
-// descriptor such as @hourly) and an IANA timezone.
-func parseTaskScheduleTiming(expression, timezone string) (cron.Schedule, *time.Location, error) {
-	if expression == "" || strings.Contains(expression, "=") || strings.HasPrefix(expression, "@every") {
-		return nil, nil, fmt.Errorf("%w: cron must be a five-field expression or a descriptor such as @hourly", ErrTaskScheduleInput)
-	}
-	schedule, err := cron.ParseStandard(expression)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: cron: %v", ErrTaskScheduleInput, err)
-	}
-	if timezone == "" || timezone == "Local" {
-		return nil, nil, fmt.Errorf("%w: timezone must be an IANA name such as UTC or America/New_York", ErrTaskScheduleInput)
-	}
-	location, err := time.LoadLocation(timezone)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: timezone: %v", ErrTaskScheduleInput, err)
-	}
-	return schedule, location, nil
-}
-
-func nextTaskScheduleRun(schedule cron.Schedule, location *time.Location, afterMS int64) (int64, error) {
-	next := schedule.Next(time.UnixMilli(afterMS).In(location))
-	if next.IsZero() {
-		return 0, fmt.Errorf("%w: cron never occurs", ErrTaskScheduleInput)
-	}
-	return next.UnixMilli(), nil
-}
-
 const taskScheduleColumns = `id,project_ident,name,cron,timezone,title,specification,labels,enabled,next_run_at,last_task_id,created_at,updated_at`
 
 func scanTaskSchedule(row scanner) (*TaskSchedule, error) {
@@ -156,47 +122,10 @@ func scanTaskSchedule(row scanner) (*TaskSchedule, error) {
 	return &schedule, nil
 }
 
-// NormalizeTaskScheduleInput trims and validates a schedule definition. The
-// timezone defaults to UTC.
-func NormalizeTaskScheduleInput(input TaskScheduleInput) (TaskScheduleInput, error) {
-	input.Name, input.Cron, input.Timezone = strings.TrimSpace(input.Name), strings.TrimSpace(input.Cron), strings.TrimSpace(input.Timezone)
-	input.Title, input.Specification = strings.TrimSpace(input.Title), strings.TrimSpace(input.Specification)
-	if input.Timezone == "" {
-		input.Timezone = "UTC"
-	}
-	if !taskScheduleName.MatchString(input.Name) {
-		return input, fmt.Errorf("%w: name must be 1 to 64 lowercase letters, digits, '-' or '_' and start with a letter or digit", ErrTaskScheduleInput)
-	}
-	if input.Title == "" || input.Specification == "" {
-		return input, fmt.Errorf("%w: title and specification are required", ErrTaskScheduleInput)
-	}
-	if _, err := taskplatform.RequiredOS(input.Labels); err != nil {
-		return input, fmt.Errorf("%w: %v", ErrTaskScheduleInput, err)
-	}
-	if input.Labels == nil {
-		input.Labels = []string{}
-	}
-	_, _, err := parseTaskScheduleTiming(input.Cron, input.Timezone)
-	return input, err
-}
-
-// CreateTaskSchedule saves an enabled schedule whose first run is the next
-// occurrence after nowMS. An existing name is never replaced, so repeating a
-// setup command cannot undo an operator's pause.
-func (s *Store) CreateTaskSchedule(ctx context.Context, project string, input TaskScheduleInput, nowMS int64) (*TaskSchedule, error) {
+// CreateTaskSchedule persists a prepared schedule and its first occurrence.
+// An existing name is never replaced.
+func (s *Store) CreateTaskSchedule(ctx context.Context, project string, input TaskScheduleInput, nowMS, next int64) (*TaskSchedule, error) {
 	project = projectid.NormalizeIdent(project)
-	input, err := NormalizeTaskScheduleInput(input)
-	if err != nil {
-		return nil, err
-	}
-	timing, location, err := parseTaskScheduleTiming(input.Cron, input.Timezone)
-	if err != nil {
-		return nil, err
-	}
-	next, err := nextTaskScheduleRun(timing, location, nowMS)
-	if err != nil {
-		return nil, err
-	}
 	labels, err := json.Marshal(input.Labels)
 	if err != nil {
 		return nil, err
@@ -252,10 +181,13 @@ func (s *Store) TaskSchedules(ctx context.Context, project string) ([]TaskSchedu
 	return schedules, rows.Err()
 }
 
+// TaskScheduleNextOccurrence computes the next local occurrence from a stored schedule.
+type TaskScheduleNextOccurrence func(expression, timezone string, afterMS int64) (time.Time, error)
+
 // SetTaskScheduleEnabled pauses or resumes a schedule. Resuming continues
 // from the next occurrence after nowMS; occurrences that passed while paused
 // are neither started nor recorded as missed.
-func (s *Store) SetTaskScheduleEnabled(ctx context.Context, project, name string, enabled bool, nowMS int64) (*TaskSchedule, error) {
+func (s *Store) SetTaskScheduleEnabled(ctx context.Context, project, name string, enabled bool, nowMS int64, nextOccurrence TaskScheduleNextOccurrence) (*TaskSchedule, error) {
 	project = projectid.NormalizeIdent(project)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -276,15 +208,11 @@ func (s *Store) SetTaskScheduleEnabled(ctx context.Context, project, name string
 		return schedule, nil
 	}
 	if enabled {
-		timing, location, err := parseTaskScheduleTiming(schedule.Cron, schedule.Timezone)
+		next, err := nextOccurrence(schedule.Cron, schedule.Timezone, nowMS)
 		if err != nil {
 			return nil, err
 		}
-		next, err := nextTaskScheduleRun(timing, location, nowMS)
-		if err != nil {
-			return nil, err
-		}
-		_, err = tx.ExecContext(ctx, "UPDATE task_schedules SET enabled=1,next_run_at=?,updated_at=? WHERE id=?", next, nowMS, schedule.ID)
+		_, err = tx.ExecContext(ctx, "UPDATE task_schedules SET enabled=1,next_run_at=?,updated_at=? WHERE id=?", next.UnixMilli(), nowMS, schedule.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -346,7 +274,7 @@ func (s *Store) TaskScheduleRuns(ctx context.Context, project, name string, limi
 // and returns what it recorded. Each due schedule settles at most one
 // occurrence and then waits for its next occurrence after nowMS, so downtime
 // never produces a backlog.
-func (s *Store) ReconcileTaskSchedules(ctx context.Context, nowMS int64) ([]TaskScheduleRun, error) {
+func (s *Store) ReconcileTaskSchedules(ctx context.Context, nowMS int64, nextOccurrence TaskScheduleNextOccurrence) ([]TaskScheduleRun, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT id FROM task_schedules WHERE enabled=1 AND next_run_at<=? ORDER BY next_run_at,id LIMIT ?", nowMS, taskScheduleBatch)
 	if err != nil {
 		return nil, err
@@ -381,7 +309,7 @@ func (s *Store) ReconcileTaskSchedules(ctx context.Context, nowMS int64) ([]Task
 			if schedule == nil || schedule.NextRunAt == nil || *schedule.NextRunAt > nowMS {
 				return nil // Paused, removed, or already settled since the due read.
 			}
-			run, err = settleTaskSchedule(ctx, tx, schedule, nowMS)
+			run, err = settleTaskSchedule(ctx, tx, schedule, nowMS, nextOccurrence)
 			return err
 		})
 		if err != nil {
@@ -395,17 +323,13 @@ func (s *Store) ReconcileTaskSchedules(ctx context.Context, nowMS int64) ([]Task
 	return runs, errors.Join(settleErrors...)
 }
 
-func settleTaskSchedule(ctx context.Context, tx *sql.Tx, schedule *TaskSchedule, nowMS int64) (*TaskScheduleRun, error) {
-	timing, location, err := parseTaskScheduleTiming(schedule.Cron, schedule.Timezone)
-	if err != nil {
-		return nil, err
-	}
-	next, err := nextTaskScheduleRun(timing, location, nowMS)
+func settleTaskSchedule(ctx context.Context, tx *sql.Tx, schedule *TaskSchedule, nowMS int64, nextOccurrence TaskScheduleNextOccurrence) (*TaskScheduleRun, error) {
+	next, err := nextOccurrence(schedule.Cron, schedule.Timezone, nowMS)
 	if err != nil {
 		return nil, err
 	}
 	due := *schedule.NextRunAt
-	stamp := func(ms int64) string { return time.UnixMilli(ms).In(location).Format(time.RFC3339) }
+	stamp := func(ms int64) string { return time.UnixMilli(ms).In(next.Location()).Format(time.RFC3339) }
 	run := &TaskScheduleRun{ScheduleID: schedule.ID, ProjectIdent: schedule.ProjectIdent, Name: schedule.Name, ScheduledFor: due, RecordedAt: nowMS}
 	settle := func(outcome, detail string) {
 		run.Outcome = outcome
@@ -452,7 +376,7 @@ func settleTaskSchedule(ctx context.Context, tx *sql.Tx, schedule *TaskSchedule,
  (SELECT id FROM task_schedule_runs WHERE schedule_id=? ORDER BY id DESC LIMIT 1 OFFSET ?)`, schedule.ID, schedule.ID, taskScheduleRunsKept); err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE task_schedules SET next_run_at=?,last_task_id=COALESCE(?,last_task_id) WHERE id=?", next, run.TaskID, schedule.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE task_schedules SET next_run_at=?,last_task_id=COALESCE(?,last_task_id) WHERE id=?", next.UnixMilli(), run.TaskID, schedule.ID); err != nil {
 		return nil, err
 	}
 	return run, nil

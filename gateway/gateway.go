@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/auth/authn"
 	"github.com/nitecon/amux/channels"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/controllers"
@@ -337,7 +338,7 @@ func Start(ctx context.Context, stdout, _ io.Writer) error {
 		return err
 	}
 	if secureInstance != "" || len(profileTLSNames) > 0 {
-		profileTLSNames = storage.ProfileServerTLSNames(ctx, profileTLSNames)
+		profileTLSNames = authn.ProfileServerTLSNames(ctx, profileTLSNames)
 	}
 	databasePath := database
 	if profile != "" {

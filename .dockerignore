@@ -94,6 +94,8 @@ bin/
 !tasks
 !tasks/submission
 !tasks/submission/*.go
+!tasks/schedule
+!tasks/schedule/*.go
 !worktrees
 !worktrees/*.go
 

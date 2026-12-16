@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/tasks/schedule"
 )
 
 // taskScheduleError names the cause of the statuses the schedule routes
@@ -42,7 +43,7 @@ func (c *Client) TaskSchedules(ctx context.Context, project string) ([]storage.T
 }
 
 func (c *Client) CreateTaskSchedule(ctx context.Context, project string, input storage.TaskScheduleInput) (*storage.TaskSchedule, error) {
-	input, err := storage.NormalizeTaskScheduleInput(input)
+	input, err := schedule.NormalizeInput(input)
 	if err != nil {
 		return nil, err
 	}

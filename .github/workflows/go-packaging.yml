@@ -79,7 +79,7 @@ jobs:
       - name: Check concurrent checkout and workflow operations
         if: runner.os == 'Linux'
         # The serial SQLite storage suite can exceed 30 minutes under race instrumentation.
-        run: go test -race -timeout 45m ./identity/project ./worktrees ./tasks/submission ./worker ./storage
+        run: go test -race -timeout 45m ./identity/project ./worktrees ./tasks/schedule ./tasks/submission ./worker ./storage
       - name: Verify static server image and native parser
         if: runner.os == 'Linux'
         shell: bash
