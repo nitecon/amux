@@ -121,17 +121,16 @@ func sealMacApp(files map[string][]byte, target string, p platform, tag, revisio
 	}
 	// Declare amux-desktop as the main executable before signing amux.
 	// Without Info.plist, codesign treats amux as the main by basename.
-	// The app signature seals the desktop and its resources. Sign the
-	// remaining executables first so BUILD.json records their final bytes.
-	for _, name := range []string{binaries[0], binaries[2], binaries[3]} {
-		filename := filepath.Join(binDir, name)
-		if err := runTool("/usr/bin/codesign", "--force", "--sign", "-", filename); err != nil {
-			return err
-		}
-		files[name], err = os.ReadFile(filename)
-		if err != nil {
-			return err
-		}
+	// The app signature seals the desktop and its resources. Sign the CLI
+	// first so BUILD.json records its final bytes.
+	cli := binaries[0]
+	filename := filepath.Join(binDir, cli)
+	if err := runTool("/usr/bin/codesign", "--force", "--sign", "-", filename); err != nil {
+		return err
+	}
+	files[cli], err = os.ReadFile(filename)
+	if err != nil {
+		return err
 	}
 	if err := addBuildMetadata(files, target, p, tag, revision, candidate); err != nil {
 		return err
