@@ -14,6 +14,11 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
+const (
+	settlementBatch = 64
+	historyLimit    = 500
+)
+
 var scheduleName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // parseTaskScheduleTiming validates a five-field cron expression (or a
@@ -97,6 +102,51 @@ func SetEnabled(ctx context.Context, store *storage.Store, project, name string,
 	return store.SetTaskScheduleEnabled(ctx, project, name, enabled, nowMS, nextOccurrence)
 }
 
+// Runs lists recent occurrences up to the retained history size.
+func Runs(ctx context.Context, store *storage.Store, project, name string, limit int) ([]storage.TaskScheduleRun, error) {
+	if limit < 1 || limit > historyLimit {
+		return nil, fmt.Errorf("%w: limit must be between 1 and %d", storage.ErrTaskScheduleInput, historyLimit)
+	}
+	return store.TaskScheduleRuns(ctx, project, name, limit)
+}
+
+// Reconcile settles due occurrences without replaying a downtime backlog.
 func Reconcile(ctx context.Context, store *storage.Store, nowMS int64) ([]storage.TaskScheduleRun, error) {
-	return store.ReconcileTaskSchedules(ctx, nowMS, nextOccurrence)
+	return store.ReconcileTaskSchedules(ctx, nowMS, settlementBatch, historyLimit, settleOccurrence)
+}
+
+func settleOccurrence(schedule *storage.TaskSchedule, project *storage.Project, previousStatus string, run *storage.TaskScheduleRun, insert func(storage.TaskInsert) (*storage.Task, error)) (int64, error) {
+	next, err := nextOccurrence(schedule.Cron, schedule.Timezone, run.RecordedAt)
+	if err != nil {
+		return 0, err
+	}
+	const grace = 5 * time.Minute
+	stamp := func(ms int64) string { return time.UnixMilli(ms).In(next.Location()).Format(time.RFC3339) }
+	settle := func(outcome, detail string) {
+		run.Outcome = outcome
+		if detail != "" {
+			run.Detail = &detail
+		}
+	}
+	switch {
+	case run.RecordedAt-run.ScheduledFor > grace.Milliseconds():
+		settle(storage.TaskScheduleMissed, fmt.Sprintf("Occurrences from %s until %s were not started because the server was not reconciling schedules. Missed occurrences are not replayed.", stamp(run.ScheduledFor), stamp(run.RecordedAt)))
+	case project == nil || project.ArchivedAt != nil:
+		settle(storage.TaskScheduleFailed, "The project is archived.")
+	case previousStatus == "todo" || previousStatus == "in_progress" || previousStatus == "stalled":
+		settle(storage.TaskScheduleSkippedOverlap, fmt.Sprintf("Task %s from the previous run is still %s.", *schedule.LastTaskID, previousStatus))
+	default:
+		details := fmt.Sprintf("%s\n\nschedule: %s\nscheduled_for: %s", schedule.Specification, schedule.Name, stamp(run.ScheduledFor))
+		task, err := insert(storage.TaskInsert{
+			Project: schedule.ProjectIdent, Title: schedule.Title, Reporter: "schedule:" + schedule.Name,
+			Details: &details, Labels: schedule.Labels,
+		})
+		if err != nil {
+			settle(storage.TaskScheduleFailed, "The task could not be created: "+err.Error())
+			break
+		}
+		settle(storage.TaskScheduleStarted, "")
+		run.TaskID, run.TaskStatus = &task.ID, &task.Status
+	}
+	return next.UnixMilli(), nil
 }

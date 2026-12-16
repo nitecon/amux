@@ -108,6 +108,34 @@ func TestTaskScheduleContinuesAfterSettlementError(t *testing.T) {
 	}
 }
 
+func TestTaskScheduleRollsBackAnUnreadableCreatedTask(t *testing.T) {
+	s, db, ctx := scheduleFixture(t)
+	now := time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC).UnixMilli()
+	item, err := Create(ctx, s, "sre", hourlySchedule(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A failed final read must roll back the inserted row before the
+	// failed schedule occurrence and next timestamp commit.
+	_, err = db.ExecContext(ctx, `CREATE TRIGGER fail_scheduled_task_read AFTER INSERT ON tasks
+		WHEN NEW.reporter='schedule:hourly-loop'
+		BEGIN UPDATE tasks SET routing_json='invalid' WHERE id=NEW.id; END`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := Reconcile(ctx, s, *item.NextRunAt)
+	if err != nil || len(runs) != 1 || runs[0].Outcome != storage.TaskScheduleFailed || runs[0].TaskID != nil {
+		t.Fatalf("settlement: %+v %v", runs, err)
+	}
+	if statuses := scheduleTaskStatuses(t, db); len(statuses) != 0 {
+		t.Fatalf("failed occurrence left a task: %v", statuses)
+	}
+	schedules, err := s.TaskSchedules(ctx, "sre")
+	if err != nil || len(schedules) != 1 || schedules[0].NextRunAt == nil || *schedules[0].NextRunAt <= *item.NextRunAt {
+		t.Fatalf("failed occurrence did not advance: %+v %v", schedules, err)
+	}
+}
+
 func TestTaskScheduleUsesTheConfiguredTimezone(t *testing.T) {
 	s, _, ctx := scheduleFixture(t)
 	input := hourlySchedule()
@@ -194,7 +222,7 @@ func TestTaskScheduleStartsADistinctTaskPerOccurrenceWithoutOverlap(t *testing.T
 		t.Fatalf("task history: %v", statuses)
 	}
 
-	history, err := s.TaskScheduleRuns(ctx, "sre", "hourly-loop", 10)
+	history, err := Runs(ctx, s, "sre", "hourly-loop", 10)
 	if err != nil || len(history) != 4 {
 		t.Fatalf("history: %+v %v", history, err)
 	}
@@ -203,7 +231,7 @@ func TestTaskScheduleStartsADistinctTaskPerOccurrenceWithoutOverlap(t *testing.T
 		history[3].TaskID == nil || *history[3].TaskID != first || history[3].TaskStatus == nil || *history[3].TaskStatus != "done" {
 		t.Fatalf("history order or task status: %+v", history)
 	}
-	if _, err := s.TaskScheduleRuns(ctx, "sre", "absent", 10); !errors.Is(err, storage.ErrTaskScheduleNotFound) {
+	if _, err := Runs(ctx, s, "sre", "absent", 10); !errors.Is(err, storage.ErrTaskScheduleNotFound) {
 		t.Fatalf("history of unknown schedule: %v", err)
 	}
 
@@ -285,7 +313,7 @@ func TestTaskSchedulePauseSurvivesDueOccurrencesAndResumesWithoutCatchUp(t *test
 	if err != nil || len(runs) != 1 || runs[0].Outcome != storage.TaskScheduleStarted {
 		t.Fatalf("first occurrence after resume: %+v %v", runs, err)
 	}
-	if history, err := s.TaskScheduleRuns(ctx, "sre", "hourly-loop", 10); err != nil || len(history) != 1 {
+	if history, err := Runs(ctx, s, "sre", "hourly-loop", 10); err != nil || len(history) != 1 {
 		t.Fatalf("pause was recorded as runs: %+v %v", history, err)
 	}
 	if _, err := SetEnabled(ctx, s, "sre", "absent", false, at(13, 1)); !errors.Is(err, storage.ErrTaskScheduleNotFound) {
@@ -294,7 +322,6 @@ func TestTaskSchedulePauseSurvivesDueOccurrencesAndResumesWithoutCatchUp(t *test
 }
 
 func TestTaskScheduleRecordsFailureForArchivedProjectAndBoundsHistory(t *testing.T) {
-	const historyLimit = 500
 	s, db, ctx := scheduleFixture(t)
 	start := time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC)
 	input := hourlySchedule()

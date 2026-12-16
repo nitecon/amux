@@ -92,7 +92,7 @@ func (a *Gateway) listTaskScheduleRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
-	runs, err := a.store.TaskScheduleRuns(r.Context(), r.PathValue("ident"), r.PathValue("name"), limit)
+	runs, err := schedule.Runs(r.Context(), a.store, r.PathValue("ident"), r.PathValue("name"), limit)
 	if err != nil {
 		taskScheduleError(w, err)
 		return

@@ -261,7 +261,8 @@ func insertTaskRecord(ctx context.Context, tx *sql.Tx, input TaskInsert, actor *
 	if strings.TrimSpace(input.Title) == "" {
 		return nil, fmt.Errorf("title must be non-empty")
 	}
-	if _, err := taskplatform.RequiredOS(input.Labels); err != nil {
+	requiredOS, err := taskplatform.RequiredOS(input.Labels)
+	if err != nil {
 		return nil, err
 	}
 	goal, err := NormalizeTaskGoal(input.Goal)
@@ -280,7 +281,7 @@ func insertTaskRecord(ctx context.Context, tx *sql.Tx, input TaskInsert, actor *
 	if p == nil {
 		return nil, ErrTaskNotFound
 	}
-	routingJSON, routedOwner, err := taskCreationRouting(ctx, tx, p, input.CanonicalRemote, input.Labels, input.Routing)
+	routingJSON, routedOwner, err := taskCreationRouting(ctx, tx, p, input.CanonicalRemote, requiredOS, input.Routing, actor)
 	if err != nil {
 		return nil, err
 	}
@@ -321,10 +322,6 @@ func insertTaskRecord(ctx context.Context, tx *sql.Tx, input TaskInsert, actor *
 		if err != nil {
 			return nil, err
 		}
-		ownerJSON = string(encoded)
-	} else if (input.Routing == nil || input.Routing.Mode == "auto") && actor != nil && taskplatform.Matches(input.Labels, actor.OS) {
-		ownerID = actor.SessionID
-		encoded, _ := json.Marshal(actor)
 		ownerJSON = string(encoded)
 	}
 	var labels any

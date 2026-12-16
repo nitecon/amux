@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -18,44 +19,41 @@ type TaskRouting struct {
 	Target *RegisteredTargetIdentity `json:"target,omitempty"`
 }
 
-func taskCreationRouting(ctx context.Context, tx queryer, project *Project, canonicalRemote *string, labels []string, requested *TaskRouting) (json.RawMessage, *agent.Origin, error) {
-	routing := TaskRouting{Mode: "auto"}
+func taskCreationRouting(ctx context.Context, tx queryer, project *Project, canonicalRemote *string, requiredOS string, requested *TaskRouting, actor *agent.Origin) (json.RawMessage, *agent.Origin, error) {
+	var routing TaskRouting
+	var requestedMode *string
 	if requested != nil {
 		routing = *requested
+		requestedMode = &routing.Mode
 	}
-	var owner *agent.Origin
-	switch routing.Mode {
-	case "auto", "unassigned", "broadcast":
-		if routing.Target != nil {
-			return nil, nil, fmt.Errorf("%w: target is only valid for session routing", ErrTaskMetadataInput)
+	var readTarget func() (*agent.Origin, error)
+	if routing.Target != nil {
+		readTarget = func() (*agent.Origin, error) {
+			return validateRegisteredTaskTarget(ctx, tx, project.Ident, routing.Target, nil, time.Now())
 		}
-	case "session":
-		if routing.Target == nil {
-			return nil, nil, fmt.Errorf("%w: session routing requires a target", ErrTaskMetadataInput)
-		}
-		validated, err := validateRegisteredTaskTarget(ctx, tx, project.Ident, routing.Target, nil, time.Now())
-		if err != nil {
-			return nil, nil, err
-		}
-		requiredOS, err := taskplatform.RequiredOS(labels)
-		if err != nil {
-			return nil, nil, err
-		}
-		if requiredOS != "" && requiredOS != validated.OS {
-			return nil, nil, fmt.Errorf("%w: routing target OS does not match task labels", ErrTaskConflict)
-		}
-		owner = validated
-	default:
-		return nil, nil, fmt.Errorf("%w: unsupported task routing mode %q", ErrTaskMetadataInput, routing.Mode)
 	}
-	if routing.Mode != "auto" && canonicalRemote == nil && (project.Kind != "adhoc" || project.CanonicalRemote != nil) {
-		return nil, nil, ErrTargetBinding
-	}
+	var checkRemote func() error
 	if canonicalRemote != nil {
-		if _, err := validateTargetProjectBinding(project, canonicalRemote); err != nil {
+		checkRemote = func() error {
+			_, err := validateTargetProjectBinding(project, canonicalRemote)
+			return err
+		}
+	}
+	mode, owner, err := taskplatform.ResolveCreationRoute(requestedMode, requiredOS, actor, project.Kind, project.CanonicalRemote != nil, readTarget, checkRemote)
+	if err != nil {
+		var input *taskplatform.CreationRouteInputError
+		switch {
+		case errors.As(err, &input):
+			return nil, nil, fmt.Errorf("%w: %s", ErrTaskMetadataInput, input)
+		case errors.Is(err, taskplatform.ErrCreationTargetOS):
+			return nil, nil, fmt.Errorf("%w: %s", ErrTaskConflict, err)
+		case errors.Is(err, taskplatform.ErrCreationRemoteRequired):
+			return nil, nil, ErrTargetBinding
+		default:
 			return nil, nil, err
 		}
 	}
+	routing.Mode = mode
 	encoded, err := json.Marshal(routing)
 	if err != nil {
 		return nil, nil, err

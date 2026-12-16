@@ -7,11 +7,11 @@ guarded by the state or revision used to make the decision.
 
 ## Task writes
 
-- [Task creation and routing](../storage/task_create_routing.go) combine target
-  lookup, OS eligibility, project binding, and owner selection. Move those
-  decisions into the task layer. Keep task insertion and outbox writes atomic.
-  Include internal producers such as schedules, review tasks, and specifications
-  when migrating the shared task writer.
+- [Creation routing](../taskplatform/creation.go) selects the route and owner.
+  [The storage adapter](../storage/task_create_routing.go) supplies checks from
+  the write transaction. The shared task writer still validates registered
+  target state and coordinates task creation, parent links, and audit comments.
+  Keep those writes atomic when moving the remaining workflows.
 - [Assignment](../storage/assignment.go), [metadata](../storage/task_metadata.go),
   [handoff](../storage/task_handoff.go), [reassignment](../storage/task_reassignment.go),
   and [delegation](../storage/task_delegations.go) also apply task policy.
@@ -19,10 +19,9 @@ guarded by the state or revision used to make the decision.
 - [Goal normalization](../storage/tasks.go) is shared by task, worker,
   conversation, and routing operations. Move it together with its remaining
   storage call sites so persistence can receive normalized goals.
-- [Schedule settlement](../storage/task_schedules.go) still decides whether a
-  run is missed, blocked by overlap, skipped for an archived project, or should
-  create a task. Move those decisions with task creation and keep the task,
-  schedule cursor, and run outcome in one commit.
+- [Schedule settlement](../tasks/schedule/schedule.go) decides whether a run
+  is missed, blocked by overlap, blocked by an archived project, or should
+  create a task. Storage commits the task, cursor, and run outcome together.
 
 ## Event and security workflows
 

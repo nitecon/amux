@@ -154,21 +154,11 @@ func validateTargetProjectBinding(project *Project, remote *string) (*string, er
 	if project == nil || project.ArchivedAt != nil {
 		return nil, ErrTaskNotFound
 	}
-	if project.CanonicalRemote == nil {
-		if project.Kind == "adhoc" && remote == nil {
-			return nil, nil
-		}
+	bound, matches := projectid.MatchBoundRemote(project.Kind, project.CanonicalRemote, remote)
+	if !matches {
 		return nil, ErrTargetBinding
 	}
-	if remote == nil {
-		return nil, ErrTargetBinding
-	}
-	expected, expectedErr := projectid.ParseRemote(*project.CanonicalRemote)
-	actual, actualErr := projectid.ParseRemote(*remote)
-	if expectedErr != nil || actualErr != nil || expected.Canonical != actual.Canonical {
-		return nil, ErrTargetBinding
-	}
-	return &expected.Canonical, nil
+	return bound, nil
 }
 
 func (s *Store) RegisterTarget(ctx context.Context, project string, request TargetRegistration, now time.Time) (RegisteredTarget, error) {
