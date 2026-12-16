@@ -12,7 +12,7 @@ import (
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
 	"github.com/nitecon/amux/worktrees"
 )
 
@@ -50,7 +50,7 @@ func (c *Client) PreviewTaskHandoff(ctx context.Context, project, id, recipient,
 	if binding == nil || !binding.Published {
 		return nil, fmt.Errorf("publish the task checkout before handing off")
 	}
-	requiredOS, err := taskplatform.RequiredOS(task.Labels)
+	requiredOS, err := platform.RequiredOS(task.Labels)
 	if err != nil {
 		return nil, err
 	}

@@ -8,7 +8,7 @@ import (
 
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
 )
 
 // SetTaskOS changes the OS requirement only for the exact owner of an active
@@ -21,7 +21,7 @@ func (c *Client) SetTaskOS(ctx context.Context, project, id string, requiredOS *
 	if requiredOS != nil {
 		osValue = *requiredOS
 	}
-	if _, err := taskplatform.LabelsWithOS(nil, osValue); err != nil {
+	if _, err := platform.LabelsWithOS(nil, osValue); err != nil {
 		return nil, err
 	}
 	normalized, err := agent.NormalizeOrigin(&actor)
@@ -36,7 +36,7 @@ func (c *Client) SetTaskOS(ctx context.Context, project, id string, requiredOS *
 	if (current.Task.Status != "todo" && !storage.IsActiveTaskStatus(current.Task.Status)) || current.Task.OwnerOrigin == nil || *current.Task.OwnerOrigin != actor {
 		return nil, fmt.Errorf("only the exact owning agent may change the OS requirement of an active task")
 	}
-	labels, err := taskplatform.LabelsWithOS(current.Task.Labels, osValue)
+	labels, err := platform.LabelsWithOS(current.Task.Labels, osValue)
 	if err != nil {
 		return nil, err
 	}

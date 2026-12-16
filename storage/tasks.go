@@ -15,7 +15,7 @@ import (
 	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
 )
 
 var (
@@ -261,7 +261,7 @@ func insertTaskRecord(ctx context.Context, tx *sql.Tx, input TaskInsert, actor *
 	if strings.TrimSpace(input.Title) == "" {
 		return nil, fmt.Errorf("title must be non-empty")
 	}
-	requiredOS, err := taskplatform.RequiredOS(input.Labels)
+	requiredOS, err := platform.RequiredOS(input.Labels)
 	if err != nil {
 		return nil, err
 	}
@@ -448,11 +448,11 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 	var ownerID, ownerJSON, started any
 	if status == "in_progress" {
 		if !IsActiveTaskStatus(t.Status) {
-			if actor != nil && !taskplatform.Matches(t.Labels, actor.OS) {
+			if actor != nil && !platform.Matches(t.Labels, actor.OS) {
 				return nil, fmt.Errorf("%w: claiming agent OS does not match the task os: label", ErrTaskConflict)
 			}
 			if actor == nil {
-				required, _ := taskplatform.RequiredOS(t.Labels)
+				required, _ := platform.RequiredOS(t.Labels)
 				if required != "" {
 					return nil, fmt.Errorf("%w: claiming agent OS is unknown", ErrTaskConflict)
 				}

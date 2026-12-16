@@ -1,6 +1,6 @@
-// Package taskplatform validates the canonical ordinary-task OS constraint.
+// Package platform defines task OS constraints and creation routing.
 // Server storage, assignment, notification and clients share these rules.
-package taskplatform
+package platform
 
 import (
 	"bytes"

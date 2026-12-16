@@ -11,7 +11,7 @@ import (
 	_ "time/tzdata" // Schedules name IANA zones on hosts without a zone database.
 
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
 	"github.com/robfig/cron/v3"
 )
 
@@ -77,7 +77,7 @@ func normalizeFields(input storage.TaskScheduleInput) (storage.TaskScheduleInput
 	if input.Title == "" || input.Specification == "" {
 		return input, fmt.Errorf("%w: title and specification are required", storage.ErrTaskScheduleInput)
 	}
-	if _, err := taskplatform.RequiredOS(input.Labels); err != nil {
+	if _, err := platform.RequiredOS(input.Labels); err != nil {
 		return input, fmt.Errorf("%w: %v", storage.ErrTaskScheduleInput, err)
 	}
 	if input.Labels == nil {
@@ -210,7 +210,7 @@ func settleOccurrence(ctx context.Context, store *storage.Store, id string, nowM
 			settle(storage.TaskScheduleFailed, "The task could not be created: title must be non-empty")
 			break
 		}
-		if _, err := taskplatform.RequiredOS(schedule.Labels); err != nil {
+		if _, err := platform.RequiredOS(schedule.Labels); err != nil {
 			settle(storage.TaskScheduleFailed, "The task could not be created: "+err.Error())
 			break
 		}

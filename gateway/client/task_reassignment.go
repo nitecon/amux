@@ -12,7 +12,7 @@ import (
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
 )
 
 // ReassignTask transfers an ordinary active task to one live execution bound
@@ -42,7 +42,7 @@ func (c *Client) ReassignTask(ctx context.Context, project, id, recipient string
 	if current.Task.OwnerOrigin == nil || *current.Task.OwnerOrigin != actor {
 		return nil, fmt.Errorf("only the exact owning agent may reassign this task")
 	}
-	requiredOS, err := taskplatform.RequiredOS(current.Task.Labels)
+	requiredOS, err := platform.RequiredOS(current.Task.Labels)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +101,7 @@ func (c *Client) AssignTask(ctx context.Context, project, id string, target stor
 	if detail.Task.Status != "todo" && !storage.IsActiveTaskStatus(detail.Task.Status) {
 		return nil, fmt.Errorf("only active tasks can be assigned")
 	}
-	requiredOS, err := taskplatform.RequiredOS(detail.Task.Labels)
+	requiredOS, err := platform.RequiredOS(detail.Task.Labels)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +170,7 @@ func validateTaskAssignmentReceipt(raw json.RawMessage, project, id string, targ
 	if json.Unmarshal(ack.Routing, &routing) != nil || routing.Mode != "session" || routing.Target != target {
 		return nil, fmt.Errorf("%s receipt did not confirm exact target routing; inspect the task before retrying", operation)
 	}
-	gotOS, err := taskplatform.RequiredOS(ack.Labels)
+	gotOS, err := platform.RequiredOS(ack.Labels)
 	if err != nil || gotOS != requiredOS {
 		return nil, fmt.Errorf("%s receipt changed the task OS requirement; inspect the task before retrying", operation)
 	}

@@ -11,7 +11,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
 )
 
 type taskAssignmentDraft struct {
@@ -220,7 +220,7 @@ func (a *taskAssignment) refreshWidgets() {
 	choices := make(map[string]storage.RegisteredTargetIdentity)
 	labels := make([]string, 0, len(d.targets))
 	now := time.Now().UnixMilli()
-	requiredOS, osErr := taskplatform.RequiredOS(d.task.Labels)
+	requiredOS, osErr := platform.RequiredOS(d.task.Labels)
 	for _, entry := range d.targets {
 		if entry.ExpiresAt <= now || entry.SeenAt <= 0 || entry.ExpiresAt <= entry.SeenAt || osErr != nil || (requiredOS != "" && entry.Target.Origin.OS != requiredOS) {
 			continue
@@ -411,7 +411,7 @@ func (a *taskAssignment) changeRequester(target *storage.RegisteredTargetIdentit
 		d.operationKind = assignmentOperationClearWatch
 	} else {
 		now := time.Now().UnixMilli()
-		requiredOS, osErr := taskplatform.RequiredOS(d.task.Labels)
+		requiredOS, osErr := platform.RequiredOS(d.task.Labels)
 		available := false
 		for _, entry := range d.targets {
 			if entry.Target == *target && entry.SeenAt > 0 && entry.ExpiresAt > now && entry.ExpiresAt > entry.SeenAt && osErr == nil && (requiredOS == "" || target.Origin.OS == requiredOS) {
@@ -612,7 +612,7 @@ func (a *taskAssignment) submit() {
 	}
 	selected := *d.selected
 	now := time.Now().UnixMilli()
-	requiredOS, osErr := taskplatform.RequiredOS(d.task.Labels)
+	requiredOS, osErr := platform.RequiredOS(d.task.Labels)
 	exact := false
 	for _, entry := range d.targets {
 		if entry.Target == selected && entry.SeenAt > 0 && entry.ExpiresAt > now && entry.ExpiresAt > entry.SeenAt && osErr == nil && (requiredOS == "" || entry.Target.Origin.OS == requiredOS) {

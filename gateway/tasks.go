@@ -13,7 +13,7 @@ import (
 	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
 )
 
 const specificationHint = "If this is a complex task, make sure it has a proper specification so another agent can pick up the work if you drop it."
@@ -185,7 +185,7 @@ func (a *Gateway) createTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "title must be non-empty")
 		return
 	}
-	if _, err := taskplatform.RequiredOS(req.Labels); err != nil {
+	if _, err := platform.RequiredOS(req.Labels); err != nil {
 		writeError(w, 400, err.Error())
 		return
 	}

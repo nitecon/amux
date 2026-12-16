@@ -11,7 +11,7 @@ import (
 
 	"github.com/nitecon/amux/fism"
 	"github.com/nitecon/amux/identity/agent"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
 )
 
 // migrateAssignments adds the exact-session suppression recorded when an
@@ -385,7 +385,7 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	if task.Goal != nil && (candidate.presence.Goal == nil || *candidate.presence.Goal != *task.Goal) {
 		return false, nil
 	}
-	if !taskplatform.Matches(task.Labels, candidate.origin.OS) {
+	if !platform.Matches(task.Labels, candidate.origin.OS) {
 		return false, nil
 	}
 	if err := ensureReviewer(ctx, q, &task, &candidate.origin); err != nil {

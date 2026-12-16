@@ -11,7 +11,7 @@ import (
 	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
 )
 
 func ensureTaskNotManagedDispatch(ctx context.Context, q queryer, taskID string) error {
@@ -45,7 +45,7 @@ func resumeTaskOnUserComment(ctx context.Context, tx *sql.Tx, task *Task) error 
 		if err != nil {
 			return err
 		}
-		osName, err := taskplatform.RequiredOS(task.Labels)
+		osName, err := platform.RequiredOS(task.Labels)
 		if err != nil {
 			return err
 		}
@@ -184,7 +184,7 @@ func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent
 				return fmt.Errorf("%w: recipient is not idle and eligible to adopt the task", ErrTaskConflict)
 			}
 		}
-		requiredOS, err := taskplatform.RequiredOS(task.Labels)
+		requiredOS, err := platform.RequiredOS(task.Labels)
 		if err != nil {
 			return fmt.Errorf("%w: invalid task OS labels: %v", ErrTaskConflict, err)
 		}

@@ -55,8 +55,6 @@
 !gateway/client/*.go
 !storage
 !storage/*.go
-!taskplatform
-!taskplatform/*.go
 !worker
 !worker/*.go
 
@@ -93,6 +91,8 @@ bin/
 !wsock
 !wsock/*.go
 !tasks
+!tasks/platform
+!tasks/platform/*.go
 !tasks/submission
 !tasks/submission/*.go
 !tasks/schedule

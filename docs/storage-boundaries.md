@@ -7,7 +7,7 @@ guarded by the state or revision used to make the decision.
 
 ## Task writes
 
-- [Creation routing](../taskplatform/creation.go) selects the route and owner.
+- [Creation routing](../tasks/platform/creation.go) selects the route and owner.
   [The storage adapter](../storage/task_create_routing.go) supplies checks from
   the write transaction. The shared task writer still validates registered
   target state and coordinates task creation, parent links, and audit comments.

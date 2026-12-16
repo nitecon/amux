@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/identity/agent"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
 )
 
 // ErrTaskMetadataInput identifies malformed metadata at the request boundary.
@@ -65,7 +65,7 @@ func ValidateTaskMetadata(m TaskMetadataUpdate) error {
 	if m.Labels != nil && !bytes.Equal(bytes.TrimSpace(m.Labels), []byte("null")) {
 		wrapped := append([]byte(`{"labels":`), m.Labels...)
 		wrapped = append(wrapped, '}')
-		if _, err := taskplatform.ParseLabels(wrapped); err != nil {
+		if _, err := platform.ParseLabels(wrapped); err != nil {
 			return fmt.Errorf("%w: %v", ErrTaskMetadataInput, err)
 		}
 	}
@@ -132,7 +132,7 @@ func applyTaskMetadata(ctx context.Context, tx *sql.Tx, current *Task, update Ta
 	if labelsChanged {
 		wrapped := append([]byte(`{"labels":`), update.Labels...)
 		wrapped = append(wrapped, '}')
-		labels, err = taskplatform.ParseLabels(wrapped)
+		labels, err = platform.ParseLabels(wrapped)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrTaskMetadataInput, err)
 		}
@@ -143,10 +143,10 @@ func applyTaskMetadata(ctx context.Context, tx *sql.Tx, current *Task, update Ta
 			return nil, fmt.Errorf("%w: only a user may clear the review finding hold", ErrTaskConflict)
 		}
 	}
-	currentOS, _ := taskplatform.RequiredOS(current.Labels) // legacy invalid labels are tolerated.
+	currentOS, _ := platform.RequiredOS(current.Labels) // legacy invalid labels are tolerated.
 	nextOS := currentOS
 	if labelsChanged {
-		nextOS, err = taskplatform.RequiredOS(labels)
+		nextOS, err = platform.RequiredOS(labels)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrTaskMetadataInput, err)
 		}

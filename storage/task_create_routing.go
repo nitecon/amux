@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/identity/agent"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
 )
 
 // TaskRouting selects how newly created work is exposed to agents. A session
@@ -39,15 +39,15 @@ func taskCreationRouting(ctx context.Context, tx queryer, project *Project, cano
 			return err
 		}
 	}
-	mode, owner, err := taskplatform.ResolveCreationRoute(requestedMode, requiredOS, actor, project.Kind, project.CanonicalRemote != nil, readTarget, checkRemote)
+	mode, owner, err := platform.ResolveCreationRoute(requestedMode, requiredOS, actor, project.Kind, project.CanonicalRemote != nil, readTarget, checkRemote)
 	if err != nil {
-		var input *taskplatform.CreationRouteInputError
+		var input *platform.CreationRouteInputError
 		switch {
 		case errors.As(err, &input):
 			return nil, nil, fmt.Errorf("%w: %s", ErrTaskMetadataInput, input)
-		case errors.Is(err, taskplatform.ErrCreationTargetOS):
+		case errors.Is(err, platform.ErrCreationTargetOS):
 			return nil, nil, fmt.Errorf("%w: %s", ErrTaskConflict, err)
-		case errors.Is(err, taskplatform.ErrCreationRemoteRequired):
+		case errors.Is(err, platform.ErrCreationRemoteRequired):
 			return nil, nil, ErrTargetBinding
 		default:
 			return nil, nil, err

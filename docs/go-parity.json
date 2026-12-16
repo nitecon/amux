@@ -1357,7 +1357,7 @@
       "line": 80,
       "test": "explicit_requirements_fail_closed_and_retagging_preserves_other_labels",
       "status": "ported",
-      "go_test": "taskplatform/platform_test.go::TestRequiredOS,TestLabelsWithOS,TestJSONLabelsFailClosed",
+      "go_test": "tasks/platform/platform_test.go::TestRequiredOS,TestLabelsWithOS,TestJSONLabelsFailClosed",
       "disposition": "Client label validation and retagging semantics covered, including malformed JSON. Separate server assignment/notifier consistency test remains pending."
     },
     {
@@ -5829,7 +5829,7 @@
       "line": 4532,
       "test": "ordinary_task_os_labels_gate_creation_claims_assignment_and_set_os",
       "status": "partial",
-      "go_test": "taskplatform/platform_test.go;storage/assignment_test.go;storage/task_metadata_test.go;gateway/task_metadata_test.go::TestTaskMetadataReviewLabelsAndOSChangesRemainGuarded",
+      "go_test": "tasks/platform/platform_test.go;storage/assignment_test.go;storage/task_metadata_test.go;gateway/task_metadata_test.go::TestTaskMetadataReviewLabelsAndOSChangesRemainGuarded",
       "disposition": "Native label validation, claim/assignment and metadata OS changes are guarded; incompatible owner is released and routing reset. Full legacy CLI/set-os/dispatch parity remains pending."
     },
     {

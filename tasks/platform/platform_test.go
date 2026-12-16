@@ -1,4 +1,4 @@
-package taskplatform
+package platform
 
 import (
 	"reflect"

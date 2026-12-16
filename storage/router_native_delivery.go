@@ -14,7 +14,7 @@ import (
 	"github.com/nitecon/amux/eventbus"
 	"github.com/nitecon/amux/fism"
 	"github.com/nitecon/amux/identity/agent"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
 )
 
 const nativeDeliveryMaxAgeMS int64 = 5 * 60_000
@@ -552,7 +552,7 @@ func capturedRequesterResult(notice nativeNotice, identity nativeNoticeIdentity)
 
 func currentTaskRequesterMatches(task *Task, identity nativeNoticeIdentity, captured RegisteredTargetIdentity) bool {
 	if task == nil || task.ProjectIdent != identity.project || task.ID != identity.taskID || captured.Origin != identity.receiver.origin() ||
-		identity.receiver.Generation == nil || captured.Generation != *identity.receiver.Generation || !taskplatform.Matches(task.Labels, identity.receiver.OS) {
+		identity.receiver.Generation == nil || captured.Generation != *identity.receiver.Generation || !platform.Matches(task.Labels, identity.receiver.OS) {
 		return false
 	}
 	if task.Goal != nil && (identity.receiver.Goal == nil || *task.Goal != *identity.receiver.Goal) {

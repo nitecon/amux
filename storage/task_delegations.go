@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
 )
 
 // TaskDelegation is the durable link between a source tracking task and its
@@ -136,7 +136,7 @@ func (s *Store) DelegateTask(ctx context.Context, input TaskDelegationInput, ori
 			return nil, fmt.Errorf("%w: description and specification are limited to 64 KiB", ErrTaskDelegation)
 		}
 	}
-	if _, err := taskplatform.RequiredOS(input.Labels); err != nil {
+	if _, err := platform.RequiredOS(input.Labels); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrTaskDelegation, err)
 	}
 	if input.Hostname != nil {
@@ -399,7 +399,7 @@ func applyDelegationContractMetadata(ctx context.Context, tx *sql.Tx, current *T
 		}
 	}
 
-	currentOS, _ := taskplatform.RequiredOS(current.Labels)
+	currentOS, _ := platform.RequiredOS(current.Labels)
 	nextOS := currentOS
 	if metadata.Labels != nil {
 		if err := ValidateTaskMetadata(metadata); err != nil {
@@ -409,7 +409,7 @@ func applyDelegationContractMetadata(ctx context.Context, tx *sql.Tx, current *T
 		if err := json.Unmarshal(metadata.Labels, &labels); err != nil {
 			return nil, fmt.Errorf("%w: labels must be an array of strings", ErrTaskMetadataInput)
 		}
-		nextOS, _ = taskplatform.RequiredOS(labels)
+		nextOS, _ = platform.RequiredOS(labels)
 	}
 	if currentOS != nextOS && ((current.OwnerOrigin == nil && (current.OwnerAgentID != nil || IsActiveTaskStatus(current.Status))) || (current.OwnerOrigin != nil && (actor == nil || actor.SessionID != current.OwnerOrigin.SessionID || actor.InstanceID != current.OwnerOrigin.InstanceID))) {
 		return nil, ErrTaskOwnership
@@ -425,7 +425,7 @@ func validateTaskRequester(ctx context.Context, q queryer, project string, label
 	if err != nil {
 		return err
 	}
-	if taskOS, _ := taskplatform.RequiredOS(labels); taskOS != "" && taskOS != origin.OS {
+	if taskOS, _ := platform.RequiredOS(labels); taskOS != "" && taskOS != origin.OS {
 		return fmt.Errorf("%w: requester OS does not match task labels", ErrTaskConflict)
 	}
 	return nil
@@ -481,7 +481,7 @@ func insertDelegationTask(ctx context.Context, tx *sql.Tx, id, project, title st
 		labels = string(encoded)
 	}
 	var ownerID, ownerJSON, requesterJSON any
-	if source && owner != nil && taskplatform.Matches(input.Labels, owner.OS) {
+	if source && owner != nil && platform.Matches(input.Labels, owner.OS) {
 		ownerID = owner.SessionID
 		encoded, err := json.Marshal(owner)
 		if err != nil {
