@@ -4,6 +4,17 @@ Use the complete portable bundle from [GitHub Releases](https://github.com/nitec
 Keep the bundled files together. On Apple Silicon, move the whole `amux.app`
 and keep its parent directory writable.
 
+## First upgrade to a helper-free release
+
+If your installed release includes the separate `agent-tools` and `memory`
+executables, close the desktop and stop its local client. Download and verify
+the complete new bundle from GitHub Releases, then extract it into a fresh
+directory or replace the macOS app bundle. Launch Amux from the new installation.
+Keep your existing client configuration and gateway data in their current
+locations. The updater in the older release requires both helper executables,
+so this first upgrade is manual. Later helper-free releases support automatic
+updates.
+
 If you are upgrading an existing gateway and its clients, follow the
 [deployment upgrade steps](../deploy/README.md#upgrade-an-existing-deployment)
 before opening the old database with the new server. A portable bundle update
@@ -18,7 +29,7 @@ platform, installs it, and restarts automatically.
 
 The installation directory must be writable by your user and hold the bundle's
 own files. If it is not, for example a root-owned copy in `/usr/local/bin` or
-bundled tools replaced by links, amux reports the reason and keeps running
+launchers replaced by links, amux reports the reason and keeps running
 without changing anything. If your user cannot write to the directory, give your
 user write access on Windows or make your user its owner with `chown` on Linux
 and macOS. You can also move amux to a directory you own, then update again.
@@ -45,10 +56,6 @@ release into `/opt/amux` owned by your user, links `amux` and `amux-desktop`
 into `/usr/local/bin`, points the `amux-server` and `amux-client` systemd units
 at `/usr/local/bin/amux`, restarts the units that were running, and removes an
 older `~/amux` install and its `~/.local/bin/amux` link.
-
-If you are still running the previous desktop, use its update bell, choose
-**Update now**, then choose **Restart amux**. The first release built from the
-rebuild uses the same public release channel and package layout.
 
 Use `amux update` from a portable installation after closing the desktop and
 any local client process. The update subprocess installs the verified bundle
@@ -77,7 +84,7 @@ Each stable tag publishes these assets together after all three platform jobs pa
 To import pre-v0.12 transcripts, run `amux migrate conversations` on the
 host holding the gateway database. See the [cutover procedure](../deploy/README.md#release-b-transcript-cutover).
 
-Linux and Windows bundles contain the CLI, desktop, bundled tools, model
+Linux and Windows bundles contain the CLI, desktop, model
 catalog and build metadata at the archive root. On macOS they are inside
 `amux.app`, which is sealed with an ad-hoc code signature. The updater verifies
 the download and package integrity before replacing the installation.

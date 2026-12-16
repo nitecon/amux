@@ -66,9 +66,9 @@ func seal(dir, target string, p platform, tag, revision string, candidate bool, 
 
 func addBuildMetadata(files map[string][]byte, target string, p platform, tag, revision string, candidate bool) error {
 	names := p.binaries()
-	cli, gui, tools, memory := names[0], names[1], names[2], names[3]
+	cli, gui := names[0], names[1]
 	build := update.Build{Revision: revision, Version: strings.TrimPrefix(tag, "v"), Tag: tag, Target: target, GoOS: p.os, GoArch: p.arch, GUIBinary: gui,
-		BinarySHA256: digest(files[cli]), GUIBinarySHA256: digest(files[gui]), BundledSHA256: map[string]string{tools: digest(files[tools]), memory: digest(files[memory])}, ModelCatalogSHA256: digest(files["models.json"]), CandidateOnly: candidate}
+		BinarySHA256: digest(files[cli]), GUIBinarySHA256: digest(files[gui]), ModelCatalogSHA256: digest(files["models.json"]), CandidateOnly: candidate}
 	if p.os == "darwin" {
 		// Signing the app replaces the desktop binary's signature. The app
 		// signature protects the desktop binary and its bundle metadata.

@@ -13,14 +13,12 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/nitecon/amux/bundledtools"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/storage"
 )
 
 // This opt-in check uses the checksum-verified release artifacts fetched by
-// scripts/fetch_bundled_tools.py. Synthetic runners cannot prove CLI version
-// compatibility, and ordinary test runs must not execute installed tools.
+// amux-release tools. Ordinary test runs do not execute installed tools.
 func TestPinnedBundledToolCommandsAndOptionsExist(t *testing.T) {
 	directory := pinnedBundleContractDirectory(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -28,7 +26,7 @@ func TestPinnedBundledToolCommandsAndOptionsExist(t *testing.T) {
 	home := t.TempDir()
 	for _, tool := range bundledToolCatalog {
 		t.Run(tool.Name, func(t *testing.T) {
-			binary := bundledtools.FileName(tool.Binary)
+			binary := bundledToolFileName(tool.Binary)
 			command := exec.CommandContext(ctx, filepath.Join(directory, binary), append(append([]string(nil), tool.Command...), "--help")...)
 			command.Dir = home
 			command.Env = pinnedBundleContractEnvironment(home)
@@ -78,7 +76,7 @@ func TestPinnedMemoryContextOptionsExist(t *testing.T) {
 	if spec.Binary == "" || len(spec.Command) == 0 {
 		t.Fatal("memory_context has no pinned command contract")
 	}
-	command := exec.CommandContext(ctx, filepath.Join(directory, bundledtools.FileName(spec.Binary)), append(append([]string(nil), spec.Command...), "--help")...)
+	command := exec.CommandContext(ctx, filepath.Join(directory, bundledToolFileName(spec.Binary)), append(append([]string(nil), spec.Command...), "--help")...)
 	command.Dir = home
 	command.Env = pinnedBundleContractEnvironment(home)
 	output, err := command.CombinedOutput()

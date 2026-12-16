@@ -24,7 +24,7 @@ var platforms = map[string]platform{
 }
 
 func (p platform) binaries() []string {
-	return []string{"amux" + p.suffix, "amux-desktop" + p.suffix, "agent-tools" + p.suffix, "memory" + p.suffix}
+	return []string{"amux" + p.suffix, "amux-desktop" + p.suffix}
 }
 
 func (p platform) archiveExtension() string {
@@ -55,7 +55,7 @@ func run(args []string) error {
 			return cli.ShowRootCommandHelp(cmd)
 		},
 		Commands: []*cli.Command{
-			releaseCommand("tools", "Fetch bundled tools", nil, func(cmd *cli.Command, p platform) error {
+			releaseCommand("tools", "Fetch pinned parity-test tools", nil, func(cmd *cli.Command, p platform) error {
 				return fetchTools(cmd.String("target"), p, cmd.String("output"))
 			}),
 			releaseCommand("package", "Package a release", []cli.Flag{
@@ -73,8 +73,9 @@ func run(args []string) error {
 			releaseCommand("smoke", "Verify a packaged release", []cli.Flag{
 				&cli.StringFlag{Name: "bundle", Usage: "Packaged release"},
 				&cli.StringFlag{Name: "revision", Usage: "Source commit"},
+				&cli.StringFlag{Name: "source-bin", Usage: "Verify the staged upgrade using these source launchers"},
 			}, func(cmd *cli.Command, p platform) error {
-				return smoke(cmd.String("target"), p, cmd.String("output"), cmd.String("bundle"), cmd.String("revision"))
+				return smoke(cmd.String("target"), p, cmd.String("output"), cmd.String("bundle"), cmd.String("revision"), cmd.String("source-bin"))
 			}),
 			{
 				Name:  "check-tag",
@@ -116,7 +117,7 @@ func writeFiles(dir string, files map[string][]byte) error {
 	for name, data := range files {
 		mode := os.FileMode(0644)
 		switch strings.TrimSuffix(filepath.Base(name), ".exe") {
-		case "amux", "amux-desktop", "agent-tools", "memory":
+		case "amux", "amux-desktop":
 			mode = 0755
 		}
 		filename := filepath.Join(dir, name)

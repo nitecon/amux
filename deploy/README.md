@@ -405,11 +405,8 @@ log; each run's work is in its task and conversation transcript.
 
 Both entry points give Codex, Claude, and Antigravity the same project-scoped
 stdio MCP server registered by the local Amux client. Task operations and `submit_work` use the Go gateway.
-The current code navigation and knowledge-graph tools are exposed when
-`agent-tools` is installed, and the memory tools when the `memory` executable
-is installed. Put those executables beside `amux` or set `AMUX_BUNDLED_DIR`.
-Install them on the machine running the agent so reads and searches see that
-machine's checkout.
+The native code navigation and knowledge-graph tools read the checkout on the
+machine running the agent. The native memory tools use the configured gateway.
 
 Keep MCP as the provider-facing interface. The gateway already has tables and
 sync APIs for shared project memory, which makes it the natural home for native

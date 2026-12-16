@@ -34,7 +34,7 @@ func callCodeRefs(ctx context.Context, client tools.IndexGateway, project, direc
 	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}
 }
 
-func callCodeSearch(ctx context.Context, client tools.IndexGateway, project string, runner bundledToolRunner, spec bundledToolSpec, raw json.RawMessage) (storage.ToolResult, error) {
+func callCodeSearch(ctx context.Context, client tools.IndexGateway, project string, directory string, spec bundledToolSpec, raw json.RawMessage) (storage.ToolResult, error) {
 	args, err := toolArguments(spec, raw)
 	if err != nil {
 		return bundledToolError(err.Error()), nil
@@ -50,7 +50,7 @@ func callCodeSearch(ctx context.Context, client tools.IndexGateway, project stri
 			return bundledToolError("search limit must be a nonnegative integer"), nil
 		}
 	}
-	output, err := tools.Search(ctx, client, project, runner.workingDirectory(), args["query"], tools.SearchOptions{Type: kind, Limit: limit})
+	output, err := tools.Search(ctx, client, project, directory, args["query"], tools.SearchOptions{Type: kind, Limit: limit})
 	if err != nil {
 		return bundledToolError(err.Error()), nil
 	}

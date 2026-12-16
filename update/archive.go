@@ -14,13 +14,6 @@ import (
 	"strings"
 )
 
-func bundledToolNames(triple string) []string {
-	if triple == "x86_64-pc-windows-msvc" {
-		return []string{"agent-tools.exe", "memory.exe"}
-	}
-	return []string{"agent-tools", "memory"}
-}
-
 func extractArchive(data []byte, destination, triple string) error {
 	seen := make(map[string]bool)
 	var total int64
@@ -117,9 +110,9 @@ func flatMember(name, triple string) bool {
 	}
 	switch triple {
 	case "x86_64-unknown-linux-gnu":
-		return name == "amux" || name == "amux-desktop" || name == "agent-tools" || name == "memory"
+		return name == "amux" || name == "amux-desktop"
 	case "x86_64-pc-windows-msvc":
-		return name == "amux.exe" || name == "amux-desktop.exe" || name == "agent-tools.exe" || name == "memory.exe"
+		return name == "amux.exe" || name == "amux-desktop.exe"
 	}
 	return false
 }

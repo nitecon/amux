@@ -42,8 +42,6 @@ func (Updater) VerifyApp(app, cli, gui string) error {
 	for _, relative := range []string{
 		filepath.Join("MacOS", cli),
 		filepath.Join("MacOS", gui),
-		filepath.Join("MacOS", "agent-tools"),
-		filepath.Join("MacOS", "memory"),
 		filepath.Join("Resources", "models.json"),
 		filepath.Join("Resources", "BUILD.json"),
 		filepath.Join("Resources", "LICENSE"),

@@ -15,7 +15,6 @@ import (
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/testfixture"
 )
 
 func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
@@ -236,26 +235,5 @@ func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	}
 	if result := call(ca, a, map[string]string{"resource": uri}); !result.IsError {
 		t.Fatalf("wrong repository accepted: %q", codeSymbolText(t, result))
-	}
-}
-
-func TestCodeGraphAuthoredResourceUsesHelper(t *testing.T) {
-	dir := t.TempDir()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	testfixture.CopyExecutable(t, exe, filepath.Join(dir, bundledToolFileName("agent-tools")))
-	marker := filepath.Join(t.TempDir(), "marker.json")
-	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE", "1")
-	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE_MARKER", marker)
-	t.Setenv("AMUX_BUNDLED_RUNNER_FIXTURE_STDOUT", "authored graph")
-	result, err := (bundledToolRunner{OverrideDirectory: dir, Directory: t.TempDir()}).Call(t.Context(), "knowledge_graph", json.RawMessage(`{"resource":"Authored title","depth":"2","direction":"in","limit":"3"}`))
-	if err != nil || result.IsError || len(result.Content) != 1 || result.Content[0].Text != "authored graph" {
-		t.Fatalf("result=%+v err=%v", result, err)
-	}
-	record := readBundledRunnerFixtureRecord(t, marker)
-	if !reflect.DeepEqual(record.Args, []string{"graph", "--depth=2", "--direction=in", "--limit=3", "--", "Authored title"}) {
-		t.Fatalf("args=%q", record.Args)
 	}
 }

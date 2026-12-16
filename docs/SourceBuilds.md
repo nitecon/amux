@@ -9,11 +9,13 @@ make build
 ./bin/amux-desktop
 ```
 
-On Windows, use `bin\amux-desktop.exe`. Keep the desktop next to the CLI and bundled tools.
+On Windows, use `bin\amux-desktop.exe`. Keep the desktop next to the CLI.
 
 - `make cli` builds the display-free CLI for a server or headless worker.
-- `make desktop` builds the GUI and stages the pinned MCP tools on supported release platforms.
-- `make tools` stages the pinned tools for an existing build.
+- `make desktop` builds the GUI and CLI. Both use the same native MCP tools.
+
+Parity tests can fetch the historical executables with
+`go run ./cmd/amux-release tools --target TARGET --output target/bundled`.
 
 ## Cross-build binaries
 

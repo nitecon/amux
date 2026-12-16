@@ -25,18 +25,17 @@ const maxReleaseBody = int64(512 << 20)
 var versionPattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 type Build struct {
-	Revision           string            `json:"revision"`
-	Version            string            `json:"version"`
-	Tag                string            `json:"tag"`
-	Target             string            `json:"target"`
-	GoOS               string            `json:"goos"`
-	GoArch             string            `json:"goarch"`
-	GUIBinary          string            `json:"gui_binary"`
-	BinarySHA256       string            `json:"binary_sha256"`
-	GUIBinarySHA256    string            `json:"gui_binary_sha256"`
-	BundledSHA256      map[string]string `json:"bundled_sha256"`
-	ModelCatalogSHA256 string            `json:"model_catalog_sha256"`
-	CandidateOnly      bool              `json:"candidate_only"`
+	Revision           string `json:"revision"`
+	Version            string `json:"version"`
+	Tag                string `json:"tag"`
+	Target             string `json:"target"`
+	GoOS               string `json:"goos"`
+	GoArch             string `json:"goarch"`
+	GUIBinary          string `json:"gui_binary"`
+	BinarySHA256       string `json:"binary_sha256"`
+	GUIBinarySHA256    string `json:"gui_binary_sha256"`
+	ModelCatalogSHA256 string `json:"model_catalog_sha256"`
+	CandidateOnly      bool   `json:"candidate_only"`
 }
 
 type UpdateInfo struct {
@@ -184,13 +183,6 @@ func verifyInstalled(dir string, build Build, cli, gui string) error {
 	}
 	files := map[string]string{cli: build.BinarySHA256, gui: build.GUIBinarySHA256,
 		"models.json": build.ModelCatalogSHA256}
-	tools := bundledToolNames(triple)
-	if len(build.BundledSHA256) != len(tools) {
-		return errors.New("BUILD.json does not include both bundled tools")
-	}
-	for _, name := range tools {
-		files[name] = build.BundledSHA256[name]
-	}
 	for name, digest := range files {
 		actual, err := fileSHA256(filepath.Join(dir, name))
 		if err != nil || actual != digest {

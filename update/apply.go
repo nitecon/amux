@@ -366,11 +366,7 @@ func CheckInstallable(executable string) error {
 	if _, ok := native.(bundleUpdater); ok {
 		return nil
 	}
-	triple, _, _, _, err := target()
-	if err != nil {
-		return err
-	}
-	for _, name := range installFileNames(triple, localCLI, localGUI) {
+	for _, name := range installFileNames(localCLI, localGUI) {
 		if info, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
 			return fmt.Errorf("installed file %s in %s is not a regular file", name, dir)
 		}
@@ -378,9 +374,8 @@ func CheckInstallable(executable string) error {
 	return nil
 }
 
-func installFileNames(triple, localCLI, localGUI string) []string {
-	files := append([]string{localCLI, localGUI}, bundledToolNames(triple)...)
-	return append(files, "models.json", "LICENSE", "BUILD.json", "SHA256SUMS")
+func installFileNames(localCLI, localGUI string) []string {
+	return []string{localCLI, localGUI, "models.json", "LICENSE", "BUILD.json", "SHA256SUMS"}
 }
 
 func applyStaged(executable, archivePath string) (Build, error) {
@@ -444,7 +439,7 @@ func applyStagedAt(executable, archivePath, cacheRoot string) (Build, error) {
 			return empty, err
 		}
 	}
-	if err := installFiles(dir, stageDir, installFileNames(triple, localCLI, localGUI), func() error { return verifyInstalled(dir, build, localCLI, localGUI) }, os.Rename); err != nil {
+	if err := installFiles(dir, stageDir, installFileNames(localCLI, localGUI), func() error { return verifyInstalled(dir, build, localCLI, localGUI) }, os.Rename); err != nil {
 		return empty, err
 	}
 	return build, nil

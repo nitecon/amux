@@ -69,8 +69,6 @@ bin/
 !auth/authn/*.go
 !auth/authz
 !auth/authz/*.go
-!bundledtools
-!bundledtools/*.go
 !channels
 !channels/*.go
 !chat

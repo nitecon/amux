@@ -135,6 +135,10 @@ relationships and counts before delegating legacy cleanup to its owning project.
 
 ## Milestone 8 — Cutover and release
 
+The first helper-free release requires a [manual upgrade](updates.md#first-upgrade-to-a-helper-free-release)
+from earlier installations. Release CI keeps the pinned helpers in parity-test
+staging and verifies the helper-free release through the packaged MCP and updater.
+
 **Preflight.** YAGNI keeps the agent-facing entry point at `amux` MCP. DRY requires desktop and headless workers to share the same native dispatch. KISS makes the native path the only production path once every preceding parity gate passes.
 
 1. Run the full side-by-side execution matrix for all twelve tools. Keep pinned originals in test staging solely for compatibility checks.

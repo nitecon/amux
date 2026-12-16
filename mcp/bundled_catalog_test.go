@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"encoding/json"
-	"reflect"
 	"testing"
 
 	server "github.com/nitecon/amux/gateway"
@@ -160,58 +159,5 @@ func TestCombinedMCPToolCatalogNamesAreUnique(t *testing.T) {
 			t.Errorf("duplicate MCP tool name %q", tool.Name)
 		}
 		seen[tool.Name] = struct{}{}
-	}
-}
-
-func TestBundledToolArgvOptionsPrecedeSeparatedLiteralPositionals(t *testing.T) {
-	spec := bundledToolSpec{
-		Name: "fixture", Binary: "agent-tools", Command: []string{"example", "read"},
-		Args: []bundledArg{
-			{Name: "file", Required: true},
-			{Name: "lines", Flag: "--lines", Kind: bundledOption},
-		},
-	}
-	got, err := bundledToolArgv(spec, json.RawMessage(`{"file":"-odd file.txt","lines":"1:3"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"example", "read", "--lines=1:3", "--", "-odd file.txt"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("argv = %#v, want %#v", got, want)
-	}
-}
-
-func TestBundledToolArgvMatchesSourceValueAndWordsCoercion(t *testing.T) {
-	spec := bundledToolSpec{Name: "fixture", Command: []string{"get"}, Args: []bundledArg{{Name: "ids", Required: true, Kind: bundledWords}}}
-	got, err := bundledToolArgv(spec, json.RawMessage(`{"ids":"  alpha\t beta  ","ignored":true}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"get", "--", "alpha", "beta"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("words argv = %#v, want %#v", got, want)
-	}
-	spec = bundledToolSpec{Name: "fixture", Command: []string{"search"}, Args: []bundledArg{{Name: "query", Required: true}}}
-	got, err = bundledToolArgv(spec, json.RawMessage(`{"query":{"b": 2, "a": 1}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"search", "--", `{"a":1,"b":2}`}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("JSON value argv = %#v, want %#v", got, want)
-	}
-}
-
-func TestBundledToolArgvOmitsNullOrBlankOptionalAndRejectsMissingRequired(t *testing.T) {
-	spec := bundledToolSpec{Name: "fixture", Command: []string{"search"}, Args: []bundledArg{{Name: "query", Required: true}, {Name: "limit", Flag: "--limit", Kind: bundledOption}}}
-	got, err := bundledToolArgv(spec, json.RawMessage(`{"query":"hello","limit":"  "}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"search", "--", "hello"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("argv = %#v, want %#v", got, want)
-	}
-	for _, raw := range []string{`{}`, `{"query":null}`, `{"query":"  "}`} {
-		if _, err := bundledToolArgv(spec, json.RawMessage(raw)); err == nil {
-			t.Errorf("bundledToolArgv(%s) succeeded, want required argument error", raw)
-		}
 	}
 }
