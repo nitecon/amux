@@ -83,14 +83,15 @@ bin/
 !desktop/*.go
 !desktop/hidewindow
 !desktop/hidewindow/*.go
+!desktop/wizards
+!desktop/wizards/startup
+!desktop/wizards/startup/*.go
 !fism
 !fism/*.go
 !queues
 !queues/*.go
 !wsock
 !wsock/*.go
-!startupguidance
-!startupguidance/*.go
 !tasks
 !tasks/submission
 !tasks/submission/*.go

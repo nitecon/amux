@@ -1981,7 +1981,7 @@
       "line": 5,
       "test": "recall_uses_durable_search_and_hints_only_at_present_capabilities",
       "status": "ported",
-      "go_test": "bundledtools/recall_contract_test.go::TestDurableMemoriesChildProcessContract;amuxruntime/bundled_mcp_process_test.go::TestNativeMCPInitializeUsesMemoryOnlyRecallAndCapabilityHints;startupguidance/guidance_test.go::TestMemoryQueryUsesProjectBasename",
+      "go_test": "bundledtools/recall_contract_test.go::TestDurableMemoriesChildProcessContract;amuxruntime/bundled_mcp_process_test.go::TestNativeMCPInitializeUsesMemoryOnlyRecallAndCapabilityHints;memory/startup_test.go::TestStartupRecallNativeScopeAndLimit",
       "disposition": "Real child-process tests cover durable search argv/cwd/environment, bounded and UTF-8-safe output, failures, blank results and timeout. MCP initialize coverage verifies runtime capability hints (including memory_update), absence of WorkingContext, and literal multiline/CRLF recall after JSON decoding; the focused race check passed (3.678s). The source terminal_text normalization assertion is intentionally superseded by the user's no-terminal/no-injection requirement: preserve recall text verbatim instead of adding a terminal normalizer."
     },
     {

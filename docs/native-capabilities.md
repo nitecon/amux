@@ -331,7 +331,7 @@ Amux already has useful native ownership to reuse:
   identity, project messaging/comms, artifacts, reviews, specifications,
   patterns, checkout management, and work submission should be reused by the
   corresponding adapters, not reimplemented in `tools/`.
-- `worker/` and `startupguidance/` deliver session guidance and recall through
+- `worker/` and `desktop/wizards/startup/` deliver session guidance and recall through
   bundled helper execution. `docs/agent-instructions.md` documents current
   memory and code hints, but does not replace the helper skill/setup workflows.
 - `storage/` contains durable task, artifact, review, specification, pattern,

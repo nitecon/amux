@@ -70,7 +70,7 @@ and `memory/src/setup/{skill,rules,hooks,menu,hook_command}.rs` in the tags.
 
 Amux already registers MCP checkout and filesystem tools, has gateway task and
 pattern APIs, and injects per-session MCP configuration into Claude and Codex
-without installing a personal skill. `startupguidance` builds physical session
+without installing a personal skill. `desktop/wizards/startup` builds physical session
 instructions; Codex preserves configured developer instructions, while other
 MCP startup instructions are suppressed if desktop
 provided guidance. `memory.StartupRecall` owns startup query construction and

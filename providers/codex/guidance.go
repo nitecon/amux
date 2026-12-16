@@ -2,8 +2,8 @@ package codex
 
 import (
 	"context"
+	"github.com/nitecon/amux/desktop/wizards/startup"
 	"github.com/nitecon/amux/memory"
-	"github.com/nitecon/amux/startupguidance"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +20,7 @@ func DeveloperInstructions(ctx context.Context, directory, project string, trans
 	}
 
 	memoryTools := transport != nil && project != ""
-	return startupguidance.ContextForCheckout(directory, startupguidance.Tools{Code: true, Search: true, Memory: memoryTools}, memories)
+	return startup.ContextForCheckout(directory, startup.Tools{Code: true, Search: true, Memory: memoryTools}, memories)
 }
 
 func codexConfigHasDeveloperInstructions(project string) bool {

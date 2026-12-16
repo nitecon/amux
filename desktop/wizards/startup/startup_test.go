@@ -1,4 +1,4 @@
-package startupguidance
+package startup
 
 import (
 	"strings"

@@ -10,13 +10,13 @@ import (
 	"github.com/google/uuid"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nitecon/amux/config"
+	"github.com/nitecon/amux/desktop/wizards/startup"
 	"github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers/process"
-	"github.com/nitecon/amux/startupguidance"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tasks/submission"
 	checkouttools "github.com/nitecon/amux/tools"
@@ -207,7 +207,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	}
 	instructions := mcpStartupInstructionsFor(ctx, origin.Provider, os.Getenv("AMUX_AGENT_PROVIDER"), checkoutDirectory, standalone, tools, recall, project)
 	if !nativeRequested && instructions != "" {
-		instructions = startupguidance.UnboundContext(mcpStartupCapabilities(tools)) + startupguidance.CheckoutInstruction(checkoutDirectory)
+		instructions = startup.UnboundContext(mcpStartupCapabilities(tools)) + startup.CheckoutInstruction(checkoutDirectory)
 	}
 	return toolCatalog{tools: tools, instructions: instructions, call: func(callCtx context.Context, name string, args json.RawMessage) (storage.ToolResult, error) {
 		checkoutDirectory := toolWorkingDirectory(binding.Directory)
@@ -360,13 +360,13 @@ func nativeMCPStartupInstructions(ctx context.Context, checkoutDirectory string,
 	memories := memory.StartupRecall(ctx, recall, project)
 	capabilities := mcpStartupCapabilities(tools)
 	if localConversation {
-		return startupguidance.LocalConversationContext(capabilities, memories) + startupguidance.CheckoutInstruction(checkoutDirectory)
+		return startup.LocalConversationContext(capabilities, memories) + startup.CheckoutInstruction(checkoutDirectory)
 	}
-	return startupguidance.ContextForCheckout(checkoutDirectory, capabilities, memories)
+	return startup.ContextForCheckout(checkoutDirectory, capabilities, memories)
 }
 
-func mcpStartupCapabilities(tools []storage.TaskTool) startupguidance.Tools {
-	capabilities := startupguidance.Tools{}
+func mcpStartupCapabilities(tools []storage.TaskTool) startup.Tools {
+	capabilities := startup.Tools{}
 	memoryTools := 0
 	for _, tool := range tools {
 		capabilities.Code = capabilities.Code || tool.Name == "code_symbols"

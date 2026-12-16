@@ -1,5 +1,5 @@
-// Package startupguidance builds the source-compatible physical startup context.
-package startupguidance
+// Package startup builds the source-compatible physical startup context.
+package startup
 
 import (
 	"context"
