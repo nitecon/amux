@@ -3,6 +3,7 @@ package schedule
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -99,7 +100,38 @@ func Create(ctx context.Context, store *storage.Store, project string, input sto
 }
 
 func SetEnabled(ctx context.Context, store *storage.Store, project, name string, enabled bool, nowMS int64) (*storage.TaskSchedule, error) {
-	return store.SetTaskScheduleEnabled(ctx, project, name, enabled, nowMS, nextOccurrence)
+	tx, err := store.BeginTaskScheduleTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	schedule, err := tx.ScheduleByName(ctx, project, name)
+	if err != nil {
+		return nil, err
+	}
+	if schedule == nil {
+		return nil, storage.ErrTaskScheduleNotFound
+	}
+	if schedule.Enabled == enabled {
+		return schedule, nil
+	}
+	var nextMS *int64
+	if enabled {
+		next, err := nextOccurrence(schedule.Cron, schedule.Timezone, nowMS)
+		if err != nil {
+			return nil, err
+		}
+		value := next.UnixMilli()
+		nextMS = &value
+	}
+	if err := tx.SetEnabled(ctx, schedule.ID, enabled, nowMS, nextMS); err != nil {
+		return nil, err
+	}
+	schedule, err = tx.Schedule(ctx, schedule.ID)
+	if err != nil {
+		return nil, err
+	}
+	return schedule, tx.Commit()
 }
 
 // Runs lists recent occurrences up to the retained history size.
@@ -112,14 +144,51 @@ func Runs(ctx context.Context, store *storage.Store, project, name string, limit
 
 // Reconcile settles due occurrences without replaying a downtime backlog.
 func Reconcile(ctx context.Context, store *storage.Store, nowMS int64) ([]storage.TaskScheduleRun, error) {
-	return store.ReconcileTaskSchedules(ctx, nowMS, settlementBatch, historyLimit, settleOccurrence)
+	ids, err := store.DueTaskScheduleIDs(ctx, nowMS, settlementBatch)
+	if err != nil {
+		return nil, err
+	}
+	var runs []storage.TaskScheduleRun
+	var settleErrors []error
+	for _, id := range ids {
+		run, err := settleOccurrence(ctx, store, id, nowMS)
+		if err != nil {
+			settleErrors = append(settleErrors, fmt.Errorf("settle task schedule %s: %w", id, err))
+			continue
+		}
+		if run != nil {
+			runs = append(runs, *run)
+		}
+	}
+	return runs, errors.Join(settleErrors...)
 }
 
-func settleOccurrence(schedule *storage.TaskSchedule, project *storage.Project, previousStatus string, run *storage.TaskScheduleRun, insert func(storage.TaskInsert) (*storage.Task, error)) (int64, error) {
-	next, err := nextOccurrence(schedule.Cron, schedule.Timezone, run.RecordedAt)
+func settleOccurrence(ctx context.Context, store *storage.Store, id string, nowMS int64) (*storage.TaskScheduleRun, error) {
+	tx, err := store.BeginTaskScheduleTx(ctx)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
+	defer tx.Rollback()
+	schedule, err := tx.Schedule(ctx, id)
+	if err != nil || schedule == nil || !schedule.Enabled || schedule.NextRunAt == nil || *schedule.NextRunAt > nowMS {
+		return nil, err
+	}
+	next, err := nextOccurrence(schedule.Cron, schedule.Timezone, nowMS)
+	if err != nil {
+		return nil, err
+	}
+	project, err := tx.Project(ctx, schedule.ProjectIdent)
+	if err != nil {
+		return nil, err
+	}
+	var previousStatus string
+	if schedule.LastTaskID != nil {
+		previousStatus, err = tx.TaskStatus(ctx, *schedule.LastTaskID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	run := &storage.TaskScheduleRun{ScheduleID: id, ProjectIdent: schedule.ProjectIdent, Name: schedule.Name, ScheduledFor: *schedule.NextRunAt, RecordedAt: nowMS}
 	const grace = 5 * time.Minute
 	stamp := func(ms int64) string { return time.UnixMilli(ms).In(next.Location()).Format(time.RFC3339) }
 	settle := func(outcome, detail string) {
@@ -137,16 +206,42 @@ func settleOccurrence(schedule *storage.TaskSchedule, project *storage.Project, 
 		settle(storage.TaskScheduleSkippedOverlap, fmt.Sprintf("Task %s from the previous run is still %s.", *schedule.LastTaskID, previousStatus))
 	default:
 		details := fmt.Sprintf("%s\n\nschedule: %s\nscheduled_for: %s", schedule.Specification, schedule.Name, stamp(run.ScheduledFor))
-		task, err := insert(storage.TaskInsert{
+		if strings.TrimSpace(schedule.Title) == "" {
+			settle(storage.TaskScheduleFailed, "The task could not be created: title must be non-empty")
+			break
+		}
+		if _, err := taskplatform.RequiredOS(schedule.Labels); err != nil {
+			settle(storage.TaskScheduleFailed, "The task could not be created: "+err.Error())
+			break
+		}
+		task, insertErr, txErr := tx.InsertTask(ctx, storage.TaskInsert{
 			Project: schedule.ProjectIdent, Title: schedule.Title, Reporter: "schedule:" + schedule.Name,
 			Details: &details, Labels: schedule.Labels,
-		})
-		if err != nil {
-			settle(storage.TaskScheduleFailed, "The task could not be created: "+err.Error())
+		}, storage.TaskRouting{Mode: "auto"})
+		if txErr != nil {
+			return nil, txErr
+		}
+		if insertErr != nil {
+			settle(storage.TaskScheduleFailed, "The task could not be created: "+insertErr.Error())
 			break
 		}
 		settle(storage.TaskScheduleStarted, "")
 		run.TaskID, run.TaskStatus = &task.ID, &task.Status
 	}
-	return next.UnixMilli(), nil
+	if err := tx.InsertRun(ctx, *run); err != nil {
+		return nil, err
+	}
+	if err := tx.PruneRuns(ctx, id, historyLimit); err != nil {
+		return nil, err
+	}
+	if err := tx.Advance(ctx, id, next.UnixMilli(), run.TaskID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if run.TaskID != nil {
+		store.NotifyTaskEventChanges()
+	}
+	return run, nil
 }

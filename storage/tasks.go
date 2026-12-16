@@ -306,15 +306,6 @@ func insertTaskRecord(ctx context.Context, tx *sql.Tx, input TaskInsert, actor *
 			return nil, fmt.Errorf("parent %w", ErrTaskNotFound)
 		}
 	}
-	id, err := uuid.NewV7()
-	if err != nil {
-		return nil, err
-	}
-	now := time.Now().UnixMilli()
-	var rank int64
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(rank),0)+1 FROM tasks WHERE project_ident=? AND status='todo'", input.Project).Scan(&rank); err != nil {
-		return nil, err
-	}
 	var ownerID, ownerJSON any
 	if routedOwner != nil {
 		ownerID = routedOwner.SessionID
@@ -324,17 +315,12 @@ func insertTaskRecord(ctx context.Context, tx *sql.Tx, input TaskInsert, actor *
 		}
 		ownerJSON = string(encoded)
 	}
-	var labels any
-	if len(input.Labels) > 0 {
-		encoded, _ := json.Marshal(input.Labels)
-		labels = string(encoded)
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO tasks(id,project_ident,title,description,details,status,rank,labels,hostname,owner_agent_id,owner_origin_json,reporter,created_at,updated_at,task_type,goal,routing_json,requester_json) VALUES(?,?,?,?,?,'todo',?,?,?,?,?,?,?,?,?,?,?,?)`, id.String(), input.Project, input.Title, input.Description, input.Details, rank, labels, input.Hostname, ownerID, ownerJSON, input.Reporter, now, now, taskType, goal, string(routingJSON), requesterJSON)
+	id, err := persistTaskRow(ctx, tx, input, taskType, goal, string(routingJSON), ownerID, ownerJSON, requesterJSON)
 	if err != nil {
 		return nil, err
 	}
 	if parent != nil {
-		if err := attachTaskParent(ctx, tx, parent, id.String()); err != nil {
+		if err := attachTaskParent(ctx, tx, parent, id); err != nil {
 			return nil, err
 		}
 	}
@@ -343,11 +329,33 @@ func insertTaskRecord(ctx context.Context, tx *sql.Tx, input TaskInsert, actor *
 		if actor != nil {
 			authorType = "agent"
 		}
-		if _, err := insertTaskComment(ctx, tx, id.String(), input.Reporter, authorType, "Root task created ("+*input.RootReason+").\n\n"+*input.Details, nil, actor); err != nil {
+		if _, err := insertTaskComment(ctx, tx, id, input.Reporter, authorType, "Root task created ("+*input.RootReason+").\n\n"+*input.Details, nil, actor); err != nil {
 			return nil, err
 		}
 	}
-	return readTask(ctx, tx, input.Project, id.String())
+	return readTask(ctx, tx, input.Project, id)
+}
+
+func persistTaskRow(ctx context.Context, tx *sql.Tx, input TaskInsert, taskType string, goal *string, routingJSON string, ownerID, ownerJSON, requesterJSON any) (string, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return "", err
+	}
+	now := time.Now().UnixMilli()
+	var rank int64
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(rank),0)+1 FROM tasks WHERE project_ident=? AND status='todo'", input.Project).Scan(&rank); err != nil {
+		return "", err
+	}
+	var labels any
+	if len(input.Labels) > 0 {
+		encoded, _ := json.Marshal(input.Labels)
+		labels = string(encoded)
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO tasks(id,project_ident,title,description,details,status,rank,labels,hostname,owner_agent_id,owner_origin_json,reporter,created_at,updated_at,task_type,goal,routing_json,requester_json) VALUES(?,?,?,?,?,'todo',?,?,?,?,?,?,?,?,?,?,?,?)`, id.String(), input.Project, input.Title, input.Description, input.Details, rank, labels, input.Hostname, ownerID, ownerJSON, input.Reporter, now, now, taskType, goal, routingJSON, requesterJSON)
+	if err != nil {
+		return "", err
+	}
+	return id.String(), nil
 }
 
 func hasLabel(labels []string, needle string) bool {

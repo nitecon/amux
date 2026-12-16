@@ -21,7 +21,9 @@ guarded by the state or revision used to make the decision.
   storage call sites so persistence can receive normalized goals.
 - [Schedule settlement](../tasks/schedule/schedule.go) decides whether a run
   is missed, blocked by overlap, blocked by an archived project, or should
-  create a task. Storage commits the task, cursor, and run outcome together.
+  create a task. The scheduler owns the transaction scope and calls
+  transaction-scoped reads and writes. It commits the task, cursor, and run
+  outcome together, then signals task replay consumers if it created a task.
 
 ## Event and security workflows
 

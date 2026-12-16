@@ -92,6 +92,11 @@ func (s *Store) wakeTaskEvents() {
 	_ = s.bus.Publish(eventbus.Event{Topic: eventbus.TaskChanged})
 }
 
+// NotifyTaskEventChanges wakes replay consumers after the caller commits task writes.
+func (s *Store) NotifyTaskEventChanges() {
+	s.wakeTaskEvents()
+}
+
 // AppendTaskEvent persists a snapshot before waking subscribers. Canonical task
 // mutations use SQLite triggers in their own transaction, then wake after commit.
 func (s *Store) AppendTaskEvent(ctx context.Context, event TaskEvent) (int64, error) {
