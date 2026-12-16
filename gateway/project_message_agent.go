@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nitecon/amux/channels"
 	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/social"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -154,7 +154,7 @@ func (a *Gateway) writeAgentProjectMessage(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "channel room creation failed")
 		return
 	}
-	externalID, err := provider.Send(r.Context(), project.RoomID, parentExternalID, channels.OutboundMessage{
+	externalID, err := provider.Send(r.Context(), project.RoomID, parentExternalID, social.OutboundMessage{
 		AgentID: origin.SessionID, Hostname: *hostname, Subject: *subject, Body: bodyText, EventAt: *eventAt,
 	})
 	if err != nil {
@@ -170,7 +170,7 @@ func (a *Gateway) writeAgentProjectMessage(w http.ResponseWriter, r *http.Reques
 	respondAgentProjectMessage(w, message, err)
 }
 
-func (a *Gateway) ensureProjectRoom(ctx context.Context, project *storage.Project, provider channels.Outbound) (*storage.Project, error) {
+func (a *Gateway) ensureProjectRoom(ctx context.Context, project *storage.Project, provider social.Outbound) (*storage.Project, error) {
 	if project.RoomID != "" {
 		return project, nil
 	}

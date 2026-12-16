@@ -1,4 +1,4 @@
-package channels
+package social
 
 import (
 	"bytes"
@@ -46,6 +46,12 @@ type Discord struct {
 	client     *http.Client
 	inbound    discordInboundState
 	runMu      sync.Mutex
+}
+
+func openDiscord(settings AdapterConfig) (Adapter, error) {
+	return NewDiscord(DiscordConfig{
+		Token: settings.Token, GuildID: settings.ServerID, CategoryID: settings.CategoryID,
+	})
 }
 
 // NewDiscord validates configuration without making a provider request.

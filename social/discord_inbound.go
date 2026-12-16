@@ -1,4 +1,4 @@
-package channels
+package social
 
 import (
 	"context"
@@ -12,21 +12,6 @@ import (
 
 	"github.com/rs/zerolog/log"
 )
-
-// InboundMessage is a Discord message adapted for the durable channel event.
-type InboundMessage struct {
-	ID         string
-	Content    string
-	Sender     string
-	AuthorKind string
-}
-
-// InboundEvent identifies the provider room that produced a message.
-type InboundEvent struct {
-	ChannelName string
-	RoomID      string
-	Message     InboundMessage
-}
 
 type discordInboundState struct {
 	mu    sync.Mutex

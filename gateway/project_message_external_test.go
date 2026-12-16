@@ -13,14 +13,14 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/auth/authn"
-	"github.com/nitecon/amux/channels"
+	"github.com/nitecon/amux/social"
 	"github.com/nitecon/amux/storage"
 )
 
 type externalMessageCall struct {
 	room    string
 	parent  *string
-	message channels.OutboundMessage
+	message social.OutboundMessage
 	text    string
 }
 
@@ -41,7 +41,7 @@ func (f *fakeOutbound) EnsureRoom(_ context.Context, project string) (string, er
 	return "room-" + project, nil
 }
 
-func (f *fakeOutbound) Send(_ context.Context, room string, parent *string, message channels.OutboundMessage) (string, error) {
+func (f *fakeOutbound) Send(_ context.Context, room string, parent *string, message social.OutboundMessage) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.structured = append(f.structured, externalMessageCall{room: room, parent: copyExternalID(parent), message: message})
@@ -80,7 +80,7 @@ func (f *fakeOutbound) snapshot() (rooms []string, structured, text []externalMe
 func TestConfiguredExternalProjectMessagesAndLazyAdhocRooms(t *testing.T) {
 	store, _ := taskAPI(t)
 	provider := &fakeOutbound{}
-	handler, err := New(store, "task-key", HandlerConfig{Channels: map[string]channels.Outbound{"external": provider}})
+	handler, err := New(store, "task-key", HandlerConfig{Channels: map[string]social.Outbound{"external": provider}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestConfiguredExternalProjectMessagesAndLazyAdhocRooms(t *testing.T) {
 		t.Fatalf("external nested action receipt=%+v err=%v", deep, err)
 	}
 	_, structured, _ := provider.snapshot()
-	if len(structured) != 3 || structured[0].parent != nil || structured[0].message != (channels.OutboundMessage{AgentID: origin.SessionID, Hostname: "host", Subject: "Root", Body: "root", EventAt: 7}) || structured[1].parent == nil || *structured[1].parent != "provider-1" || structured[2].parent == nil || *structured[2].parent != "provider-2" {
+	if len(structured) != 3 || structured[0].parent != nil || structured[0].message != (social.OutboundMessage{AgentID: origin.SessionID, Hostname: "host", Subject: "Root", Body: "root", EventAt: 7}) || structured[1].parent == nil || *structured[1].parent != "provider-1" || structured[2].parent == nil || *structured[2].parent != "provider-2" {
 		t.Fatalf("structured provider calls=%+v", structured)
 	}
 	thread, err := store.GetProjectMessageThread(context.Background(), "adhoc", root.MessageID)
@@ -168,7 +168,7 @@ func TestConfiguredExternalProjectMessagesAndLazyAdhocRooms(t *testing.T) {
 func TestConfiguredHumanExternalDeliveryStoresBeforeSendAndKeepsFailure(t *testing.T) {
 	store, _ := taskAPI(t)
 	provider := &fakeOutbound{}
-	handler, err := New(store, "task-key", HandlerConfig{Channels: map[string]channels.Outbound{"external": provider}})
+	handler, err := New(store, "task-key", HandlerConfig{Channels: map[string]social.Outbound{"external": provider}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestBrowserSessionHumanMessageUsesDisplayNameAndResolvesAsUsername(t *testi
 		t.Fatal(err)
 	}
 	provider := &fakeOutbound{}
-	handler, err := New(store, browserSessionTestAPIKey, HandlerConfig{Channels: map[string]channels.Outbound{"external": provider}})
+	handler, err := New(store, browserSessionTestAPIKey, HandlerConfig{Channels: map[string]social.Outbound{"external": provider}})
 	if err != nil {
 		t.Fatal(err)
 	}

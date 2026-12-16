@@ -22,9 +22,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/auth/authn"
-	"github.com/nitecon/amux/channels"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/controllers"
+	"github.com/nitecon/amux/social"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -34,7 +34,7 @@ type Gateway struct {
 	store                     *storage.Store
 	secret                    string
 	remote                    *remoteStreamConfig
-	channels                  map[string]channels.Outbound
+	channels                  map[string]social.Outbound
 	artifactAuthEnforced      bool
 	disableArtifactBodySchema bool
 	securityEnrollment        *storage.SecurityEnrollment
@@ -58,7 +58,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // HandlerConfig holds the immutable runtime integrations for a server.
 type HandlerConfig struct {
 	Remote                    *RemoteConfig
-	Channels                  map[string]channels.Outbound
+	Channels                  map[string]social.Outbound
 	ArtifactAuthEnforced      bool
 	DisableArtifactBodySchema bool
 	SecurityEnrollment        *storage.SecurityEnrollment
@@ -117,7 +117,7 @@ func New(store *storage.Store, apiKey string, config HandlerConfig) (*Gateway, e
 		}
 		remote = validated
 	}
-	configuredChannels := make(map[string]channels.Outbound, len(config.Channels))
+	configuredChannels := make(map[string]social.Outbound, len(config.Channels))
 	for name, provider := range config.Channels {
 		if strings.TrimSpace(name) == "" || strings.TrimSpace(name) != name || name == "internal" {
 			return nil, fmt.Errorf("invalid or reserved outbound channel name %q", name)
@@ -323,9 +323,6 @@ func Start(ctx context.Context, stdout, _ io.Writer) error {
 	keyPath := options.KeyPath
 	retentionDays := options.RetentionDays
 	botRetentionDays := options.BotRetentionDays
-	discordTokenEnv := options.DiscordTokenEnv
-	discordGuildID := options.DiscordGuildID
-	discordCategoryID := options.DiscordCategoryID
 	artifactAuthEnforced, err := serverBool(options.ArtifactAuthEnforced, "GATEWAY_ARTIFACT_AUTH_ENFORCED", defaultArtifactAuthEnforced)
 	if err != nil {
 		return err
@@ -355,17 +352,13 @@ func Start(ctx context.Context, stdout, _ io.Writer) error {
 		}
 		apiKey = internalKey.String()
 	}
-	var outbound map[string]channels.Outbound
-	var discord *channels.Discord
-	if discordTokenEnv != "" || discordGuildID != "" || discordCategoryID != "" {
-		configuredDiscord, err := channels.NewDiscord(channels.DiscordConfig{
-			Token: os.Getenv(discordTokenEnv), GuildID: discordGuildID, CategoryID: discordCategoryID,
-		})
-		if err != nil {
-			return fmt.Errorf("configure Discord outbound messaging: %w", err)
-		}
-		discord = configuredDiscord
-		outbound = map[string]channels.Outbound{"discord": discord}
+	adapters, err := social.Configured(options.SocialAdapters())
+	if err != nil {
+		return err
+	}
+	outbound := make(map[string]social.Outbound, len(adapters))
+	for name, adapter := range adapters {
+		outbound[name] = adapter
 	}
 	host, _, _ := net.SplitHostPort(listen)
 	ip := net.ParseIP(host)
@@ -432,8 +425,8 @@ func Start(ctx context.Context, stdout, _ io.Writer) error {
 	if err := store.RecoverTaskConsumers(ctx); err != nil {
 		return err
 	}
-	if discord != nil {
-		if err := registerDiscordRooms(ctx, store, discord); err != nil {
+	for name, adapter := range adapters {
+		if err := registerSocialRooms(ctx, store, name, adapter); err != nil {
 			return err
 		}
 	}
@@ -560,9 +553,9 @@ func Start(ctx context.Context, stdout, _ io.Writer) error {
 			stopRuntime()
 		}()
 	}
-	var ingress *discordIngress
-	if discord != nil {
-		ingress = startDiscordIngress(runtimeCtx, discord, store.AcceptObservation, builtins.Registry())
+	ingresses := make(map[string]*socialIngress, len(adapters))
+	for name, adapter := range adapters {
+		ingresses[name] = startSocialIngress(runtimeCtx, name, adapter, store.AcceptObservation, builtins.Registry())
 	}
 	serveErr := Serve(runtimeCtx, listener, handler, 10*time.Second)
 	stopRuntime()
@@ -571,11 +564,11 @@ func Start(ctx context.Context, stdout, _ io.Writer) error {
 			serveErr = errors.Join(serveErr, fmt.Errorf("serve enrollment discovery: %w", err))
 		}
 	}
-	if ingress != nil {
+	for name, ingress := range ingresses {
 		<-ingress.providerDone
 		sourceErr := <-ingress.sourceDone
 		if sourceErr != nil && !(runtimeCtx.Err() != nil && errors.Is(sourceErr, context.Canceled)) {
-			serveErr = errors.Join(serveErr, fmt.Errorf("persist Discord inbound events: %w", sourceErr))
+			serveErr = errors.Join(serveErr, fmt.Errorf("persist %s inbound events: %w", name, sourceErr))
 		}
 	}
 	routerErr := <-routerDone

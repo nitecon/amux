@@ -67,8 +67,8 @@ bin/
 !auth/authn/*.go
 !auth/authz
 !auth/authz/*.go
-!channels
-!channels/*.go
+!social
+!social/*.go
 !chat
 !chat/*.go
 !client

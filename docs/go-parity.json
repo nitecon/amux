@@ -3677,7 +3677,7 @@
       "line": 493,
       "test": "gateway_authored_filter_only_matches_self",
       "status": "ported",
-      "go_test": "channels/discord_inbound_test.go::TestDiscordGatewayAuthoredFilterMatchesOnlyKnownSelfID",
+      "go_test": "social/discord_inbound_test.go::TestDiscordGatewayAuthoredFilterMatchesOnlyKnownSelfID",
       "disposition": "The native Discord adapter filters only its own message after the gateway identifies the bot's exact user ID; unrelated bot/webhook messages are preserved. Focused adapter coverage is mapped, while the complete gateway protocol/runtime regression remains pending."
     },
     {
@@ -3685,7 +3685,7 @@
       "line": 500,
       "test": "discord_message_content_uses_embed_when_body_is_empty",
       "status": "ported",
-      "go_test": "channels/discord_inbound_test.go::TestDiscordInboundContentUsesEmbedWhenBodyEmpty",
+      "go_test": "social/discord_inbound_test.go::TestDiscordInboundContentUsesEmbedWhenBodyEmpty",
       "disposition": "The native Discord adapter uses embed content when the message body is empty. This source case has focused test evidence and is included in the passing full inbound regression; live provider and platform runtime acceptance are not claimed."
     },
     {
@@ -3693,7 +3693,7 @@
       "line": 519,
       "test": "discord_message_content_preserves_body_and_embed",
       "status": "ported",
-      "go_test": "channels/discord_inbound_test.go::TestDiscordInboundContentPreservesBodyAndEmbed",
+      "go_test": "social/discord_inbound_test.go::TestDiscordInboundContentPreservesBodyAndEmbed",
       "disposition": "The native Discord adapter preserves a nonempty message body together with embed-derived content. This source case has focused test evidence and is included in the passing full inbound regression; live provider and platform runtime acceptance are not claimed."
     },
     {
@@ -5325,7 +5325,7 @@
       "line": 8924,
       "test": "explicit_external_projects_keep_provider_rooms_and_thread_identifiers",
       "status": "ported",
-      "go_test": "gateway/project_message_external_test.go:TestConfiguredExternalProjectMessagesAndLazyAdhocRooms;gateway/discord_outbound_integration_test.go:TestConfiguredDiscordProjectMessagesUseProviderRoomsAndReceipts;gateway/client/project_message_agent_test.go:TestExternalProjectRoomAndOpaqueMessageReceiptsRoundTripThroughServer",
+      "go_test": "gateway/project_message_external_test.go:TestConfiguredExternalProjectMessagesAndLazyAdhocRooms;gateway/social_test.go:TestConfiguredDiscordProjectMessagesUseProviderRoomsAndReceipts;gateway/client/project_message_agent_test.go:TestExternalProjectRoomAndOpaqueMessageReceiptsRoundTripThroughServer",
       "disposition": "Configured external repository registration provisions and persists the room; structured agent root/reply sends retain opaque provider IDs and direct parent IDs, while human nested replies use raw text and the normalized root provider parent. A synthetic Discord HTTP server verifies the concrete adapter end to end. The Go CLI server default remains internal, so external channel selection is explicit in registration/configuration; adhoc projects remain lazy. Focused channels (1.429s), storage (10.232s), server (9.100s), SDK (4.817s) and CLI (2.107s) checks passed. Vet and native/Linux/Windows builds passed. The frozen outbound full race suite passed: storage466.121s, worker46.450s, CLI99.729s, desktop65.296s, SDK32.630s, server88.255s and channels1.360s. No live provider acceptance was performed."
     },
     {
@@ -7188,7 +7188,7 @@
       "gateway/project_message_agent_test.go",
       "gateway/project_message_external_test.go",
       "gateway/project_registration_healing_contract_test.go",
-      "gateway/discord_outbound_integration_test.go",
+      "gateway/social_test.go",
       "gateway/project_message_authoring_test.go",
       "gateway/project_message_threads_test.go",
       "gateway/project_message_list.go",
@@ -7208,8 +7208,8 @@
       "gateway/client/project_message_tool_test.go",
       "gateway/client/task_tool_result_test.go",
       "gateway/client/inline_message_contract_test.go",
-      "channels/outbound.go",
-      "channels/discord.go",
+      "social/social.go",
+      "social/discord.go",
       "plugins/project_inbox_test.go",
       "worker/project_inbox_integration_test.go",
       "worker/native_tools_test.go",

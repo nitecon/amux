@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/channels"
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/fism"
+	"github.com/nitecon/amux/social"
 )
 
 type inboundSourceFaultEmitter struct {
@@ -54,7 +54,7 @@ func TestInboundSourceStartupBacklogSurvivesPersistenceFailureAndLostCommitAck(t
 		t.Fatal(err)
 	}
 	emitter := &inboundSourceFaultEmitter{Store: store, failed: make(chan string, 1)}
-	input := make(chan channels.InboundEvent, 256)
+	input := make(chan social.InboundEvent, 256)
 	sourceDone := make(chan error, 1)
 	sourceStopped := make(chan struct{})
 	go func() {
@@ -69,7 +69,7 @@ func TestInboundSourceStartupBacklogSurvivesPersistenceFailureAndLostCommitAck(t
 			select {
 			case <-ctx.Done():
 				return
-			case input <- channels.InboundEvent{ChannelName: "discord", RoomID: "room", Message: channels.InboundMessage{
+			case input <- social.InboundEvent{ChannelName: "discord", RoomID: "room", Message: social.InboundMessage{
 				ID: fmt.Sprintf("%03d", i), Content: "hello", AuthorKind: "human",
 			}}:
 			}
