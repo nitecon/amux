@@ -7,7 +7,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
-	"github.com/nitecon/amux/clientcontrol"
+	"github.com/nitecon/amux/client/control"
 )
 
 func (b *Browser) confirmDeleteProject(project string) {
@@ -52,7 +52,7 @@ func (b *Browser) deleteProject(project, confirmation string) {
 	b.launchWithTimeout(0, func(ctx context.Context) {
 		err := b.client.DeleteProject(ctx, project, confirmation)
 		if err == nil && b.clientConfigPath != "" {
-			_ = b.updateClientCheckout(ctx, clientcontrol.CheckoutChange{Project: project})
+			_ = b.updateClientCheckout(ctx, control.CheckoutChange{Project: project})
 		}
 		b.dispatch(func() {
 			if ctx.Err() != nil {

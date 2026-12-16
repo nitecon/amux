@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/clientcontrol"
+	"github.com/nitecon/amux/client/control"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
@@ -69,7 +69,7 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 	if err != nil {
 		return err
 	}
-	build, err := clientcontrol.ExecutableDigest(executable)
+	build, err := control.ExecutableDigest(executable)
 	if err != nil {
 		return fmt.Errorf("identify running client binary: %w", err)
 	}
@@ -136,10 +136,10 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 	defer stopSignals()
 	capabilityKnown := false
 	type workspaceSnapshot struct {
-		clientcontrol.Workspace
+		control.Workspace
 		providers []string
 	}
-	executionCheckout := func(workspace clientcontrol.Workspace, project string) string {
+	executionCheckout := func(workspace control.Workspace, project string) string {
 		if workspace.ExcludedProjects[project] {
 			return ""
 		}
@@ -154,7 +154,7 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 		}
 	}
 	publishWorkspace := func(settings config.Client) {
-		currentWorkspace.Store(workspaceSnapshot{clientcontrol.Workspace{
+		currentWorkspace.Store(workspaceSnapshot{control.Workspace{
 			ProjectsDirectory: settings.ProjectsDirectory, Projects: bindings, ExcludedProjects: settings.ExcludedProjects,
 		}, settings.Providers})
 		wakeFleet()
@@ -177,7 +177,9 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 		}()
 		defer func() { stopFleet(); <-fleetDone }()
 	}
-	stopControl, err := serveClientControl(path, client.Endpoint(), build, reloads, ctx.Done(), func(mux *http.ServeMux) func() {
+	stopControl, err := control.Serve(path, client.Endpoint(), build, func(requestCtx context.Context, change *control.CheckoutChange) (string, error) {
+		return submitClientReload(requestCtx, reloads, ctx.Done(), change)
+	}, func(mux *http.ServeMux) {
 		mux.Handle("POST /checkout", configuredCheckoutHandler(client, reloads, ctx.Done(), func() string {
 			return currentWorkspace.Load().(workspaceSnapshot).Workspace.ProjectsDirectory
 		}))
@@ -192,7 +194,6 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 			_ = http.NewResponseController(w).Flush()
 			cancel()
 		})
-		return nil
 	})
 	if err != nil {
 		return err
@@ -321,7 +322,7 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 		return fmt.Sprintf("Applied %d project bindings; draining [%s]; failures [%s].", len(bindings), strings.Join(draining, ", "), strings.Join(failures, "; "))
 	}
 
-	reload := func(change *clientcontrol.CheckoutChange) string {
+	reload := func(change *control.CheckoutChange) string {
 		settings := config.Get()
 		checkReload := func(candidate config.Client) error {
 			if candidate.EnrolledProfile != settings.EnrolledProfile || candidate.GatewayEndpoint != settings.GatewayEndpoint ||

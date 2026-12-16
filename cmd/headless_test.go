@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/clientcontrol"
+	"github.com/nitecon/amux/client/control"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/storage"
@@ -90,14 +90,14 @@ func TestHeadlessProcessUsesGatewayWithoutDesktop(t *testing.T) {
 			t.Fatalf("client did not send %s\n%s", request.path, &output)
 		}
 	}
-	status, err := clientcontrol.Request(ctx, configPath, http.MethodGet, "/status", nil)
+	status, err := control.Request(ctx, configPath, http.MethodGet, "/status", nil)
 	if err != nil || string(bytes.TrimSpace(status)) != server.URL {
 		t.Fatalf("status = %q, %v, want %q", status, err, server.URL)
 	}
 	if _, err := os.Stat(state); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := clientcontrol.Request(ctx, configPath, http.MethodPost, "/shutdown", nil); err != nil {
+	if _, err := control.Request(ctx, configPath, http.MethodPost, "/shutdown", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil {

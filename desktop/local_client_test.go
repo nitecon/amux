@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/clientcontrol"
+	"github.com/nitecon/amux/client/control"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/desktop/hud"
 	server "github.com/nitecon/amux/gateway"
@@ -96,7 +96,7 @@ func TestAttachReusesRunningClient(t *testing.T) {
 	if err := os.WriteFile(cli, []byte("companion build"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	digest, err := clientcontrol.ExecutableDigest(cli)
+	digest, err := control.ExecutableDigest(cli)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestAttachReusesRunningClient(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/status":
 			if !outdated.Load() {
-				w.Header().Set(clientcontrol.BuildHeader, digest)
+				w.Header().Set(control.BuildHeader, digest)
 			}
 			fmt.Fprintln(w, endpoint)
 		case r.Method == http.MethodPost && r.URL.Path == "/shutdown":

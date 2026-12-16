@@ -14,7 +14,7 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
-	"github.com/nitecon/amux/clientcontrol"
+	"github.com/nitecon/amux/client/control"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 )
@@ -133,7 +133,7 @@ func (b *Browser) saveProjectsDirectory(value string) error {
 	if b.clientConfigPath != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), browserRequestTimeout)
 		defer cancel()
-		if err := b.updateClientCheckout(ctx, clientcontrol.CheckoutChange{ProjectsDirectory: &value}); err != nil {
+		if err := b.updateClientCheckout(ctx, control.CheckoutChange{ProjectsDirectory: &value}); err != nil {
 			return err
 		}
 	}
@@ -169,10 +169,10 @@ func (b *Browser) scanProjectCheckouts() {
 	}
 	b.launch(func(ctx context.Context) {
 		var found []projectid.LocalCheckout
-		var workspace clientcontrol.Workspace
+		var workspace control.Workspace
 		if managed {
 			var err error
-			workspace, err = clientcontrol.LoadWorkspace(ctx, b.clientConfigPath)
+			workspace, err = control.LoadWorkspace(ctx, b.clientConfigPath)
 			if err != nil {
 				return
 			}
@@ -195,7 +195,7 @@ func (b *Browser) scanProjectCheckouts() {
 	})
 }
 
-func (b *Browser) applyClientWorkspace(workspace clientcontrol.Workspace) {
+func (b *Browser) applyClientWorkspace(workspace control.Workspace) {
 	b.excludedProjects = workspace.ExcludedProjects
 	previous := b.prefs.ProjectCheckouts
 	previousDirectory := b.projectsDirectory()
@@ -399,7 +399,7 @@ func (b *Browser) openProjectCheckout(project storage.ProjectOverview) {
 			var origin *string
 			var err error
 			if b.clientConfigPath != "" {
-				result, checkoutErr := clientcontrol.PrepareCheckout(ctx, b.clientConfigPath, clientcontrol.CheckoutRequest{
+				result, checkoutErr := control.PrepareCheckout(ctx, b.clientConfigPath, control.CheckoutRequest{
 					Project: project.Ident, Method: method, Destination: destination, Source: repository,
 				})
 				identity, origin, err = result.Identity, result.Origin, checkoutErr
@@ -467,18 +467,18 @@ func prepareProjectCheckout(ctx context.Context, project storage.ProjectOverview
 	return projectid.PrepareCheckout(ctx, project.Kind, project.CanonicalRemote, method, parent, location, source)
 }
 
-func (b *Browser) updateClientCheckout(ctx context.Context, change clientcontrol.CheckoutChange) error {
+func (b *Browser) updateClientCheckout(ctx context.Context, change control.CheckoutChange) error {
 	payload, err := json.Marshal(change)
 	if err != nil {
 		return err
 	}
-	_, err = clientcontrol.Request(ctx, b.clientConfigPath, http.MethodPatch, "/checkout", payload)
+	_, err = control.Request(ctx, b.clientConfigPath, http.MethodPatch, "/checkout", payload)
 	return err
 }
 
 func (b *Browser) setProjectExecutionExcluded(project string, excluded bool) {
 	b.launch(func(ctx context.Context) {
-		err := b.updateClientCheckout(ctx, clientcontrol.CheckoutChange{Project: project, ExcludeExecution: &excluded})
+		err := b.updateClientCheckout(ctx, control.CheckoutChange{Project: project, ExcludeExecution: &excluded})
 		b.dispatch(func() {
 			if err != nil {
 				b.browserStatus.SetText("Update project execution: " + err.Error())
@@ -506,7 +506,7 @@ func (b *Browser) registerLocalProject(directory string) {
 			err = fmt.Errorf("the checkout needs a Git origin before it can be registered")
 		}
 		if err == nil {
-			err = b.updateClientCheckout(ctx, clientcontrol.CheckoutChange{Project: checkout.GatewayProject, Checkout: checkout.Directory, Recreate: true})
+			err = b.updateClientCheckout(ctx, control.CheckoutChange{Project: checkout.GatewayProject, Checkout: checkout.Directory, Recreate: true})
 		}
 		b.dispatch(func() {
 			if ctx.Err() != nil {

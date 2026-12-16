@@ -1,4 +1,4 @@
-package clientcontrol
+package control
 
 import (
 	"context"

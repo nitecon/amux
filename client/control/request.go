@@ -1,5 +1,5 @@
-// Package clientcontrol connects desktop and CLI callers to the local Amux client.
-package clientcontrol
+// Package control serves and calls the local Amux client control API.
+package control
 
 import (
 	"bytes"

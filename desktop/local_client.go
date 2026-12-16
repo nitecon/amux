@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/clientcontrol"
+	"github.com/nitecon/amux/client/control"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/desktop/hud"
 	"github.com/nitecon/amux/gateway"
@@ -93,7 +93,7 @@ func stopClientForUpdate(ctx context.Context, settings string) error {
 // shutdownClientAndLockProfile returns the acquired lock to the caller. If a
 // replacement check succeeds while the profile is locked, it returns no lock.
 func shutdownClientAndLockProfile(ctx context.Context, path string, replacementReady func(context.Context) (bool, error)) (*os.File, error) {
-	if _, err := clientcontrol.Request(ctx, path, http.MethodPost, "/shutdown", nil); err != nil {
+	if _, err := control.Request(ctx, path, http.MethodPost, "/shutdown", nil); err != nil {
 		return nil, fmt.Errorf("request client shutdown: %w", err)
 	}
 	tick := time.NewTicker(100 * time.Millisecond)
@@ -203,14 +203,14 @@ func writeClientConfig(ctx context.Context, path, enrollment, endpoint, preferen
 }
 
 func startOrAttachClient(ctx context.Context, cli, path, endpoint string) error {
-	expected, err := clientcontrol.ExecutableDigest(cli)
+	expected, err := control.ExecutableDigest(cli)
 	if err != nil {
 		return fmt.Errorf("identify companion amux binary: %w", err)
 	}
 	probe := func(ctx context.Context) (reachable, matches bool, err error) {
 		probeCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 		defer cancel()
-		response, err := clientcontrol.Open(probeCtx, path, http.MethodGet, "/status", nil)
+		response, err := control.Open(probeCtx, path, http.MethodGet, "/status", nil)
 		if err != nil {
 			return false, false, nil
 		}
@@ -222,7 +222,7 @@ func startOrAttachClient(ctx context.Context, cli, path, endpoint string) error 
 		if got := strings.TrimSpace(string(status)); got != endpoint {
 			return true, false, fmt.Errorf("local client is attached to %q instead of %q", got, endpoint)
 		}
-		return true, response.Header.Get(clientcontrol.BuildHeader) == expected, nil
+		return true, response.Header.Get(control.BuildHeader) == expected, nil
 	}
 	reachable, matches, err := probe(ctx)
 	if err != nil || matches {

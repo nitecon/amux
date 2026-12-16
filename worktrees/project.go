@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/clientcontrol"
+	"github.com/nitecon/amux/client/control"
 	"github.com/nitecon/amux/config"
 	projectid "github.com/nitecon/amux/identity/project"
 )
@@ -65,7 +65,7 @@ func checkoutProject(ctx context.Context) string {
 	// client and are not written to the device file.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	workspace, err := clientcontrol.LoadWorkspace(ctx, path)
+	workspace, err := control.LoadWorkspace(ctx, path)
 	if err != nil {
 		return ""
 	}

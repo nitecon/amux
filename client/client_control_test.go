@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nitecon/amux/clientcontrol"
+	"github.com/nitecon/amux/client/control"
 )
 
 func TestClientControlReloadReportsRejectedConfig(t *testing.T) {
@@ -18,7 +18,9 @@ func TestClientControlReloadReportsRejectedConfig(t *testing.T) {
 	defer cancel()
 	config := filepath.Join(t.TempDir(), "config.yml")
 	reloads := make(chan clientReload)
-	stop, err := serveClientControl(config, "https://gateway.test", "test-build", reloads, ctx.Done(), nil)
+	stop, err := control.Serve(config, "https://gateway.test", "test-build", func(requestCtx context.Context, change *control.CheckoutChange) (string, error) {
+		return submitClientReload(requestCtx, reloads, ctx.Done(), change)
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +57,7 @@ func TestClientControlReloadReportsRejectedConfig(t *testing.T) {
 }
 
 func requestClientReloadAt(ctx context.Context, path string, stdout io.Writer) error {
-	body, err := clientcontrol.Request(ctx, path, http.MethodPost, "/reload", nil)
+	body, err := control.Request(ctx, path, http.MethodPost, "/reload", nil)
 	if err != nil {
 		return err
 	}

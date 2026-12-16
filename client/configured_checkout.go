@@ -6,14 +6,14 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/nitecon/amux/clientcontrol"
+	"github.com/nitecon/amux/client/control"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	projectid "github.com/nitecon/amux/identity/project"
 )
 
 func configuredCheckoutHandler(client *gatewayclient.Client, reloads chan<- clientReload, stopped <-chan struct{}, projectsDirectory func() string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var input clientcontrol.CheckoutRequest
+		var input control.CheckoutRequest
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&input); err != nil || input.Project == "" {
@@ -34,9 +34,9 @@ func configuredCheckoutHandler(client *gatewayclient.Client, reloads chan<- clie
 				http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 				return
 			}
-			result, err := submitClientReload(r.Context(), reloads, stopped, &clientcontrol.CheckoutChange{Project: project.Ident, Checkout: identity.Directory})
+			result, err := submitClientReload(r.Context(), reloads, stopped, &control.CheckoutChange{Project: project.Ident, Checkout: identity.Directory})
 			if err != nil {
-				if errors.Is(err, errClientStopping) {
+				if errors.Is(err, control.ErrStopping) {
 					http.Error(w, err.Error(), http.StatusServiceUnavailable)
 				}
 				return
@@ -45,7 +45,7 @@ func configuredCheckoutHandler(client *gatewayclient.Client, reloads chan<- clie
 				http.Error(w, result, http.StatusUnprocessableEntity)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(clientcontrol.CheckoutResult{Identity: identity, Origin: origin})
+			_ = json.NewEncoder(w).Encode(control.CheckoutResult{Identity: identity, Origin: origin})
 			return
 		}
 		http.Error(w, "gateway project is not active", http.StatusNotFound)

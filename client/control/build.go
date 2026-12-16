@@ -1,4 +1,4 @@
-package clientcontrol
+package control
 
 import (
 	"crypto/sha256"
