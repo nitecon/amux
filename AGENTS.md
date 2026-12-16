@@ -39,6 +39,7 @@ See the [state machine design](docs/StateMachine.md) for implementation details.
 # Global Requirements
 - Use interfaces for classes whenever possible so we can properly sub class and abstract functionality as such focus on using Reader/Writer pattern.
 - Do not create several tests files for a single package.  The test files must match go files directly.
+- Test files must match the actual go files there should not be _test.go files which do not match, if you see some in the package you are working on fix it.  Also fix tests doesn't use table driven tests unless it's absolutely required.
 
 # Testing
 - Use table driven tests unless it is not possible, ensure using the following structure with logging:
