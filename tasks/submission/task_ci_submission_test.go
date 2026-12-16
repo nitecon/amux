@@ -18,7 +18,7 @@ import (
 // against a disposable gateway. Git pushes are confined to the fixture mirror.
 func TestBinarySubmissionRecordsPackaging(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "amux.exe")
-	if output, err := exec.Command("go", "build", "-o", binary, "../cmd").CombinedOutput(); err != nil {
+	if output, err := exec.Command("go", "build", "-o", binary, "github.com/nitecon/amux/cmd").CombinedOutput(); err != nil {
 		t.Fatalf("build amux: %v: %s", err, output)
 	}
 	for _, success := range []bool{true, false} {
