@@ -79,8 +79,8 @@ bin/
 !clientcontrol/*.go
 !controllers
 !controllers/*.go
-!desktopapp
-!desktopapp/*.go
+!desktop
+!desktop/*.go
 !fism
 !fism/*.go
 !hidewindow

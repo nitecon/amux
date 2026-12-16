@@ -10,7 +10,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/desktopapp"
+	"github.com/nitecon/amux/desktop"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/rs/zerolog"
@@ -93,7 +93,7 @@ func startDesktop(ctx context.Context, cmd *cli.Command) error {
 	if err := noArguments(cmd); err != nil {
 		return err
 	}
-	return desktopapp.Run(ctx, os.Args[1:])
+	return desktop.Run(ctx, os.Args[1:])
 }
 
 func requiredOperand(cmd *cli.Command, label string) error {

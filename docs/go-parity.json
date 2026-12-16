@@ -85,7 +85,7 @@
       "line": 2949,
       "test": "workspace_removal_keeps_unconfirmed_gateway_receipt_visible",
       "status": "ported",
-      "go_test": "desktop/workspace_lifecycle_test.go::TestBrowserWorkspaceCloseBlocksPendingAndUnconfirmedCreate",
+      "go_test": "desktop/hud/browser_test.go::TestBrowserWorkspaceCloseBlocksPendingAndUnconfirmedCreate",
       "disposition": "The Fyne close control preserves the workspace and explains the block while a task create is pending or its acknowledgement has been lost."
     },
     {
@@ -101,7 +101,7 @@
       "line": 2993,
       "test": "preferences_modal_preserves_workspaces_and_draft_between_tabs",
       "status": "partial",
-      "go_test": "desktop/browser_work_submission_integration_test.go::TestBrowserWorkSettingsDraftSurvivesNavigationAndCancelDoesNotWrite;desktop/work_submission_settings_test.go::TestWorkSubmissionSettingsDraftSavesOnlyOnSaveAndCancelRestoresLastSaved",
+      "go_test": "desktop/hud/browser_test.go::TestBrowserWorkSettingsDraftSurvivesNavigationAndCancelDoesNotWrite;desktop/hud/work_submission_settings_test.go::TestWorkSubmissionSettingsDraftSavesOnlyOnSaveAndCancelRestoresLastSaved",
       "disposition": "Native work-submission mode/prefix drafts survive accordion and project/task navigation, explicit Save persists and Cancel restores the last saved value; task drafts and saved worker selection remain unchanged. Broader source general preferences/modal tabs/workspaces remain incomplete."
     },
     {
@@ -253,7 +253,7 @@
       "line": 3730,
       "test": "task_acceptance_receipt_survives_project_and_workspace_changes",
       "status": "ported",
-      "go_test": "desktop/workspace_lifecycle_test.go::TestBrowserLateCreateReceiptUpdatesOriginWorkspace; desktop/browser_composer_integration_test.go::TestBrowserSettledCreateReceiptIgnoresDuplicateAndResetCallbacks",
+      "go_test": "desktop/hud/browser_test.go::TestBrowserLateCreateReceiptUpdatesOriginWorkspace; desktop/hud/browser_test.go::TestBrowserSettledCreateReceiptIgnoresDuplicateAndResetCallbacks",
       "disposition": "Pending create survives rebinding and workspace selection. The accepted receipt remains visible in the originating workspace against the original project while the active workspace retains its independent draft. Duplicate acknowledgements cannot overwrite accepted or reset state."
     },
     {
@@ -261,7 +261,7 @@
       "line": 3796,
       "test": "unconfirmed_task_submission_is_not_retried_or_hidden_by_refresh",
       "status": "ported",
-      "go_test": "desktop/browser_composer_integration_test.go;desktop/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go",
       "disposition": "A real create commits before an injected503 hides its acknowledgement. Refresh preserves the unconfirmed draft/receipt, repeated submit sends no POST, and New task request clears the old operation without submitting again."
     },
     {
@@ -269,7 +269,7 @@
       "line": 3833,
       "test": "release_button_prepares_an_editable_workspace_task_without_submitting",
       "status": "ported",
-      "go_test": "desktop/task_composer_test.go::TestTaskComposerPreparesReleaseWithoutReplacingDraftOrReceipt",
+      "go_test": "desktop/hud/task_composer_test.go::TestTaskComposerPreparesReleaseWithoutReplacingDraftOrReceipt",
       "disposition": "New Release prefills an editable workspace draft and preserves its ready state without starting a request. Repeat preparation preserves appended notes."
     },
     {
@@ -277,7 +277,7 @@
       "line": 3857,
       "test": "release_button_preserves_drafts_and_task_acceptance_receipts",
       "status": "ported",
-      "go_test": "desktop/task_composer_test.go::TestTaskComposerPreparesReleaseWithoutReplacingDraftOrReceipt",
+      "go_test": "desktop/hud/task_composer_test.go::TestTaskComposerPreparesReleaseWithoutReplacingDraftOrReceipt",
       "disposition": "The action is guarded by existing title, context or goal edits and pending, accepted or unconfirmed workspace receipts."
     },
     {
@@ -285,7 +285,7 @@
       "line": 3890,
       "test": "task_drafts_are_bounded_before_any_gateway_request",
       "status": "ported",
-      "go_test": "desktop/task_composer_test.go::TestTaskComposerRejectsOversizeDraftsBeforeGatewayRequest",
+      "go_test": "desktop/hud/task_composer_test.go::TestTaskComposerRejectsOversizeDraftsBeforeGatewayRequest",
       "disposition": "The composer retains the last valid title on an oversized edit, measures limits in UTF-8 bytes, and blocks oversized specification submission before a gateway request."
     },
     {
@@ -293,7 +293,7 @@
       "line": 3909,
       "test": "delayed_query_keeps_its_workspace_and_rejects_rebound_project",
       "status": "ported",
-      "go_test": "desktop/task_list_workspace_test.go::TestBrowserTaskListResponseStaysWithOriginWorkspace; desktop/task_list_workspace_test.go::TestBrowserTaskListResponseIsRejectedAfterWorkspaceRebind",
+      "go_test": "desktop/hud/browser_test.go::TestBrowserTaskListResponseStaysWithOriginWorkspace; desktop/hud/browser_test.go::TestBrowserTaskListResponseIsRejectedAfterWorkspaceRebind",
       "disposition": "Delayed list responses update their original workspace without touching the active peer, and cannot replace results or settle loading for a rebound project."
     },
     {
@@ -301,7 +301,7 @@
       "line": 3949,
       "test": "review_settings_accept_only_current_server_responses",
       "status": "ported",
-      "go_test": "desktop/plugin_settings_test.go::TestPluginSettingsAcceptOnlyCurrentServerResponses;desktop/browser_plugin_settings_integration_test.go",
+      "go_test": "desktop/hud/plugin_settings_test.go::TestPluginSettingsAcceptOnlyCurrentServerResponses;desktop/hud/browser_test.go",
       "disposition": "Native adaptation preserves all three source transitions: stale responses leave a newer request pending and confirmed state unchanged; a current acknowledgement confirms false; a current failure makes state unknown with visible error. Read/write request generations replace embedded-server epochs for the immutable gateway Browser. A pre-write GET cannot clear uncertainty. General host/client connection settings remain separate incomplete behavior."
     },
     {
@@ -653,7 +653,7 @@
       "line": 2384,
       "test": "task_search_finds_short_ids_titles_and_tags_across_states_without_changing_the_queue",
       "status": "ported",
-      "go_test": "desktop/navigation_model_test.go::TestFilterTasksMatchesShortIDsTitleTermsAndLabels;desktop/task_search_integration_test.go::TestBrowserTaskSearchCrossesStatusesWithoutChangingStatusFilter",
+      "go_test": "desktop/hud/navigation_model_test.go::TestFilterTasksMatchesShortIDsTitleTermsAndLabels;desktop/hud/task_search_integration_test.go::TestBrowserTaskSearchCrossesStatusesWithoutChangingStatusFilter",
       "disposition": "Fyne matches short and full IDs, case-insensitive title terms and labels across statuses. The browser verifies one all-status read while searching, restoration of the saved status on clear, and an unchanged gateway queue."
     },
     {
@@ -661,7 +661,7 @@
       "line": 2425,
       "test": "active_is_default_and_detached_tasks_redock_without_closing_sessions",
       "status": "ported",
-      "go_test": "desktop/browser_test.go::TestBrowserStatusGroupsDefaultAndCompletedScope;desktop/browser_task_window_integration_test.go::TestBrowserTaskWindowDetachRedockPreservesState",
+      "go_test": "desktop/hud/browser_test.go::TestBrowserStatusGroupsDefaultAndCompletedScope;desktop/hud/browser_test.go::TestBrowserTaskWindowDetachRedockPreservesState",
       "disposition": "Fyne defaults to Active (todo and in_progress), and Completed requests done and cancelled. Closing the detached task window restores selection, drafts and the live conversation context in the software fixture. The native macOS preview also opened the separate Tasks window and restored the pane on title-bar close against a synthetic loopback gateway. Browser shutdown closes the child without reopening it."
     },
     {
@@ -677,7 +677,7 @@
       "line": 2505,
       "test": "project_views_use_real_files_and_git_and_bound_preview",
       "status": "ported",
-      "go_test": "desktop/browser_files_integration_test.go::TestBrowserFilesFollowAttachedWorkspace;desktop/workspace_files_test.go::TestWorkspacePreviewIsRootedAndLimited;desktop/worktree_status_test.go::TestBrowserWorktreeStatusLoadsAttachedCheckout;worktrees/worktree_test.go::TestReadWorktreeStatus",
+      "go_test": "desktop/hud/browser_test.go::TestBrowserFilesFollowAttachedWorkspace;desktop/hud/workspace_files_test.go::TestWorkspacePreviewIsRootedAndLimited;desktop/hud/worktree_status_test.go::TestBrowserWorktreeStatusLoadsAttachedCheckout;worktrees/worktree_test.go::TestReadWorktreeStatus",
       "disposition": "Fyne Files follows the verified checkout binding across workspace switches, previews real file contents, stays inside the checkout, and caps reads at 64 KiB. The Git view reads branch, short status, and recent commits from the attached checkout."
     },
     {
@@ -701,7 +701,7 @@
       "line": 2596,
       "test": "task_lists_sort_by_recent_second_then_title_without_reordering_the_queue",
       "status": "ported",
-      "go_test": "desktop/task_display_order_test.go::TestBrowserTasksSortByUpdateSecondAndTitleWithoutReorderingQueue",
+      "go_test": "desktop/hud/task_board_test.go::TestBrowserTasksSortByUpdateSecondAndTitleWithoutReorderingQueue",
       "disposition": "Fyne stably sorts a filtered copy by descending update second and case-insensitive title, with missing timestamps last in the fixture. The backing task queue remains unchanged."
     },
     {
@@ -733,7 +733,7 @@
       "line": 2697,
       "test": "stale_project_preview_cannot_replace_the_latest_navigation",
       "status": "ported",
-      "go_test": "desktop/workspace_files_test.go::TestWorkspaceFilesDiscardStalePreviewWithinSameWorkspace",
+      "go_test": "desktop/hud/workspace_files_test.go::TestWorkspaceFilesDiscardStalePreviewWithinSameWorkspace",
       "disposition": "A delayed error from the older selection in the same workspace cannot replace a newer file preview. The fixture explicitly waits for the old callback before checking both selection and content."
     },
     {
@@ -741,7 +741,7 @@
       "line": 2714,
       "test": "git_and_files_keep_independent_results_and_async_revisions",
       "status": "partial",
-      "go_test": "desktop/browser_files_integration_test.go::TestBrowserFilesFollowAttachedWorkspace;desktop/workspace_files_test.go::TestWorkspaceFilesCancelAndDiscardResultsAfterWorkspaceSwitch;desktop/worktree_status_test.go::TestWorktreeStatusRebindCancelsAndFencesOldRead",
+      "go_test": "desktop/hud/browser_test.go::TestBrowserFilesFollowAttachedWorkspace;desktop/hud/workspace_files_test.go::TestWorkspaceFilesCancelAndDiscardResultsAfterWorkspaceSwitch;desktop/hud/worktree_status_test.go::TestWorktreeStatusRebindCancelsAndFencesOldRead",
       "disposition": "A gated Files preview stays pending while a real browser Git refresh completes, then publishes the correct file content. Separate stale-read fixtures verify cancellation and revision fences in Files and Git. Arbitrary pane placement remains pending."
     },
     {
@@ -813,7 +813,7 @@
       "line": 665,
       "test": "remote_favorite_survives_save_reload_and_local_opening_without_crossing_gateways",
       "status": "ported",
-      "go_test": "desktop/project_favorites_test.go::TestBrowserUsesTrustedEnrolledClusterAndMigratesOldFavorite;desktop/project_favorites_test.go::TestBrowserProjectResolutionReconcilesSavedCheckoutFavorite;desktop/workspace_name_alias_test.go::TestWorkspaceNamesRenameClearReloadAndSearchProjectAliases",
+      "go_test": "desktop/hud/project_favorites_test.go::TestBrowserUsesTrustedEnrolledClusterAndMigratesOldFavorite;desktop/hud/project_favorites_test.go::TestBrowserProjectResolutionReconcilesSavedCheckoutFavorite;desktop/hud/project_alias_test.go::TestWorkspaceNamesRenameClearReloadAndSearchProjectAliases",
       "disposition": "Fyne migrates and reloads a favorite under its enrolled cluster, recognizes it across endpoint changes, and keeps it hidden from other clusters. Local checkout and alias fixtures verify project attachment, favorite toggling and search."
     },
     {
@@ -821,7 +821,7 @@
       "line": 714,
       "test": "a_local_favorite_acquires_the_resolved_project_identity_without_duplicate_aliases",
       "status": "ported",
-      "go_test": "desktop/project_favorites_test.go::TestBrowserProjectResolutionReconcilesSavedCheckoutFavorite",
+      "go_test": "desktop/hud/project_favorites_test.go::TestBrowserProjectResolutionReconcilesSavedCheckoutFavorite",
       "disposition": "An unrelated default project leaves the local pin intact. A verified Git checkout binding with the matching canonical remote promotes it to one project pin, survives reload, and the Fyne toggle removes it without leaving an alias. Attachment and reconciliation share the remote comparison. Remote pin scope remains endpoint-based."
     },
     {
@@ -829,7 +829,7 @@
       "line": 42,
       "test": "external_owner_label_uses_the_live_session_machine_after_restart",
       "status": "ported",
-      "go_test": "desktop/task_assignment_test.go::TestTaskOwnerLabelUsesFreshSessionMetadataAfterInstanceRestart",
+      "go_test": "desktop/hud/task_assignment_test.go::TestTaskOwnerLabelUsesFreshSessionMetadataAfterInstanceRestart",
       "disposition": "Fyne task details use the latest fresh target for the same owner session even after instance replacement, and report an unavailable machine when the session or fresh metadata is missing."
     },
     {
@@ -837,7 +837,7 @@
       "line": 107,
       "test": "unavailable_selection_never_silently_becomes_automatic",
       "status": "ported",
-      "go_test": "desktop/task_composer_test.go::TestTaskComposerRoutingUnavailableSelectionAndCallbackFence",
+      "go_test": "desktop/hud/task_composer_test.go::TestTaskComposerRoutingUnavailableSelectionAndCallbackFence",
       "disposition": "Fyne verifies replaced execution generations and stale broadcast remain selected and block submission, while selecting automatic routing restores availability."
     },
     {
@@ -845,7 +845,7 @@
       "line": 130,
       "test": "recipient_callbacks_are_fenced_by_workspace_and_connection_revision",
       "status": "ported",
-      "go_test": "desktop/task_composer_test.go::TestTaskComposerRoutingUnavailableSelectionAndCallbackFence; desktop/workspace_lifecycle_test.go::TestBrowserDirectoryCallbackSurvivesClosingPeerWorkspace",
+      "go_test": "desktop/hud/task_composer_test.go::TestTaskComposerRoutingUnavailableSelectionAndCallbackFence; desktop/hud/browser_test.go::TestBrowserDirectoryCallbackSurvivesClosingPeerWorkspace",
       "disposition": "Fyne rejects stale workspace bindings and a delayed HTTP directory response still reaches its surviving original workspace after a peer workspace closes."
     },
     {
@@ -949,7 +949,7 @@
       "line": 1395,
       "test": "remote_close_and_resume_confirm_only_the_originating_project",
       "status": "partial",
-      "go_test": "desktop/browser_workflow_integration_test.go;desktop/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
       "disposition": "Typed human close/park/resume acknowledgements validate scope; a real delayed close receipt cannot retarget another project, and task-detail reconciliation rejects wrong-project data. Original remote recipient discovery, peer and multiworkspace matrix remains pending."
     },
     {
@@ -957,7 +957,7 @@
       "line": 1451,
       "test": "closing_or_requeueing_returns_its_workspace_to_the_list_after_confirmation",
       "status": "partial",
-      "go_test": "desktop/browser_workflow_integration_test.go;desktop/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
       "disposition": "Successful human transitions refresh details and list with stale-read fencing and preserve independent drafts. Current browser keeps a selected task when it still matches the active filter; original workspace-specific return-to-list behavior remains pending."
     },
     {
@@ -965,7 +965,7 @@
       "line": 1490,
       "test": "closing_or_requeueing_keeps_unconfirmed_results_visible",
       "status": "partial",
-      "go_test": "desktop/browser_workflow_integration_test.go;desktop/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
       "disposition": "Lost acknowledgement retains per-task uncertainty and blocks repeated writes until explicit scoped refresh. Recovery settles even offscreen and stays visible after another mutation refresh. Original Back/workspace-removal blocking semantics remain pending."
     },
     {
@@ -973,7 +973,7 @@
       "line": 1512,
       "test": "task_loads_and_mutations_stay_with_their_workspace_and_request",
       "status": "partial",
-      "go_test": "desktop/browser_workflow_integration_test.go;desktop/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
       "disposition": "Browser handlers fence task/project identity and settle only the matching pending operation, including offscreen receipts. Original multiple local workspaces and binding/reset matrix remains pending."
     },
     {
@@ -981,7 +981,7 @@
       "line": 1539,
       "test": "comment_typing_survives_delayed_manual_and_automatic_detail_refreshes",
       "status": "partial",
-      "go_test": "desktop/browser_composer_integration_test.go;desktop/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go",
       "disposition": "A newer comment draft survives delayed acknowledgement and task navigation; older detail callbacks cannot erase acknowledged comments even without the independent navigation stream. The complete original manual/automatic typing and comment-refresh interleaving matrix remains pending."
     },
     {
@@ -989,7 +989,7 @@
       "line": 1595,
       "test": "posting_a_comment_keeps_metadata_drafts_until_explicit_save_or_cancel",
       "status": "ported",
-      "go_test": "desktop/browser_composer_integration_test.go;desktop/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go",
       "disposition": "Actual Fyne Post comment against the real Go API preserves unsaved title/description/specification, clears only the acknowledged comment revision, and leaves explicit Save/Cancel responsible for metadata."
     },
     {
@@ -997,7 +997,7 @@
       "line": 1644,
       "test": "uncertain_comments_keep_the_draft_and_block_repeats_until_refreshed",
       "status": "partial",
-      "go_test": "desktop/browser_composer_integration_test.go;desktop/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go",
       "disposition": "Committed-but-unacknowledged comment keeps its draft and blocks POST. Ordinary/background refresh cannot unblock it; failed explicit refresh remains blocked, and a successful explicit refresh updates current details while preserving dirty metadata and the draft. Original workspace-removal guard remains outside the current browser surface."
     },
     {
@@ -1005,7 +1005,7 @@
       "line": 1679,
       "test": "stale_loads_cannot_overwrite_another_task_or_a_rebound_project",
       "status": "partial",
-      "go_test": "desktop/browser_workflow_integration_test.go;desktop/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
       "disposition": "Task-detail SDK validates exact task ID, normalized project and known status. Workflow acknowledgements invalidate older detail/list snapshots and do not retarget other projects. Original canonical repository rebinding epoch remains pending."
     },
     {
@@ -1029,7 +1029,7 @@
       "line": 1796,
       "test": "watcher_ack_updates_the_result_recipient_without_changing_task_ownership",
       "status": "ported",
-      "go_test": "desktop/task_assignment_test.go::TestBrowserRequesterSetAndClearPreserveOwnerForUserReviewTask; desktop/task_assignment_test.go::TestBrowserRequesterSetPreservesLiveInProgressOwner",
+      "go_test": "desktop/hud/task_assignment_test.go::TestBrowserRequesterSetAndClearPreserveOwnerForUserReviewTask; desktop/hud/task_assignment_test.go::TestBrowserRequesterSetPreservesLiveInProgressOwner",
       "disposition": "Native Fyne controls persist the exact recipient or explicit null through the requester API while preserving active ownership and the parked task completion owner."
     },
     {
@@ -1061,7 +1061,7 @@
       "line": 677,
       "test": "local_checkout_menu_uses_git_origin_and_recovers_missing_checkout_from_binding",
       "status": "partial",
-      "go_test": "desktop/project_checkout_test.go::TestProjectCheckoutUsesExactLocationAndReusesExistingFolder; identity/project/clone_test.go::TestCloneOriginReadsConfiguredURLWithoutCanonicalizingOrLeakingHTTPCredentials",
+      "go_test": "desktop/hud/project_checkout_test.go::TestProjectCheckoutUsesExactLocationAndReusesExistingFolder; identity/project/clone_test.go::TestCloneOriginReadsConfiguredURLWithoutCanonicalizingOrLeakingHTTPCredentials",
       "disposition": "The project checkout page supports attaching a verified local checkout or cloning from a chosen Git URL. Machine-report source selection and the corresponding recovery flow were part of the retired worker panel."
     },
     {
@@ -1069,7 +1069,7 @@
       "line": 733,
       "test": "local_project_discovery_lists_only_immediate_checkouts_without_modifying_them",
       "status": "ported",
-      "go_test": "identity/project/local_checkout_test.go::TestDiscoverLocalCheckoutsListsImmediateCheckoutsReadOnly; identity/project/local_checkout_test.go::TestDiscoverLocalCheckoutsMissingOrEmptyParent; desktop/project_checkout_test.go::TestProjectsDirectoryDiscoveryMatchesGatewayByOrigin",
+      "go_test": "identity/project/local_checkout_test.go::TestDiscoverLocalCheckoutsListsImmediateCheckoutsReadOnly; identity/project/local_checkout_test.go::TestDiscoverLocalCheckoutsMissingOrEmptyParent; desktop/hud/project_checkout_test.go::TestProjectsDirectoryDiscoveryMatchesGatewayByOrigin",
       "disposition": "Go discovery verifies sorted immediate checkouts, paths containing spaces, optional normalized origins, unchanged Git configuration and an empty result for missing parents. The desktop matches discovered checkouts to gateway projects by origin."
     },
     {
@@ -7052,7 +7052,7 @@
     "storage": "Migration33 adds durable per-run presence_sequence. A logical report snapshot stays unchanged across retries, including current native owner/generation, saved goal, source and runtime lifetime.",
     "runtime": "worker.Config.AdvertisePresence is enabled by standalone CLI and desktop-hosted saved-run entry points. Pool-managed Run uses its existing reporter. Source is worker:<saved-run-id>; selected workers have AutoAssign=false and no fresh-review capability. Busy describes occupied execution, not provider-turn eligibility.",
     "binding": "Current checkout canonical remote is resolved on every registration/report retry before provider admission. A permanent binding failure opens no provider. Cleanup omits the source after owned provider shutdown without releasing its task or deleting run/outbox state.",
-    "evidence": "storage/worker_presence_test.go;worker/presence_test.go;amuxruntime/worker.go;desktopapp/run.go;worker/native_delivery_integration_test.go"
+    "evidence": "storage/worker_presence_test.go;worker/presence_test.go;amuxruntime/worker.go;desktop/desktop.go;worker/native_delivery_integration_test.go"
   },
   "native_notification_delivery": {
     "registry": "NativeDeliveryPlugin subscribes to agent.notify v1 without FIFO, a private ticker or a new switchable setting. Pending attempts use existing router retry ownership. Production newServerRouter acquires the complete builtin catalog including native delivery before readiness.",
@@ -7094,7 +7094,7 @@
     "routing": "The composer offers automatic, unassigned, broadcast and exact execution routing. A focused Fyne fixture verifies the available choices and the submitted session generation and repository binding. HTTP fixtures cover cold and stale target rejection and competing broadcast claims. Existing-task recipient controls are verified separately.",
     "workspaces": "Fyne supports adding, selecting and closing stable workspaces. Project bindings and filters persist in navigation preferences. Race tests verify that pending and unconfirmed receipts block close, that a late create acknowledgement remains visible in its original workspace after project rebinding, and that directory responses reach surviving workspaces without crossing stale bindings. A checkout can be attached from the worker panel after Git and project-origin validation. Missing-checkout recovery remains open.",
     "remaining": "Composer drafts and receipts are in memory. Native interactive verification remains open. Human workflow controls and cancellation report reading are covered in desktop_task_workflow.",
-    "evidence": "desktop/browser_composer_integration_test.go;desktop/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go"
+    "evidence": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go"
   },
   "desktop_task_workflow": {
     "human_actions": "Close task, Send to user review with a specific request, and Return to queue for parked work use nil-origin human requests. Human closure omits changeset rather than fabricating a no-files answer. Native executing-agent guided confirmation and cancellation writer policy remain unchanged.",
@@ -7104,8 +7104,8 @@
     "uncertainty": "Ambiguous writes disable repeated mutations until explicit scoped refresh. Offscreen reconciliation releases pending flags without retargeting another view. Failure feedback and a recovery action remain visible when unrelated operations advance read generations.",
     "cancellation": "Cancelled tasks read the existing typed report without agent headers or POSTs and never imply executor stop when unconfirmed. Failed report loads remain retryable on a later refresh; selection/status changes fence old loads.",
     "verification": "Real-server Fyne integration and race tests cover normal human transitions, unsaved drafts, delayed metadata acknowledgements, unknown outcomes/offscreen refresh, cross-project callbacks, create/workflow interaction, cancellation read retry and current review text. Software layout inspected and native Fyne build passes. Native interactive layout/action checks remain pending the earlier explicit approval request.",
-    "remaining": "Fyne live-session assignment is covered by desktop/task_assignment_test.go and the human assignment HTTP contract. Fyne requester set/clear controls are race-tested for user-review and live in-progress tasks, including preservation of the current owner. Original multiworkspace/delegation/repository binding, back-to-list behavior and native interactive verification remain incomplete.",
-    "evidence": "desktop/browser_workflow_integration_test.go;desktop/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go"
+    "remaining": "Fyne live-session assignment is covered by desktop/hud/task_assignment_test.go and the human assignment HTTP contract. Fyne requester set/clear controls are race-tested for user-review and live in-progress tasks, including preservation of the current owner. Original multiworkspace/delegation/repository binding, back-to-list behavior and native interactive verification remain incomplete.",
+    "evidence": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go"
   },
   "conditional_task_transitions": {
     "wire": "Optional expected_status in TaskWorkflowUpdate; unknown enum values are400 and stale valid expectations409. Omission preserves existing transition semantics.",
@@ -7118,7 +7118,7 @@
     "persistence": "The client journal persists worker pools, slots, and native session recovery records.",
     "lifetime": "Client shutdown cancels and joins worker execution. Closing the desktop leaves the shared client available.",
     "verification": "Tests cover headless startup, client attachment, assignment inbox bootstrap, checkout validation, and gateway approval notices.",
-    "evidence": "cmd/headless_test.go;desktopapp/local_client_test.go;worker/task_stream_test.go;worker/pool_registration_integration_test.go;desktop/approval_notices_test.go"
+    "evidence": "cmd/headless_test.go;desktop/local_client_test.go;worker/task_stream_test.go;worker/pool_registration_integration_test.go;desktop/hud/approval_notices_test.go"
   },
   "desktop_plugin_settings": {
     "controls": "Collapsed server-wide plugin settings panel in the Projects column reads assignment/notifier/reminder/review/reclaim from the existing authenticated API. Toggles save immediately; values remain server-confirmed rather than optimistic defaults. These remote management controls allow a separate headless server to be configured without an embedded desktop.",
@@ -7127,7 +7127,7 @@
     "source_semantics": "Automatic reviews apply across projects to future completions; existing queued reviews remain available. The source named current-server-response test is adapted with all three transitions covered. Broader source host/client modes, connection settings and local notification preferences remain incomplete.",
     "layout": "Concise control labels and wrapped server-wide guidance/error text fit the Projects column. Changed status text refreshes the containing layout, with a window-backed long-error bounds test and inspected software preview.",
     "verification": "SDK malformed/list/false-presence/lost-ack tests; real Store/server/Fyne delayed receipt, task draft preservation, double-click suppression, failed explicit recovery and background refresh tests; stale generation and queued post-close actions; software layout. Native interactive writes remain pending the existing approval request.",
-    "evidence": "gateway/client/plugin_settings_test.go;desktop/plugin_settings_test.go;desktop/browser_plugin_settings_integration_test.go;gateway/plugin_settings_test.go;storage/router_plugin_settings_test.go"
+    "evidence": "gateway/client/plugin_settings_test.go;desktop/hud/plugin_settings_test.go;desktop/hud/browser_test.go;gateway/plugin_settings_test.go;storage/router_plugin_settings_test.go"
   },
   "native_work_submission": {
     "engine": "Shared worksubmission package ports exact paths, literal NUL pathspec files, attribution removal with one authoritative AmuxID, full UUID PR branches, direct upstream publication and temporary-index PR creation. Configured Git identity is preserved; no author override, no-verify, force push or tag deletion is introduced.",
@@ -7139,7 +7139,7 @@
     "bounds": "Actual 16673-path MCP input fits the 4 MiB inbound frame bound without argv expansion. Ordinary trusted local tool results remain full source-compatible output with no 5 MiB cap. CLI path manifests and preference files are bounded single JSON values. Raw Git/gh stderr is excluded from tool errors; command/exit information and safe recovery references remain.",
     "source_cases": "All15 work_submission_contract cases,2 source unit cases, large MCP submission case and2 ownership cases are mapped above with executable Go evidence.",
     "limits": "PR construction retains the Rust commit-tree path and does not run commit hooks. Live GitHub publication, native settings UI, Windows Git/ACL runtime and whole-system descendant lifecycle remain unverified or incomplete. Git publication and gateway comment are separate effects with a preflight, not an atomic cross-system transaction.",
-    "evidence": "worksubmission/source_contract_test.go;worksubmission/source_unit_contract_test.go;worksubmission/concurrency_contract_test.go;worksubmission/worksubmission_test.go;amuxruntime/work_submission_integration_test.go;worksubmission/submit_test.go;worker/native_tools_test.go;amuxruntime/mcp_process_test.go;worksubmission/preferences_test.go;desktop/work_submission_settings_test.go;desktop/browser_work_submission_integration_test.go",
+    "evidence": "worksubmission/source_contract_test.go;worksubmission/source_unit_contract_test.go;worksubmission/concurrency_contract_test.go;worksubmission/worksubmission_test.go;amuxruntime/work_submission_integration_test.go;worksubmission/submit_test.go;worker/native_tools_test.go;amuxruntime/mcp_process_test.go;worksubmission/preferences_test.go;desktop/hud/work_submission_settings_test.go;desktop/hud/browser_test.go",
     "desktop_settings": "Fyne browser Work submission settings exposes direct commit-and-push or pull-request mode and branch prefix, with explicit Save/Cancel. CLI, desktop and native worker share one bounded source-compatible codec and path resolver. Desktop --work-preferences and AMUX_WORK_SUBMISSION_PREFERENCES select the same pinned file for hosted workers; unavailable implicit configuration leaves browsing usable with a visible settings error. Save errors retain drafts; closed-browser callbacks cannot persist; saving does not launch workers or publish work.",
     "remaining": "Live provider/GitHub PR validation, native interactive submissions and Windows runtime/ACL verification remain pending. PR commit-tree retains source behavior without commit hooks. Broader general settings and remaining task tool/catalog behavior remain incomplete."
   },
