@@ -81,10 +81,10 @@ bin/
 !controllers/*.go
 !desktop
 !desktop/*.go
+!desktop/hidewindow
+!desktop/hidewindow/*.go
 !fism
 !fism/*.go
-!hidewindow
-!hidewindow/*.go
 !queues
 !queues/*.go
 !wsock

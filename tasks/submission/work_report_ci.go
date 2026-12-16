@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/nitecon/amux/hidewindow"
+	"github.com/nitecon/amux/desktop/hidewindow"
 )
 
 // CIRun records one GitHub Actions attempt for the report's endpoint commit.

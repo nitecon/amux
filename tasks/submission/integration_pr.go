@@ -8,7 +8,7 @@ import (
 	"io"
 	"os/exec"
 
-	"github.com/nitecon/amux/hidewindow"
+	"github.com/nitecon/amux/desktop/hidewindow"
 	"github.com/nitecon/amux/storage"
 )
 

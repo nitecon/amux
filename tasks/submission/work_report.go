@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/desktop/hidewindow"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/hidewindow"
 )
 
 // ReportOptions selects a local Git history window. Set Range or both Since

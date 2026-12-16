@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/hidewindow"
+	"github.com/nitecon/amux/desktop/hidewindow"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/storage"

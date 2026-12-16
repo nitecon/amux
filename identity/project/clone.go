@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nitecon/amux/hidewindow"
+	"github.com/nitecon/amux/desktop/hidewindow"
 )
 
 const cloneMarker = ".git/amux-clone-complete"
