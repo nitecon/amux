@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -153,7 +154,15 @@ func fetchTools(target string, p platform, output string) error {
 		}
 		files[binary] = selected[binary]
 	}
-	return writeFiles(output, files)
+	if err := writeFiles(output, files); err != nil {
+		return err
+	}
+	for name := range files {
+		if err := os.Chmod(filepath.Join(output, name), 0755); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func verifiedAsset(a asset) ([]byte, error) {
