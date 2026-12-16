@@ -1,6 +1,6 @@
 //go:build windows
 
-package worksubmission
+package submission
 
 import (
 	"os"

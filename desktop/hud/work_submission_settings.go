@@ -7,7 +7,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
-	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/tasks/submission"
 )
 
 type workSubmissionSettingsPanel struct {
@@ -27,15 +27,15 @@ type workSubmissionSettingsPanel struct {
 	// rebuilding the list after another row changes does not discard them.
 	ruleDrafts map[[2]string]string
 
-	confirmed worksubmission.Preferences
-	draft     worksubmission.Preferences
+	confirmed submission.Preferences
+	draft     submission.Preferences
 	loadErr   error
 	closed    bool
 }
 
 func newWorkSubmissionSettingsPanel(path string, browser *Browser) *workSubmissionSettingsPanel {
-	p := &workSubmissionSettingsPanel{browser: browser, path: path, confirmed: worksubmission.DefaultPreferences()}
-	loaded, err := worksubmission.LoadPreferences(path)
+	p := &workSubmissionSettingsPanel{browser: browser, path: path, confirmed: submission.DefaultPreferences()}
+	loaded, err := submission.LoadPreferences(path)
 	if err == nil {
 		p.confirmed = loaded
 	}
@@ -94,9 +94,9 @@ func (p *workSubmissionSettingsPanel) selectMode(value string) {
 	}
 	switch value {
 	case "Commit and push":
-		p.draft.Mode = worksubmission.CommitAndPush
+		p.draft.Mode = submission.CommitAndPush
 	case "Pull request":
-		p.draft.Mode = worksubmission.PullRequestMode
+		p.draft.Mode = submission.PullRequestMode
 	default:
 		return
 	}
@@ -109,14 +109,14 @@ func (p *workSubmissionSettingsPanel) saveDraft() {
 	}
 	// Send only the fields edited in this panel so a stale draft cannot
 	// overwrite a field another writer changed since the panel loaded.
-	var change worksubmission.PreferencesChange
+	var change submission.PreferencesChange
 	if p.draft.Mode != p.confirmed.Mode {
 		change.Mode = &p.draft.Mode
 	}
 	if p.draft.BranchPrefix != p.confirmed.BranchPrefix {
 		change.BranchPrefix = &p.draft.BranchPrefix
 	}
-	saved, err := worksubmission.UpdatePreferences(p.path, change)
+	saved, err := submission.UpdatePreferences(p.path, change)
 	if err != nil {
 		p.setStatus("Could not save work submission preferences: " + err.Error())
 		p.updateButtons()
@@ -158,9 +158,9 @@ func (p *workSubmissionSettingsPanel) updateButtons() {
 	}
 }
 
-func workSubmissionModeLabel(mode worksubmission.Mode) string {
+func workSubmissionModeLabel(mode submission.Mode) string {
 	switch mode {
-	case worksubmission.PullRequestMode:
+	case submission.PullRequestMode:
 		return "Pull request"
 	default:
 		return "Commit and push"
@@ -218,7 +218,7 @@ func (p *workSubmissionSettingsPanel) reloadRules() bool {
 	if p.isClosed() {
 		return false
 	}
-	saved, err := worksubmission.SavedToolApprovals(p.path)
+	saved, err := submission.SavedToolApprovals(p.path)
 	p.rules.RemoveAll()
 	if err != nil {
 		p.setStatus("Could not load Always-allow rules: " + err.Error())
@@ -284,7 +284,7 @@ func (p *workSubmissionSettingsPanel) replaceRule(directory, rule, replacement, 
 	if p.isClosed() {
 		return
 	}
-	if err := worksubmission.ReplaceToolApproval(p.path, directory, rule, replacement); err != nil {
+	if err := submission.ReplaceToolApproval(p.path, directory, rule, replacement); err != nil {
 		p.setStatus("Could not save Always-allow rule: " + err.Error())
 		return
 	}

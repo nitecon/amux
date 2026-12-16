@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/tasks/submission"
 )
 
 func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
@@ -148,8 +148,8 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(run.Directory, "followup.txt"), []byte("follow-up\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	input := worksubmission.Input{Project: pool.Project, TaskID: child.ID, Root: run.Directory, Origin: &slot.Owner, Message: "Complete follow-up", Paths: []string{"followup.txt"}}
-	submission, err := worksubmission.SubmitTask(ctx, client, input, "")
+	input := submission.Input{Project: pool.Project, TaskID: child.ID, Root: run.Directory, Origin: &slot.Owner, Message: "Complete follow-up", Paths: []string{"followup.txt"}}
+	receipt, err := submission.SubmitTask(ctx, client, input, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,10 +162,10 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 		t.Fatal(err)
 	}
 	input.Paths, input.Message, input.Integrate = nil, "", true
-	if _, err := worksubmission.SubmitTask(ctx, client, input, ""); err != nil {
+	if _, err := submission.SubmitTask(ctx, client, input, ""); err != nil {
 		t.Fatal(err)
 	}
-	if head(origin, "refs/heads/main") != submission.Reference || head(root, "HEAD") != latest {
+	if head(origin, "refs/heads/main") != receipt.Reference || head(root, "HEAD") != latest {
 		t.Fatal("integration did not advance the remote independently of the shared checkout")
 	}
 	if data, err := os.ReadFile(dirty); err != nil || string(data) != "unpublished" {
@@ -196,11 +196,11 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	if got := head(reviewRun.Directory, "HEAD"); got != landed {
 		t.Fatalf("review started at %s, want exact parent submission %s", got, landed)
 	}
-	if err := worksubmission.VerifyTaskReview(ctx, client, pool.Project, review.ID, reviewRun.Directory); err != nil {
+	if err := submission.VerifyTaskReview(ctx, client, pool.Project, review.ID, reviewRun.Directory); err != nil {
 		t.Fatal(err)
 	}
 	runGit(t, reviewRun.Directory, "commit", "--allow-empty", "-m", "Wrong review revision")
-	if err := worksubmission.VerifyTaskReview(ctx, client, pool.Project, review.ID, reviewRun.Directory); err == nil {
+	if err := submission.VerifyTaskReview(ctx, client, pool.Project, review.ID, reviewRun.Directory); err == nil {
 		t.Fatal("accepted a different commit for the historical review")
 	}
 }

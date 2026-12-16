@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package worksubmission
+package submission
 
 import (
 	"os"

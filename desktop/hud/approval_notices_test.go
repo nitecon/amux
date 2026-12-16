@@ -19,7 +19,7 @@ import (
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/tasks/submission"
 )
 
 func TestApprovalNotificationIdentifiesPendingPermission(t *testing.T) {
@@ -145,12 +145,12 @@ func TestAlwaysAllowEditsSavesDirectoryRuleAndApprovesPendingRequest(t *testing.
 		defer gateway.mu.Unlock()
 		return len(gateway.commands) > 0
 	})
-	rules, err := worksubmission.LoadDirectoryToolApprovals(path, directory)
-	if err != nil || !worksubmission.MatchToolApproval(rules, "git log --stat") {
+	rules, err := submission.LoadDirectoryToolApprovals(path, directory)
+	if err != nil || !submission.MatchToolApproval(rules, "git log --stat") {
 		t.Fatalf("rule not saved: %v, %v", rules, err)
 	}
-	other, err := worksubmission.LoadDirectoryToolApprovals(path, t.TempDir())
-	if err != nil || worksubmission.MatchToolApproval(other, "git log --stat") {
+	other, err := submission.LoadDirectoryToolApprovals(path, t.TempDir())
+	if err != nil || submission.MatchToolApproval(other, "git log --stat") {
 		t.Fatalf("rule escaped directory: %v, %v", other, err)
 	}
 	gateway.mu.Lock()

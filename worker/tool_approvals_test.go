@@ -10,7 +10,7 @@ import (
 	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/tasks/submission"
 )
 
 type approvalRecorder struct {
@@ -26,7 +26,7 @@ func (s *approvalRecorder) ResolvePermission(_ context.Context, requestID, optio
 
 func TestToolApprovalsResolveMatchingRequestsAndForwardOthers(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "work-preferences.json")
-	if err := worksubmission.AddToolApproval(path, "git grep *"); err != nil {
+	if err := submission.AddToolApproval(path, "git grep *"); err != nil {
 		t.Fatal(err)
 	}
 	var forwarded []string
@@ -59,7 +59,7 @@ func TestOpenWithToolApprovalsUsesPermissionCWDAndFallback(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "work-preferences.json")
 	root := filepath.Join(t.TempDir(), "repo")
 	other := filepath.Join(t.TempDir(), "other")
-	if err := worksubmission.AddDirectoryToolApproval(path, root, "git log *"); err != nil {
+	if err := submission.AddDirectoryToolApproval(path, root, "git log *"); err != nil {
 		t.Fatal(err)
 	}
 	requestData, err := json.Marshal(map[string]any{"command": []string{"git", "log", "-3"}, "cwd": root})
@@ -97,7 +97,7 @@ func TestOpenWithToolApprovalsUsesPermissionCWDAndFallback(t *testing.T) {
 		t.Fatalf("mismatched cwd forwarded=%v resolved=%v", forwarded, session.resolved)
 	}
 	// Rules are loaded for every permission event, so adding one after Open takes effect.
-	if err := worksubmission.AddDirectoryToolApproval(path, other, "git log *"); err != nil {
+	if err := submission.AddDirectoryToolApproval(path, other, "git log *"); err != nil {
 		t.Fatal(err)
 	}
 	request.RequestID = "added-after-open"

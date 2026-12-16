@@ -1,4 +1,4 @@
-package worksubmission_test
+package submission_test
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/tasks/submission"
 )
 
 const sourceTask = "018fd19a-7cb8-74a7-b629-85b9f5d132e7"
@@ -153,10 +153,10 @@ func TestSourceCommitAndPushOnlyListedPathsPreservesForeignIndexAndDrafts(t *tes
 	f.write("b.txt", "another agent's unstaged edit\n")
 	f.write("untracked.txt", "unrelated untracked draft\n")
 	index := sourceGit(t, f.root, "diff", "--cached", "--binary")
-	request := worksubmission.Request{Root: f.root, TaskID: sourceTask,
+	request := submission.Request{Root: f.root, TaskID: sourceTask,
 		Message: "Fix the parser\n\nCo-Authored-By: Fixture <fixture@example.invalid>\nGenerated with Codex\nAmuxID: forged",
 		Paths:   []string{filepath.Join(f.root, "a.txt"), "new file.txt", "./gone.txt", "a.txt"}}
-	outcome, err := worksubmission.Submit(context.Background(), request, worksubmission.DefaultPreferences(), nil)
+	outcome, err := submission.Submit(context.Background(), request, submission.DefaultPreferences(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestSourceRejectedRequestsLeaveCheckoutAndRemoteUntouched(t *testing.T) {
 		{"nul message", "Task edit\x00invalid Git argument", []string{"a.txt"}},
 	} {
 		t.Run(item.name, func(t *testing.T) {
-			_, err := worksubmission.Submit(context.Background(), worksubmission.Request{Root: f.root, TaskID: sourceTask, Message: item.message, Paths: item.paths}, worksubmission.DefaultPreferences(), nil)
+			_, err := submission.Submit(context.Background(), submission.Request{Root: f.root, TaskID: sourceTask, Message: item.message, Paths: item.paths}, submission.DefaultPreferences(), nil)
 			if err == nil {
 				t.Fatal("invalid request succeeded")
 			}
@@ -229,11 +229,11 @@ func TestSourcePullRequestPushesTaskBranchWithoutChangingCheckout(t *testing.T) 
 	sourceGit(t, f.root, "add", "--", "b.txt")
 	f.write("b.txt", "foreign unstaged edit\n")
 	before, remote := f.snapshot(), sourceGit(t, f.remote, "rev-parse", "refs/heads/main")
-	preferences := worksubmission.DefaultPreferences()
-	preferences.Mode = worksubmission.PullRequestMode
-	var opened *worksubmission.PullRequest
-	outcome, err := worksubmission.Submit(context.Background(), worksubmission.Request{Root: f.root, TaskID: sourceTask, Message: "Fix the parser", Paths: []string{"a.txt", "new.txt", "gone.txt"}}, preferences,
-		func(_ context.Context, request worksubmission.PullRequest) (string, error) {
+	preferences := submission.DefaultPreferences()
+	preferences.Mode = submission.PullRequestMode
+	var opened *submission.PullRequest
+	outcome, err := submission.Submit(context.Background(), submission.Request{Root: f.root, TaskID: sourceTask, Message: "Fix the parser", Paths: []string{"a.txt", "new.txt", "gone.txt"}}, preferences,
+		func(_ context.Context, request submission.PullRequest) (string, error) {
 			opened = &request
 			return "https://example.invalid/pull/1", nil
 		})
@@ -268,7 +268,7 @@ func TestSourceRemoteAdvanceRebasesAndRestoresBothIndexSnapshots(t *testing.T) {
 	sourceGit(t, f.root, "add", "--", "b.txt")
 	f.write("b.txt", "later unstaged draft\n")
 	f.write("untracked.txt", "untracked draft\n")
-	outcome, err := worksubmission.Submit(context.Background(), worksubmission.Request{Root: f.root, TaskID: sourceTask, Message: "Fix the parser", Paths: []string{"a.txt"}}, worksubmission.DefaultPreferences(), nil)
+	outcome, err := submission.Submit(context.Background(), submission.Request{Root: f.root, TaskID: sourceTask, Message: "Fix the parser", Paths: []string{"a.txt"}}, submission.DefaultPreferences(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestSourceRebaseConflictKeepsTaskCommitAndRestoresForeignDrafts(t *testing.
 	sourceGit(t, f.root, "add", "--", "b.txt")
 	f.write("b.txt", "foreign unstaged draft\n")
 	f.write("untracked.txt", "untracked draft\n")
-	outcome, err := worksubmission.Submit(context.Background(), worksubmission.Request{Root: f.root, TaskID: sourceTask, Message: "Fix the parser", Paths: []string{"a.txt"}}, worksubmission.DefaultPreferences(), nil)
+	outcome, err := submission.Submit(context.Background(), submission.Request{Root: f.root, TaskID: sourceTask, Message: "Fix the parser", Paths: []string{"a.txt"}}, submission.DefaultPreferences(), nil)
 	if err == nil || outcome != nil {
 		t.Fatalf("conflicting submission succeeded: %+v %v", outcome, err)
 	}
@@ -361,7 +361,7 @@ func TestSourceRebaseConflictKeepsTaskCommitAndRestoresForeignDrafts(t *testing.
 }
 
 func TestSourceLargeExactMovesPreserveArtistEditsInBothModes(t *testing.T) {
-	for _, mode := range []worksubmission.Mode{worksubmission.CommitAndPush, worksubmission.PullRequestMode} {
+	for _, mode := range []submission.Mode{submission.CommitAndPush, submission.PullRequestMode} {
 		t.Run(string(mode), func(t *testing.T) {
 			f := newSourceFixture(t)
 			paths := make([]string, 0, 16350)
@@ -393,9 +393,9 @@ func TestSourceLargeExactMovesPreserveArtistEditsInBothModes(t *testing.T) {
 			f.write("b.txt", "second artist edit\n")
 			f.write("gone.txt", "third artist edit\n")
 			index := sourceGitRaw(t, f.root, "diff", "--cached", "--binary")
-			prefs := worksubmission.DefaultPreferences()
+			prefs := submission.DefaultPreferences()
 			prefs.Mode = mode
-			out, err := worksubmission.Submit(context.Background(), worksubmission.Request{Root: f.root, TaskID: sourceTask, Message: "Move exact assets", Paths: paths}, prefs, func(context.Context, worksubmission.PullRequest) (string, error) {
+			out, err := submission.Submit(context.Background(), submission.Request{Root: f.root, TaskID: sourceTask, Message: "Move exact assets", Paths: paths}, prefs, func(context.Context, submission.PullRequest) (string, error) {
 				return "https://example.invalid/pull/1", nil
 			})
 			if err != nil {
@@ -405,7 +405,7 @@ func TestSourceLargeExactMovesPreserveArtistEditsInBothModes(t *testing.T) {
 				t.Fatal("large path receipt lost order, literal names or exact paths")
 			}
 			commit := out.Reference
-			if mode == worksubmission.PullRequestMode {
+			if mode == submission.PullRequestMode {
 				if sourceGit(t, f.remote, "rev-parse", "refs/heads/main") != base || sourceGit(t, f.root, "rev-parse", "HEAD") != base {
 					t.Fatal("large PR submission changed checkout/upstream HEAD")
 				}
@@ -445,7 +445,7 @@ func TestSourceResumeRejectsWrongHeadTaskFilesDirtySelectionAndUnpublishedParent
 				sourceGit(t, f.root, "commit", "-m", "Unpublished foreign commit")
 			}
 			kept := f.keepTaskCommit()
-			request := worksubmission.Request{Root: f.root, TaskID: sourceTask, Message: "Retry publication", Paths: []string{"a.txt"}}
+			request := submission.Request{Root: f.root, TaskID: sourceTask, Message: "Retry publication", Paths: []string{"a.txt"}}
 			switch name {
 			case "wrong HEAD":
 				kept = sourceGit(t, f.root, "rev-parse", "HEAD^")
@@ -466,7 +466,7 @@ func TestSourceResumeRejectsWrongHeadTaskFilesDirtySelectionAndUnpublishedParent
 				}
 			}
 			before, remote := f.snapshot(), sourceGit(t, f.remote, "rev-parse", "refs/heads/main")
-			if out, err := worksubmission.Resume(context.Background(), request, worksubmission.DefaultPreferences(), kept, nil); err == nil || out != nil {
+			if out, err := submission.Resume(context.Background(), request, submission.DefaultPreferences(), kept, nil); err == nil || out != nil {
 				t.Fatalf("unsafe resume accepted: %+v %v", out, err)
 			}
 			if !reflect.DeepEqual(f.snapshot(), before) || sourceGit(t, f.remote, "rev-parse", "refs/heads/main") != remote {
@@ -483,8 +483,8 @@ func TestSourceResumeRebasesOnceAndPreservesUnrelatedDrafts(t *testing.T) {
 	f.write("b.txt", "staged draft\n")
 	sourceGit(t, f.root, "add", "--", "b.txt")
 	f.write("b.txt", "unstaged draft\n")
-	request := worksubmission.Request{Root: f.root, TaskID: sourceTask, Message: "Must not replace the retained message", Paths: []string{"a.txt"}}
-	out, err := worksubmission.Resume(context.Background(), request, worksubmission.DefaultPreferences(), kept, nil)
+	request := submission.Request{Root: f.root, TaskID: sourceTask, Message: "Must not replace the retained message", Paths: []string{"a.txt"}}
+	out, err := submission.Resume(context.Background(), request, submission.DefaultPreferences(), kept, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +503,7 @@ func TestSourceResumeRebasesOnceAndPreservesUnrelatedDrafts(t *testing.T) {
 	assertSourceCommit(t, f.remote, "main", []string{"a.txt"})
 	before := f.snapshot()
 	request.Message = "Already-published retry must not commit"
-	repeated, err := worksubmission.Resume(context.Background(), request, worksubmission.DefaultPreferences(), out.Reference, nil)
+	repeated, err := submission.Resume(context.Background(), request, submission.DefaultPreferences(), out.Reference, nil)
 	if err != nil || repeated.Reference != out.Reference || !reflect.DeepEqual(f.snapshot(), before) {
 		t.Fatalf("already-published retry changed retained commit or drafts: %+v %v", repeated, err)
 	}
@@ -515,11 +515,11 @@ func TestSourceResumeHonorsPullRequestSettingsWithoutRewritingCommitOrCheckout(t
 	f.advance("c.txt", "upstream work\n")
 	f.write("b.txt", "unrelated draft\n")
 	before, remote := f.snapshot(), sourceGit(t, f.remote, "rev-parse", "refs/heads/main")
-	preferences := worksubmission.DefaultPreferences()
-	preferences.Mode = worksubmission.PullRequestMode
+	preferences := submission.DefaultPreferences()
+	preferences.Mode = submission.PullRequestMode
 	preferences.BranchPrefix = "review/"
-	var opened *worksubmission.PullRequest
-	out, err := worksubmission.Resume(context.Background(), worksubmission.Request{Root: f.root, TaskID: sourceTask, Message: "Retry publication", Paths: []string{"a.txt"}}, preferences, kept, func(_ context.Context, pull worksubmission.PullRequest) (string, error) {
+	var opened *submission.PullRequest
+	out, err := submission.Resume(context.Background(), submission.Request{Root: f.root, TaskID: sourceTask, Message: "Retry publication", Paths: []string{"a.txt"}}, preferences, kept, func(_ context.Context, pull submission.PullRequest) (string, error) {
 		opened = &pull
 		return "https://example.invalid/pull/1", nil
 	})
@@ -548,9 +548,9 @@ func TestSourcePullRequestRejectsUpstreamSelectedEditsWithoutLosingWork(t *testi
 			f.write("b.txt", "another agent's staged work\n")
 			sourceGit(t, f.root, "add", "--", "b.txt")
 			before := f.snapshot()
-			preferences := worksubmission.DefaultPreferences()
-			preferences.Mode = worksubmission.PullRequestMode
-			_, err := worksubmission.Submit(context.Background(), worksubmission.Request{Root: f.root, TaskID: sourceTask, Message: "Task edit", Paths: []string{"a.txt"}}, preferences, func(context.Context, worksubmission.PullRequest) (string, error) {
+			preferences := submission.DefaultPreferences()
+			preferences.Mode = submission.PullRequestMode
+			_, err := submission.Submit(context.Background(), submission.Request{Root: f.root, TaskID: sourceTask, Message: "Task edit", Paths: []string{"a.txt"}}, preferences, func(context.Context, submission.PullRequest) (string, error) {
 				t.Fatal("invalid PR was opened")
 				return "", nil
 			})
@@ -573,19 +573,19 @@ func TestSourceProjectSubdirectoriesPreserveWhitespaceAndGuardUpstreamEdits(t *t
 			sourceGit(t, f.root, "add", "--", file)
 			sourceGit(t, f.root, "commit", "-m", "add sub")
 			sourceGit(t, f.root, "push")
-			request := worksubmission.Request{Root: filepath.Join(f.root, directory), TaskID: sourceTask, Message: "Task edit", Paths: []string{"f.txt"}}
+			request := submission.Request{Root: filepath.Join(f.root, directory), TaskID: sourceTask, Message: "Task edit", Paths: []string{"f.txt"}}
 			f.write(file, "committed\n")
-			out, err := worksubmission.Submit(context.Background(), request, worksubmission.DefaultPreferences(), nil)
+			out, err := submission.Submit(context.Background(), request, submission.DefaultPreferences(), nil)
 			if err != nil || !reflect.DeepEqual(out.Files, []string{"f.txt"}) {
 				t.Fatalf("subdirectory submission failed: %+v %v", out, err)
 			}
 			assertSourceCommit(t, f.remote, "main", []string{file})
 			f.advance(file, "upstream\n")
 			f.write(file, "local\n")
-			preferences := worksubmission.DefaultPreferences()
-			preferences.Mode = worksubmission.PullRequestMode
+			preferences := submission.DefaultPreferences()
+			preferences.Mode = submission.PullRequestMode
 			before := f.snapshot()
-			_, err = worksubmission.Submit(context.Background(), request, preferences, func(context.Context, worksubmission.PullRequest) (string, error) {
+			_, err = submission.Submit(context.Background(), request, preferences, func(context.Context, submission.PullRequest) (string, error) {
 				t.Fatal("invalid subdirectory PR opened")
 				return "", nil
 			})
@@ -600,10 +600,10 @@ func TestSourceInvalidBranchPrefixIsRejectedBeforePublishing(t *testing.T) {
 	f := newSourceFixture(t)
 	f.write("a.txt", "task edit\n")
 	before, refs := f.snapshot(), sourceGit(t, f.remote, "for-each-ref")
-	preferences := worksubmission.DefaultPreferences()
-	preferences.Mode = worksubmission.PullRequestMode
+	preferences := submission.DefaultPreferences()
+	preferences.Mode = submission.PullRequestMode
 	preferences.BranchPrefix = "bad prefix.."
-	_, err := worksubmission.Submit(context.Background(), worksubmission.Request{Root: f.root, TaskID: sourceTask, Message: "Task edit", Paths: []string{"a.txt"}}, preferences, func(context.Context, worksubmission.PullRequest) (string, error) {
+	_, err := submission.Submit(context.Background(), submission.Request{Root: f.root, TaskID: sourceTask, Message: "Task edit", Paths: []string{"a.txt"}}, preferences, func(context.Context, submission.PullRequest) (string, error) {
 		t.Fatal("invalid branch PR opened")
 		return "", nil
 	})
@@ -621,7 +621,7 @@ func TestSourceRebaseThatCannotStartRestoresStagedAndUnstagedWork(t *testing.T) 
 	sourceGit(t, f.root, "add", "--", "b.txt")
 	f.write("b.txt", "later unstaged draft\n")
 	f.write("untracked.txt", "untracked draft\n")
-	_, err := worksubmission.Submit(context.Background(), worksubmission.Request{Root: f.root, TaskID: sourceTask, Message: "Task edit", Paths: []string{"a.txt"}}, worksubmission.DefaultPreferences(), nil)
+	_, err := submission.Submit(context.Background(), submission.Request{Root: f.root, TaskID: sourceTask, Message: "Task edit", Paths: []string{"a.txt"}}, submission.DefaultPreferences(), nil)
 	if err == nil || !strings.Contains(err.Error(), "staged and unstaged work restored") || sourceGit(t, f.remote, "rev-parse", "refs/heads/main") != remote {
 		t.Fatalf("blocked rebase was not safely retained: %v", err)
 	}
@@ -653,8 +653,8 @@ func TestSourceStashRestoreConflictRetainsBothSnapshotsAndResumeDoesNotRepeatCom
 	for _, name := range []string{"c.txt", "d.txt", "e.txt", "f.txt"} {
 		f.write(name, "unrelated draft\n")
 	}
-	request := worksubmission.Request{Root: f.root, TaskID: sourceTask, Message: "Fix the parser", Paths: []string{"a.txt", "gone.txt"}}
-	_, err := worksubmission.Submit(context.Background(), request, worksubmission.DefaultPreferences(), nil)
+	request := submission.Request{Root: f.root, TaskID: sourceTask, Message: "Fix the parser", Paths: []string{"a.txt", "gone.txt"}}
+	_, err := submission.Submit(context.Background(), request, submission.DefaultPreferences(), nil)
 	if err == nil || !strings.Contains(err.Error(), "could not restore staged and unstaged work") {
 		t.Fatalf("stash conflict did not retain a recoverable failure: %v", err)
 	}
@@ -674,7 +674,7 @@ func TestSourceStashRestoreConflictRetainsBothSnapshotsAndResumeDoesNotRepeatCom
 	sourceGit(t, f.root, "restore", "--source=HEAD", "--staged", "--worktree", "--", "b.txt")
 	sourceGit(t, f.root, "restore", "--source="+stash, "--worktree", "--", "c.txt", "d.txt", "e.txt", "f.txt")
 	before, stashes := f.snapshot(), sourceGit(t, f.root, "stash", "list")
-	out, err := worksubmission.Resume(context.Background(), request, worksubmission.DefaultPreferences(), kept, nil)
+	out, err := submission.Resume(context.Background(), request, submission.DefaultPreferences(), kept, nil)
 	if err != nil || out.Reference != kept || sourceGit(t, f.remote, "rev-parse", "refs/heads/main") != kept {
 		t.Fatalf("recovered task commit could not be resumed: %+v %v", out, err)
 	}
@@ -687,7 +687,7 @@ func TestSourceStashRestoreConflictRetainsBothSnapshotsAndResumeDoesNotRepeatCom
 			t.Fatalf("resume lost %s draft", name)
 		}
 	}
-	repeated, err := worksubmission.Resume(context.Background(), request, worksubmission.DefaultPreferences(), kept, nil)
+	repeated, err := submission.Resume(context.Background(), request, submission.DefaultPreferences(), kept, nil)
 	if err != nil || repeated.Reference != out.Reference || !reflect.DeepEqual(f.snapshot(), before) {
 		t.Fatalf("second resume changed the recovered state: %+v %v", repeated, err)
 	}
@@ -697,7 +697,7 @@ func TestSourceCommitCaptureSupportsLegalClosingBracketInBranchName(t *testing.T
 	f := newSourceFixture(t)
 	sourceGit(t, f.root, "branch", "-m", "topic]name")
 	f.write("a.txt", "task edit\n")
-	out, err := worksubmission.Submit(context.Background(), worksubmission.Request{Root: f.root, TaskID: sourceTask, Message: "Task edit", Paths: []string{"a.txt"}}, worksubmission.DefaultPreferences(), nil)
+	out, err := submission.Submit(context.Background(), submission.Request{Root: f.root, TaskID: sourceTask, Message: "Task edit", Paths: []string{"a.txt"}}, submission.DefaultPreferences(), nil)
 	if err != nil || out == nil {
 		t.Fatalf("legal branch name prevented task publication: %+v %v", out, err)
 	}

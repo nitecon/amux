@@ -1237,7 +1237,7 @@
       "line": 896,
       "test": "list_arguments_pass_each_element_as_one_positional",
       "status": "ported",
-      "go_test": "mcp/submit_work_test.go:TestSubmitWorkMCPPathsMatchSourceListContract; amuxruntime/work_submission_mcp_contract_test.go:TestSubmitWorkMCPFiltersBlankPathsAndSubmitsLiteralNames,TestSubmitWorkMCPForwardsResumeCommit,TestSubmitWorkMCPRejectsInvalidPathShapesBeforeHTTPOrGit; worksubmission/submit_test.go:TestSubmitWorkPathsFilePreservesLiteralStrings",
+      "go_test": "mcp/submit_work_test.go:TestSubmitWorkMCPPathsMatchSourceListContract; amuxruntime/work_submission_mcp_contract_test.go:TestSubmitWorkMCPFiltersBlankPathsAndSubmitsLiteralNames,TestSubmitWorkMCPForwardsResumeCommit,TestSubmitWorkMCPRejectsInvalidPathShapesBeforeHTTPOrGit; tasks/submission/submit_test.go:TestSubmitWorkPathsFilePreservesLiteralStrings",
       "disposition": "Direct typed MCP handling replaces source argv expansion while preserving the named list contract: paths are a required string array, literal filenames and leading-dash values reach submission intact, and invalid/empty path lists reject before HTTP or Git. MCP filters blank path entries; strict file-manifest decoding preserves literal values. Resume evidence here covers forwarding a commit that fails AmuxID trailer validation with local and remote HEAD unchanged; it does not establish successful resume acceptance."
     },
     {
@@ -1389,7 +1389,7 @@
       "line": 684,
       "test": "attribution_lines_are_removed_and_blank_lines_collapsed",
       "status": "ported",
-      "go_test": "worksubmission/source_unit_contract_test.go::TestSourceAttributionLinesAreRemovedAndBlankLinesCollapsed",
+      "go_test": "tasks/submission/source_unit_contract_test.go::TestSourceAttributionLinesAreRemovedAndBlankLinesCollapsed",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -1397,7 +1397,7 @@
       "line": 699,
       "test": "preferences_default_to_commit_and_push_with_the_amux_prefix",
       "status": "ported",
-      "go_test": "worksubmission/source_unit_contract_test.go::TestSourcePreferencesDefaultToDirectPushAndUseFullUUIDBranchNames;worksubmission/submit_test.go::TestWorkSubmissionPreferencesDefaultAndPreserveExistingRootFields",
+      "go_test": "tasks/submission/source_unit_contract_test.go::TestSourcePreferencesDefaultToDirectPushAndUseFullUUIDBranchNames;tasks/submission/submit_test.go::TestWorkSubmissionPreferencesDefaultAndPreserveExistingRootFields",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -3517,7 +3517,7 @@
       "line": 57,
       "test": "enumerates_large_ranges_groups_trailers_and_keeps_untrailered_commits",
       "status": "ported",
-      "go_test": "worksubmission/work_report_test.go::TestBuildLocalReportHandlesRustLargeRangeContract",
+      "go_test": "tasks/submission/work_report_test.go::TestBuildLocalReportHandlesRustLargeRangeContract",
       "disposition": "Traverses local Git without compare caps and verifies 254 commits, 310 paths, repeated and multiple task trailers, invalid trailer reporting and unlinked commits. Local read-only behavior is covered by TestBuildLocalReportGroupsAmuxTrailersFilesAndUntraileredCommitsReadOnly."
     },
     {
@@ -3525,7 +3525,7 @@
       "line": 115,
       "test": "completed_work_and_review_comments_are_observations_not_release_approval",
       "status": "ported",
-      "go_test": "worksubmission/work_report_test.go::TestEnrichGatewayUsesGETForTaskAndReviewFacts",
+      "go_test": "tasks/submission/work_report_test.go::TestEnrichGatewayUsesGETForTaskAndReviewFacts",
       "disposition": "Read-only fixture verifies the latest linked review and non-system comment, separates unlinked completed work, and renders the caveat that untrailered commits may contain that work."
     },
     {
@@ -3533,7 +3533,7 @@
       "line": 178,
       "test": "date_window_and_offline_cli_need_no_actor_or_gateway_and_write_no_state",
       "status": "ported",
-      "go_test": "worksubmission/work_report_test.go::TestBuildLocalReportDateBoundsAndRejectsUnsafeOrInvalidSelections; amuxruntime/task_report_test.go::TestTasksReportOfflineUsesFixtureAndDoesNotWriteRepositoryState",
+      "go_test": "tasks/submission/work_report_test.go::TestBuildLocalReportDateBoundsAndRejectsUnsafeOrInvalidSelections; amuxruntime/task_report_test.go::TestTasksReportOfflineUsesFixtureAndDoesNotWriteRepositoryState",
       "disposition": "Verified exclusive date bounds and invalid selection, source-compatible offline invocation, explicit offline marker, and no repository or state directory mutation. TestTasksReportMarksMissingGatewayAndGitHubCoveragePartial verifies unenrolled online partial coverage."
     },
     {
@@ -3541,7 +3541,7 @@
       "line": 264,
       "test": "exact_sha_ci_uses_all_pages_and_preserves_attempt_and_conclusion",
       "status": "ported",
-      "go_test": "worksubmission/work_report_ci_test.go::TestReadReportCIPaginatesExactSHAAndPreservesAttemptsAndConclusions; worksubmission/work_report_ci_test.go::TestReadReportCIRejectsInvalidAndEmptyReceipts",
+      "go_test": "tasks/submission/work_report_ci_test.go::TestReadReportCIPaginatesExactSHAAndPreservesAttemptsAndConclusions; tasks/submission/work_report_ci_test.go::TestReadReportCIRejectsInvalidAndEmptyReceipts",
       "disposition": "Synthetic gh test verifies explicit paginated GET filtered by the exact endpoint SHA, preserved attempt and nullable conclusion, and rejection of mismatched, empty or invalid receipts."
     },
     {
@@ -3549,7 +3549,7 @@
       "line": 294,
       "test": "gateway_enrichment_uses_only_get_and_requests_stale_completed_tasks",
       "status": "ported",
-      "go_test": "worksubmission/work_report_test.go::TestEnrichGatewayUsesGETForTaskAndReviewFacts",
+      "go_test": "tasks/submission/work_report_test.go::TestEnrichGatewayUsesGETForTaskAndReviewFacts",
       "disposition": "Synthetic Gateway verifies GET-only enrichment, stale completed candidates, bounded review comment reads, exclusion of out-of-window detail reads, and unlinked completion evidence."
     },
     {
@@ -3557,7 +3557,7 @@
       "line": 204,
       "test": "large_exact_moves_use_one_commit_and_preserve_unlisted_artist_edits_in_both_modes",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourceLargeExactMovesPreserveArtistEditsInBothModes",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourceLargeExactMovesPreserveArtistEditsInBothModes",
       "disposition": "Actual8174 asset moves in both direct/PR modes preserve input order, literal/spaced/Unicode names, one selected commit and foreign staged/unstaged snapshots. No reduced-scale replacement; local bare remotes only."
     },
     {
@@ -3565,7 +3565,7 @@
       "line": 296,
       "test": "commit_and_push_commits_only_listed_paths_including_new_and_deleted_files",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourceCommitAndPushOnlyListedPathsPreservesForeignIndexAndDrafts",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourceCommitAndPushOnlyListedPathsPreservesForeignIndexAndDrafts",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -3573,7 +3573,7 @@
       "line": 352,
       "test": "rejected_requests_leave_the_repository_untouched",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourceRejectedRequestsLeaveCheckoutAndRemoteUntouched",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourceRejectedRequestsLeaveCheckoutAndRemoteUntouched",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -3581,7 +3581,7 @@
       "line": 397,
       "test": "a_remote_that_moved_ahead_is_rebased_onto_and_pushed",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourceRemoteAdvanceRebasesAndRestoresBothIndexSnapshots",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourceRemoteAdvanceRebasesAndRestoresBothIndexSnapshots",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -3589,7 +3589,7 @@
       "line": 439,
       "test": "a_rebase_conflict_keeps_the_commit_local_without_losing_work",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourceRebaseConflictKeepsTaskCommitAndRestoresForeignDrafts",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourceRebaseConflictKeepsTaskCommitAndRestoresForeignDrafts",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -3597,7 +3597,7 @@
       "line": 530,
       "test": "a_rebase_that_cannot_start_restores_staged_and_unstaged_work",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourceRebaseThatCannotStartRestoresStagedAndUnstagedWork",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourceRebaseThatCannotStartRestoresStagedAndUnstagedWork",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -3605,7 +3605,7 @@
       "line": 557,
       "test": "a_stash_restore_conflict_retains_both_snapshots_and_does_not_push",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourceStashRestoreConflictRetainsBothSnapshotsAndResumeDoesNotRepeatCommit",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourceStashRestoreConflictRetainsBothSnapshotsAndResumeDoesNotRepeatCommit",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -3613,7 +3613,7 @@
       "line": 646,
       "test": "resume_rejects_wrong_head_task_files_dirty_selection_and_unpublished_parent",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourceResumeRejectsWrongHeadTaskFilesDirtySelectionAndUnpublishedParent",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourceResumeRejectsWrongHeadTaskFilesDirtySelectionAndUnpublishedParent",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -3621,7 +3621,7 @@
       "line": 697,
       "test": "resume_rebases_once_if_upstream_advanced_and_preserves_unrelated_drafts",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourceResumeRebasesOnceAndPreservesUnrelatedDrafts",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourceResumeRebasesOnceAndPreservesUnrelatedDrafts",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -3629,7 +3629,7 @@
       "line": 721,
       "test": "resume_honors_pull_request_settings_without_rewriting_the_commit_or_checkout",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourceResumeHonorsPullRequestSettingsWithoutRewritingCommitOrCheckout",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourceResumeHonorsPullRequestSettingsWithoutRewritingCommitOrCheckout",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -3637,7 +3637,7 @@
       "line": 760,
       "test": "pull_request_mode_pushes_a_task_branch_without_changing_the_checkout",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourcePullRequestPushesTaskBranchWithoutChangingCheckout",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourcePullRequestPushesTaskBranchWithoutChangingCheckout",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -3645,7 +3645,7 @@
       "line": 821,
       "test": "pull_request_mode_rejects_upstream_changes_to_selected_files_without_losing_work",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourcePullRequestRejectsUpstreamSelectedEditsWithoutLosingWork",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourcePullRequestRejectsUpstreamSelectedEditsWithoutLosingWork",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -3653,7 +3653,7 @@
       "line": 866,
       "test": "a_project_root_in_a_repository_subdirectory_submits_and_guards_upstream_edits",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourceProjectSubdirectoriesPreserveWhitespaceAndGuardUpstreamEdits/sub",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourceProjectSubdirectoriesPreserveWhitespaceAndGuardUpstreamEdits/sub",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -3661,7 +3661,7 @@
       "line": 871,
       "test": "a_project_prefix_with_leading_whitespace_submits_and_guards_upstream_edits",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourceProjectSubdirectoriesPreserveWhitespaceAndGuardUpstreamEdits/_leading",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourceProjectSubdirectoriesPreserveWhitespaceAndGuardUpstreamEdits/_leading",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -3669,7 +3669,7 @@
       "line": 914,
       "test": "pull_request_mode_rejects_an_invalid_branch_prefix_before_pushing",
       "status": "ported",
-      "go_test": "worksubmission/source_contract_test.go::TestSourceInvalidBranchPrefixIsRejectedBeforePublishing",
+      "go_test": "tasks/submission/source_contract_test.go::TestSourceInvalidBranchPrefixIsRejectedBeforePublishing",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -7130,7 +7130,7 @@
     "evidence": "gateway/client/plugin_settings_test.go;desktop/hud/plugin_settings_test.go;desktop/hud/browser_test.go;gateway/plugin_settings_test.go;storage/router_plugin_settings_test.go"
   },
   "native_work_submission": {
-    "engine": "Shared worksubmission package ports exact paths, literal NUL pathspec files, attribution removal with one authoritative AmuxID, full UUID PR branches, direct upstream publication and temporary-index PR creation. Configured Git identity is preserved; no author override, no-verify, force push or tag deletion is introduced.",
+    "engine": "Shared tasks/submission package ports exact paths, literal NUL pathspec files, attribution removal with one authoritative AmuxID, full UUID PR branches, direct upstream publication and temporary-index PR creation. Configured Git identity is preserved; no author override, no-verify, force push or tag deletion is introduced.",
     "authorization": "CLI/native MCP validates explicit canonical checkout and actual project binding, active exact execution ownership and saved selected-goal eligibility before reading path manifests or mutating Git. Saved subdirectory roots are not widened to Git top-level. Adhoc local-bare projects and scoped pools owning untagged work remain supported. Existing MCP same-project owned-task scope is retained beyond the bound conversation task.",
     "publication": "The exact created commit is captured from Git commit output rather than a racy later HEAD read. Post-rebase candidates are checked for task trailer, single parent and exact file diff before push. Deterministic post-commit/post-rebase barriers prove foreign commits are not returned/published as task work.",
     "recovery": "Foreign staged/unstaged/untracked work and older stashes are retained. Rebase/start/restore conflicts preserve recoverable data and instructions; error references use verified current retained task SHA rather than obsolete pre-rebase SHA. Resume validates HEAD/task/files/dirty/index/ancestry and detects already-published work without another commit. PR resume honors current settings without rewriting the retained commit.",
@@ -7139,7 +7139,7 @@
     "bounds": "Actual 16673-path MCP input fits the 4 MiB inbound frame bound without argv expansion. Ordinary trusted local tool results remain full source-compatible output with no 5 MiB cap. CLI path manifests and preference files are bounded single JSON values. Raw Git/gh stderr is excluded from tool errors; command/exit information and safe recovery references remain.",
     "source_cases": "All15 work_submission_contract cases,2 source unit cases, large MCP submission case and2 ownership cases are mapped above with executable Go evidence.",
     "limits": "PR construction retains the Rust commit-tree path and does not run commit hooks. Live GitHub publication, native settings UI, Windows Git/ACL runtime and whole-system descendant lifecycle remain unverified or incomplete. Git publication and gateway comment are separate effects with a preflight, not an atomic cross-system transaction.",
-    "evidence": "worksubmission/source_contract_test.go;worksubmission/source_unit_contract_test.go;worksubmission/concurrency_contract_test.go;worksubmission/worksubmission_test.go;amuxruntime/work_submission_integration_test.go;worksubmission/submit_test.go;worker/native_tools_test.go;amuxruntime/mcp_process_test.go;worksubmission/preferences_test.go;desktop/hud/work_submission_settings_test.go;desktop/hud/browser_test.go",
+    "evidence": "tasks/submission/source_contract_test.go;tasks/submission/source_unit_contract_test.go;tasks/submission/concurrency_contract_test.go;tasks/submission/submission_test.go;amuxruntime/work_submission_integration_test.go;tasks/submission/submit_test.go;worker/native_tools_test.go;amuxruntime/mcp_process_test.go;tasks/submission/preferences_test.go;desktop/hud/work_submission_settings_test.go;desktop/hud/browser_test.go",
     "desktop_settings": "Fyne browser Work submission settings exposes direct commit-and-push or pull-request mode and branch prefix, with explicit Save/Cancel. CLI, desktop and native worker share one bounded source-compatible codec and path resolver. Desktop --work-preferences and AMUX_WORK_SUBMISSION_PREFERENCES select the same pinned file for hosted workers; unavailable implicit configuration leaves browsing usable with a visible settings error. Save errors retain drafts; closed-browser callbacks cannot persist; saving does not launch workers or publish work.",
     "remaining": "Live provider/GitHub PR validation, native interactive submissions and Windows runtime/ACL verification remain pending. PR commit-tree retains source behavior without commit hooks. Broader general settings and remaining task tool/catalog behavior remain incomplete."
   },

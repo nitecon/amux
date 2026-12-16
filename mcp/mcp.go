@@ -18,9 +18,9 @@ import (
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/startupguidance"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/tasks/submission"
 	checkouttools "github.com/nitecon/amux/tools"
 	"github.com/nitecon/amux/worker"
-	"github.com/nitecon/amux/worksubmission"
 )
 
 // Binding identifies the worker session served by this MCP process.
@@ -285,7 +285,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 			}
 		}
 		if name == "submit_work" && nativeRequested && !standalone {
-			preferencesPath, err := worksubmission.OptionalPreferencesPath(workPreferences, configuredWorkPreferences)
+			preferencesPath, err := submission.OptionalPreferencesPath(workPreferences, configuredWorkPreferences)
 			if err != nil {
 				return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
 			}
@@ -322,7 +322,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 						ID string `json:"id"`
 					}
 					if json.Unmarshal(args, &verdict) == nil && verdict.ID != "" {
-						if err := worksubmission.VerifyTaskReview(callCtx, client, project, verdict.ID, directory); err != nil {
+						if err := submission.VerifyTaskReview(callCtx, client, project, verdict.ID, directory); err != nil {
 							return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
 						}
 					}

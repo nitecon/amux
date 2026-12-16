@@ -15,7 +15,7 @@ import (
 	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/tasks/submission"
 	"github.com/nitecon/amux/worktrees"
 	"github.com/rs/zerolog/log"
 )
@@ -302,7 +302,7 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 			if err != nil {
 				return nil, err
 			}
-			preferences, err := worksubmission.LoadPreferences(path)
+			preferences, err := submission.LoadPreferences(path)
 			if err != nil {
 				return nil, err
 			}

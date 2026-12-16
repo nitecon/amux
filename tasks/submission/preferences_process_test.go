@@ -1,4 +1,4 @@
-package worksubmission
+package submission
 
 import (
 	"fmt"

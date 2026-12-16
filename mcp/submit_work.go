@@ -8,7 +8,7 @@ import (
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/tasks/submission"
 )
 
 func submitWorkMCPTool() storage.TaskTool {
@@ -37,7 +37,7 @@ func callSubmitWorkMCP(ctx context.Context, client *gatewayclient.Client, projec
 	}
 	pathsRaw, pathsPresent := fields["paths"]
 	if pathsPresent && string(pathsRaw) != "null" {
-		paths, err := worksubmission.DecodePaths(pathsRaw)
+		paths, err := submission.DecodePaths(pathsRaw)
 		if err != nil {
 			return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
 		}
@@ -51,10 +51,10 @@ func callSubmitWorkMCP(ctx context.Context, client *gatewayclient.Client, projec
 	if request.TaskID == "" || (!request.Integrate && (request.Message == "" || len(request.Paths) == 0)) {
 		return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: "task_id, message, and paths are required"}}, IsError: true}, nil
 	}
-	if err := worksubmission.ValidateRoot(root); err != nil {
+	if err := submission.ValidateRoot(root); err != nil {
 		return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
 	}
-	receipt, err := worksubmission.SubmitTask(ctx, client, worksubmission.Input{Project: project, ConversationID: conversationID, Root: root, TaskID: request.TaskID, Message: request.Message, Paths: request.Paths, ResumeCommit: request.ResumeCommit, Integrate: request.Integrate, Origin: &origin, Goal: goal}, preferencesPath)
+	receipt, err := submission.SubmitTask(ctx, client, submission.Input{Project: project, ConversationID: conversationID, Root: root, TaskID: request.TaskID, Message: request.Message, Paths: request.Paths, ResumeCommit: request.ResumeCommit, Integrate: request.Integrate, Origin: &origin, Goal: goal}, preferencesPath)
 	if err != nil {
 		return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
 	}

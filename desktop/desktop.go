@@ -19,8 +19,8 @@ import (
 	"github.com/nitecon/amux/desktop/hud"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/tasks/submission"
 	"github.com/nitecon/amux/update"
-	"github.com/nitecon/amux/worksubmission"
 	"github.com/rs/zerolog/log"
 )
 
@@ -109,7 +109,7 @@ func run(parent context.Context, args []string) error {
 			return err
 		}
 	}
-	workPreferencesPath, err := worksubmission.OptionalPreferencesPath(clientSettings.WorkPreferences, os.Getenv("AMUX_WORK_SUBMISSION_PREFERENCES"))
+	workPreferencesPath, err := submission.OptionalPreferencesPath(clientSettings.WorkPreferences, os.Getenv("AMUX_WORK_SUBMISSION_PREFERENCES"))
 	if err != nil {
 		return fmt.Errorf("resolve work submission preferences: %w", err)
 	}

@@ -22,7 +22,7 @@ import (
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/tasks/submission"
 )
 
 const (
@@ -278,7 +278,7 @@ func NewBrowser(config BrowserConfig) (*Browser, error) {
 		return nil, fmt.Errorf("project browser requires a gateway client")
 	}
 	configuredWorkPreferences := os.Getenv("AMUX_WORK_SUBMISSION_PREFERENCES")
-	workPreferencesPath, err := worksubmission.OptionalPreferencesPath(config.WorkPreferencesPath, configuredWorkPreferences)
+	workPreferencesPath, err := submission.OptionalPreferencesPath(config.WorkPreferencesPath, configuredWorkPreferences)
 	if err != nil {
 		return nil, fmt.Errorf("resolve work submission preferences: %w", err)
 	}

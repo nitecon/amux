@@ -10,7 +10,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
-	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/tasks/submission"
 )
 
 func TestWorkSubmissionSettingsDraftSavesOnlyOnSaveAndCancelRestoresLastSaved(t *testing.T) {
@@ -22,12 +22,12 @@ func TestWorkSubmissionSettingsDraftSavesOnlyOnSaveAndCancelRestoresLastSaved(t 
 	defer window.Close()
 	window.Show()
 	p.accordion.Open(0)
-	if p.draft != worksubmission.DefaultPreferences() {
+	if p.draft != submission.DefaultPreferences() {
 		t.Fatalf("initial draft = %+v", p.draft)
 	}
 	p.mode.SetSelected("Pull request")
 	p.prefix.SetText("review/")
-	want := worksubmission.Preferences{Mode: worksubmission.PullRequestMode, BranchPrefix: "review/"}
+	want := submission.Preferences{Mode: submission.PullRequestMode, BranchPrefix: "review/"}
 	if p.draft != want {
 		t.Fatalf("draft edits = %+v, want %+v", p.draft, want)
 	}
@@ -35,7 +35,7 @@ func TestWorkSubmissionSettingsDraftSavesOnlyOnSaveAndCancelRestoresLastSaved(t 
 		t.Fatalf("editing draft wrote settings before Save: %v", err)
 	}
 	p.save.OnTapped()
-	if got, err := worksubmission.LoadPreferences(path); err != nil || got != want {
+	if got, err := submission.LoadPreferences(path); err != nil || got != want {
 		t.Fatalf("saved settings = %+v, %v", got, err)
 	}
 	p.prefix.SetText("discarded/")
@@ -43,7 +43,7 @@ func TestWorkSubmissionSettingsDraftSavesOnlyOnSaveAndCancelRestoresLastSaved(t 
 	if p.draft != want || p.prefix.Text != want.BranchPrefix || !strings.Contains(p.status.Text, "discarded") {
 		t.Fatalf("Cancel did not restore the last saved draft: %+v status=%q", p.draft, p.status.Text)
 	}
-	if got, err := worksubmission.LoadPreferences(path); err != nil || got != want {
+	if got, err := submission.LoadPreferences(path); err != nil || got != want {
 		t.Fatalf("Cancel changed saved preferences: %+v, %v", got, err)
 	}
 }
@@ -63,13 +63,13 @@ func TestWorkSubmissionSettingsSaveErrorKeepsDraftAndCancelKeepsLoadErrorVisible
 	p.accordion.Open(0)
 	p.mode.SetSelected("Pull request")
 	p.prefix.SetText("review/")
-	wantDraft := worksubmission.Preferences{Mode: worksubmission.PullRequestMode, BranchPrefix: "review/"}
+	wantDraft := submission.Preferences{Mode: submission.PullRequestMode, BranchPrefix: "review/"}
 	p.save.OnTapped()
 	if p.draft != wantDraft || !strings.Contains(p.status.Text, "Could not save work submission preferences") {
 		t.Fatalf("failed Save lost draft or error: %+v status=%q", p.draft, p.status.Text)
 	}
 	p.cancel.OnTapped()
-	if p.draft != worksubmission.DefaultPreferences() || !strings.Contains(p.status.Text, "Could not load work submission preferences") {
+	if p.draft != submission.DefaultPreferences() || !strings.Contains(p.status.Text, "Could not load work submission preferences") {
 		t.Fatalf("Cancel did not restore defaults and retain load error: %+v status=%q", p.draft, p.status.Text)
 	}
 	data, err := os.ReadFile(path)
@@ -104,7 +104,7 @@ func TestWorkSubmissionSettingsIgnoresDirectSaveAfterClose(t *testing.T) {
 	defer app.Quit()
 	path := filepath.Join(t.TempDir(), "prefs.json")
 	p := newWorkSubmissionSettingsPanel(path, nil)
-	p.draft.Mode = worksubmission.PullRequestMode
+	p.draft.Mode = submission.PullRequestMode
 	p.close()
 	p.saveDraft()
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -123,12 +123,12 @@ func TestWorkSubmissionSettingsStaleDraftKeepsFieldChangedElsewhere(t *testing.T
 	p.accordion.Open(0)
 	p.prefix.SetText("desk/")
 	// Another writer (the CLI) changes the mode after the panel loaded.
-	if err := worksubmission.SavePreferences(path, worksubmission.Preferences{Mode: worksubmission.PullRequestMode, BranchPrefix: "amux/"}); err != nil {
+	if err := submission.SavePreferences(path, submission.Preferences{Mode: submission.PullRequestMode, BranchPrefix: "amux/"}); err != nil {
 		t.Fatal(err)
 	}
 	p.save.OnTapped()
-	want := worksubmission.Preferences{Mode: worksubmission.PullRequestMode, BranchPrefix: "desk/"}
-	if got, err := worksubmission.LoadPreferences(path); err != nil || got != want {
+	want := submission.Preferences{Mode: submission.PullRequestMode, BranchPrefix: "desk/"}
+	if got, err := submission.LoadPreferences(path); err != nil || got != want {
 		t.Fatalf("stale draft overwrote the other writer's mode: %+v, %v", got, err)
 	}
 	if p.draft != want || p.confirmed != want || p.mode.Selected != "Pull request" {
@@ -141,10 +141,10 @@ func TestWorkSubmissionSettingsListsEditsAndRemovesAlwaysAllowRules(t *testing.T
 	defer app.Quit()
 	path := filepath.Join(t.TempDir(), "work-preferences.json")
 	project := filepath.Join(t.TempDir(), "project")
-	if err := worksubmission.AddToolApproval(path, "bash *"); err != nil {
+	if err := submission.AddToolApproval(path, "bash *"); err != nil {
 		t.Fatal(err)
 	}
-	if err := worksubmission.AddDirectoryToolApproval(path, project, "git log *"); err != nil {
+	if err := submission.AddDirectoryToolApproval(path, project, "git log *"); err != nil {
 		t.Fatal(err)
 	}
 	p := newWorkSubmissionSettingsPanel(path, nil)
@@ -179,22 +179,22 @@ func TestWorkSubmissionSettingsListsEditsAndRemovesAlwaysAllowRules(t *testing.T
 	}
 	entry.SetText("  ")
 	update.OnTapped()
-	if rules, _ := worksubmission.LoadToolApprovals(path); len(rules) != 1 || !strings.Contains(p.status.Text, "use Remove") {
+	if rules, _ := submission.LoadToolApprovals(path); len(rules) != 1 || !strings.Contains(p.status.Text, "use Remove") {
 		t.Fatalf("blank edit changed rules %v, status=%q", rules, p.status.Text)
 	}
 	entry.SetText("bash -n *")
 	update.OnTapped()
-	if rules, _ := worksubmission.LoadToolApprovals(path); len(rules) != 1 || rules[0] != "bash -n *" || !strings.Contains(p.status.Text, "updated") {
+	if rules, _ := submission.LoadToolApprovals(path); len(rules) != 1 || rules[0] != "bash -n *" || !strings.Contains(p.status.Text, "updated") {
 		t.Fatalf("edited global rules = %v, status=%q", rules, p.status.Text)
 	}
 	_, _, remove := row(3)
 	remove.OnTapped()
-	saved, err := worksubmission.SavedToolApprovals(path)
+	saved, err := submission.SavedToolApprovals(path)
 	if err != nil || len(saved) != 1 || saved[0].Directory != "" || len(p.rules.Objects) != 2 || !strings.Contains(p.status.Text, "removed") {
 		t.Fatalf("after removing the directory rule: saved=%+v err=%v rows=%d status=%q", saved, err, len(p.rules.Objects), p.status.Text)
 	}
 	// A rule saved elsewhere appears after Reload rules.
-	if err := worksubmission.AddToolApproval(path, "git status"); err != nil {
+	if err := submission.AddToolApproval(path, "git status"); err != nil {
 		t.Fatal(err)
 	}
 	p.reload.OnTapped()
@@ -204,7 +204,7 @@ func TestWorkSubmissionSettingsListsEditsAndRemovesAlwaysAllowRules(t *testing.T
 	_, _, remove = row(1)
 	p.close()
 	remove.OnTapped()
-	if rules, _ := worksubmission.LoadToolApprovals(path); len(rules) != 2 {
+	if rules, _ := submission.LoadToolApprovals(path); len(rules) != 2 {
 		t.Fatalf("closed panel removed a rule: %v", rules)
 	}
 }
@@ -214,7 +214,7 @@ func TestWorkSubmissionSettingsKeepsRuleDraftWhenAnotherRuleChanges(t *testing.T
 	defer app.Quit()
 	path := filepath.Join(t.TempDir(), "work-preferences.json")
 	for _, rule := range []string{"bash *", "git status", "go test *"} {
-		if err := worksubmission.AddToolApproval(path, rule); err != nil {
+		if err := submission.AddToolApproval(path, rule); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -259,7 +259,7 @@ func TestWorkSubmissionSettingsKeepsRuleDraftWhenAnotherRuleChanges(t *testing.T
 		t.Fatalf("saved row kept a stale draft: %q", second.Text)
 	}
 	buttons[0].OnTapped() // Update the drafted first rule
-	if rules, _ := worksubmission.LoadToolApprovals(path); len(rules) != 2 || rules[0] != "bash -n *" || rules[1] != "git status -s" || len(p.ruleDrafts) != 0 {
+	if rules, _ := submission.LoadToolApprovals(path); len(rules) != 2 || rules[0] != "bash -n *" || rules[1] != "git status -s" || len(p.ruleDrafts) != 0 {
 		t.Fatalf("rules = %v, drafts = %v", rules, p.ruleDrafts)
 	}
 }

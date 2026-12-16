@@ -19,7 +19,7 @@ import (
 	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/tasks/submission"
 )
 
 // Config identifies a remote conversation. Dispatch is mainly useful to make
@@ -695,8 +695,8 @@ func (u *UI) renderPermission(permission chat.Permission) fyne.CanvasObject {
 // before saving it and approving this request.
 func (u *UI) renderApprovalRule(permission chat.Permission) []fyne.CanvasObject {
 	event := conversation.Event{Data: permission.Details}
-	subject := worksubmission.ToolApprovalSubject(event)
-	directory := worksubmission.ToolApprovalDirectory(event, u.toolApprovalDirectory)
+	subject := submission.ToolApprovalSubject(event)
+	directory := submission.ToolApprovalDirectory(event, u.toolApprovalDirectory)
 	allow := ""
 	for _, option := range permission.Options {
 		if option.Kind == "allow_once" {
@@ -710,7 +710,7 @@ func (u *UI) renderApprovalRule(permission chat.Permission) []fyne.CanvasObject 
 	draft, editing := u.approvalRuleDrafts[permission.EventID]
 	if !editing {
 		return []fyne.CanvasObject{widget.NewButton("Always allow…", func() {
-			u.approvalRuleDrafts[permission.EventID] = approvalRuleDraft{worksubmission.ToolApprovalRuleDraft(subject), directory}
+			u.approvalRuleDrafts[permission.EventID] = approvalRuleDraft{submission.ToolApprovalRuleDraft(subject), directory}
 			u.dispatch(u.refresh)
 		})}
 	}
@@ -732,11 +732,11 @@ func (u *UI) renderApprovalRule(permission chat.Permission) []fyne.CanvasObject 
 	save := widget.NewButton("Save rule and allow", func() {
 		rule, path, directory := entry.Text, u.toolApprovalsPath, directoryEntry.Text
 		u.launch(func(context.Context) {
-			if !worksubmission.MatchToolApproval([]string{rule}, subject) {
+			if !submission.MatchToolApproval([]string{rule}, subject) {
 				u.dispatch(func() { u.status.SetText("Approval rule must match this request before it can be saved.") })
 				return
 			}
-			if err := worksubmission.AddDirectoryToolApproval(path, directory, rule); err != nil {
+			if err := submission.AddDirectoryToolApproval(path, directory, rule); err != nil {
 				u.dispatch(func() { u.status.SetText("Approval rule was not saved: " + err.Error()) })
 				return
 			}

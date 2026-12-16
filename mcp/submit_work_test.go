@@ -9,7 +9,7 @@ import (
 
 	server "github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/identity/agent"
-	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/tasks/submission"
 )
 
 func TestSubmitWorkToolIsLocalMCPOnlyAndNeedsPinnedDirectory(t *testing.T) {
@@ -29,7 +29,7 @@ func TestSubmitWorkToolIsLocalMCPOnlyAndNeedsPinnedDirectory(t *testing.T) {
 	}
 }
 func TestSubmitWorkMCPPathsMatchSourceListContract(t *testing.T) {
-	paths, err := worksubmission.DecodePaths(json.RawMessage(`["a file.txt","-dash.txt",""," \t "]`))
+	paths, err := submission.DecodePaths(json.RawMessage(`["a file.txt","-dash.txt",""," \t "]`))
 	if err != nil {
 		t.Fatal(err)
 	}

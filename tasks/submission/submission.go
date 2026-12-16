@@ -1,5 +1,5 @@
-// Package worksubmission commits and publishes only the paths owned by a task.
-package worksubmission
+// Package submission commits and publishes only the paths owned by a task.
+package submission
 
 import (
 	"bytes"

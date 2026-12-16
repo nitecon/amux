@@ -8,8 +8,8 @@ import (
 	"github.com/nitecon/amux/config"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/tasks/submission"
 	"github.com/nitecon/amux/worker"
-	"github.com/nitecon/amux/worksubmission"
 	"github.com/nitecon/amux/worktrees"
 	"github.com/rs/zerolog/log"
 )
@@ -32,7 +32,7 @@ func reconcileWorktrees(ctx context.Context, store *storage.Store, client *gatew
 		settings := config.Get()
 		for project, directory := range settings.Projects {
 			if !settings.ExcludedProjects[project] {
-				if err := worksubmission.ReconcileExternalIntegrations(ctx, client, project, directory); err != nil {
+				if err := submission.ReconcileExternalIntegrations(ctx, client, project, directory); err != nil {
 					failures = append(failures, err)
 				}
 			}

@@ -15,7 +15,7 @@ import (
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/tasks/submission"
 )
 
 // NativeToolsConfig identifies the amux MCP CLI and the credential variable
@@ -96,9 +96,9 @@ func (a *toolApprovals) sink(next conversation.Sink) conversation.Sink {
 	return func(ctx context.Context, event conversation.Event) error {
 		if event.Kind == "permission" && event.RequestID != "" {
 			if session := a.session.Load(); session != nil {
-				directory := worksubmission.ToolApprovalDirectory(event, a.directory)
-				rules, err := worksubmission.LoadDirectoryToolApprovals(a.path, directory)
-				if option := worksubmission.ToolApprovalOption(rules, event); err == nil && option != "" &&
+				directory := submission.ToolApprovalDirectory(event, a.directory)
+				rules, err := submission.LoadDirectoryToolApprovals(a.path, directory)
+				if option := submission.ToolApprovalOption(rules, event); err == nil && option != "" &&
 					(*session).ResolvePermission(ctx, event.RequestID, option) == nil {
 					return nil
 				}
@@ -218,7 +218,7 @@ func nativeMCPAPIKeyEnv(config NativeToolsConfig) string {
 }
 
 func nativeWorkPreferencesPath(configured string) (string, error) {
-	return worksubmission.OptionalPreferencesPath(configured, os.Getenv("AMUX_WORK_SUBMISSION_PREFERENCES"))
+	return submission.OptionalPreferencesPath(configured, os.Getenv("AMUX_WORK_SUBMISSION_PREFERENCES"))
 }
 
 func validEnvName(name string) bool {

@@ -1,4 +1,4 @@
-package worksubmission_test
+package submission_test
 
 import (
 	"context"
@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/tasks/submission"
 )
 
 type submitResult struct {
-	out *worksubmission.Outcome
+	out *submission.Outcome
 	err error
 }
 
@@ -122,9 +122,9 @@ func TestSourceConcurrentCommitAndRebaseDoNotPublishForeignHead(t *testing.T) {
 
 			done := make(chan submitResult, 1)
 			go func() {
-				out, err := worksubmission.Submit(context.Background(), worksubmission.Request{
+				out, err := submission.Submit(context.Background(), submission.Request{
 					Root: f.root, TaskID: sourceTask, Message: "Task change", Paths: []string{"a.txt"},
-				}, worksubmission.DefaultPreferences(), nil)
+				}, submission.DefaultPreferences(), nil)
 				done <- submitResult{out: out, err: err}
 			}()
 			barrier.wait(t, done)
