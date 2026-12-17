@@ -138,7 +138,7 @@ offline tools keep working. Cards show the aggregate or explicitly report it
 unavailable, with unknown historical baselines identified rather than assumed
 complete. The count-only storage keeps no source bodies or access-event history.
 
-`amux migrate tools --apply` requires an authenticated destination project.
+Importing knowledge access counts requires an authenticated destination project.
 After its verified Git import, it imports access contributions under the
 explicit source namespace, source project and source resource identity.
 Repeated imports apply only increases over that source's previous contribution.

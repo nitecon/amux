@@ -72,7 +72,7 @@ read-only scan, not proof of a complete or transactional fleet snapshot.
 
 ## Explicit Git import
 
-`amux migrate tools` reads a standalone agent-knowledge schema-v2 SQLite
+The knowledge import API reads a standalone agent-knowledge schema-v2 SQLite
 export. An explicit mapping selects one source project and one destination
 Git checkout; global/private memory notes are outside this path. For example:
 
@@ -84,12 +84,6 @@ Git checkout; global/private memory notes are outside this path. For example:
   "checkout": "/path/to/clean/checkout",
   "directory": "knowledge/imported"
 }
-```
-
-```sh
-amux migrate tools --source /path/to/export.sqlite --mapping /path/to/map.json
-amux migrate tools --source /path/to/export.sqlite --mapping /path/to/map.json \
-  --backup /private/rollback/export.sqlite --apply
 ```
 
 Preview validates source and mapping shape and reports counts without bodies;

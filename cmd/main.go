@@ -81,7 +81,7 @@ func newCommandWithCheckout(checkout tools.CheckoutTools) *cli.Command {
 		Action: startDesktop,
 		Commands: []*cli.Command{updateCommand(), fleetCommand(), conversationCommand(), scheduleCommand(), tasksCommand(),
 			toolsCommand(checkout),
-			memoryCommand(), serverCommand(), headlessCommand(), migrateCommand(),
+			memoryCommand(), serverCommand(), headlessCommand(),
 		},
 	}
 	return cmd

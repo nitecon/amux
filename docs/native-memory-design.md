@@ -151,7 +151,7 @@ reads retain that bookkeeping for import verification and guarded writes.
 
 ## Current-record import
 
-`amux migrate memory` reads a standalone agent-memory v13 SQLite export.
+The memory import API reads a standalone agent-memory v13 SQLite export.
 It does not read a live database with a nonempty WAL, migrate shared working
 context, publish a release, or clean up the source installation. Historical
 memory snapshots remain in the separate rollback export and never become
@@ -182,12 +182,6 @@ are no verified existing mappings. Every present source project value needs
 an exact mapping. A basename match is insufficient. Source namespace identifies
 one installation across repeated exports; do not invent a new namespace on
 each retry or reuse it for an independent installation.
-
-```sh
-amux migrate memory --source /path/to/export.sqlite --mapping /path/to/map.json
-amux migrate memory --source /path/to/export.sqlite --mapping /path/to/map.json \
-  --backup /private/rollback/export.sqlite --apply
-```
 
 Preview verifies the source and prints scope counts and planned identity
 mappings without gateway access or memory content.

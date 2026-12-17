@@ -405,13 +405,13 @@ func TestToolsDocumentVirtualAndPhysicalCheckoutSelection(t *testing.T) {
 	}
 	var checkout tools.CheckoutTools
 	if os.Getenv("AMUX_INTEGRATION") == "1" {
-		toolsMigrationGit(t, main, "init", "-q")
-		toolsMigrationGit(t, main, "config", "user.name", "Fixture")
-		toolsMigrationGit(t, main, "config", "user.email", "fixture@example.invalid")
-		toolsMigrationGit(t, main, "remote", "add", "origin", repository)
-		toolsMigrationGit(t, main, "add", "initial.txt")
-		toolsMigrationGit(t, main, "commit", "-qm", "fixture")
-		toolsMigrationGit(t, main, "worktree", "add", "-qb", "task", task)
+		toolsFixtureGit(t, main, "init", "-q")
+		toolsFixtureGit(t, main, "config", "user.name", "Fixture")
+		toolsFixtureGit(t, main, "config", "user.email", "fixture@example.invalid")
+		toolsFixtureGit(t, main, "remote", "add", "origin", repository)
+		toolsFixtureGit(t, main, "add", "initial.txt")
+		toolsFixtureGit(t, main, "commit", "-qm", "fixture")
+		toolsFixtureGit(t, main, "worktree", "add", "-qb", "task", task)
 	} else {
 		if err := os.Mkdir(task, 0700); err != nil {
 			t.Fatal(err)
@@ -530,10 +530,10 @@ func TestToolsDocumentReferenceParity(t *testing.T) {
 	t.Setenv("AGENT_MEMORY_NO_UPDATE", "1")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, "missing"))
-	toolsMigrationGit(t, root, "init", "-q")
-	toolsMigrationGit(t, root, "config", "user.name", "Fixture")
-	toolsMigrationGit(t, root, "config", "user.email", "fixture@example.invalid")
-	toolsMigrationGit(t, root, "remote", "add", "origin", "https://github.com/example/virtual")
+	toolsFixtureGit(t, root, "init", "-q")
+	toolsFixtureGit(t, root, "config", "user.name", "Fixture")
+	toolsFixtureGit(t, root, "config", "user.email", "fixture@example.invalid")
+	toolsFixtureGit(t, root, "remote", "add", "origin", "https://github.com/example/virtual")
 	path := filepath.Join(root, ".agents", "knowledge")
 	if err = os.MkdirAll(path, 0700); err != nil {
 		t.Fatal(err)
@@ -541,8 +541,8 @@ func TestToolsDocumentReferenceParity(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(path, "guide.md"), []byte("---\ntype: Guide\ntitle: Example guide\n---\n# Example guide\n\n## Details\nBody here.\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	toolsMigrationGit(t, root, "add", "-f", ".agents/knowledge/guide.md")
-	toolsMigrationGit(t, root, "commit", "-qm", "fixture")
+	toolsFixtureGit(t, root, "add", "-f", ".agents/knowledge/guide.md")
+	toolsFixtureGit(t, root, "commit", "-qm", "fixture")
 	reference := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command(binary, args...)
@@ -733,12 +733,12 @@ func TestToolsKnowledgeImportedAndAuthoredCLI(t *testing.T) {
 	integration := os.Getenv("AMUX_INTEGRATION") == "1"
 	var checkout tools.CheckoutTools
 	if integration {
-		toolsMigrationGit(t, repo, "init", "-q")
-		toolsMigrationGit(t, repo, "config", "user.name", "Fixture")
-		toolsMigrationGit(t, repo, "config", "user.email", "fixture@example.invalid")
-		toolsMigrationGit(t, repo, "remote", "add", "origin", origin)
-		toolsMigrationGit(t, repo, "add", ".")
-		toolsMigrationGit(t, repo, "commit", "-qm", "fixture")
+		toolsFixtureGit(t, repo, "init", "-q")
+		toolsFixtureGit(t, repo, "config", "user.name", "Fixture")
+		toolsFixtureGit(t, repo, "config", "user.email", "fixture@example.invalid")
+		toolsFixtureGit(t, repo, "remote", "add", "origin", origin)
+		toolsFixtureGit(t, repo, "add", ".")
+		toolsFixtureGit(t, repo, "commit", "-qm", "fixture")
 	} else {
 		staged := map[string]string{}
 		for _, name := range []string{".agents/knowledge/a.md", ".agents/knowledge/b.md"} {
@@ -757,7 +757,7 @@ func TestToolsKnowledgeImportedAndAuthoredCLI(t *testing.T) {
 	}
 	uri := "okf://source-project/guide"
 	if integration {
-		path := migrationToolsSource(t, filepath.Join(root, "source.sqlite"))
+		path := toolsLegacyExportFixture(t, filepath.Join(root, "source.sqlite"))
 		db, err := sql.Open("sqlite", path)
 		if err != nil {
 			t.Fatal(err)
@@ -957,13 +957,13 @@ func TestToolsLocalCLIWithoutGatewayOrHelpers(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "other")
 	var checkout tools.CheckoutTools
 	if os.Getenv("AMUX_INTEGRATION") == "1" {
-		toolsMigrationGit(t, root, "init", "-q")
-		toolsMigrationGit(t, root, "config", "user.name", "Fixture")
-		toolsMigrationGit(t, root, "config", "user.email", "fixture@example.invalid")
-		toolsMigrationGit(t, root, "remote", "add", "origin", origin)
-		toolsMigrationGit(t, root, "add", "main.go")
-		toolsMigrationGit(t, root, "commit", "-qm", "fixture")
-		toolsMigrationGit(t, root, "worktree", "add", "-q", "-b", "other", other)
+		toolsFixtureGit(t, root, "init", "-q")
+		toolsFixtureGit(t, root, "config", "user.name", "Fixture")
+		toolsFixtureGit(t, root, "config", "user.email", "fixture@example.invalid")
+		toolsFixtureGit(t, root, "remote", "add", "origin", origin)
+		toolsFixtureGit(t, root, "add", "main.go")
+		toolsFixtureGit(t, root, "commit", "-qm", "fixture")
+		toolsFixtureGit(t, root, "worktree", "add", "-q", "-b", "other", other)
 	} else {
 		if err := os.Mkdir(other, 0700); err != nil {
 			t.Fatal(err)
@@ -1164,12 +1164,12 @@ func TestToolsOKFImportCLIPrivateGateway(t *testing.T) {
 	}
 	var checkout tools.CheckoutTools
 	if os.Getenv("AMUX_INTEGRATION") == "1" {
-		toolsMigrationGit(t, root, "init", "-q")
-		toolsMigrationGit(t, root, "config", "user.name", "Fixture")
-		toolsMigrationGit(t, root, "config", "user.email", "fixture@example.invalid")
-		toolsMigrationGit(t, root, "remote", "add", "origin", origin)
-		toolsMigrationGit(t, root, "add", "seed")
-		toolsMigrationGit(t, root, "commit", "-qm", "fixture")
+		toolsFixtureGit(t, root, "init", "-q")
+		toolsFixtureGit(t, root, "config", "user.name", "Fixture")
+		toolsFixtureGit(t, root, "config", "user.email", "fixture@example.invalid")
+		toolsFixtureGit(t, root, "remote", "add", "origin", origin)
+		toolsFixtureGit(t, root, "add", "seed")
+		toolsFixtureGit(t, root, "commit", "-qm", "fixture")
 	} else {
 		checkout = fixtureCommandCheckout(t, origin, map[string]string{"seed": "fixture"}, root)
 		checkout.CheckIgnored = func(ctx context.Context, directory string, paths []string) error {
@@ -1747,7 +1747,6 @@ func TestSplitToolsShortValues(t *testing.T) {
 		{"amux tools sed --replace -C1 --regex a file", "amux tools sed --replace -C1 --regex a file"},
 		{"amux tools grep -- -C1", "amux tools grep -- -C1"},
 		{"amux tools grep -Z1 needle", "amux tools grep -Z1 needle"},
-		{"amux migrate tools grep -C1", "amux migrate tools grep -C1"},
 		{"amux memory search -l5 query", "amux memory search -l5 query"},
 	} {
 		got := splitToolsShortValues(newCommand(), strings.Fields(tc.in))
@@ -2495,4 +2494,55 @@ func TestReferenceTextUsageNormalizationIsLimitedToUsageLine(t *testing.T) {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 	}
+}
+
+func toolsLegacyExportFixture(t *testing.T, path string) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := `
+CREATE TABLE schema_migrations(version INTEGER,applied_at INTEGER);
+CREATE TABLE resources(id INTEGER,project_id TEXT,namespace TEXT,external_id TEXT,canonical_uri TEXT,kind TEXT,title TEXT,description TEXT,origin_kind TEXT,origin_id TEXT,authority TEXT,status TEXT,stale_after TEXT,current_version_id INTEGER,created_at INTEGER,updated_at INTEGER,metadata_json TEXT);
+CREATE TABLE resource_versions(id INTEGER,resource_id INTEGER,revision TEXT,source_format TEXT,media_type TEXT,body,raw_metadata TEXT,content_hash TEXT,generated_by TEXT,generated_at TEXT,indexed_at INTEGER);
+CREATE TABLE content_segments(id INTEGER,resource_version_id INTEGER,ordinal INTEGER,title TEXT,heading_path TEXT,text TEXT,start_line INTEGER,end_line INTEGER,start_byte INTEGER,end_byte INTEGER,token_count INTEGER,content_hash TEXT,metadata_json TEXT);
+CREATE TABLE edges(id INTEGER,src_resource_id INTEGER,dst_resource_id INTEGER,dst_ref TEXT,relation TEXT,confidence TEXT,extractor TEXT,source_resource_id INTEGER,source_version_id INTEGER,start_line INTEGER,end_line INTEGER,start_byte INTEGER,end_byte INTEGER,content_hash TEXT,metadata_json TEXT);
+CREATE TABLE tags(resource_id INTEGER,tag TEXT);
+CREATE TABLE provenance(id INTEGER,resource_version_id INTEGER,source_resource_id INTEGER,source_ref TEXT,author TEXT,usage_count INTEGER,last_modified TEXT,metadata_json TEXT);
+CREATE TABLE verifications(id INTEGER,resource_version_id INTEGER,actor_resource_id INTEGER,verified_at TEXT,verification_kind TEXT,metadata_json TEXT);
+CREATE TABLE resource_aliases(id INTEGER,project_id INTEGER,resource_id INTEGER,alias_uri TEXT,reason TEXT);
+CREATE TABLE resource_access(resource_id INTEGER,tool TEXT,access_count INTEGER,first_access INTEGER,last_access INTEGER);
+INSERT INTO schema_migrations VALUES(1,1),(2,2);
+PRAGMA user_version=2;
+INSERT INTO resources(id,project_id,namespace,canonical_uri,origin_kind,authority,status,current_version_id) VALUES
+ (1,'source-project','okf','okf://source-project/guide','repository','repository','stable',102),
+ (2,'source-project','symbol','symbol://source-project/Guide','local-derived','derived','stable',NULL);
+UPDATE resources SET external_id='fixture',kind='document',title='Fixture',origin_id='fixture';
+INSERT INTO resource_versions(id,resource_id,revision,source_format,body,content_hash,indexed_at) VALUES
+ (101,1,'1','markdown','historical private body','source-hash-1',1),
+ (102,1,'2','markdown','current private body','source-hash-2',2);
+INSERT INTO content_segments(id,resource_version_id,ordinal,text) VALUES(501,101,0,'historical segment'),(502,102,0,'current segment');
+INSERT INTO tags(resource_id,tag) VALUES(1,'authored');`
+	if _, err := db.Exec(schema); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func toolsFixtureGit(t *testing.T, directory string, args ...string) string {
+	t.Helper()
+	if err := os.MkdirAll(directory, 0755); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command("git", append([]string{"-C", directory}, args...)...)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, output)
+	}
+	return strings.TrimSpace(string(output))
 }
