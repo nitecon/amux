@@ -47,14 +47,11 @@ and invitation. Enrolled profiles can also be used by `amux headless` via
 `enrolled_profile` in `~/.amux/config.yaml`.
 
 For server and client upgrades, follow the [deployment and upgrade guide](../deploy/README.md#upgrade-an-existing-deployment).
-This fleet chose to leave pre-v0.12 conversations out of the upgrade. It
-skips the legacy importer and has no import receipt gate. Keep tasks,
+This fleet chose to leave pre-v0.12 conversations out of the upgrade. Keep tasks,
 comments, enrollments, identities, current server transcripts, and worker
 journals. Preserve mixed SQLite files even when they contain legacy tables.
 This choice leaves legacy records and archives physically intact.
 
-Deployments choosing to retain legacy history can follow the
-[optional import procedure](../deploy/README.md#optional-legacy-transcript-retention).
 Allow reachable workers to publish queued entries before quiescing. For
 offline hosts, record pending counts and retain their journals for recovery.
 

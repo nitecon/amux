@@ -339,10 +339,7 @@ Amux already has useful native ownership to reuse:
   validation, domain orchestration, and import logic belong in `tools/` or
   `memory/` under the stated package boundaries.
 
-The release helper formerly under `tools/` lives in `cmd/amux-release/`. The
-v0.12 transcript importer is the `amux migrate conversations` command, with its
-logic in `worker/conversation/`. Neither is a tool-domain implementation. This inventory does not
-propose moving or porting the self-updater in either original helper.
+The release helper formerly under `tools/` lives in `cmd/amux-release/`.
 
 ## Capability map
 
@@ -364,7 +361,7 @@ close milestones.
 | Memory `push`, `pull` and sync/conflict workflows | Not exposed by amux MCP. Existing gateway memory push/pull transport and revisions/tombstones are reusable. | `memory/` orchestration over enrolled gateway APIs; partial transport foundation, end-to-end CLI parity and offline/conflict behavior unverified. |
 | Memory `projects`, `enrich`, `prune`, `update`, `setup` and updater | CLI lists projects and counts, offers enrichment/maintenance, installer/setup generation for hooks/rules/skills, gateway config, and self-update commands. | Inventory list/count and `enrich`/`prune` effects and setup outputs for replacement guidance. Do not port helper self-updaters; amux owns its own update path. |
 | Agent-tools `setup` rules/skill/perms/hooks/gateway and `update` | Existing amux agent instructions and provider setup are distinct and do not reproduce all legacy generated files or setup menus. | Retire/update shipped amux guidance after deciding the supported entry points. Changes to original app repos remain their owners' responsibility. Do not port agent-tools self-updater. |
-| Agent-tools `validate`, `import`, `export` and helper data/index stores | These CLI/data operations are outside current MCP. Amux has the historical `amux migrate conversations` transcript importer, not a legacy agent-tools importer. | `tools/` for domain parsing; migration orchestration in owning runtime/CLI. Missing. Inventory durable knowledge separately from rebuildable indexes; design idempotent imports only after migration choices are discussed. |
+| Agent-tools `validate`, `import`, `export` and helper data/index stores | These CLI/data operations are outside current MCP. | `tools/` for domain parsing; migration orchestration in owning runtime/CLI. Missing. Inventory durable knowledge separately from rebuildable indexes; design idempotent imports only after migration choices are discussed. |
 
 ## CLI and skill inventory from pinned binaries and tagged definitions
 

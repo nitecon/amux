@@ -28,10 +28,6 @@ import (
 )
 
 func TestMigrateArgumentsFailBeforeGatewayOrDesktop(t *testing.T) {
-	database := filepath.Join(t.TempDir(), "gateway.db")
-	if err := os.WriteFile(database, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
 	tests := []struct {
 		name string
 		args []string
@@ -42,9 +38,6 @@ func TestMigrateArgumentsFailBeforeGatewayOrDesktop(t *testing.T) {
 		{name: "memory requires source and mapping", args: []string{"migrate", "memory"}, want: "source"},
 		{name: "tools requires source and mapping", args: []string{"migrate", "tools", "--source", "unused"}, want: "mapping"},
 		{name: "memory rejects positional arguments", args: []string{"migrate", "memory", "--source", "unused", "--mapping", "unused", "extra"}, want: "unexpected argument"},
-		{name: "conversations requires database", args: []string{"migrate", "conversations"}, want: "database"},
-		{name: "conversations rejects positional arguments", args: []string{"migrate", "conversations", "--database", database, "extra"}, want: "unexpected argument"},
-		{name: "conversations routes to the importer", args: []string{"migrate", "conversations", "--database", database, "--apply"}, want: "initialize the Release B schema"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

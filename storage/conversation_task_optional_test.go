@@ -49,6 +49,6 @@ func TestOpenLeavesLegacyConversationUnimported(t *testing.T) {
 	}
 	var retained int
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_conversations WHERE id=?", legacy).Scan(&retained); err != nil || retained != 1 {
-		t.Fatalf("legacy importer source not retained: %d %v", retained, err)
+		t.Fatalf("legacy conversation row was not preserved: %d %v", retained, err)
 	}
 }

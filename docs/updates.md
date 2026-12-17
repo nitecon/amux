@@ -81,9 +81,6 @@ Each stable tag publishes these assets together after all three platform jobs pa
 | macOS Apple Silicon | `amux-macos-aarch64-vMAJOR.MINOR.PATCH.zip` |
 | All platforms | `SHA256SUMS` |
 
-To import pre-v0.12 transcripts, run `amux migrate conversations` on the
-host holding the gateway database. See the [cutover procedure](../deploy/README.md#release-b-transcript-cutover).
-
 Linux and Windows bundles contain the CLI, desktop, model
 catalog and build metadata at the archive root. On macOS they are inside
 `amux.app`, which is sealed with an ad-hoc code signature. The updater verifies

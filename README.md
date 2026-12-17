@@ -59,8 +59,6 @@ conversation on any machine, read what the agent is doing, and type to it.
 > Release B uses a new transcript format. This fleet chose to leave pre-v0.12
 > conversations out of the upgrade. Keep tasks, identities, current
 > transcripts, and worker journals, including SQLite files with mixed history.
-> The [legacy importer](deploy/README.md#optional-legacy-transcript-retention)
-> is available for deployments that choose to retain that history.
 
 You need Git and at least one signed-in agent CLI
 ([Claude Code](https://claude.com/claude-code),

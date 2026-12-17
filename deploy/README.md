@@ -66,92 +66,11 @@ before starting the old binary.
 ### Release B transcript cutover
 
 Release B reads the new server transcript format. This fleet chose to leave
-pre-v0.12 conversations out of the upgrade. The fleet does not run the legacy
-importer or require an import receipt. Leaving legacy history out does not
+pre-v0.12 conversations out of the upgrade. Leaving legacy history out does not
 authorize physical deletion. Preserve the database and worker journals,
 including mixed SQLite files that contain both legacy and current records.
 Projects, tasks, comments, enrollments, agent identities, current server
 transcripts, and their pending writes remain in scope for preservation.
-
-#### Optional legacy transcript retention
-
-Deployments choosing to retain their pre-v0.12 conversations can use the
-`amux migrate conversations` command. The steps below apply only to those
-deployments.
-
-The importer requires the Release B schema, so first install the matching
-Release B server and clients. Start just the gateway to initialize its schema.
-For standalone imports or explicit author mappings, register each required slot
-while workers are stopped. From the enrolled host, send its certificate-authenticated
-`POST /v1/projects/<project>/task-targets` with the slot ordinal, enrolled
-project’s canonical remote (null for an adhoc project), and a fresh execution
-generation. Use the normal X-Agent-Session-Id, X-Agent-Instance-Id,
-X-Agent-Provider, and X-Agent-OS headers, with the instance UUID as the
-generation. Record the returned `agent.id` against the source inventory.
-Registration alone starts no provider and claims no task. Stop the gateway
-before running the importer. Keep the pre-upgrade server backup. Copy local
-archives into a staging directory for `--archive-root` and retain the original
-archives or a separate backup; `--apply` removes the verified files from the
-staging roots after the database commit. Verify the server backup can be read
-and restored on an isolated copy before `--apply`; retain it and the original
-archive backup until the imported history is verified and the rollback window
-has closed.
-
-Use one `--worker-journal` for every inventoried device journal on both the
-dry run and apply commands. The importer checks these journals before opening
-the gateway database and refuses to proceed if a journal cannot be inspected
-or still has undelivered outbox entries. If an offline journal cannot be
-checked, keep the cutover unresolved until its entries are recovered and
-verified. Use one `--archive-root` for each collected local transcript
-directory. The dry run reads the gateway database and archives and rolls back
-all database changes. Include an explicit mapping file for standalone conversations that
-cannot be resolved from existing enrollment data:
-
-```sh
-amux migrate conversations --database /path/to/application.sqlite \
-  --worker-journal /path/to/device-1/workers.db \
-  --worker-journal /path/to/device-2/workers.db \
-  --archive-root /path/to/collected/transcripts \
-  --standalone-map /secure/path/standalone-map.json \
-  --author-map /secure/path/author-map.json
-```
-
-The standalone map is keyed by legacy conversation UUID, with values such as
-`{"agent_id":"AGENT_UUID","principal":"ENROLLED_MACHINE_ID"}`. The optional
-author map is nested by project and legacy session UUID, for example
-`{"project":{"LEGACY_SESSION_UUID":"AGENT_UUID"}}`. It assigns historical
-message authors only; it does not create or change agent registrations. The
-importer checks mapped identities against the existing project and provider.
-Unmapped historical authors retain their original execution origin without an
-invented agent identity.
-
-Review the dry-run source, destination, event, and archive counts. Pass the
-same complete worker-journal inventory when you rerun the command with
-`--apply`. For a retention deployment, the import verifies the destination
-rows and commits them with a receipt before removing superseded legacy
-conversation rows and the verified archive files. If validation fails, the
-database transaction rolls back and sources remain. After apply, check the
-committed receipt, destination counts, and attribution. Retain the pre-upgrade
-server backup and original archive backups for rollback. Do not start clients or
-report cutover complete until the receipt and imported history have been
-verified. A clean install has no legacy sources to import and starts with an
-empty transcript. Do not run `--apply` until the backup, mappings, and dry-run
-counts have been reviewed.
-
-If Release B clients have already written events before legacy import is
-complete, stop all writers and preserve both histories. Make a consistent
-backup of the current Release B database with SQLite's backup API so committed
-WAL content is included, then run the dry run against an offline copy. Check
-pending commands and active conversation bindings at every destination, even
-when that destination has no events yet. Stop if sources overlap existing
-Release B history or the destination is ambiguous; retain both backups and
-resolve the overlap before applying. Do not replace the current Release B
-database with an older backup without preserving its newer events.
-
-A localhost rehearsal verifies the profile, schema, and importer path. Before
-a multi-host rollout, validate certificate enrollment and slot registration
-from a second host, collect that host's archives and worker journal, verify
-cross-host continuation, and recover any offline journal entries. For a retention deployment, resolve any unavailable journal before importing.
 
 For rollback, stop all Release B writers and restore the matching pre-upgrade
 gateway backup, previous binaries, and archive backups. Restore any client
