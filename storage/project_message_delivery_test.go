@@ -2,7 +2,9 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -343,5 +345,265 @@ func TestProjectInboxKeepsProjectMessagesOutOfTaskThreads(t *testing.T) {
 	commands, err = s.ConversationCommands(ctx, "tasks", thread.ID, 0, 10)
 	if err != nil || len(commands) != 0 {
 		t.Fatalf("project inbox contaminated the task thread: %+v, %v", commands, err)
+	}
+}
+
+func TestProjectInboxAcknowledgementSurvivesReopenResumeAndCancel(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	actor := taskActor()
+	conv := createInboxConversation(t, s, "tasks", actor)
+	messageID := insertProjectMessageFixture(t, s, "tasks", "user", "resume this inbox prompt", false)
+	now := time.Now().UTC()
+	source := "native:inbox-resume"
+	reportProjectInboxNative(t, s, "tasks", *actor, source, 1, false, now)
+	if err := s.ReconcileProjectInbox(ctx, projectInboxTick(now)); err != nil {
+		t.Fatal(err)
+	}
+	var databasePath string
+	if err := s.db.QueryRowContext(ctx, "PRAGMA database_list").Scan(new(int), new(string), &databasePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(ctx, filepath.Clean(databasePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	next := *actor
+	next.InstanceID = uuid.NewString()
+	if _, err := reopened.ResumeConversation(ctx, "tasks", conv.ID, actor.InstanceID, &next); err != nil {
+		t.Fatal(err)
+	}
+	now = time.Now().UTC()
+	reportProjectInboxNative(t, reopened, "tasks", next, source, 2, false, now)
+	if err := reopened.ReconcileProjectInbox(ctx, projectInboxTick(now)); err != nil {
+		t.Fatal(err)
+	}
+	commands, err := reopened.ConversationCommands(ctx, "tasks", conv.ID, 0, 10)
+	if err != nil || len(commands) != 1 {
+		t.Fatalf("resume/reconcile commands=%+v err=%v, want the original inbox prompt only", commands, err)
+	}
+	wantCommandID := projectInboxCommandID("tasks", actor.SessionID, messageID)
+	if commands[0].ID != wantCommandID || commands[0].TargetInstanceID != next.InstanceID || commands[0].State != "queued" {
+		t.Fatalf("resumed inbox command=%+v, want stable ID queued for new instance %q", commands[0], next.InstanceID)
+	}
+	if _, err := reopened.ClaimConversationCommand(ctx, "tasks", conv.ID, commands[0].ID, &next); err != nil {
+		t.Fatalf("claim resumed inbox prompt: %v", err)
+	}
+	if _, err := reopened.EnqueueConversationCommand(ctx, "tasks", conv.ID, uuid.NewString(), conversation.Command{
+		Kind: "cancel", PromptCommandID: commands[0].ID,
+	}); err != nil {
+		t.Fatalf("enqueue cancel for claimed inbox prompt: %v", err)
+	}
+	if err := reopened.ReconcileProjectInbox(ctx, projectInboxTick(now.Add(time.Second))); err != nil {
+		t.Fatal(err)
+	}
+	commands, err = reopened.ConversationCommands(ctx, "tasks", conv.ID, 0, 10)
+	if err != nil || len(commands) != 2 || commands[0].ID != wantCommandID || commands[1].Command.Kind != "cancel" {
+		t.Fatalf("cancel/reconcile commands=%+v err=%v, want one inbox prompt and its cancel", commands, err)
+	}
+	var acknowledgements int
+	if err := reopened.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_confirmations
+		WHERE project_ident='tasks' AND agent_id=? AND message_id=?`, actor.SessionID, messageID).Scan(&acknowledgements); err != nil || acknowledgements != 1 {
+		t.Fatalf("inbox acknowledgement after reopen/resume/cancel=%d err=%v", acknowledgements, err)
+	}
+}
+
+func TestProjectInboxRecipientSnapshotRejectsClockAdvancedPastTTL(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	actor := taskActor()
+	conv := createInboxConversation(t, s, "tasks", actor)
+	messageID := insertProjectMessageFixture(t, s, "tasks", "user", "stale receiver", false)
+	base := time.Now().UTC()
+	reportProjectInboxNative(t, s, "tasks", *actor, "native:inbox-clock-advance", 1, false, base)
+	recipients, err := s.projectInboxRecipients(ctx, base.UnixMilli())
+	if err != nil || len(recipients) != 1 {
+		t.Fatalf("initial recipient snapshot=%+v err=%v", recipients, err)
+	}
+	advancedClock := base.Add(time.Duration(presenceGoneAfter) * time.Millisecond).UnixMilli()
+	if _, err := s.db.ExecContext(ctx, "UPDATE amux_presence_clock SET observed_at=MAX(observed_at,?) WHERE id=1", advancedClock); err != nil {
+		t.Fatal(err)
+	}
+	if delivered, err := s.deliverProjectInboxRecipient(ctx, recipients[0], base.UnixMilli(), 32); err != nil || delivered {
+		t.Fatalf("recipient expired after its snapshot: delivered=%t err=%v", delivered, err)
+	}
+	assertProjectInboxNoCommandOrAck(t, s, conv.ID, messageID)
+}
+
+func TestProjectInboxRecipientSnapshotRejectsProviderOSOrGenerationReplacement(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		field string
+		value string
+	}{
+		{name: "provider", field: "provider", value: "claude"},
+		{name: "OS", field: "os", value: "windows"},
+		{name: "generation", field: "generation", value: "cccccccc-cccc-4ccc-8ccc-cccccccccccc"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := taskStore(t)
+			actor := taskActor()
+			conv := createInboxConversation(t, s, "tasks", actor)
+			messageID := insertProjectMessageFixture(t, s, "tasks", "user", "binding replacement", false)
+			base := time.Now().UTC()
+			reportProjectInboxNative(t, s, "tasks", *actor, "native:inbox-replacement", 1, false, base)
+			recipients, err := s.projectInboxRecipients(ctx, base.UnixMilli())
+			if err != nil || len(recipients) != 1 {
+				t.Fatalf("initial recipient snapshot=%+v err=%v", recipients, err)
+			}
+			query := "UPDATE amux_presence_agents SET " + tc.field + "=? WHERE project_ident='tasks' AND instance_id=? AND session_id=?"
+			if _, err := s.db.ExecContext(ctx, query, tc.value, actor.InstanceID, actor.SessionID); err != nil {
+				t.Fatal(err)
+			}
+			if delivered, err := s.deliverProjectInboxRecipient(ctx, recipients[0], base.UnixMilli(), 32); err != nil || delivered {
+				t.Fatalf("replaced %s recipient: delivered=%t err=%v", tc.field, delivered, err)
+			}
+			assertProjectInboxNoCommandOrAck(t, s, conv.ID, messageID)
+		})
+	}
+}
+
+func TestProjectInboxRecipientSnapshotRejectsInstanceAddedBeforeTransaction(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	actor := taskActor()
+	conv := createInboxConversation(t, s, "tasks", actor)
+	messageID := insertProjectMessageFixture(t, s, "tasks", "user", "new instance before delivery", false)
+	now := time.Now().UTC()
+	reportProjectInboxNative(t, s, "tasks", *actor, "native:inbox-instance-race", 1, false, now)
+	recipients, err := s.projectInboxRecipients(ctx, now.UnixMilli())
+	if err != nil || len(recipients) != 1 {
+		t.Fatalf("initial recipient snapshot=%+v err=%v", recipients, err)
+	}
+	secondInstance := uuid.NewString()
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO amux_presence_agents(project_ident,instance_id,session_id,provider,os,source,sequence,seen_at,last_activity_at,busy,draft,auto_assign,review_context_clear,state,hostname,goal,generation,agent_id,report_kind,event_agent_json,identity_seq,activity_seq,binding_required,binding_remote)
+		VALUES('tasks',?,?,?,?,'native:inbox-instance-race-second',1,?,NULL,1,0,0,0,'busy',NULL,NULL,NULL,NULL,'native',NULL,0,0,0,NULL)`, secondInstance, actor.SessionID, actor.Provider, actor.OS, now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if delivered, err := s.deliverProjectInboxRecipient(ctx, recipients[0], now.UnixMilli(), 32); err != nil || delivered {
+		t.Fatalf("stale recipient snapshot delivered=%t err=%v", delivered, err)
+	}
+	assertProjectInboxNoCommandOrAck(t, s, conv.ID, messageID)
+}
+
+func assertProjectInboxNoCommandOrAck(t *testing.T, s *Store, conversationID string, messageID int64) {
+	t.Helper()
+	var commands, acknowledgements int
+	if err := s.db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id=?", conversationID).Scan(&commands); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM agent_confirmations WHERE message_id=?", messageID).Scan(&acknowledgements); err != nil {
+		t.Fatal(err)
+	}
+	if commands != 0 || acknowledgements != 0 {
+		t.Fatalf("stale recipient effects: commands=%d acknowledgements=%d", commands, acknowledgements)
+	}
+}
+
+func TestProjectInboxRecipientsMatchOwnerMessageTimeAndConfirmation(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	actor := taskActor()
+	now := time.Now().UTC()
+	base := now.UnixMilli() - 10000
+	reportProjectInboxNative(t, s, "tasks", *actor, "native:query-fences", 1, false, now)
+	addThread := func(owner agent.Origin, created int64) string {
+		t.Helper()
+		id := uuid.NewString()
+		encoded, err := json.Marshal(owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.db.ExecContext(ctx, `INSERT INTO amux_threads(id,project_ident,provider,owner_json,created_at) VALUES(?,?,?,?,?)`, id, "tasks", owner.Provider, string(encoded), created); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	other := *actor
+	other.InstanceID = uuid.NewString()
+	addThread(other, base)
+	id := insertProjectMessageFixture(t, s, "tasks", "user", "fixture", false)
+	if _, err := s.db.ExecContext(ctx, `UPDATE messages SET sent_at=?,event_at=? WHERE id=?`, base+5000, base+1500, id); err != nil {
+		t.Fatal(err)
+	}
+	expect := func(want int) {
+		t.Helper()
+		rows, err := s.projectInboxRecipients(ctx, now.UnixMilli())
+		if err != nil || len(rows) != want {
+			t.Fatalf("recipients=%+v err=%v want %d", rows, err, want)
+		}
+	}
+	// Same session with another instance cannot authorize this recipient.
+	expect(0)
+	oldest := addThread(*actor, base+1000)
+	addThread(*actor, base+3000)
+	// A message after either matching conversation is eligible; a newer
+	// matching conversation must not hide the earlier one.
+	expect(1)
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO agent_confirmations(agent_id,project_ident,message_id,confirmed_at) VALUES(?,?,?,?)`, actor.SessionID, "tasks", id, base+6000); err != nil {
+		t.Fatal(err)
+	}
+	expect(0)
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM agent_confirmations WHERE agent_id=? AND project_ident=? AND message_id=?`, actor.SessionID, "tasks", id); err != nil {
+		t.Fatal(err)
+	}
+	// event_at wins over the newer sent_at; the boundary itself is inclusive.
+	if _, err := s.db.ExecContext(ctx, `UPDATE messages SET event_at=? WHERE id=?`, base+999, id); err != nil {
+		t.Fatal(err)
+	}
+	expect(0)
+	if _, err := s.db.ExecContext(ctx, `UPDATE messages SET event_at=? WHERE id=?`, base+1000, id); err != nil {
+		t.Fatal(err)
+	}
+	expect(1)
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM amux_threads WHERE id=?`, oldest); err != nil {
+		t.Fatal(err)
+	}
+	expect(0)
+}
+
+func BenchmarkProjectInboxRecipientsWithoutMatchingConversation(b *testing.B) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(b.TempDir(), "inbox.sqlite"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.InsertProject(ctx, Project{Ident: "fixture", ChannelName: "fixture", Kind: "adhoc"}); err != nil {
+		b.Fatal(err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO amux_presence_agents(project_ident,instance_id,session_id,provider,os,source,sequence,seen_at,busy,draft,auto_assign,state) VALUES('fixture','live-instance','live-session','codex','linux','bench',1,100,0,0,1,'idle')`); err != nil {
+		b.Fatal(err)
+	}
+	for i := 0; i < 1000; i++ {
+		id := fmt.Sprintf("thread-%d", i)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO amux_threads(id,project_ident,provider,owner_json,created_at) VALUES(?,'fixture','codex',?,0)`, id, `{"session_id":"another-session","instance_id":"another-instance"}`); err != nil {
+			b.Fatal(err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO messages(project_ident,source,content,sent_at) VALUES('fixture','user','fixture',100)`); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rows, err := s.projectInboxRecipients(ctx, 100)
+		if err != nil || len(rows) != 0 {
+			b.Fatalf("recipients=%d err=%v", len(rows), err)
+		}
 	}
 }

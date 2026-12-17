@@ -261,7 +261,7 @@
       "line": 3796,
       "test": "unconfirmed_task_submission_is_not_retried_or_hidden_by_refresh",
       "status": "ported",
-      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_operations_test.go",
       "disposition": "A real create commits before an injected503 hides its acknowledgement. Refresh preserves the unconfirmed draft/receipt, repeated submit sends no POST, and New task request clears the old operation without submitting again."
     },
     {
@@ -429,7 +429,7 @@
       "line": 620,
       "test": "native_delivery_submits_the_exact_notification_once_and_reports_it",
       "status": "ported",
-      "go_test": "worker/native_delivery_integration_test.go::TestNativeDeliveryUsesOneAdoptionPromptAndDeliversReminderAfterTurn;storage/native_delivery_authority_test.go;storage/router_native_delivery_test.go;storage/native_notification_format_test.go",
+      "go_test": "worker/pool_test.go::TestNativeDeliveryUsesOneAdoptionPromptAndDeliversReminderAfterTurn;storage/router_native_delivery_test.go;storage/router_native_delivery_test.go;storage/native_notification_format_test.go",
       "disposition": "User-required native replacement: task-linked durable commands replace terminal pasting and process-verification callbacks. Actual worker engine receives exactly the stored notification text once, returns one source-bound correlated result and preserves the human chat draft. Pending receipt survives DB reopen; UID replay and result-write failure cannot duplicate a command or result. Native execution ownership is rechecked transactionally. Production registry and generic remote event transport are separate incomplete gates."
     },
     {
@@ -453,7 +453,7 @@
       "line": 705,
       "test": "repeated_notifications_never_interrupt_the_provider_to_clear_a_draft",
       "status": "partial",
-      "go_test": "worker/native_delivery_integration_test.go;storage/native_delivery_authority_test.go;storage/router_native_delivery_test.go;desktop/chat/model_test.go",
+      "go_test": "worker/pool_test.go;storage/router_native_delivery_test.go;storage/router_native_delivery_test.go;desktop/chat/model_test.go",
       "disposition": "Native queue/receipt replacement preserves a human composer draft, defers busy/draft idle-only notices, freezes exact instance/generation/principal and rechecks authority before effect. Known replacement is skipped and old receipts cannot retarget. Full source client subscription/settings matrix, distinct repeated-notice draft submission and remaining remote transport/UI cards are not yet verified as adapted cases."
     },
     {
@@ -517,7 +517,7 @@
       "line": 1048,
       "test": "redelivered_notifications_are_deduplicated_during_process_verification",
       "status": "ported",
-      "go_test": "worker/native_delivery_integration_test.go::TestNativeDeliveryUsesOneAdoptionPromptAndDeliversReminderAfterTurn;storage/native_delivery_authority_test.go;storage/router_native_delivery_test.go;storage/native_notification_format_test.go",
+      "go_test": "worker/pool_test.go::TestNativeDeliveryUsesOneAdoptionPromptAndDeliversReminderAfterTurn;storage/router_native_delivery_test.go;storage/router_native_delivery_test.go;storage/native_notification_format_test.go",
       "disposition": "User-required native replacement: task-linked durable commands replace terminal pasting and process-verification callbacks. Actual worker engine receives exactly the stored notification text once, returns one source-bound correlated result and preserves the human chat draft. Pending receipt survives DB reopen; UID replay and result-write failure cannot duplicate a command or result. Native execution ownership is rechecked transactionally. Production registry and generic remote event transport are separate incomplete gates."
     },
     {
@@ -525,7 +525,7 @@
       "line": 1070,
       "test": "verification_from_a_previous_subscription_cannot_settle_replay_of_the_same_event",
       "status": "partial",
-      "go_test": "worker/native_delivery_integration_test.go;storage/native_delivery_authority_test.go;storage/router_native_delivery_test.go;desktop/chat/model_test.go",
+      "go_test": "worker/pool_test.go;storage/router_native_delivery_test.go;storage/router_native_delivery_test.go;desktop/chat/model_test.go",
       "disposition": "Native queue/receipt replacement preserves a human composer draft, defers busy/draft idle-only notices, freezes exact instance/generation/principal and rechecks authority before effect. Known replacement is skipped and old receipts cannot retarget. Full source client subscription/settings matrix, distinct repeated-notice draft submission and remaining remote transport/UI cards are not yet verified as adapted cases."
     },
     {
@@ -533,7 +533,7 @@
       "line": 1102,
       "test": "notification_conditions_are_rechecked_after_process_verification",
       "status": "partial",
-      "go_test": "worker/native_delivery_integration_test.go;storage/native_delivery_authority_test.go;storage/router_native_delivery_test.go;desktop/chat/model_test.go",
+      "go_test": "worker/pool_test.go;storage/router_native_delivery_test.go;storage/router_native_delivery_test.go;desktop/chat/model_test.go",
       "disposition": "Native queue/receipt replacement preserves a human composer draft, defers busy/draft idle-only notices, freezes exact instance/generation/principal and rechecks authority before effect. Known replacement is skipped and old receipts cannot retarget. Full source client subscription/settings matrix, distinct repeated-notice draft submission and remaining remote transport/UI cards are not yet verified as adapted cases."
     },
     {
@@ -949,7 +949,7 @@
       "line": 1395,
       "test": "remote_close_and_resume_confirm_only_the_originating_project",
       "status": "partial",
-      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_test.go;storage/workflow_test.go",
       "disposition": "Typed human close/park/resume acknowledgements validate scope; a real delayed close receipt cannot retarget another project, and task-detail reconciliation rejects wrong-project data. Original remote recipient discovery, peer and multiworkspace matrix remains pending."
     },
     {
@@ -957,7 +957,7 @@
       "line": 1451,
       "test": "closing_or_requeueing_returns_its_workspace_to_the_list_after_confirmation",
       "status": "partial",
-      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_test.go;storage/workflow_test.go",
       "disposition": "Successful human transitions refresh details and list with stale-read fencing and preserve independent drafts. Current browser keeps a selected task when it still matches the active filter; original workspace-specific return-to-list behavior remains pending."
     },
     {
@@ -965,7 +965,7 @@
       "line": 1490,
       "test": "closing_or_requeueing_keeps_unconfirmed_results_visible",
       "status": "partial",
-      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_test.go;storage/workflow_test.go",
       "disposition": "Lost acknowledgement retains per-task uncertainty and blocks repeated writes until explicit scoped refresh. Recovery settles even offscreen and stays visible after another mutation refresh. Original Back/workspace-removal blocking semantics remain pending."
     },
     {
@@ -973,7 +973,7 @@
       "line": 1512,
       "test": "task_loads_and_mutations_stay_with_their_workspace_and_request",
       "status": "partial",
-      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_test.go;storage/workflow_test.go",
       "disposition": "Browser handlers fence task/project identity and settle only the matching pending operation, including offscreen receipts. Original multiple local workspaces and binding/reset matrix remains pending."
     },
     {
@@ -981,7 +981,7 @@
       "line": 1539,
       "test": "comment_typing_survives_delayed_manual_and_automatic_detail_refreshes",
       "status": "partial",
-      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_operations_test.go",
       "disposition": "A newer comment draft survives delayed acknowledgement and task navigation; older detail callbacks cannot erase acknowledged comments even without the independent navigation stream. The complete original manual/automatic typing and comment-refresh interleaving matrix remains pending."
     },
     {
@@ -989,7 +989,7 @@
       "line": 1595,
       "test": "posting_a_comment_keeps_metadata_drafts_until_explicit_save_or_cancel",
       "status": "ported",
-      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_operations_test.go",
       "disposition": "Actual Fyne Post comment against the real Go API preserves unsaved title/description/specification, clears only the acknowledged comment revision, and leaves explicit Save/Cancel responsible for metadata."
     },
     {
@@ -997,7 +997,7 @@
       "line": 1644,
       "test": "uncertain_comments_keep_the_draft_and_block_repeats_until_refreshed",
       "status": "partial",
-      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_operations_test.go",
       "disposition": "Committed-but-unacknowledged comment keeps its draft and blocks POST. Ordinary/background refresh cannot unblock it; failed explicit refresh remains blocked, and a successful explicit refresh updates current details while preserving dirty metadata and the draft. Original workspace-removal guard remains outside the current browser surface."
     },
     {
@@ -1005,7 +1005,7 @@
       "line": 1679,
       "test": "stale_loads_cannot_overwrite_another_task_or_a_rebound_project",
       "status": "partial",
-      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go",
+      "go_test": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_test.go;storage/workflow_test.go",
       "disposition": "Task-detail SDK validates exact task ID, normalized project and known status. Workflow acknowledgements invalidate older detail/list snapshots and do not retarget other projects. Original canonical repository rebinding epoch remains pending."
     },
     {
@@ -1253,7 +1253,7 @@
       "line": 940,
       "test": "launch_arguments_carry_the_session_identity",
       "status": "partial",
-      "go_test": "worker/native_tools_test.go::TestNativeMCPArgsUseSavedRunIdentity;worker/native_tools_test.go::TestNativeMCPEnvVarsIncludeSavedIdentityGitAuthAndConfiguredAPIName;providers/claude/mcp_test.go::TestMCPConfigIsNativeAndContainsNoCredentialValue;providers/codex/mcp_test.go::TestMCPConfigIsNativeAndContainsNoCredentialValue;providers/codex/mcp_test.go::TestMCPConfigPreservesExplicitPolicyOverrides;providers/codex/mcp_test.go::TestDeveloperInstructionsPreserveExplicitCommandLineOverride",
+      "go_test": "worker/native_tools_test.go::TestNativeMCPArgsUseSavedRunIdentity;worker/native_tools_test.go::TestNativeMCPEnvVarsIncludeSavedIdentityGitAuthAndConfiguredAPIName;providers/claude/claude_test.go::TestMCPConfigIsNativeAndContainsNoCredentialValue;providers/codex/codex_test.go::TestMCPConfigIsNativeAndContainsNoCredentialValue;providers/codex/codex_test.go::TestMCPConfigPreservesExplicitPolicyOverrides;providers/codex/codex_test.go::TestDeveloperInstructionsPreserveExplicitCommandLineOverride",
       "disposition": "Go verifies current native owner binding through explicit conversation/session/instance/provider/OS/project arguments, Codex environment-name forwarding, and provider-specific MCP config payloads. Codex injects default_tools_approval_mode=\"approve\" and tools.update_plan.enabled=false only when the caller has not explicitly overridden each exact key; split and attached -c/--config forms preserve user values. This does not alter Codex overall approval_policy or sandbox_mode. The Rust assertion also requires quoted AMUX_AGENT_NAME and AMUX_STATE_DIR in provider MCP environment; Go uses native owner flags and does not reproduce those source fields, so this aggregate source case remains partial. No live provider or full-source completion is claimed."
     },
     {
@@ -1389,7 +1389,7 @@
       "line": 684,
       "test": "attribution_lines_are_removed_and_blank_lines_collapsed",
       "status": "ported",
-      "go_test": "tasks/submission/source_unit_contract_test.go::TestSourceAttributionLinesAreRemovedAndBlankLinesCollapsed",
+      "go_test": "tasks/submission/submission_test.go::TestSourceAttributionLinesAreRemovedAndBlankLinesCollapsed",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -1397,7 +1397,7 @@
       "line": 699,
       "test": "preferences_default_to_commit_and_push_with_the_amux_prefix",
       "status": "ported",
-      "go_test": "tasks/submission/source_unit_contract_test.go::TestSourcePreferencesDefaultToDirectPushAndUseFullUUIDBranchNames;tasks/submission/submit_test.go::TestWorkSubmissionPreferencesDefaultAndPreserveExistingRootFields",
+      "go_test": "tasks/submission/submission_test.go::TestSourcePreferencesDefaultToDirectPushAndUseFullUUIDBranchNames;tasks/submission/submit_test.go::TestWorkSubmissionPreferencesDefaultAndPreserveExistingRootFields",
       "disposition": "Go-native adaptation of the complete source case, using only synthetic repositories/local bare remotes and test servers. Selected paths, Git history/index/worktree, task identity and source recovery behavior are checked. Native CLI/MCP supplies explicit execution and checkout binding instead of the legacy registry; local submission never runs on the gateway."
     },
     {
@@ -1645,7 +1645,7 @@
       "line": 119,
       "test": "delegated_return_subscription_belongs_to_source_and_requires_exact_ack",
       "status": "ported",
-      "go_test": "gateway/client/task_delegation_test.go::TestDelegationRequesterBelongsToSourceAndRequiresExactAcknowledgement;gateway/client/task_requester_integration_test.go::TestRequesterClientRoundTripAndDelegationCapabilityInteroperate",
+      "go_test": "gateway/client/task_delegation_test.go::TestDelegationRequesterBelongsToSourceAndRequiresExactAcknowledgement;gateway/client/task_requester_test.go::TestRequesterClientRoundTripAndDelegationCapabilityInteroperate",
       "disposition": "Exact source requester acknowledgement and one-attempt behavior verified against source mock contract and real Go gateway. Ordinary requester APIs and capability negotiation now interoperate; source tracker retains requester and target task stays unowned without inheriting requester."
     },
     {
@@ -2213,7 +2213,7 @@
       "line": 748,
       "test": "a_clock_tick_assigns_cross_project_delegation_to_the_destination_desktop",
       "status": "partial",
-      "go_test": "storage/task_delegation_contract_test.go::TestDelegateTaskCreatesAtomicCrossProjectHierarchyAndUnassignedTarget;storage/assignment_worker_test.go::TestAssignmentWorkerAssignsOnTickAndStops;worker/project_inbox_integration_test.go::TestProjectInboxSharedTickDeliversNudgeThroughNativeWorkerFIFO",
+      "go_test": "storage/task_delegations_test.go::TestDelegateTaskCreatesAtomicCrossProjectHierarchyAndUnassignedTarget;storage/assignment_worker_test.go::TestAssignmentWorkerAssignsOnTickAndStops;worker/pool_test.go::TestProjectInboxSharedTickDeliversNudgeThroughNativeWorkerFIFO",
       "disposition": "Focused races verify cross-project hierarchy, tick assignment and native provider FIFO delivery of a delegated project nudge independently. Original desktop destination assignment and source inspection/confirmation still need one end-to-end scenario."
     },
     {
@@ -2861,7 +2861,7 @@
       "line": 5,
       "test": "codex_context_respects_user_instructions_and_the_memory_hook",
       "status": "ported",
-      "go_test": "worker/native_guidance_test.go::TestCodexDeveloperInstructionsPreserveUserAndAncestorConfiguration;providers/codex/mcp_test.go::TestDeveloperInstructionsPreserveExplicitCommandLineOverride",
+      "go_test": "worker/native_guidance_test.go::TestCodexDeveloperInstructionsPreserveUserAndAncestorConfiguration;providers/codex/codex_test.go::TestDeveloperInstructionsPreserveExplicitCommandLineOverride",
       "disposition": "Go coverage preserves direct and profile CODEX_HOME developer instructions, project ancestor instructions, and Amux startup guidance when a memory hook is configured. Codex provider arguments preserve explicit -c, attached -cdeveloper_instructions=..., and --config= overrides. These are fixture tests; no live Codex acceptance is claimed."
     },
     {
@@ -2893,7 +2893,7 @@
       "line": 179,
       "test": "memory_update_reports_tombstone_recovery_without_changing_retained_content",
       "status": "ported",
-      "go_test": "mcp/bundled_memory_contract_test.go::TestPinnedBundledMemoryUpdateRetainsTombstoneThroughMCP",
+      "go_test": "mcp/bundled_version_contract_test.go::TestPinnedBundledMemoryUpdateRetainsTombstoneThroughMCP",
       "disposition": "A pinned memory executable is called through an initialized Go MCP stdio subprocess. Its memory_update response reports tombstone recovery with safe copy guidance, and a direct isolated database read confirms the retained visible/raw content, tags, timestamp and tombstone row are unchanged. This verifies the pinned bundled binary contract only; it does not establish a Go server memory backend or live gateway behavior."
     },
     {
@@ -2901,7 +2901,7 @@
       "line": 240,
       "test": "memory_push_all_continues_past_retained_gateway_deletions",
       "status": "ported",
-      "go_test": "mcp/bundled_memory_contract_test.go::TestPinnedBundledMemoryPushAllContinuesPastTombstones",
+      "go_test": "mcp/bundled_version_contract_test.go::TestPinnedBundledMemoryPushAllContinuesPastTombstones",
       "disposition": "The pinned memory executable runs push --all against an isolated database with two retained tombstones and an unreachable test gateway URL. It completes both projects with blocked=2 and rejected=0, emits no recovery prompt, and preserves both tombstone rows. This verifies the pinned bundled binary contract only; no live gateway or Go server memory backend parity is claimed."
     },
     {
@@ -2925,7 +2925,7 @@
       "line": 86,
       "test": "inline_messages_preserve_text_identity_and_uncertain_publication",
       "status": "ported",
-      "go_test": "gateway/client/inline_message_contract_test.go::TestInlineProjectMessageReadsAndUncertainWritesMatchSourceContract;gateway/client/inline_message_contract_test.go::TestProjectMessageEncodedLimitAppliesToRootReplyAndAction;amuxruntime/messages_test.go::TestMessagesSendUsesWorkerIdentityLiteralBodyAndDoesNotRetry",
+      "go_test": "gateway/client/project_message_threads_test.go::TestInlineProjectMessageReadsAndUncertainWritesMatchSourceContract;gateway/client/project_message_threads_test.go::TestProjectMessageEncodedLimitAppliesToRootReplyAndAction;amuxruntime/messages_test.go::TestMessagesSendUsesWorkerIdentityLiteralBodyAndDoesNotRetry",
       "disposition": "Literal message text, native worker identity and uncertain publication behavior are covered by SDK and CLI contract tests. The CLI enforces the route's encoded-size boundary; this does not claim a broader limit for generic REST clients."
     },
     {
@@ -3101,7 +3101,7 @@
       "line": 40,
       "test": "no_implicit_requester_from_reporter_origin_or_reused_names_and_no_replacement_generation",
       "status": "ported",
-      "go_test": "storage/task_requester_contract_test.go::TestTaskRequesterCreationIsIndependentAndNativeCreationIsSelfOnly;storage/task_requester_contract_test.go::TestRequesterResultRequiresExactExplicitSubscriptionAndNeverBroadcasts;storage/router_notifier_test.go::TestRouterNotifierAudienceMatchesRustRules",
+      "go_test": "storage/task_requesters_test.go::TestTaskRequesterCreationIsIndependentAndNativeCreationIsSelfOnly;storage/task_requesters_test.go::TestRequesterResultRequiresExactExplicitSubscriptionAndNeverBroadcasts;storage/router_notifier_test.go::TestRouterNotifierAudienceMatchesRustRules",
       "disposition": "Native server routing replaces terminal-side filtering. Reporter/creator or reused display names do not create subscriptions; exact generation, actor suppression, project/OS/goal scope and current owner/requester remain distinct."
     },
     {
@@ -3109,7 +3109,7 @@
       "line": 65,
       "test": "explicit_return_subscription_does_not_turn_unowned_results_into_broadcasts",
       "status": "ported",
-      "go_test": "storage/task_requester_contract_test.go::TestRequesterResultRequiresExactExplicitSubscriptionAndNeverBroadcasts",
+      "go_test": "storage/task_requesters_test.go::TestRequesterResultRequiresExactExplicitSubscriptionAndNeverBroadcasts",
       "disposition": "Unowned result notices with an explicit requester target only that exact origin/generation; owner aliases or same-name peers do not enroll themselves."
     },
     {
@@ -3117,7 +3117,7 @@
       "line": 83,
       "test": "current_task_read_rejects_removed_replaced_and_os_retagged_watchers",
       "status": "ported",
-      "go_test": "storage/task_requesters_test.go::TestNativeRequesterResultSkipsWhenSubscriptionChangesWhileDrafted;storage/task_requester_contract_test.go::TestRequesterResultIsRevalidatedBeforeNativePromptDelivery",
+      "go_test": "storage/task_requesters_test.go::TestNativeRequesterResultSkipsWhenSubscriptionChangesWhileDrafted;storage/task_requesters_test.go::TestRequesterResultIsRevalidatedBeforeNativePromptDelivery",
       "disposition": "Native delivery replaces terminal delivery: before queuing a durable conversation prompt, re-read current requester/task/project, OS compatibility and goal in the same transaction. Removed/replaced/retagged subscriptions settle once as skipped without rebinding or broadcasting."
     },
     {
@@ -3181,7 +3181,7 @@
       "line": 268,
       "test": "exact_owner_completes_or_releases_after_the_read",
       "status": "partial",
-      "go_test": "amuxruntime/tasks_test.go::TestTaskReleasePreflightsNativeOwnerAndDoneReadsBeforeUpdate;amuxruntime/tasks_process_test.go::TestHeadlessTaskCLIProcessPreservesNativeWorkflow;gateway/workflow_test.go",
+      "go_test": "amuxruntime/tasks_test.go::TestTaskReleasePreflightsNativeOwnerAndDoneReadsBeforeUpdate;amuxruntime/tasks_process_test.go::TestHeadlessTaskCLIProcessPreservesNativeWorkflow;gateway/tasks_test.go",
       "disposition": "Native console reads before completion, preserves exact active owner release preflight and delegates every-lane completion policy to transactional server. Full original CLI discovery/alias execution fixtures remain unported."
     },
     {
@@ -3189,7 +3189,7 @@
       "line": 284,
       "test": "parked_completion_allows_peers_but_release_still_requires_ownership",
       "status": "partial",
-      "go_test": "amuxruntime/tasks_test.go::TestTaskReleasePreflightsNativeOwnerAndDoneReadsBeforeUpdate;amuxruntime/tasks_process_test.go::TestHeadlessTaskCLIProcessPreservesNativeWorkflow;gateway/workflow_test.go",
+      "go_test": "amuxruntime/tasks_test.go::TestTaskReleasePreflightsNativeOwnerAndDoneReadsBeforeUpdate;amuxruntime/tasks_process_test.go::TestHeadlessTaskCLIProcessPreservesNativeWorkflow;gateway/tasks_test.go",
       "disposition": "Native console reads before completion, preserves exact active owner release preflight and delegates every-lane completion policy to transactional server. Full original CLI discovery/alias execution fixtures remain unported."
     },
     {
@@ -3197,7 +3197,7 @@
       "line": 314,
       "test": "completion_allows_every_status_and_owner",
       "status": "partial",
-      "go_test": "amuxruntime/tasks_test.go::TestTaskReleasePreflightsNativeOwnerAndDoneReadsBeforeUpdate;amuxruntime/tasks_process_test.go::TestHeadlessTaskCLIProcessPreservesNativeWorkflow;gateway/workflow_test.go",
+      "go_test": "amuxruntime/tasks_test.go::TestTaskReleasePreflightsNativeOwnerAndDoneReadsBeforeUpdate;amuxruntime/tasks_process_test.go::TestHeadlessTaskCLIProcessPreservesNativeWorkflow;gateway/tasks_test.go",
       "disposition": "Native console reads before completion, preserves exact active owner release preflight and delegates every-lane completion policy to transactional server. Full original CLI discovery/alias execution fixtures remain unported."
     },
     {
@@ -3901,7 +3901,7 @@
       "line": 11643,
       "test": "purge_policy_keeps_unacknowledged_human_messages_only",
       "status": "ported",
-      "go_test": "storage/retention_messages_test.go::TestPurgeRetentionMessagesPolicyAndIndependentCutoffs;storage/router_retention_integration_test.go",
+      "go_test": "storage/retention_messages_test.go::TestPurgeRetentionMessagesPolicyAndIndependentCutoffs;storage/router_retention_test.go",
       "disposition": "Preserves unacknowledged human input while aging agent/system, globally or agent-acknowledged messages and separately timed bot/webhook noise. Strict cutoff boundaries and confirmation cascade are covered with native and retained Rust profiles."
     },
     {
@@ -3917,7 +3917,7 @@
       "line": 11737,
       "test": "purge_clears_delegation_completion_message_instead_of_failing",
       "status": "ported",
-      "go_test": "storage/retention_messages_test.go::TestPurgeRetentionMessagesClearsLegacyRestrictDelegationReference;storage/router_retention_integration_test.go::TestRetentionOnFullRustProfilePreservesUnansweredInputAndDelegationHistory",
+      "go_test": "storage/retention_messages_test.go::TestPurgeRetentionMessagesClearsLegacyRestrictDelegationReference;storage/router_retention_test.go::TestRetentionOnFullRustProfilePreservesUnansweredInputAndDelegationHistory",
       "disposition": "Eligible completion message references are cleared atomically while completion timestamps/history stay intact, including the known pre-SET-NULL restrictive foreign key. This does not claim the independent legacy FK-table migration test ported."
     },
     {
@@ -3925,7 +3925,7 @@
       "line": 11795,
       "test": "legacy_delegation_fk_is_migrated_to_set_null",
       "status": "ported",
-      "go_test": "storage/task_delegation_contract_test.go::TestDelegationMigrationPreservesImportedRustHistoryAndNullsPurgedMessage",
+      "go_test": "storage/task_delegations_test.go::TestDelegationMigrationPreservesImportedRustHistoryAndNullsPurgedMessage",
       "disposition": "Migration34 preserves legacy delegation/completion history, repairs completion-message FK to SET NULL and retains unique links and project/task foreign keys."
     },
     {
@@ -3965,7 +3965,7 @@
       "line": 11976,
       "test": "task_delegation_links_source_and_target_tasks",
       "status": "ported",
-      "go_test": "storage/task_delegation_contract_test.go::TestDelegateTaskCreatesAtomicCrossProjectHierarchyAndUnassignedTarget",
+      "go_test": "storage/task_delegations_test.go::TestDelegateTaskCreatesAtomicCrossProjectHierarchyAndUnassignedTarget",
       "disposition": "Source tracker, unowned target, both hierarchy edges, link/comments/nudge and created event/outbox snapshots commit atomically; late failure rolls everything back."
     },
     {
@@ -4221,7 +4221,7 @@
       "line": 13907,
       "test": "artifact_comment_anchors_to_manifest_item",
       "status": "ported",
-      "go_test": "storage/artifact_discourse_test.go::TestArtifactCommentProjectVersionParentReplayAndLifecycle",
+      "go_test": "storage/artifact_comments_test.go::TestArtifactCommentProjectVersionParentReplayAndLifecycle",
       "disposition": "A comment retains a manifest-address anchor on the exact artifact version. Container targets reject child addresses, and the natural key rejects duplicate raw writes while the repository replays the existing row."
     },
     {
@@ -4269,7 +4269,7 @@
       "line": 14573,
       "test": "artifact_repository_comment_lifecycle_and_acceptance",
       "status": "ported",
-      "go_test": "storage/artifact_discourse_test.go::TestArtifactCommentProjectVersionParentReplayAndLifecycle;storage/artifact_acceptance_test.go::TestAcceptArtifactVersionCommitsStatePointersAndAuditTogether",
+      "go_test": "storage/artifact_comments_test.go::TestArtifactCommentProjectVersionParentReplayAndLifecycle;storage/artifact_acceptance_test.go::TestAcceptArtifactVersionCommitsStatePointersAndAuditTogether",
       "disposition": "A version-anchored comment replays, resolves and reopens with a note. Acceptance of the reviewed version updates the accepted pointer and emits the state-transition contribution. Exact stale acceptance retries preserve newer pointers."
     },
     {
@@ -4405,7 +4405,7 @@
       "line": 15469,
       "test": "t028_contribution_rejects_missing_target",
       "status": "ported",
-      "go_test": "storage/artifact_discourse_test.go::TestArtifactContributionTargetsReadSetAndReplay",
+      "go_test": "storage/artifact_comments_test.go::TestArtifactContributionTargetsReadSetAndReplay",
       "disposition": "A contribution to an absent version is rejected."
     },
     {
@@ -4413,7 +4413,7 @@
       "line": 15500,
       "test": "t028_contribution_rejects_cross_artifact_target",
       "status": "ported",
-      "go_test": "storage/artifact_discourse_test.go::TestArtifactContributionTargetsReadSetAndReplay",
+      "go_test": "storage/artifact_comments_test.go::TestArtifactContributionTargetsReadSetAndReplay",
       "disposition": "A contribution cannot target a version of another artifact."
     },
     {
@@ -4421,7 +4421,7 @@
       "line": 15532,
       "test": "t028_comment_rejects_cross_artifact_target",
       "status": "ported",
-      "go_test": "storage/artifact_discourse_test.go::TestArtifactCommentProjectVersionParentReplayAndLifecycle",
+      "go_test": "storage/artifact_comments_test.go::TestArtifactCommentProjectVersionParentReplayAndLifecycle",
       "disposition": "A version anchor on another artifact is rejected."
     },
     {
@@ -4429,7 +4429,7 @@
       "line": 15559,
       "test": "t029_comment_rejects_cross_artifact_parent_comment",
       "status": "ported",
-      "go_test": "storage/artifact_discourse_test.go::TestArtifactCommentProjectVersionParentReplayAndLifecycle",
+      "go_test": "storage/artifact_comments_test.go::TestArtifactCommentProjectVersionParentReplayAndLifecycle",
       "disposition": "A comment cannot reply to a parent on another artifact."
     },
     {
@@ -4437,7 +4437,7 @@
       "line": 15621,
       "test": "t028_contribution_rejects_unresolved_read_set_ref",
       "status": "ported",
-      "go_test": "storage/artifact_discourse_test.go::TestArtifactContributionTargetsReadSetAndReplay",
+      "go_test": "storage/artifact_comments_test.go::TestArtifactContributionTargetsReadSetAndReplay",
       "disposition": "A contribution referencing a missing version in its read set is rejected."
     },
     {
@@ -4445,7 +4445,7 @@
       "line": 15675,
       "test": "t028_contribution_accepts_valid_target_and_read_set",
       "status": "ported",
-      "go_test": "storage/artifact_discourse_test.go::TestArtifactContributionTargetsReadSetAndReplay",
+      "go_test": "storage/artifact_comments_test.go::TestArtifactContributionTargetsReadSetAndReplay",
       "disposition": "A contribution can reference another artifact's version in its read set while its target remains scoped to its artifact. Manifest addresses are deferred as in the Rust fixture."
     },
     {
@@ -4469,7 +4469,7 @@
       "line": 96,
       "test": "native_receipt_survives_reopen_and_failed_receipt_rolls_back_every_write",
       "status": "ported",
-      "go_test": "storage/project_message_agent_contract_test.go:TestAgentProjectMessageReceiptSurvivesReopenAndReceiptFailureRollsBack",
+      "go_test": "storage/project_message_agent_test.go:TestAgentProjectMessageReceiptSurvivesReopenAndReceiptFailureRollsBack",
       "disposition": "Source receipt-failure rollback leaves no sender registration, message or sender confirmation. Successful native storage persists the internal row receipt, metadata and exact-session acknowledgement across reopen. Independent and coordinator race checks passed."
     },
     {
@@ -4477,7 +4477,7 @@
       "line": 555,
       "test": "eligibility_matches_the_desktop_backlog_rules",
       "status": "partial",
-      "go_test": "storage/assignment_test.go::TestAssignmentGoalMatcherIsExactForNormalAndReviewTasks;storage/assignment_test.go;worker/pool_goal_integration_test.go",
+      "go_test": "storage/assignment_test.go::TestAssignmentGoalMatcherIsExactForNormalAndReviewTasks;storage/assignment_test.go;worker/pool_test.go",
       "disposition": "Native platform, task state/reservation and exact case-sensitive goal eligibility are covered; nil task goals remain unrestricted. Explicit session/generation routing and legacy partial owner forms remain pending."
     },
     {
@@ -4517,7 +4517,7 @@
       "line": 979,
       "test": "offer_receipts_require_captured_source_and_target_even_after_presence_is_gone",
       "status": "ported",
-      "go_test": "storage/router_assignment_feedback_test.go::TestRouterAssignmentFeedbackReleasesOnlyCapturedExactOwner;storage/router_assignment_feedback_integration_test.go::TestAssignmentFeedbackRuntimeRefusalAndNativeAdoptionBoundary;storage/router_assignment_feedback_receipt_test.go::TestAssignmentDeliveredReceiptConsumesOfferWithoutChangingClaim",
+      "go_test": "storage/router_assignment_feedback_test.go::TestRouterAssignmentFeedbackReleasesOnlyCapturedExactOwner;storage/router_assignment_feedback_test.go::TestAssignmentFeedbackRuntimeRefusalAndNativeAdoptionBoundary;storage/router_assignment_feedback_test.go::TestAssignmentDeliveredReceiptConsumesOfferWithoutChangingClaim",
       "disposition": "Captured source/target/correlation and exact native claim proof govern callbacks. Task/comment mutation invalidates offers even at identical timestamps. Compensation/refusal/receipt share a task transaction; storage failure retains the offer for retry. Refusal follows canonical live output and clears on reset/departure. Native adoption/conversation evidence forbids releasing offline work; one initial prompt remains owned by adoption. Native delivery and complete production registry activation now have separate integration evidence; remaining source-case gaps are tracked independently."
     },
     {
@@ -4557,7 +4557,7 @@
       "line": 1302,
       "test": "reviews_prefer_available_peers_and_fallback_with_required_context_clear",
       "status": "partial",
-      "go_test": "storage/review_assignment_test.go::TestReviewsPreferAvailablePeersAndFallbackWithRequiredContextClear; worker/review_pool_test.go::TestRunPoolClaimsFallbackReviewWithFreshContext",
+      "go_test": "storage/review_claim_test.go::TestReviewsPreferAvailablePeersAndFallbackWithRequiredContextClear; worker/pool_test.go::TestRunPoolClaimsFallbackReviewWithFreshContext",
       "disposition": "Native tick provider preference and explicit fresh-context fallback capability are covered. Full Rust notification delivery/clear acknowledgements and legacy clients remain pending."
     },
     {
@@ -4565,7 +4565,7 @@
       "line": 1360,
       "test": "each_ordinary_assignment_is_followed_by_a_queued_review",
       "status": "partial",
-      "go_test": "storage/review_assignment_test.go::TestEachOrdinaryAssignmentIsFollowedByAQueuedReview",
+      "go_test": "storage/review_claim_test.go::TestEachOrdinaryAssignmentIsFollowedByAQueuedReview",
       "disposition": "Atomic native per-project ordinary/review turn preference covered; full Rust router/notify dependency and delivery compensation remain pending."
     },
     {
@@ -4621,7 +4621,7 @@
       "line": 1762,
       "test": "a_refusing_idle_session_is_skipped_until_new_output",
       "status": "ported",
-      "go_test": "storage/router_assignment_feedback_integration_test.go::TestAssignmentFeedbackRuntimeRefusalAndNativeAdoptionBoundary;storage/router_assignment_feedback_test.go::TestReconcileRouterAssignmentRefusalsUsesExactCurrentOutputOption",
+      "go_test": "storage/router_assignment_feedback_test.go::TestAssignmentFeedbackRuntimeRefusalAndNativeAdoptionBoundary;storage/router_assignment_feedback_test.go::TestReconcileRouterAssignmentRefusalsUsesExactCurrentOutputOption",
       "disposition": "Captured source/target/correlation and exact native claim proof govern callbacks. Task/comment mutation invalidates offers even at identical timestamps. Compensation/refusal/receipt share a task transaction; storage failure retains the offer for retry. Refusal follows canonical live output and clears on reset/departure. Native adoption/conversation evidence forbids releasing offline work; one initial prompt remains owned by adoption. Native delivery and complete production registry activation now have separate integration evidence; remaining source-case gaps are tracked independently."
     },
     {
@@ -4629,7 +4629,7 @@
       "line": 202,
       "test": "cursor_failure_rolls_back_message_and_replay_repairs_both_without_duplicates",
       "status": "ported",
-      "go_test": "storage/router_inbound_test.go;storage/router_inbound_integration_test.go::TestInboundRuntimeFIFOAcrossProjectsSurvivesFailureAndRestart;plugins/inbound_test.go",
+      "go_test": "storage/router_inbound_test.go;storage/router_inbound_test.go::TestInboundRuntimeFIFOAcrossProjectsSurvivesFailureAndRestart;plugins/inbound_test.go",
       "disposition": "Atomic message/head/checkpoint rollback, old distinct replay, provider external-ID deduplication before cursor changes, durable acceptance and cross-project FIFO retry/restart covered. Unknown rooms stop delivery. This callable plugin is not yet activated in the production builtin registry."
     },
     {
@@ -4637,7 +4637,7 @@
       "line": 227,
       "test": "direct_store_replays_and_provider_redelivery_never_rewind_the_cursor",
       "status": "ported",
-      "go_test": "storage/router_inbound_test.go;storage/router_inbound_integration_test.go::TestInboundRuntimeFIFOAcrossProjectsSurvivesFailureAndRestart;plugins/inbound_test.go",
+      "go_test": "storage/router_inbound_test.go;storage/router_inbound_test.go::TestInboundRuntimeFIFOAcrossProjectsSurvivesFailureAndRestart;plugins/inbound_test.go",
       "disposition": "Atomic message/head/checkpoint rollback, old distinct replay, provider external-ID deduplication before cursor changes, durable acceptance and cross-project FIFO retry/restart covered. Unknown rooms stop delivery. This callable plugin is not yet activated in the production builtin registry."
     },
     {
@@ -4645,7 +4645,7 @@
       "line": 257,
       "test": "accepted_input_is_durable_and_retries_failed_ingestion",
       "status": "ported",
-      "go_test": "storage/router_inbound_test.go;storage/router_inbound_integration_test.go::TestInboundRuntimeFIFOAcrossProjectsSurvivesFailureAndRestart;plugins/inbound_test.go",
+      "go_test": "storage/router_inbound_test.go;storage/router_inbound_test.go::TestInboundRuntimeFIFOAcrossProjectsSurvivesFailureAndRestart;plugins/inbound_test.go",
       "disposition": "Atomic message/head/checkpoint rollback, old distinct replay, provider external-ID deduplication before cursor changes, durable acceptance and cross-project FIFO retry/restart covered. Unknown rooms stop delivery. This callable plugin is not yet activated in the production builtin registry."
     },
     {
@@ -4653,7 +4653,7 @@
       "line": 317,
       "test": "fifo_retries_hide_later_input_until_source_order_can_commit",
       "status": "ported",
-      "go_test": "storage/router_inbound_test.go;storage/router_inbound_integration_test.go::TestInboundRuntimeFIFOAcrossProjectsSurvivesFailureAndRestart;plugins/inbound_test.go",
+      "go_test": "storage/router_inbound_test.go;storage/router_inbound_test.go::TestInboundRuntimeFIFOAcrossProjectsSurvivesFailureAndRestart;plugins/inbound_test.go",
       "disposition": "Atomic message/head/checkpoint rollback, old distinct replay, provider external-ID deduplication before cursor changes, durable acceptance and cross-project FIFO retry/restart covered. Unknown rooms stop delivery. This callable plugin is not yet activated in the production builtin registry."
     },
     {
@@ -4661,7 +4661,7 @@
       "line": 216,
       "test": "announcements_use_current_presence_after_disable_identity_change_and_departure",
       "status": "ported",
-      "go_test": "storage/router_notifier_test.go::TestReconcileRouterNotifiersUsesLivePresenceAndEnabledSetting;storage/router_notifier_test.go::TestRouterNotifierPresenceTTLBoundary;storage/router_notifier_integration_test.go",
+      "go_test": "storage/router_notifier_test.go::TestReconcileRouterNotifiersUsesLivePresenceAndEnabledSetting;storage/router_notifier_test.go::TestRouterNotifierPresenceTTLBoundary;storage/router_notifier_test.go",
       "disposition": "Notifier reads current typed Presence after setting changes, native source replacement and departure. Exact instances and TTL exclude stale recipients without a private projection; obsolete notifier_agents data is ignored and preserved rather than deleted. Native capability metadata is replay-fenced. Retained Rust registration/activity directory ingestion remains separately pending."
     },
     {
@@ -4669,7 +4669,7 @@
       "line": 321,
       "test": "notifications_and_receipt_commit_once_and_failed_batches_retry_atomically",
       "status": "ported",
-      "go_test": "storage/router_notifier_test.go::TestReconcileRouterNotifiersRollsBackRetriesAndPreservesRawSnapshots;storage/router_notifier_integration_test.go",
+      "go_test": "storage/router_notifier_test.go::TestReconcileRouterNotifiersRollsBackRetriesAndPreservesRawSnapshots;storage/router_notifier_test.go",
       "disposition": "A second-recipient failure rolls back the first notice and cause receipt. Retry and persisted replay yield one notice per recipient; cause deletion cascades to its receipt. Raw task/comment/actor integers, host provenance and cause correlation are retained."
     },
     {
@@ -4677,7 +4677,7 @@
       "line": 419,
       "test": "audience_matches_the_desktop_rules",
       "status": "ported",
-      "go_test": "storage/router_notifier_test.go::TestRouterNotifierAudienceMatchesRustRules;storage/router_notifier_test.go::TestRouterNotifierNewTaskIsBasedOnlyOnCreatedEventAndReviewLabel;storage/router_notifier_integration_test.go",
+      "go_test": "storage/router_notifier_test.go::TestRouterNotifierAudienceMatchesRustRules;storage/router_notifier_test.go::TestRouterNotifierNewTaskIsBasedOnlyOnCreatedEventAndReviewLabel;storage/router_notifier_test.go",
       "disposition": "Preserves actor exclusion, exact owner/legacy alias, OS/goal filters, requester and session target generations, precedence of requester results and queue/user-review suppression. Real source integration covers owner vs requester idle behavior and requester generation invalidation; malformed labels fail closed."
     },
     {
@@ -4693,7 +4693,7 @@
       "line": 156,
       "test": "notifications_snapshot_registered_sender_and_owner_hosts_without_agent_metadata",
       "status": "ported",
-      "go_test": "storage/router_notify_test.go::TestRegisteredNotificationHostRanksNativeAndLegacyRecords;storage/router_notify_test.go::TestEmitRouterNotificationSnapshotsHostsPreservesJSONAndCallerTransaction;storage/router_notify_test.go::TestEmitRouterNotificationUsesServerHostForAssignedNullOrigin;storage/router_notify_integration_test.go",
+      "go_test": "storage/router_notify_test.go::TestRegisteredNotificationHostRanksNativeAndLegacyRecords;storage/router_notify_test.go::TestEmitRouterNotificationSnapshotsHostsPreservesJSONAndCallerTransaction;storage/router_notify_test.go::TestEmitRouterNotificationUsesServerHostForAssignedNullOrigin;storage/router_notify_test.go",
       "disposition": "Emission snapshots native and retained Rust registered host metadata with exact instance/project/recency precedence; original sender, owner and task creation host stay distinct across project and execution replacement. System-origin notices use server host, unknown hosts stay null. Transaction rollback/delivery failure and exact large-number payload preservation covered. Conversation delivery remains separate pending work."
     },
     {
@@ -4701,7 +4701,7 @@
       "line": 734,
       "test": "legacy_directory_and_event_state_merge_without_granting_observations_routing_authority",
       "status": "ported",
-      "go_test": "storage/presence_contract_matrix_test.go (source-case map);storage/presence_events_test.go;storage/presence_observation_integration_test.go;storage/target_registration_integration_test.go;storage/presence_summary_test.go",
+      "go_test": "storage/presence_test.go (source-case map);storage/presence_events_test.go;storage/router_presence_test.go;storage/target_registration_test.go;storage/presence_summary_test.go",
       "disposition": "All 14 source cases have adapted evidence in the source-case map. Native and raw observations share canonical authority with separate cursor domains, independent leases and monotonic expiry. Raw observations cannot grant native execution capability. Authenticated remote transport and complete production registry activation now have separate integration evidence."
     },
     {
@@ -4709,7 +4709,7 @@
       "line": 816,
       "test": "event_and_advertisement_leases_share_identity_but_preserve_independent_contracts",
       "status": "ported",
-      "go_test": "storage/presence_contract_matrix_test.go (source-case map);storage/presence_events_test.go;storage/presence_observation_integration_test.go;storage/target_registration_integration_test.go;storage/presence_summary_test.go",
+      "go_test": "storage/presence_test.go (source-case map);storage/presence_events_test.go;storage/router_presence_test.go;storage/target_registration_test.go;storage/presence_summary_test.go",
       "disposition": "All 14 source cases have adapted evidence in the source-case map. Native and raw observations share canonical authority with separate cursor domains, independent leases and monotonic expiry. Raw observations cannot grant native execution capability. Authenticated remote transport and complete production registry activation now have separate integration evidence."
     },
     {
@@ -4717,7 +4717,7 @@
       "line": 924,
       "test": "delayed_rest_ad_cannot_erase_busy_state_or_release_event_source_ownership",
       "status": "ported",
-      "go_test": "storage/presence_contract_matrix_test.go (source-case map);storage/presence_events_test.go;storage/presence_observation_integration_test.go;storage/target_registration_integration_test.go;storage/presence_summary_test.go",
+      "go_test": "storage/presence_test.go (source-case map);storage/presence_events_test.go;storage/router_presence_test.go;storage/target_registration_test.go;storage/presence_summary_test.go",
       "disposition": "All 14 source cases have adapted evidence in the source-case map. Native and raw observations share canonical authority with separate cursor domains, independent leases and monotonic expiry. Raw observations cannot grant native execution capability. Authenticated remote transport and complete production registry activation now have separate integration evidence."
     },
     {
@@ -4725,7 +4725,7 @@
       "line": 1021,
       "test": "registration_host_survives_routing_invalidation_rebinding_and_departure",
       "status": "ported",
-      "go_test": "storage/presence_contract_matrix_test.go (source-case map);storage/presence_events_test.go;storage/presence_observation_integration_test.go;storage/target_registration_integration_test.go;storage/presence_summary_test.go",
+      "go_test": "storage/presence_test.go (source-case map);storage/presence_events_test.go;storage/router_presence_test.go;storage/target_registration_test.go;storage/presence_summary_test.go",
       "disposition": "All 14 source cases have adapted evidence in the source-case map. Native and raw observations share canonical authority with separate cursor domains, independent leases and monotonic expiry. Raw observations cannot grant native execution capability. Authenticated remote transport and complete production registry activation now have separate integration evidence."
     },
     {
@@ -4733,7 +4733,7 @@
       "line": 1136,
       "test": "invalid_native_repository_reports_do_not_block_valid_v1_or_native_siblings",
       "status": "ported",
-      "go_test": "storage/presence_contract_matrix_test.go (source-case map);storage/presence_events_test.go;storage/presence_observation_integration_test.go;storage/target_registration_integration_test.go;storage/presence_summary_test.go",
+      "go_test": "storage/presence_test.go (source-case map);storage/presence_events_test.go;storage/router_presence_test.go;storage/target_registration_test.go;storage/presence_summary_test.go",
       "disposition": "All 14 source cases have adapted evidence in the source-case map. Native and raw observations share canonical authority with separate cursor domains, independent leases and monotonic expiry. Raw observations cannot grant native execution capability. Authenticated remote transport and complete production registry activation now have separate integration evidence."
     },
     {
@@ -4741,7 +4741,7 @@
       "line": 1177,
       "test": "heartbeat_sequence_survives_omission_and_rejects_reverse_order_and_replay",
       "status": "ported",
-      "go_test": "storage/presence_contract_matrix_test.go (source-case map);storage/presence_events_test.go;storage/presence_observation_integration_test.go;storage/target_registration_integration_test.go;storage/presence_summary_test.go",
+      "go_test": "storage/presence_test.go (source-case map);storage/presence_events_test.go;storage/router_presence_test.go;storage/target_registration_test.go;storage/presence_summary_test.go",
       "disposition": "All 14 source cases have adapted evidence in the source-case map. Native and raw observations share canonical authority with separate cursor domains, independent leases and monotonic expiry. Raw observations cannot grant native execution capability. Authenticated remote transport and complete production registry activation now have separate integration evidence."
     },
     {
@@ -4749,7 +4749,7 @@
       "line": 1233,
       "test": "activity_sequence_fences_drafts_identity_changes_and_backwards_evaluation_time",
       "status": "ported",
-      "go_test": "storage/presence_contract_matrix_test.go (source-case map);storage/presence_events_test.go;storage/presence_observation_integration_test.go;storage/target_registration_integration_test.go;storage/presence_summary_test.go",
+      "go_test": "storage/presence_test.go (source-case map);storage/presence_events_test.go;storage/router_presence_test.go;storage/target_registration_test.go;storage/presence_summary_test.go",
       "disposition": "All 14 source cases have adapted evidence in the source-case map. Native and raw observations share canonical authority with separate cursor domains, independent leases and monotonic expiry. Raw observations cannot grant native execution capability. Authenticated remote transport and complete production registry activation now have separate integration evidence."
     },
     {
@@ -4757,7 +4757,7 @@
       "line": 1293,
       "test": "clock_expiry_rejects_expired_replay_but_accepts_a_delayed_live_heartbeat",
       "status": "ported",
-      "go_test": "storage/presence_contract_matrix_test.go (source-case map);storage/presence_events_test.go;storage/presence_observation_integration_test.go;storage/target_registration_integration_test.go;storage/presence_summary_test.go",
+      "go_test": "storage/presence_test.go (source-case map);storage/presence_events_test.go;storage/router_presence_test.go;storage/target_registration_test.go;storage/presence_summary_test.go",
       "disposition": "All 14 source cases have adapted evidence in the source-case map. Native and raw observations share canonical authority with separate cursor domains, independent leases and monotonic expiry. Raw observations cannot grant native execution capability. Authenticated remote transport and complete production registry activation now have separate integration evidence."
     },
     {
@@ -4765,7 +4765,7 @@
       "line": 1338,
       "test": "failed_presence_transition_does_not_advance_the_report_cursor",
       "status": "ported",
-      "go_test": "storage/presence_contract_matrix_test.go (source-case map);storage/presence_events_test.go;storage/presence_observation_integration_test.go;storage/target_registration_integration_test.go;storage/presence_summary_test.go",
+      "go_test": "storage/presence_test.go (source-case map);storage/presence_events_test.go;storage/router_presence_test.go;storage/target_registration_test.go;storage/presence_summary_test.go",
       "disposition": "All 14 source cases have adapted evidence in the source-case map. Native and raw observations share canonical authority with separate cursor domains, independent leases and monotonic expiry. Raw observations cannot grant native execution capability. Authenticated remote transport and complete production registry activation now have separate integration evidence."
     },
     {
@@ -4773,7 +4773,7 @@
       "line": 1413,
       "test": "summary_counts_machines_oses_agents_and_busy_agents",
       "status": "ported",
-      "go_test": "storage/presence_contract_matrix_test.go (source-case map);storage/presence_events_test.go;storage/presence_observation_integration_test.go;storage/target_registration_integration_test.go;storage/presence_summary_test.go",
+      "go_test": "storage/presence_test.go (source-case map);storage/presence_events_test.go;storage/router_presence_test.go;storage/target_registration_test.go;storage/presence_summary_test.go",
       "disposition": "All 14 source cases have adapted evidence in the source-case map. Native and raw observations share canonical authority with separate cursor domains, independent leases and monotonic expiry. Raw observations cannot grant native execution capability. Authenticated remote transport and complete production registry activation now have separate integration evidence."
     },
     {
@@ -4781,7 +4781,7 @@
       "line": 1439,
       "test": "summary_counts_machines_by_registered_hostname",
       "status": "ported",
-      "go_test": "storage/presence_contract_matrix_test.go (source-case map);storage/presence_events_test.go;storage/presence_observation_integration_test.go;storage/target_registration_integration_test.go;storage/presence_summary_test.go",
+      "go_test": "storage/presence_test.go (source-case map);storage/presence_events_test.go;storage/router_presence_test.go;storage/target_registration_test.go;storage/presence_summary_test.go",
       "disposition": "All 14 source cases have adapted evidence in the source-case map. Native and raw observations share canonical authority with separate cursor domains, independent leases and monotonic expiry. Raw observations cannot grant native execution capability. Authenticated remote transport and complete production registry activation now have separate integration evidence."
     },
     {
@@ -4789,7 +4789,7 @@
       "line": 1468,
       "test": "summary_counts_empty_machine_inventories_and_unresolved_agents_without_os_deduplication",
       "status": "ported",
-      "go_test": "storage/presence_contract_matrix_test.go (source-case map);storage/presence_events_test.go;storage/presence_observation_integration_test.go;storage/target_registration_integration_test.go;storage/presence_summary_test.go",
+      "go_test": "storage/presence_test.go (source-case map);storage/presence_events_test.go;storage/router_presence_test.go;storage/target_registration_test.go;storage/presence_summary_test.go",
       "disposition": "All 14 source cases have adapted evidence in the source-case map. Native and raw observations share canonical authority with separate cursor domains, independent leases and monotonic expiry. Raw observations cannot grant native execution capability. Authenticated remote transport and complete production registry activation now have separate integration evidence."
     },
     {
@@ -4797,7 +4797,7 @@
       "line": 1546,
       "test": "controller_snapshot_excludes_expired_reports_and_checks_idle_eligibility",
       "status": "ported",
-      "go_test": "storage/presence_contract_matrix_test.go (source-case map);storage/presence_events_test.go;storage/presence_observation_integration_test.go;storage/target_registration_integration_test.go;storage/presence_summary_test.go",
+      "go_test": "storage/presence_test.go (source-case map);storage/presence_events_test.go;storage/router_presence_test.go;storage/target_registration_test.go;storage/presence_summary_test.go",
       "disposition": "All 14 source cases have adapted evidence in the source-case map. Native and raw observations share canonical authority with separate cursor domains, independent leases and monotonic expiry. Raw observations cannot grant native execution capability. Authenticated remote transport and complete production registry activation now have separate integration evidence."
     },
     {
@@ -4805,7 +4805,7 @@
       "line": 1585,
       "test": "heartbeats_and_activity_drive_online_idle_busy_and_gone",
       "status": "ported",
-      "go_test": "storage/presence_contract_matrix_test.go (source-case map);storage/presence_events_test.go;storage/presence_observation_integration_test.go;storage/target_registration_integration_test.go;storage/presence_summary_test.go",
+      "go_test": "storage/presence_test.go (source-case map);storage/presence_events_test.go;storage/router_presence_test.go;storage/target_registration_test.go;storage/presence_summary_test.go",
       "disposition": "All 14 source cases have adapted evidence in the source-case map. Native and raw observations share canonical authority with separate cursor domains, independent leases and monotonic expiry. Raw observations cannot grant native execution capability. Authenticated remote transport and complete production registry activation now have separate integration evidence."
     },
     {
@@ -4813,7 +4813,7 @@
       "line": 80,
       "test": "stale_work_is_reclaimed_unless_its_owner_is_busy",
       "status": "ported",
-      "go_test": "storage/router_reclaim_test.go;storage/router_reclaim_integration_test.go::TestReclaimRuntimeUsesCommittedPresenceAndKeepsOfflineNativeWork;plugins/reclaim_test.go",
+      "go_test": "storage/router_reclaim_integration_test.go;storage/router_reclaim_integration_test.go::TestReclaimRuntimeUsesCommittedPresenceAndKeepsOfflineNativeWork;plugins/reclaim_test.go",
       "disposition": "Legacy 15-minute claims reclaim transactionally unless their owning session is busy or dispatch is retained. Presence dependency reads committed state directly; unresolved replacement observations cannot protect legacy claims. Required native adaptation retains valid native ownership and conversation/execution evidence even after presence expiry, preserving offline journals and claimed commands. Production registry activation remains pending."
     },
     {
@@ -4821,7 +4821,7 @@
       "line": 108,
       "test": "unresolved_busy_observation_cannot_hold_an_existing_tasks_claim",
       "status": "ported",
-      "go_test": "storage/router_reclaim_test.go;storage/router_reclaim_integration_test.go::TestReclaimRuntimeUsesCommittedPresenceAndKeepsOfflineNativeWork;plugins/reclaim_test.go",
+      "go_test": "storage/router_reclaim_integration_test.go;storage/router_reclaim_integration_test.go::TestReclaimRuntimeUsesCommittedPresenceAndKeepsOfflineNativeWork;plugins/reclaim_test.go",
       "disposition": "Legacy 15-minute claims reclaim transactionally unless their owning session is busy or dispatch is retained. Presence dependency reads committed state directly; unresolved replacement observations cannot protect legacy claims. Required native adaptation retains valid native ownership and conversation/execution evidence even after presence expiry, preserving offline journals and claimed commands. Production registry activation remains pending."
     },
     {
@@ -4829,7 +4829,7 @@
       "line": 157,
       "test": "tick_reads_committed_presence_without_waiting_for_transition_events",
       "status": "ported",
-      "go_test": "storage/router_reclaim_test.go;storage/router_reclaim_integration_test.go::TestReclaimRuntimeUsesCommittedPresenceAndKeepsOfflineNativeWork;plugins/reclaim_test.go",
+      "go_test": "storage/router_reclaim_integration_test.go;storage/router_reclaim_integration_test.go::TestReclaimRuntimeUsesCommittedPresenceAndKeepsOfflineNativeWork;plugins/reclaim_test.go",
       "disposition": "Legacy 15-minute claims reclaim transactionally unless their owning session is busy or dispatch is retained. Presence dependency reads committed state directly; unresolved replacement observations cannot protect legacy claims. Required native adaptation retains valid native ownership and conversation/execution evidence even after presence expiry, preserving offline journals and claimed commands. Production registry activation remains pending."
     },
     {
@@ -4837,7 +4837,7 @@
       "line": 233,
       "test": "restart_and_periodic_reminders_require_exact_owners_and_restart_is_transactional",
       "status": "ported",
-      "go_test": "storage/router_reminder_test.go::TestReconcileRouterRemindersStartupFreshnessDisabledPeriodicAndDurableRun;storage/router_reminder_test.go::TestReconcileRouterRemindersIndependentClientRunsAndReconnect;storage/router_reminder_test.go::TestReconcileRouterRemindersRollsBackDedupeAndNudgeOnEmitFailure;storage/router_reminder_integration_test.go",
+      "go_test": "storage/router_reminder_test.go::TestReconcileRouterRemindersStartupFreshnessDisabledPeriodicAndDurableRun;storage/router_reminder_test.go::TestReconcileRouterRemindersIndependentClientRunsAndReconnect;storage/router_reminder_test.go::TestReconcileRouterRemindersRollsBackDedupeAndNudgeOnEmitFailure;storage/router_reminder_test.go",
       "disposition": "Native current source UID/sequence/liveness fences startup lifetime; periodic setting remains independent. Exact receiver and informational previous-execution context do not transfer ownership or grant mutation rights. Source-sharing clients, reconnect/omit-readd/new lifetime, durable receipt replay and atomic notification/nudge/restart rollback covered. Retained Rust remote transport remains pending."
     },
     {
@@ -4917,7 +4917,7 @@
       "line": 192,
       "test": "cleanup_preserves_remote_replay_and_prunes_normally_without_consumers",
       "status": "ported",
-      "go_test": "storage/router_retention_test.go::TestRouterRetentionPruneCutoffStatusesAndCursorBoundary;storage/router_retention_test.go::TestRouterRetentionPrunesBacklogInBoundedBatches;storage/router_retention_integration_test.go",
+      "go_test": "storage/router_retention_test.go::TestRouterRetentionPruneCutoffStatusesAndCursorBoundary;storage/router_retention_test.go::TestRouterRetentionPrunesBacklogInBoundedBatches;storage/router_retention_test.go",
       "disposition": "Only terminal old events through the inclusive oldest replay cursor are prunable. No-consumer cleanup removes settled bookkeeping; recent offline readers retain unread records. Native active delivery, cached completion acknowledgment and outbox cause obligations add required retention guards."
     },
     {
@@ -4941,7 +4941,7 @@
       "line": 83,
       "test": "human_and_agent_completions_stay_done_and_queue_one_independent_review",
       "status": "ported",
-      "go_test": "storage/router_review_test.go::TestReconcileRouterReviewsUsesSourceCompletionWorkflow;storage/router_review_test.go::TestReconcileRouterReviewsReplayAndCompletionIdentity;storage/router_review_integration_test.go",
+      "go_test": "storage/router_review_test.go::TestReconcileRouterReviewsUsesSourceCompletionWorkflow;storage/router_review_test.go::TestReconcileRouterReviewsReplayAndCompletionIdentity;storage/router_review_test.go",
       "disposition": "Human todo/in_progress/user_review and agent in_progress completion paths remain done and generate one independent code/documentation review pair. Shared transactional generation preserves opposite-provider metadata and completion identity, rejects stale snapshots and rolls back partial generation. Real trigger/outbox runtime retry/restart converges with legacy worker without duplicates. Production plugin catalog activation remains pending."
     },
     {
@@ -4949,7 +4949,7 @@
       "line": 237,
       "test": "every_task_change_is_queued_once_and_drained_into_the_bus",
       "status": "ported",
-      "go_test": "storage/router_task_outbox_test.go::TestRouterTaskTriggersMatchRustAndDrain;storage/router_sources_integration_test.go",
+      "go_test": "storage/router_task_outbox_test.go::TestRouterTaskTriggersMatchRustAndDrain;storage/router_task_outbox_test.go",
       "disposition": "Nine Rust-compatible trigger kinds and payload contracts preserved; atomic bounded drain into durable journal retains raw numeric snapshots and native actor. Real-source restart, rollback and retained exported Rust outbox processing verified."
     },
     {
@@ -5029,7 +5029,7 @@
       "line": 1096,
       "test": "events_without_subscribers_are_skipped_and_undeclared_or_invalid_events_rejected",
       "status": "ported",
-      "go_test": "storage/router_events_test.go::TestRouterEmitNoSubscribersValidatesButStoresNothing;storage/router_channel_test.go::TestRouterSkippedEmitsStillValidateDeclarationAndSchema",
+      "go_test": "storage/router_events_test.go::TestRouterEmitNoSubscribersValidatesButStoresNothing;storage/router_events_test.go::TestRouterSkippedEmitsStillValidateDeclarationAndSchema",
       "disposition": "Registry and durable event/delivery persistence contract ported with independent channel commit notifications; execution scheduling and remote event stream remain separate pending requirements."
     },
     {
@@ -5109,7 +5109,7 @@
       "line": 1468,
       "test": "upgrade_preserves_legacy_delivery_progress_and_foreign_keys",
       "status": "ported",
-      "go_test": "storage/router_legacy_migration_test.go;storage/router_channel_test.go::TestOpenUpgradesLegacyRouterWithinFullRustSchema",
+      "go_test": "storage/router_legacy_migration_test.go;storage/router_events_test.go::TestOpenUpgradesLegacyRouterWithinFullRustSchema",
       "disposition": "Registry and durable event/delivery persistence contract ported with independent channel commit notifications; execution scheduling and remote event stream remain separate pending requirements."
     },
     {
@@ -5181,7 +5181,7 @@
       "line": 1807,
       "test": "emit_in_joins_the_callers_transaction",
       "status": "ported",
-      "go_test": "storage/router_channel_test.go::TestRouterEmitInRollsBackWithCaller;storage/router_channel_test.go::TestRouterEmitSavepointKeepsCallerTransactionAtomic",
+      "go_test": "storage/router_events_test.go::TestRouterEmitInRollsBackWithCaller;storage/router_events_test.go::TestRouterEmitSavepointKeepsCallerTransactionAtomic",
       "disposition": "Registry and durable event/delivery persistence contract ported with independent channel commit notifications; execution scheduling and remote event stream remain separate pending requirements."
     },
     {
@@ -5189,7 +5189,7 @@
       "line": 1821,
       "test": "prune_removes_only_finished_events_older_than_the_cutoff",
       "status": "ported",
-      "go_test": "storage/router_retention_test.go::TestRouterRetentionPruneCutoffStatusesAndCursorBoundary;storage/router_retention_fence_test.go",
+      "go_test": "storage/router_retention_test.go::TestRouterRetentionPruneCutoffStatusesAndCursorBoundary;storage/router_retention_test.go",
       "disposition": "Prunes only strictly old fully terminal events within external cursor limits. Pending/running/retrying delivery work survives, with additional native outbox and unacknowledged active-claim protections."
     },
     {
@@ -5205,7 +5205,7 @@
       "line": 7533,
       "test": "transitions_require_explicit_file_confirmation_and_reviews_do_not_recurse",
       "status": "partial",
-      "go_test": "storage/workflow_test.go;gateway/workflow_test.go",
+      "go_test": "storage/workflow_test.go;gateway/tasks_test.go",
       "disposition": "Guided confirmation, files, review generation and non-recursion ported. Generated-review claim/preference scheduling portion remains pending."
     },
     {
@@ -5237,7 +5237,7 @@
       "line": 7826,
       "test": "task_goal_queues_are_explicit_and_preserve_legacy_tasks",
       "status": "partial",
-      "go_test": "gateway/client/task_operations_test.go;gateway/task_tools_goal_propagation_test.go;storage/worker_goal_test.go;worker/pool_goal_integration_test.go",
+      "go_test": "gateway/client/task_operations_test.go;gateway/task_tools_test.go;storage/worker_goal_test.go;worker/pool_test.go",
       "disposition": "Native REST/MCP queue selection, inherited create goal, default unscoped agent lists and all-goals human display are implemented. Saved worker pool/run selection and exact allocation/adoption/initial claim guards survive native reconnect. The source project-wide raw-message creation nudge and complete legacy forms remain unported."
     },
     {
@@ -5261,7 +5261,7 @@
       "line": 8413,
       "test": "task_goal_claims_require_matching_context_and_can_be_cleared",
       "status": "partial",
-      "go_test": "gateway/task_metadata_test.go::TestTaskMetadataGoalChangesNeedSelectedGoalAndExactOwner;gateway/task_reorder_test.go",
+      "go_test": "gateway/tasks_test.go::TestTaskMetadataGoalChangesNeedSelectedGoalAndExactOwner;gateway/task_reorder_test.go",
       "disposition": "Native origins require selected existing goal and exact owner before changing/clearing goal; reorder claim cannot bypass selection. Legacy actor alias API remains unported."
     },
     {
@@ -5285,7 +5285,7 @@
       "line": 8562,
       "test": "register_project_without_remote_is_adhoc_and_creates_no_room",
       "status": "ported",
-      "go_test": "gateway/project_registration_healing_contract_test.go:TestExternalAdhocRegistrationHealsRepositoryWithoutChannelPlugin",
+      "go_test": "gateway/projects_test.go:TestExternalAdhocRegistrationHealsRepositoryWithoutChannelPlugin",
       "disposition": "The Go server defaults to internal, so the test selects an unconfigured external channel explicitly. Path-like /home/someone/tmp registration sanitizes to adhoc project tmp with an empty room; re-registering with the Git remote heals repository metadata without requiring a channel provider or creating a room. This focused test passed separately in 2.330s after the frozen full-suite snapshot."
     },
     {
@@ -5301,7 +5301,7 @@
       "line": 8618,
       "test": "human_message_is_stored_even_when_channel_is_unavailable",
       "status": "ported",
-      "go_test": "gateway/client/project_message_list_integration_test.go:TestHumanMessageThreadListRoundTripWithUnavailableChannel;gateway/project_message_authoring_test.go:TestPostHumanProjectMessageInternalThreadAndResolveAliases",
+      "go_test": "gateway/client/project_message_list_test.go:TestHumanMessageThreadListRoundTripWithUnavailableChannel;gateway/project_message_authoring_test.go:TestPostHumanProjectMessageInternalThreadAndResolveAliases",
       "disposition": "Authenticated HTTP root/reply/resolve/list round trip preserves human input when the external channel is unavailable, exposes one resolved human thread with its reply and counts, retains both unread messages and rejects empty content. Source form-shaped aliases are covered by the server test. Configured outbound adapters remain separately unported."
     },
     {
@@ -5325,7 +5325,7 @@
       "line": 8924,
       "test": "explicit_external_projects_keep_provider_rooms_and_thread_identifiers",
       "status": "ported",
-      "go_test": "gateway/project_message_external_test.go:TestConfiguredExternalProjectMessagesAndLazyAdhocRooms;gateway/social_test.go:TestConfiguredDiscordProjectMessagesUseProviderRoomsAndReceipts;gateway/client/project_message_agent_test.go:TestExternalProjectRoomAndOpaqueMessageReceiptsRoundTripThroughServer",
+      "go_test": "gateway/project_message_agent_test.go:TestConfiguredExternalProjectMessagesAndLazyAdhocRooms;gateway/social_test.go:TestConfiguredDiscordProjectMessagesUseProviderRoomsAndReceipts;gateway/client/project_message_agent_test.go:TestExternalProjectRoomAndOpaqueMessageReceiptsRoundTripThroughServer",
       "disposition": "Configured external repository registration provisions and persists the room; structured agent root/reply sends retain opaque provider IDs and direct parent IDs, while human nested replies use raw text and the normalized root provider parent. A synthetic Discord HTTP server verifies the concrete adapter end to end. The Go CLI server default remains internal, so external channel selection is explicit in registration/configuration; adhoc projects remain lazy. Focused channels (1.429s), storage (10.232s), server (9.100s), SDK (4.817s) and CLI (2.107s) checks passed. Vet and native/Linux/Windows builds passed. The frozen outbound full race suite passed: storage466.121s, worker46.450s, CLI99.729s, desktop65.296s, SDK32.630s, server88.255s and channels1.360s. No live provider acceptance was performed."
     },
     {
@@ -5333,7 +5333,7 @@
       "line": 8974,
       "test": "native_projects_and_message_threads_need_no_channel_plugins",
       "status": "ported",
-      "go_test": "gateway/project_message_agent_test.go:TestAgentProjectMessagesPreserveBodyOriginDefaultsAndThreadReceipts;gateway/project_message_agent_test.go:TestProjectMessageRoomReturnsInternalProjectAndRejectsUnavailableExternal;gateway/project_message_agent_contract_test.go:TestNativeAgentProjectMessagePreservesExplicitSourceMetadataAndRoomIdentity;gateway/client/project_message_agent_test.go:TestAgentProjectMessagesRoundTripThroughRealServer",
+      "go_test": "gateway/project_message_agent_test.go:TestAgentProjectMessagesPreserveBodyOriginDefaultsAndThreadReceipts;gateway/project_message_agent_test.go:TestProjectMessageRoomReturnsInternalProjectAndRejectsUnavailableExternal;gateway/project_message_agent_test.go:TestNativeAgentProjectMessagePreservesExplicitSourceMetadataAndRoomIdentity;gateway/client/project_message_agent_test.go:TestAgentProjectMessagesRoundTripThroughRealServer",
       "disposition": "Native and repository projects register idempotently without channel plugins; repeat registration preserves the room, ident, internal channel and kind. The internal room endpoint returns the project. Authenticated native root/reply/action writes preserve body, sender, explicit subject/hostname/event_at, source defaults and exact parent/internal receipts; cross-project replies are rejected. The SDK validates receipts without retrying uncertain writes. Focused storage (7.188s), server (5.375s) and SDK (3.843s) race checks passed. The frozen full race suite also passed: storage457.776s, worker45.369s, server83.425s, SDK31.377s, CLI99.158s and desktop65.488s; vet and desktop native/Linux/Windows builds passed."
     },
     {
@@ -5389,7 +5389,7 @@
       "line": 9741,
       "test": "spec_generate_tasks_uses_accepted_version_and_idempotent_rerun",
       "status": "ported",
-      "go_test": "gateway/spec_task_generation_test.go::TestSpecTaskGenerationUsesAcceptedVersionAndReplaysStableIDs",
+      "go_test": "gateway/spec_manifest_write_test.go::TestSpecTaskGenerationUsesAcceptedVersionAndReplaysStableIDs",
       "disposition": "Production generation uses the accepted version when a newer draft exists, generates two tasks and links, and preserves both ID lists and source metadata on sequential replay. Concurrent retry guarantees are tracked separately."
     },
     {
@@ -5397,7 +5397,7 @@
       "line": 9811,
       "test": "spec_generate_tasks_recovers_existing_unlinked_task_after_partial_failure",
       "status": "ported",
-      "go_test": "gateway/spec_task_generation_test.go::TestSpecTaskGenerationRecoversAnUnlinkedSourceTask",
+      "go_test": "gateway/spec_manifest_write_test.go::TestSpecTaskGenerationRecoversAnUnlinkedSourceTask",
       "disposition": null
     },
     {
@@ -5405,7 +5405,7 @@
       "line": 9860,
       "test": "spec_link_existing_task_creates_back_link",
       "status": "ported",
-      "go_test": "gateway/spec_task_generation_test.go::TestLinkExistingSpecTaskWritesStableBackLink",
+      "go_test": "gateway/spec_manifest_write_test.go::TestLinkExistingSpecTaskWritesStableBackLink",
       "disposition": null
     },
     {
@@ -5453,7 +5453,7 @@
       "line": 10305,
       "test": "artifact_routes_surface_soft_quota_warning_and_hard_reject",
       "status": "ported",
-      "go_test": "gateway/artifact_quota_http_test.go::TestArtifactQuotaHTTPRouteWarningsAndHardReject",
+      "go_test": "gateway/artifact_write_test.go::TestArtifactQuotaHTTPRouteWarningsAndHardReject",
       "disposition": "The production HTTP route creates two artifacts without warnings, emits quota_artifact_soft on the third, and rejects the fourth with HTTP 429 and quota_artifact_exceeded. Three artifacts remain persisted."
     },
     {
@@ -5485,7 +5485,7 @@
       "line": 341,
       "test": "inbound_source_drains_startup_backlog_and_retries_persistence_with_backpressure",
       "status": "ported",
-      "go_test": "storage/router_inbound_source_contract_test.go::TestInboundSourceStartupBacklogSurvivesPersistenceFailureAndLostCommitAck",
+      "go_test": "storage/router_inbound_test.go::TestInboundSourceStartupBacklogSurvivesPersistenceFailureAndLostCommitAck",
       "disposition": "The native durable source behavior is covered by a storage-backed contract test for startup backfill, persistence failure, stable retry identity, lost commit acknowledgement and bounded backpressure. Full-suite evidence is recorded under router_inbound; no live Discord provider or platform runtime acceptance is claimed."
     },
     {
@@ -5533,7 +5533,7 @@
       "line": 1130,
       "test": "renewal_activation_revocation_and_consumer_binding",
       "status": "ported",
-      "go_test": "storage/security_renewal_test.go::TestSecurityRenewalReplayPendingAndActivationOverlap;gateway/security_renewal_test.go::TestSecureRenewalAndActivationUsePresentedTLSLeaf;gateway/security_connections_test.go::TestSecureConnectionsTrackVerifiedLeafUntilSocketClose;gateway/security_test.go::TestSecureTaskAndRemoteStreamsBindConsumersToTLSNode;gateway/security_test.go::TestSecureHandlerTLSBootstrapAndPrincipalChecks",
+      "go_test": "storage/security_authorize_test.go::TestSecurityRenewalReplayPendingAndActivationOverlap;gateway/security_renewal_test.go::TestSecureRenewalAndActivationUsePresentedTLSLeaf;gateway/security_connections_test.go::TestSecureConnectionsTrackVerifiedLeafUntilSocketClose;gateway/security_test.go::TestSecureTaskAndRemoteStreamsBindConsumersToTLSNode;gateway/security_test.go::TestSecureHandlerTLSBootstrapAndPrincipalChecks",
       "disposition": "Renewal replay, presented-leaf activation, bounded overlap, retirement after a real verified TLS connection closes, consumer ownership, and revocation are tested."
     },
     {
@@ -5541,7 +5541,7 @@
       "line": 1169,
       "test": "proof_expiry_and_restart_owner_lock",
       "status": "ported",
-      "go_test": "storage/security_enrollment_test.go::TestSecurityEnrollmentRejectsInvalidCSRSignature;gateway/security_profile_lock_test.go::TestLockSecurityProfileUsesRustPathAndPrivateDirectory",
+      "go_test": "storage/security_enrollment_test.go::TestSecurityEnrollmentRejectsInvalidCSRSignature;gateway/profile_lock_test.go::TestLockSecurityProfileUsesRustPathAndPrivateDirectory",
       "disposition": "Rejects invalid CSR signatures and then a corrected proof after the in-process invitation deadline. The server enforces exclusive ownership using the Rust-compatible profile lock."
     },
     {
@@ -5565,7 +5565,7 @@
       "line": 1281,
       "test": "concurrent_activation_preserves_previous_and_new_renewal_waits_for_drain",
       "status": "ported",
-      "go_test": "storage/security_renewal_test.go::TestSecurityConcurrentActivationWaitsForPreviousDrain",
+      "go_test": "storage/security_authorize_test.go::TestSecurityConcurrentActivationWaitsForPreviousDrain",
       "disposition": "Eight simultaneous activations preserve one previous credential and deadline. Exact replay returns the same receipt, new issuance is blocked during the previous lease, and renewal succeeds after drain."
     },
     {
@@ -5581,7 +5581,7 @@
       "line": 381,
       "test": "migration_widens_status_and_preserves_rows_comments_and_indexes",
       "status": "ported",
-      "go_test": "storage/task_status_rust_test.go::TestOpenMigratesFullRustTaskStatusProfiles;storage/task_status_migration_test.go;storage/task_status_open_test.go",
+      "go_test": "storage/store_test.go::TestOpenMigratesFullRustTaskStatusProfiles;storage/task_status_migration_test.go;storage/store_test.go",
       "disposition": "Full schema exported by actual retained Rust db::open; both historical task CHECK variants preserve every original schema object and seeded reviews, execution history, task events, stream receipts and router records. Post-upgrade cancellation preserves lifecycle and router triggers. Windows runtime filesystem/ACL verification tracked separately."
     },
     {
@@ -5589,7 +5589,7 @@
       "line": 427,
       "test": "full_schema_upgrade_keeps_history_and_lifecycle_triggers",
       "status": "ported",
-      "go_test": "storage/task_status_rust_test.go::TestOpenMigratesFullRustTaskStatusProfiles;storage/task_status_migration_test.go;storage/task_status_open_test.go",
+      "go_test": "storage/store_test.go::TestOpenMigratesFullRustTaskStatusProfiles;storage/task_status_migration_test.go;storage/store_test.go",
       "disposition": "Full schema exported by actual retained Rust db::open; both historical task CHECK variants preserve every original schema object and seeded reviews, execution history, task events, stream receipts and router records. Post-upgrade cancellation preserves lifecycle and router triggers. Windows runtime filesystem/ACL verification tracked separately."
     },
     {
@@ -5669,7 +5669,7 @@
       "line": 1852,
       "test": "requester_survives_executor_changes_and_events_without_enrolling_peers",
       "status": "partial",
-      "go_test": "storage/task_requester_contract_test.go::TestTaskRequesterOwnerAndPriorRequesterCanSetOrClearWithoutChangingWork;gateway/client/task_requester_integration_test.go::TestRequesterClientRoundTripAndDelegationCapabilityInteroperate",
+      "go_test": "storage/task_requesters_test.go::TestTaskRequesterOwnerAndPriorRequesterCanSetOrClearWithoutChangingWork;gateway/client/task_requester_test.go::TestRequesterClientRoundTripAndDelegationCapabilityInteroperate",
       "disposition": "Native requester CRUD, independent owner and human selection are verified; exact source assign/reassign/session-routing lifecycle is still pending. Native release/claim adaptation does not prove the full source handoff case."
     },
     {
@@ -5677,7 +5677,7 @@
       "line": 2038,
       "test": "requester_rejects_stale_foreign_and_wrong_os_atomically",
       "status": "ported",
-      "go_test": "storage/task_requester_contract_test.go::TestTaskRequesterRejectsStaleRegistrationWithoutMutation;storage/task_requester_contract_test.go::TestTaskRequesterRejectedStaleGenerationPreservesExistingSubscriptionAndAudit;storage/task_requester_contract_test.go::TestTaskRequesterRegistrationInAnotherProjectCannotCreateOrDelegate;storage/task_delegation_contract_test.go::TestDelegateTaskRegisteredRequesterRequiresCurrentSameOriginAndCompatibleOS",
+      "go_test": "storage/task_requesters_test.go::TestTaskRequesterRejectsStaleRegistrationWithoutMutation;storage/task_requesters_test.go::TestTaskRequesterRejectedStaleGenerationPreservesExistingSubscriptionAndAudit;storage/task_requesters_test.go::TestTaskRequesterRegistrationInAnotherProjectCannotCreateOrDelegate;storage/task_delegations_test.go::TestDelegateTaskRegisteredRequesterRequiresCurrentSameOriginAndCompatibleOS",
       "disposition": "Shared ordinary/delegation validator rejects stale, foreign-project/origin, wrong-OS and rebound/archived registrations atomically. Rejected writes preserve prior requester, timestamp, hierarchy and event counts."
     },
     {
@@ -5685,7 +5685,7 @@
       "line": 2143,
       "test": "desktop_targets_need_only_existing_gateway_auth_and_keep_human_audit",
       "status": "ported",
-      "go_test": "gateway/task_create_routing_test.go::TestRoutedTaskCreateHumanSessionUsesBearerAuditAndCanonicalBinding",
+      "go_test": "gateway/tasks_test.go::TestRoutedTaskCreateHumanSessionUsesBearerAuditAndCanonicalBinding",
       "disposition": "HTTP fixture verifies directory authentication, native target registration, bearer-only human selection and creation audit, same-execution reassignment under existing credentials, and cross-project rejection."
     },
     {
@@ -5693,7 +5693,7 @@
       "line": 2244,
       "test": "desktop_routing_modes_and_stale_targets_fail_without_partial_tasks",
       "status": "ported",
-      "go_test": "gateway/task_create_routing_test.go::TestRoutedTaskCreateNativeModesAndBroadcastHasSingleWinner; gateway/task_create_routing_test.go::TestRoutedTaskCreateNativeAutoKeepsSingleCreationAudit; gateway/task_create_routing_test.go::TestRoutedTaskCreateHumanSessionUsesBearerAuditAndCanonicalBinding",
+      "go_test": "gateway/tasks_test.go::TestRoutedTaskCreateNativeModesAndBroadcastHasSingleWinner; gateway/tasks_test.go::TestRoutedTaskCreateNativeAutoKeepsSingleCreationAudit; gateway/tasks_test.go::TestRoutedTaskCreateHumanSessionUsesBearerAuditAndCanonicalBinding",
       "disposition": "HTTP fixtures cover ownership by mode, single-winner broadcast claims, directory expiry, and rejection of stale or expired generations, invalid modes and mismatched repositories without extra task or audit rows."
     },
     {
@@ -5829,7 +5829,7 @@
       "line": 4532,
       "test": "ordinary_task_os_labels_gate_creation_claims_assignment_and_set_os",
       "status": "partial",
-      "go_test": "tasks/platform/platform_test.go;storage/assignment_test.go;storage/task_metadata_test.go;gateway/task_metadata_test.go::TestTaskMetadataReviewLabelsAndOSChangesRemainGuarded",
+      "go_test": "tasks/platform/platform_test.go;storage/assignment_test.go;storage/task_metadata_test.go;gateway/tasks_test.go::TestTaskMetadataReviewLabelsAndOSChangesRemainGuarded",
       "disposition": "Native label validation, claim/assignment and metadata OS changes are guarded; incompatible owner is released and routing reset. Full legacy CLI/set-os/dispatch parity remains pending."
     },
     {
@@ -5933,7 +5933,7 @@
       "line": 123,
       "test": "legacy_rows_migrate_without_requester_or_rewriting_rows",
       "status": "ported",
-      "go_test": "storage/task_requester_migration_test.go::TestLegacyTaskRowsMigrateWithoutRequesterOrRewritingRows",
+      "go_test": "storage/task_requesters_test.go::TestLegacyTaskRowsMigrateWithoutRequesterOrRewritingRows",
       "disposition": "Adapted to a realistic pre-requester native task schema rather than an unsupported one-column whole database. Two Store.Open migrations add requester_json with null values while preserving rowid, every original task field/timestamp, original status constraint, related data and a custom update audit trigger with zero writes."
     },
     {
@@ -5973,7 +5973,7 @@
       "line": 637,
       "test": "reviewer_preference_uses_available_project_os_agents_and_allows_fallback",
       "status": "partial",
-      "go_test": "storage/review_claim_test.go; gateway/client/review_tools_test.go::TestReviewTaskToolsPreferAvailablePeerAndPermitFallback",
+      "go_test": "storage/review_claim_test.go; gateway/client/task_tools_test.go::TestReviewTaskToolsPreferAvailablePeerAndPermitFallback",
       "disposition": "Native exact-origin claims use ready same-project OS-eligible peers and allow fallback. Legacy actor-ID/handoff/reorder paths remain pending."
     },
     {
@@ -6053,7 +6053,7 @@
       "line": 274,
       "test": "token_binds_user_expiry_epoch_and_key",
       "status": "ported",
-      "go_test": "auth/authn/session_test.go::TestBrowserSessionTokenMatchesRustFixtureAndBindsAccountState;auth/authn/session_test.go::TestBrowserSessionTokenRejectsMalformedAndNonCanonicalSignatures",
+      "go_test": "auth/authn/gateway_test.go::TestBrowserSessionTokenMatchesRustFixtureAndBindsAccountState;auth/authn/gateway_test.go::TestBrowserSessionTokenRejectsMalformedAndNonCanonicalSignatures",
       "disposition": "Focused race tests verify exact Rust-compatible HMAC token, account binding, expiration boundary, wrong key, epoch revocation, disabled users and malformed token rejection."
     },
     {
@@ -6086,21 +6086,21 @@
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 140,
       "status": "ported",
-      "evidence": "gateway/task_requester_test.go;storage/task_requester_contract_test.go;gateway/client/task_requester_integration_test.go (strict nullable field, current registration/owner-or-requester authority, human provenance, no replay)"
+      "evidence": "gateway/task_requester_test.go;storage/task_requesters_test.go;gateway/client/task_requester_test.go (strict nullable field, current registration/owner-or-requester authority, human provenance, no replay)"
     },
     {
       "path": "/v1/projects/{ident}/tasks/{id}/review",
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 141,
       "status": "partial",
-      "evidence": "gateway/workflow_test.go;storage/workflow_test.go (guided completion/parking and explicit reviews; full metadata/delegation integration pending)"
+      "evidence": "gateway/tasks_test.go;storage/workflow_test.go (guided completion/parking and explicit reviews; full metadata/delegation integration pending)"
     },
     {
       "path": "/v1/projects/{ident}/task-targets",
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 142,
       "status": "partial",
-      "evidence": "gateway/target_registration_test.go;storage/target_registration_integration_test.go (explicit registration/listing; native pools and legacy observation unification pending)"
+      "evidence": "gateway/target_registration_test.go;storage/target_registration_test.go (explicit registration/listing; native pools and legacy observation unification pending)"
     },
     {
       "path": "/v1/projects/{ident}/tasks/{id}/reassign",
@@ -6142,14 +6142,14 @@
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 148,
       "status": "partial",
-      "evidence": "storage/presence_summary_test.go;storage/presence_summary_integration_test.go;gateway/presence_summary_test.go (native reports; legacy unknown/unresolved observations pending)"
+      "evidence": "storage/presence_summary_test.go;storage/presence_summary_test.go;gateway/presence_test.go (native reports; legacy unknown/unresolved observations pending)"
     },
     {
       "path": "/v1/checkouts",
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 149,
       "status": "partial",
-      "evidence": "gateway/checkouts_test.go and a standalone synthetic loopback process verify authenticated GET/PUT, unauthenticated 401, raw SSH origin, and clearing the host snapshot. storage/machine_checkouts_test.go covers retained schema. The gateway client reuses the storage report type; gateway/client/checkouts_test.go asserts an empty checkouts array and explicit null origin. Focused race tests cover client, server, storage and Fyne recovery. Remaining wire parity under review."
+      "evidence": "gateway/checkouts_test.go and a standalone synthetic loopback process verify authenticated GET/PUT, unauthenticated 401, raw SSH origin, and clearing the host snapshot. storage/machine_checkouts_test.go covers retained schema. The gateway client reuses the storage report type; gateway/client/navigation_test.go asserts an empty checkouts array and explicit null origin. Focused race tests cover client, server, storage and Fyne recovery. Remaining wire parity under review."
     },
     {
       "path": "/v1/plugins",
@@ -6198,14 +6198,14 @@
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 159,
       "status": "partial",
-      "evidence": "gateway/project_message_list.go;gateway/project_message_list_test.go;gateway/client/project_message_list.go;gateway/client/project_message_list_test.go;gateway/client/project_message_list_integration_test.go;gateway/project_message_agent.go;gateway/client/project_message_agent.go: GET root-thread listing, source filters/defaults, independent project counts and human roundtrip are implemented. Native send/reply/action routes support internal and configured external channels. Thread-list/inbox UI remains pending. The database bulk alert-resolution helper is internal; no bulk-resolution HTTP route is claimed."
+      "evidence": "gateway/project_message_list.go;gateway/project_message_list_test.go;gateway/client/project_message_list.go;gateway/client/project_message_list_test.go;gateway/client/project_message_list_test.go;gateway/project_message_agent.go;gateway/client/project_message_agent.go: GET root-thread listing, source filters/defaults, independent project counts and human roundtrip are implemented. Native send/reply/action routes support internal and configured external channels. Thread-list/inbox UI remains pending. The database bulk alert-resolution helper is internal; no bulk-resolution HTTP route is claimed."
     },
     {
       "path": "/v1/projects/{ident}/messages/human",
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 163,
       "status": "partial",
-      "evidence": "storage/project_message_authoring_test.go;gateway/project_message_authoring_test.go;gateway/client/project_message_authoring_test.go;gateway/client/project_message_list_integration_test.go: durable native human messages, one-hop reply roots, resolution aliases, unavailable-channel receipts and uncertain POST handling verified. Synthetic outbound delivery verifies signed browser reply-and-resolve attribution by username, default delivery label by display name, and explicit label precedence. Live provider acceptance remains open."
+      "evidence": "storage/project_message_authoring_test.go;gateway/project_message_authoring_test.go;gateway/client/project_message_authoring_test.go;gateway/client/project_message_list_test.go: durable native human messages, one-hop reply roots, resolution aliases, unavailable-channel receipts and uncertain POST handling verified. Synthetic outbound delivery verifies signed browser reply-and-resolve attribution by username, default delivery label by display name, and explicit label precedence. Live provider acceptance remains open."
     },
     {
       "path": "/v1/projects/{ident}/messages/{id}/thread",
@@ -6254,7 +6254,7 @@
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 191,
       "status": "partial",
-      "evidence": "Production route tests cover internal rooms, lazy external adhoc rooms, and unavailable external channels with a synthetic transport. See gateway/project_message_agent_test.go and gateway/project_message_external_test.go. Focused server race tests passed."
+      "evidence": "Production route tests cover internal rooms, lazy external adhoc rooms, and unavailable external channels with a synthetic transport. See gateway/project_message_agent_test.go and gateway/project_message_agent_test.go. Focused server race tests passed."
     },
     {
       "path": "/v1/projects/{ident}/messages/unread",
@@ -6275,14 +6275,14 @@
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 203,
       "status": "partial",
-      "evidence": "Production route tests cover origin, payload defaults, reply receipt and thread linkage, project-scoped parent rejection, and synthetic external delivery. See gateway/project_message_agent_test.go and gateway/project_message_external_test.go. Focused server race tests passed."
+      "evidence": "Production route tests cover origin, payload defaults, reply receipt and thread linkage, project-scoped parent rejection, and synthetic external delivery. See gateway/project_message_agent_test.go and gateway/project_message_agent_test.go. Focused server race tests passed."
     },
     {
       "path": "/v1/projects/{ident}/messages/{id}/action",
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 207,
       "status": "partial",
-      "evidence": "Production route tests cover action text and subject defaults, thread receipts, nested actions, and synthetic external delivery. See gateway/project_message_agent_test.go and gateway/project_message_external_test.go. Focused server race tests passed."
+      "evidence": "Production route tests cover action text and subject defaults, thread receipts, nested actions, and synthetic external delivery. See gateway/project_message_agent_test.go and gateway/project_message_agent_test.go. Focused server race tests passed."
     },
     {
       "path": "/v1/skills",
@@ -6324,7 +6324,7 @@
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 232,
       "status": "partial",
-      "evidence": "Production POST is registered in gateway/tasks.go and invokes the transactional storage.DelegateTask path. gateway/task_delegation_test.go exercises source/target handoff and human root delegation; gateway/client/task_requester_integration_test.go exercises real client requester interoperability. Full Rust request and error parity still requires review."
+      "evidence": "Production POST is registered in gateway/tasks.go and invokes the transactional storage.DelegateTask path. gateway/task_delegation_test.go exercises source/target handoff and human root delegation; gateway/client/task_requester_test.go exercises real client requester interoperability. Full Rust request and error parity still requires review."
     },
     {
       "path": "/v1/projects/{ident}/tasks/reorder",
@@ -6338,14 +6338,14 @@
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 240,
       "status": "partial",
-      "evidence": "gateway/tasks_test.go;gateway/workflow_test.go;gateway/task_metadata_test.go;storage/task_metadata_test.go (native read, guarded nullable metadata, workflows and confirmation; legacy owner, delegation and complete wire parity remain pending)"
+      "evidence": "gateway/tasks_test.go;gateway/tasks_test.go;gateway/tasks_test.go;storage/task_metadata_test.go (native read, guarded nullable metadata, workflows and confirmation; legacy owner, delegation and complete wire parity remain pending)"
     },
     {
       "path": "/v1/projects/{ident}/tasks/{id}/confirmation",
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 246,
       "status": "partial",
-      "evidence": "gateway/workflow_test.go;storage/workflow_test.go (guided completion/parking and explicit reviews; full metadata/delegation integration pending)"
+      "evidence": "gateway/tasks_test.go;storage/workflow_test.go (guided completion/parking and explicit reviews; full metadata/delegation integration pending)"
     },
     {
       "path": "/v1/projects/{ident}/tasks/{id}/cancellation",
@@ -6366,28 +6366,28 @@
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 258,
       "status": "partial",
-      "evidence": "gateway/task_delegation_update_test.go;gateway/client/task_delegation_update_integration_test.go (source-keyed mirrored metadata update with linked receipt validation; Rust legacy test-case mapping not assigned)"
+      "evidence": "gateway/task_delegation_test.go;gateway/client/task_delegation_update_test.go (source-keyed mirrored metadata update with linked receipt validation; Rust legacy test-case mapping not assigned)"
     },
     {
       "path": "/v1/projects/{ident}/repo",
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 262,
       "status": "partial",
-      "evidence": "gateway/server_test.go::TestProjectAPIBearerAuthAndDurability"
+      "evidence": "gateway/gateway_test.go::TestProjectAPIBearerAuthAndDurability"
     },
     {
       "path": "/v1/projects/{ident}/archive",
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 266,
       "status": "partial",
-      "evidence": "gateway/server_test.go::TestProjectAPIBearerAuthAndDurability"
+      "evidence": "gateway/gateway_test.go::TestProjectAPIBearerAuthAndDurability"
     },
     {
       "path": "/v1/projects/{ident}/restore",
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 270,
       "status": "partial",
-      "evidence": "gateway/server_test.go::TestProjectAPIBearerAuthAndDurability"
+      "evidence": "gateway/gateway_test.go::TestProjectAPIBearerAuthAndDurability"
     },
     {
       "path": "/v1/projects/{ident}/memories",
@@ -6429,7 +6429,7 @@
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 291,
       "status": "partial",
-      "evidence": "GET lists project artifacts with filters and version, contribution, and link search. POST verifies project-scoped authorization, provenance, soft warnings, and hard quota rejection in gateway/artifact_write_test.go and gateway/artifact_quota_http_test.go. Complete search fixture remains pending."
+      "evidence": "GET lists project artifacts with filters and version, contribution, and link search. POST verifies project-scoped authorization, provenance, soft warnings, and hard quota rejection in gateway/artifact_write_test.go and gateway/artifact_write_test.go. Complete search fixture remains pending."
     },
     {
       "path": "/v1/projects/{ident}/artifacts/{artifact_id}",
@@ -6443,7 +6443,7 @@
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 299,
       "status": "partial",
-      "evidence": "GET exposes scoped version history and persisted chunk status. gateway/artifact_write_test.go verifies POST creation, replay provenance, size rejection, null schema handling, resumed failure and cancelled-run rejection. gateway/artifact_workflow_atomic_test.go verifies cancellation and version writes serialize while preserving prior generated outputs."
+      "evidence": "GET exposes scoped version history and persisted chunk status. gateway/artifact_write_test.go verifies POST creation, replay provenance, size rejection, null schema handling, resumed failure and cancelled-run rejection. gateway/artifact_write_test.go verifies cancellation and version writes serialize while preserving prior generated outputs."
     },
     {
       "path": "/v1/projects/{ident}/artifacts/{artifact_id}/versions/{version_id}",
@@ -6492,7 +6492,7 @@
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 330,
       "status": "partial",
-      "evidence": "GET returns project-visible filtered links. gateway/artifact_link_write_test.go verifies POST for same-project and external targets, exact replay, and rejection of cross-project writes and replay. Go applies stricter project ownership than Rust. gateway/artifact_link_quota_http_test.go verifies soft warnings, hard rejection and stable replay at the hard limit."
+      "evidence": "GET returns project-visible filtered links. gateway/artifact_link_write_test.go verifies POST for same-project and external targets, exact replay, and rejection of cross-project writes and replay. Go applies stricter project ownership than Rust. gateway/artifact_link_write_test.go verifies soft warnings, hard rejection and stable replay at the hard limit."
     },
     {
       "path": "/v1/projects/{ident}/artifacts/{artifact_id}/workflow-runs",
@@ -6590,35 +6590,35 @@
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 388,
       "status": "partial",
-      "evidence": "gateway/spec_task_admission_test.go and gateway/spec_task_generation_test.go verify confirmation, accepted-version selection, all-item generation, same-key and distinct-key concurrent retries preserving both ID lists, and recovery of unlinked tasks. Task and link writes still use separate transactions."
+      "evidence": "gateway/spec_manifest_write_test.go and gateway/spec_manifest_write_test.go verify confirmation, accepted-version selection, all-item generation, same-key and distinct-key concurrent retries preserving both ID lists, and recovery of unlinked tasks. Task and link writes still use separate transactions."
     },
     {
       "path": "/v1/projects/{ident}/specs/{artifact_id}/link-task",
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 392,
       "status": "partial",
-      "evidence": "gateway/spec_task_generation_test.go verifies backlink creation, stable manifest address, all three authorization scopes, project mismatch, missing key, and unknown task/version/item. It also verifies Rust-compatible replay when the same operation key and item are reused with a different task: the original link is returned while the workflow records both task IDs."
+      "evidence": "gateway/spec_manifest_write_test.go verifies backlink creation, stable manifest address, all three authorization scopes, project mismatch, missing key, and unknown task/version/item. It also verifies Rust-compatible replay when the same operation key and item are reused with a different task: the original link is returned while the workflow records both task IDs."
     },
     {
       "path": "/v1/patterns",
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 396,
       "status": "partial",
-      "evidence": "Production HTTP verifies authenticated list/create, Markdown search, lifecycle query rejection and comment counts. See gateway/patterns_test.go and gateway/pattern_query_test.go."
+      "evidence": "Production HTTP verifies authenticated list/create, Markdown search, lifecycle query rejection and comment counts. See gateway/patterns_test.go and gateway/patterns_test.go."
     },
     {
       "path": "/v1/patterns/{id}",
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 400,
       "status": "partial",
-      "evidence": "Production HTTP verifies explicit comment omission from detail, nullable PATCH fields, lifecycle changes, and DELETE followed by 404. See gateway/patterns_test.go and gateway/pattern_query_test.go."
+      "evidence": "Production HTTP verifies explicit comment omission from detail, nullable PATCH fields, lifecycle changes, and DELETE followed by 404. See gateway/patterns_test.go and gateway/patterns_test.go."
     },
     {
       "path": "/v1/patterns/{id}/comments",
       "source": "crates/gateway-backend/src/lib.rs",
       "line": 406,
       "status": "partial",
-      "evidence": "Production HTTP verifies authenticated agent attribution and explicit comment persistence/listing. See gateway/patterns_test.go and gateway/pattern_query_test.go."
+      "evidence": "Production HTTP verifies authenticated agent attribution and explicit comment persistence/listing. See gateway/patterns_test.go and gateway/patterns_test.go."
     },
     {
       "path": "/v1/users",
@@ -6752,7 +6752,7 @@
     "adoption": "POST /v1/projects/{project}/worker-assignment with {} and exact agent origin headers. Returns null when no exactly owned in_progress task. Atomically creates {run_id,task,conversation} with one queued initial prompt or replays the existing binding with the same run, conversation, and prompt IDs. Replay requires an exact conversation owner origin match and, when the conversation has a recorded principal, the same authenticated enrolled-client principal. Legacy conversations without a recorded principal retain origin-only replay eligibility. Adoption ownership failures return HTTP 403. Binding invalidates when task status changes, retaining prior conversations/history so new claims have fresh intent. X-Task-Goal must match a tagged task before creating or returning its binding. Missing or wrong selection is HTTP 409.",
     "recovery": "Conversation resume transfers a task owner only if its in_progress owner exactly equals the previous conversation origin. Task ownership, conversation handoff and command interruption commit together. Foreign and terminal task owners remain untouched. Pending native instance CAS is accounted for during runtime ownership checks.",
     "execution": "Shared worker.Run handles each slot conversation. Prompt turn completion does not mark task done. Slot is released locally only after task workflow no longer considers it active, owned worker has stopped/joined and pending output is flushed. Heartbeat/network loss alone never releases potentially running work.",
-    "evidence": "amuxruntime/pool_process_test.go::TestHeadlessPoolProcessAdoptsAndResumesWithoutRepeatingPrompt; gateway/client/worker_assignment_test.go::TestWorkerAssignmentHTTPRetryPreservesConversationAndPrompt; storage/assignment_adoption_test.go; storage/worker_pool_test.go; worker/pool_test.go::TestRunPoolFinishesTaskBeforeReusingSlotAndSurvivesOfflinePrompt; storage/owner_recovery_failure_test.go. Native process fixtures require no display, login or live model calls.;worker/pool_registration_test.go;worker/pool_registration_integration_test.go;storage/worker_goal_test.go;gateway/client/worker_assignment_goal_test.go;worker/pool_goal_integration_test.go;gateway/task_tools_goal_propagation_test.go",
+    "evidence": "amuxruntime/pool_process_test.go::TestHeadlessPoolProcessAdoptsAndResumesWithoutRepeatingPrompt; gateway/client/worker_assignment_test.go::TestWorkerAssignmentHTTPRetryPreservesConversationAndPrompt; storage/assignment_adoption_test.go; storage/worker_pool_test.go; worker/pool_test.go::TestRunPoolFinishesTaskBeforeReusingSlotAndSurvivesOfflinePrompt; storage/conversations_test.go. Native process fixtures require no display, login or live model calls.;worker/pool_test.go;worker/pool_test.go;storage/worker_goal_test.go;gateway/client/worker_assignment_test.go;worker/pool_test.go;gateway/task_tools_test.go",
     "remaining": "Legacy review APIs, explicit session/delegated routing, full project checkout discovery, remaining MCP catalog, secure peer source identity, native abrupt-parent-death runtime verification and full desktop pool controls remain incomplete.",
     "registration": "Each accepted activity/availability report is preceded by explicit target registration against the checkout canonical remote. Existing report/heartbeat schedule renews registration; report retries keep sequence/lifetime stable. Startup cleanup also omits prior source availability when initial registration fails. Manual registration lease remains independent and expires normally.",
     "goals": "Migration29 saves normalized optional pool/run Goal; old rows remain unscoped. --goal is selected only at creation and resume flags cannot override it. Reports advertise the saved pool goal; tagged allocation/review/adoption/initial conversation claims require exact selection, while untagged tasks remain unrestricted. Native MCP argv and per-request SDK headers retain saved scope without shared mutable client state. Review conversation creation preserves the separate peer-selection claim boundary."
@@ -6804,15 +6804,15 @@
       "amuxruntime/mcp_process_test.go::TestNativeWorkerTaskToolsCompleteAssignedTask",
       "amuxruntime/mcp_project_message_process_test.go",
       "gateway/task_tools_test.go",
-      "gateway/project_message_tool_test.go",
-      "gateway/client/project_message_tool_test.go",
-      "gateway/client/task_tool_result_test.go",
-      "gateway/task_tool_comment_validation_test.go",
+      "gateway/task_tools_test.go",
+      "gateway/client/project_message_threads_test.go",
+      "gateway/client/task_tools_test.go",
+      "gateway/task_tools_test.go",
       "storage/conversation_fence_test.go",
       "amuxruntime/mcp_process_test.go",
       "worker/native_tools_test.go",
-      "providers/codex/mcp_test.go",
-      "providers/claude/mcp_test.go"
+      "providers/codex/codex_test.go",
+      "providers/claude/claude_test.go"
     ],
     "remaining": "This is still a task-tool subset. No separate inbox MCP tool is claimed: project_message_thread retrieves the original message and replies after acknowledgement. The Fyne metadata editor follows the source-compatible generic selected-task edit behavior; paired delegation-contract updates remain a separate CLI/MCP operation. Credential-bound dispatch/session handoffs, memory tombstone recovery, gateway push behavior, remaining CLI surface and native approval policy and full MCP/native-client compatibility remain incomplete. Saved selected-goal scope is passed to native task calls; models cannot override it per call. Native submit_work executes locally after exact owner/project/goal checks, with conversation owner fencing for result comments. No paid/live provider turns or live GitHub PR calls were used.",
     "sources": [
@@ -6835,11 +6835,11 @@
     "migrations": "12 persists the explicit review-context reset capability;13 adds project ordinary/review turns without deleting existing Rust turn state.",
     "evidence": [
       "storage/review_claim_test.go",
-      "storage/review_assignment_test.go",
+      "storage/review_claim_test.go",
       "storage/review_presence_test.go",
-      "storage/assignment_failure_test.go",
-      "gateway/client/review_tools_test.go",
-      "worker/review_pool_test.go"
+      "storage/assignment_test.go",
+      "gateway/client/task_tools_test.go",
+      "worker/pool_test.go"
     ],
     "remaining": "Native reorder and guarded metadata editing now exist. Legacy actor/owner aliases, dispatch/explicit target handoffs, explicit session/delegated routing and complete desktop editing remain incomplete. Native pool fallback and ordinary task tools do not establish full Rust API parity."
   },
@@ -6863,7 +6863,7 @@
     "atomicity": "Metadata-only and combined lifecycle requests share taskMutation. Metadata is applied before lifecycle snapshots; guided preview rolls back all metadata/events and records the full pending request plus policy. Confirmation rechecks snapshot/origin before applying; old flat pending request format remains readable.",
     "guards": "Selected existing goal and exact session/instance ownership protect goal changes. Review source/exclusion/provider markers are immutable, only users may clear findings hold or edit pending review decisions. Canonical OS changes reject combined lifecycle moves, release incompatible owners and reset routing.",
     "remaining": "Legacy owner aliases, dispatch/delegation/handoff editing and complete CLI/MCP editing catalog remain pending. Fyne metadata-only editing now exists; task lifecycle/create/comment/routing forms and full desktop parity remain incomplete.",
-    "verification": "storage/task_metadata_test.go, gateway/task_metadata_test.go and gateway/client/navigation_stream_test.go::TestNavigationStreamSeesCommittedTaskMetadata pass. Full go test -race -timeout180s ./..., go vet ./..., native macOS Fyne build and CGO-disabled Linux/Windows builds pass. No new dependencies or schema migrations."
+    "verification": "storage/task_metadata_test.go, gateway/tasks_test.go and gateway/client/navigation_stream_test.go::TestNavigationStreamSeesCommittedTaskMetadata pass. Full go test -race -timeout180s ./..., go vet ./..., native macOS Fyne build and CGO-disabled Linux/Windows builds pass. No new dependencies or schema migrations."
   },
   "desktop_task_editor": {
     "fields": "Bounded Fyne metadata form for title, goal, description, specification, hostname, labels and rank with explicit Save/Cancel. Separate task-create/comment/workflow panels preserve independent drafts. Assignment/result-recipient and peer/binding controls remain pending.",
@@ -6901,7 +6901,7 @@
   "worker_startup_failure": {
     "cause": "A failed concrete provider Start can return a typed nil Session pointer plus an error. Assigning that value to the owned Session interface before checking the error made deferred Close panic during worker/pool shutdown.",
     "fix": "Run transfers session ownership only after Open succeeds. Open retains responsibility for partial resources on error; worker cleanup still cancels and joins owned work and releases the local run lease. No reflection or retry behavior was added.",
-    "verification": "worker/open_failure_test.go::TestRunDoesNotOwnFailedProviderSession deterministically reproduced the ACP panic before the fix and now covers ACP/Codex/Claude failed pointer results and lease release. Full race suite, vet and native/headless builds pass after the fix."
+    "verification": "worker/worker_test.go::TestRunDoesNotOwnFailedProviderSession deterministically reproduced the ACP panic before the fix and now covers ACP/Codex/Claude failed pointer results and lease release. Full race suite, vet and native/headless builds pass after the fix."
   },
   "task_cancellation": {
     "route": "GET and POST /v1/projects/{ident}/tasks/{id}/cancellation. POST native origin + reason + explicit changeset null/files for new cancellation; GET reads durable report without actor headers. CLI cancel and cancellation use these routes and never auto-retry writes.",
@@ -6909,7 +6909,7 @@
     "replay": "Already-cancelled replay succeeds only for identical full reporter origin and trimmed reason, before requiring a new changeset. It reuses timestamp/report without another lifecycle event. Conflicting replay fails; missing changeset creates no guided pending request. Cancelled tasks only transition to done through existing lifecycle rules.",
     "stopping": "executor_stop_confirmed is always false. Recording cancellation is independent from observing provider-process termination. SDK requires explicit JSON false and validates reporter, prior claim consistency, current task state and scope.",
     "schema": "Before migration14, startup widens recognized legacy three/four-status CHECK constraints on a pinned connection after a protected VACUUM INTO logical backup with a write-capable file sync and Unix directory syncing. Windows uses the SQLite VFS baseline without claiming POSIX directory-fsync guarantees; native Windows ACL/runtime verification remains pending. Table rebuild preserves rows, rowids, comments, indexes, triggers and references; foreign-key checking precedes commit and connection PRAGMAs are restored on success/failure. Unknown constraints and newer Go schemas fail closed. SQLite user_version is retained. Full exported Rust schema upgrade is tested for both historical CHECK variants, including all original schema objects and seeded review/execution/receipt/router history; broader application parity remains incomplete.",
-    "evidence": "storage/task_cancellation_test.go;gateway/task_cancellation_test.go;gateway/client/task_cancellation_test.go;amuxruntime/task_cancellation_test.go;amuxruntime/tasks_process_test.go::TestHeadlessTaskCancellationProcessPreservesReportAndReplay.;storage/task_status_rust_test.go;storage/testdata/task_status_legacy.sql;storage/task_backup_sync_test.go.",
+    "evidence": "storage/task_cancellation_test.go;gateway/task_cancellation_test.go;gateway/client/task_cancellation_test.go;amuxruntime/task_cancellation_test.go;amuxruntime/tasks_process_test.go::TestHeadlessTaskCancellationProcessPreservesReportAndReplay.;storage/store_test.go;storage/testdata/task_status_legacy.sql;storage/task_status_migration_test.go.",
     "verification": "Full go test -race -timeout180s ./..., go vet ./..., native macOS Fyne build and CGO-disabled Linux/Windows builds pass. Source-derived HTTP, storage rollback/reopen/replay, malformed SDK acknowledgement and re-executed console process tests cover the native contract."
   },
   "durable_plugin_journal": {
@@ -6919,7 +6919,7 @@
     "atomicity": "Private transaction helper uses a savepoint; failed inserts undo partial event/delivery state while unrelated caller work can still commit. Fresh bounded uncancelled cleanup starts only when needed. Successful helper emits roll back with caller transaction; it never publishes a pre-commit notification.",
     "legacy": "Startup backs up and widens recognized old delivery state CHECK before main migration; retry attempts/error/timing, rowids, schema objects and FK relations survive. A shared small rebuild helper serves the two real task/router migrations; no general migration framework. Windows filesystem runtime verification remains pending.",
     "remaining": "Callable runtime and task/clock sources now exist. Production startup requires complete built-in catalog, remote event API and domain plugin migration; current controllers are not replaced yet.",
-    "evidence": "router/registry_test.go;storage/router_events_test.go;storage/router_channel_test.go;storage/router_legacy_migration_test.go;storage/task_status_rust_test.go"
+    "evidence": "router/registry_test.go;storage/router_events_test.go;storage/router_events_test.go;storage/router_legacy_migration_test.go;storage/store_test.go"
   },
   "durable_plugin_runtime": {
     "entry": "router.NewRuntime validates/copies plugins and policies; Runtime.Run owns one cancellable lifetime, independent bus subscription, bounded workers (default/cap64), startup recovery and token release. Each registered plugin has a bounded work inbox; the global active-work cap and durable scheduler govern claims. Steps must honor context cancellation and be idempotent by event UID.",
@@ -6938,7 +6938,7 @@
     "task_lifecycle": "plugins.RunTaskSource subscribes before startup drain, immediately drains full batches, wakes on TaskChanged/tick, retries with shared exponential backoff and preserves its absolute fallback deadline across unrelated traffic. Overflow resubscribes and reconciles. Cancellation stops owned timers/subscriptions; unexpected failures use slog diagnostics without payloads.",
     "clock": "plugins.RunClockSource consumes the server-owned tick channel, emits clock.tick v1 from source clock with current at milliseconds, and owns no second ticker. No startup tick; bounded coalescing skips accumulated ticks, ignores other topics, drops failed emissions until the next tick, and resubscribes after overflow.",
     "remaining": "The complete builtin registry and authenticated generic event stream are active in the headless server entry point. Secure peer identity, provider/channel integrations, remaining APIs and full desktop parity remain separate unfinished work.",
-    "evidence": "storage/router_task_outbox_test.go;plugins/sources_test.go;storage/router_sources_integration_test.go;storage/task_status_rust_test.go"
+    "evidence": "storage/router_task_outbox_test.go;plugins/sources_test.go;storage/router_task_outbox_test.go;storage/store_test.go"
   },
   "durable_plugin_presence": {
     "native_report": "ReportPresence captures durable online/idle/busy/gone transitions in the same transaction as native source cursor, immutable identity and current state. Replay cannot advance cursor or duplicate transitions. Initial known state emits online then idle/busy; unknown-to-known activity does not emit a second online; new source/capability changes retain native routing preferences.",
@@ -6947,7 +6947,7 @@
     "snapshot": "LivePresence reads one clock/data SQL snapshot over canonical native and event observations, keeps the clock even when all rows are hidden by repository rebinding, and preserves typed routing metadata. Raw unknown/unresolved project identities remain observational; raw snapshots never gain native AutoAssign or review-context capabilities.",
     "safety": "Transition failures roll back report cursor/state or clock evaluation and emitted rows as appropriate. Native gone is liveness/omission, not executor-stop confirmation; active offline task ownership is unchanged. Presence plugin does not invoke assignment.",
     "remaining": "Production startup and the complete builtin catalog remain pending. Authenticated remote event transport is not active yet. The legacy terminal.activity event name is retained only as a replay/input alias; direct provider activity replaces terminal observation.",
-    "evidence": "storage/router_presence_test.go;storage/router_presence_integration_test.go;storage/presence_test.go;plugins/presence_test.go;plugins/sources_test.go"
+    "evidence": "storage/router_presence_test.go;storage/router_presence_test.go;storage/presence_test.go;plugins/presence_test.go;plugins/sources_test.go"
   },
   "durable_plugin_assignment": {
     "graph": "AssignmentPlugin subscribes to clock.tick v1 after Presence and agent.notify_result v1 without a Presence dependency. Enabled policy gates both. No global FIFO is added to assignment; database transactions serialize claim/adoption/compensation.",
@@ -6956,7 +6956,7 @@
     "enablement": "One queryer-based lookup serves assignment and review with default enabled and only literal false disabling known switchable plugins. Native transaction-local assignment guard remains in addition to plugin pre-exec.",
     "verification": "Real runtime integration gates Presence while assignment stays pending, then claims oldest eligible work once; native adoption/replay keeps one conversation and one initial prompt. Disabled assignment leaves Presence running and a later tick honors re-enabling. Concurrent/replayed clock allocation and all existing assignment/review tests pass. Actual runtime tests cover first-assignment history metadata, source/target spoof rejection, durable offer/proof through database/runtime reopen, refusal until output changes, and late callback after native adoption. Unit tests cover legacy schema/rows, same-millisecond claim/comment invalidation, transaction rollback/retry, delivered replay and adoption race.",
     "remaining": "Native effect/result delivery, authenticated generic remote transport and complete builtin production activation are present. Remaining session/delegated routing and distinct secure peer authentication remain pending.",
-    "evidence": "plugins/assignment_test.go;storage/router_assignment_test.go;storage/router_assignment_integration_test.go;storage/assignment_test.go;storage/review_assignment_test.go;storage/router_assignment_feedback_test.go;storage/router_assignment_feedback_integration_test.go;storage/router_assignment_feedback_receipt_test.go",
+    "evidence": "plugins/assignment_test.go;storage/router_assignment_test.go;storage/router_assignment_test.go;storage/assignment_test.go;storage/review_claim_test.go;storage/router_assignment_feedback_test.go;storage/router_assignment_feedback_test.go;storage/router_assignment_feedback_test.go",
     "offers": "Registry-aware allocation computes new_task from retained history before the claim, then commits claim, native explanation comment, immutable notification, offer and exact native proof together. Offers require a durable notification subscriber. Migration30 preserves retained assignment_offers DDL and adds native proof in amux_assignment_offer_claims; legacy rows without captured authority fail closed. Task/comment mutations invalidate offers transactionally.",
     "feedback": "Results must match the captured authenticated reporter source, target and notification UID. Delivered consumes only its receipt. Skipped/failed releases only the exact untouched unadopted claim, with refusal and events in the same transaction. Adoption or conversation evidence prevents release of potentially executing offline native work; callbacks never create an extra initial prompt.",
     "refusal": "The shared ordinary/review readiness selector reads canonical live Presence once, suppresses sessions at the refused output position and clears refusal on changed/reset output or departure. Frozen Rust directory observation columns are never used as current state."
@@ -6966,7 +6966,7 @@
     "domain": "ReconcileRouterReviews validates the current source task and completion identity inside the existing task mutation boundary, then reuses the code/documentation review transaction. Missing, stale, reopened or unsupported work stops without generation; storage errors propagate to durable router retry.",
     "idempotency": "Existing source task + completion timestamp + review stage uniqueness is shared with the legacy automatic review/outbox worker and explicit endpoint. The completion transaction remains independent of generation failure.",
     "activation": "Production calls UseRouterReviews before serving; synchronous review generation and the legacy production review worker are replaced by router deliveries. The owned legacy-review bridge retains old obligations until a matching review delivery is durably stored, and drops obsolete completion identities. Default passive storage behavior remains compatible.",
-    "evidence": "plugins/review_test.go;storage/router_review_test.go;storage/router_review_integration_test.go;storage/workflow_test.go;storage/router_review_cutover_test.go;amuxruntime/router_test.go"
+    "evidence": "plugins/review_test.go;storage/router_review_test.go;storage/router_review_test.go;storage/workflow_test.go;storage/router_review_cutover_test.go;amuxruntime/router_test.go"
   },
   "durable_agent_notifications": {
     "contract": "agent.notify v1 is local-only; agent.notify_result v1 permits remote emission at registry level. Object/type checks preserve assigned/recipient modes, exact optional receiver binding, idle/new-task booleans and delivered/skipped/failed results. This declaration does not expose a remote emit endpoint.",
@@ -6974,7 +6974,7 @@
     "hosts": "Notification emission snapshots registered sender and owner host metadata independently from the task creation hostname. Native sequenced presence carries optional validated hostname, persisted by additive migration18 and advertised by worker pools. Retained Rust registration host metadata remains readable; selection preserves exact instance preference, project preference and observation recency.",
     "atomicity": "Emission joins the calling plugin transaction with source plugin identity and cause correlation. The caller owns commit and post-commit bus wake. Host rendering never changes task identity, ownership or routing authority.",
     "remaining": "Reminder/notifier producers, native conversation delivery, correlated feedback and authenticated remote transport are wired into the complete production registry. Full desktop notification cards and the remaining source subscription/settings matrix remain pending.",
-    "evidence": "plugins/notify_test.go;storage/router_notify_test.go;storage/router_notify_integration_test.go;storage/presence_hostname_test.go;gateway/client/presence_test.go"
+    "evidence": "plugins/notify_test.go;storage/router_notify_test.go;storage/router_notify_test.go;storage/presence_hostname_test.go;gateway/client/presence_test.go"
   },
   "durable_plugin_reminder": {
     "heartbeat_source": "Accepted native PresenceReport captures a stable-UID client.heartbeat outbox row in the same transaction as source sequence/current UID and presence state. Drain emits and acknowledges an ordered bounded prefix atomically; source lifetime and report sequence survive lost acknowledgment. RunHeartbeatSource reuses the shared channel reconciliation loop, and worker engine client_run stays stable through retries and shutdown reports.",
@@ -6983,7 +6983,7 @@
     "startup": "Startup continuity is independent from periodic enablement and deduplicates by source/session/instance/client_run. Reconnects and omit/readd within a lifetime do not repeat; a new lifetime does. A previous task execution receives informational context addressed to the current receiver, without transferring ownership or granting task mutation rights.",
     "atomicity": "Reminder notification events, nudge timestamps and startup receipts share one transaction; failures roll all of them back. Emitted notification source/cause and registered host snapshots are retained. New additive migrations19/20 retain legacy reminder table contracts. Version18 upgrade coverage preserves existing source replay cursors and retained Rust reminder receipts; sources that cannot enter the journal are rejected before capture.",
     "remaining": "Callable native library only. Production activation still requires the complete builtin registry. Full retained Rust remote heartbeat/activity directory processing, authenticated event transport, conversation delivery and correlated result/refusal handling remain pending.",
-    "evidence": "plugins/heartbeat_test.go;plugins/reminder_test.go;storage/router_heartbeat_test.go;storage/router_reminder_test.go;storage/router_reminder_integration_test.go;worker/pool_test.go"
+    "evidence": "plugins/heartbeat_test.go;plugins/reminder_test.go;storage/router_heartbeat_test.go;storage/router_reminder_test.go;storage/router_reminder_test.go;worker/pool_test.go"
   },
   "durable_plugin_notifier": {
     "graph": "NotifierPlugin consumes task.created, task.commented and task.completed v1 with an enabled pre-execution step and no phase dependency. Execution reads the current typed Presence snapshot, rather than maintaining a notification-specific presence projection.",
@@ -6992,7 +6992,7 @@
     "native_metadata": "Migration21 adds optional goal, generation and agent_id to validated full native presence reports. They retain source/replay/immutable-origin guards and appear in typed reads, heartbeat snapshots and existing online capability updates. Worker target generation follows its current execution instance. These fields do not create a legacy manual target lease, and legacy activity-event ingestion now shares canonical observation authority without execution consent.",
     "integration": "A real task-outbox source and runtime send busy owner/requester progress notices with distinct idle requirements, preserve actor/comment/cause and integer values above2^53, then reject the requester after generation changes. HTTP metadata round-trip/replay and worker current-instance generation checks exercise the native binding path.",
     "remaining": "Native task-linked command delivery and source-bound results now exist as a callable plugin. Builtin production activation, native requester APIs and authenticated remote streaming now exist. Distinct secure peer principals, event cards and session-target authoring remain incomplete.",
-    "evidence": "plugins/notifier_test.go;storage/router_notifier_test.go;storage/router_notifier_integration_test.go;storage/router_presence_test.go;gateway/client/presence_test.go;worker/pool_test.go"
+    "evidence": "plugins/notifier_test.go;storage/router_notifier_test.go;storage/router_notifier_test.go;storage/router_presence_test.go;gateway/client/presence_test.go;worker/pool_test.go"
   },
   "durable_plugin_retention": {
     "scheduling": "RetentionPlugin consumes local retention.startup and shared clock.tick v1 without an enablement setting. A new startup cleans immediately, repeated/backwards timestamps skip, and ticks wait one full day since the committed checkpoint. Unsigned day policies and time subtraction saturate safely.",
@@ -7002,14 +7002,14 @@
     "atomicity": "Consumer expiry, bounded ordered router/message batches, delegation pointer updates and checkpoint commit together. Context cancellation, SQL errors and ignored/partial deletes roll everything back rather than spin or advance an incomplete checkpoint. Paging advances within the transaction without rescanning protected prefixes.",
     "integration": "Real runtime cleanup retains an executing delivery, a recent offline replay range, a >200-row native causal outbox tail, worker output/command recovery journals, task stream receipts and pending review generation. The exported complete Rust profile retains unanswered input, delegation completion timestamps, reviews, execution history and foreign-key integrity after eligible cleanup.",
     "remaining": "Production retention honors authenticated remote consumer replay/ack/lease state. It does not prune native task/conversation/worker histories or implement project message authoring/transport APIs.",
-    "evidence": "plugins/retention_test.go;storage/router_retention_test.go;storage/retention_messages_test.go;storage/router_retention_integration_test.go;storage/router_retention_fence_test.go"
+    "evidence": "plugins/retention_test.go;storage/router_retention_test.go;storage/retention_messages_test.go;storage/router_retention_test.go;storage/router_retention_test.go"
   },
   "native_target_registration": {
     "directory": "Migration 25 preserves retained Rust task_target_presence registration and observation metadata; older directories gain missing columns without rebuilding retained rows.",
     "registration": "Explicit authenticated POST /v1/projects/{ident}/task-targets validates native origin, generation, labels and canonical repository binding. Only explicit ad-hoc projects without a remote may omit binding. Registration has an independent 120-second lease; native activity reports cannot create or renew it.",
     "reads": "TargetDirectory reads project binding and live advertisements in one transaction. Rebinding hides stale advertisements without deleting historical host metadata. Registration does not alter native event source ownership, activity state or the 90-second event lifetime.",
     "remaining": "Manual dispatch/reassignment APIs remain pending. Authenticated raw event transport and complete builtin production activation are present. Registration and observations share logical identity with independent leases and one live observation authority.",
-    "evidence": "storage/target_registration_test.go;storage/target_registration_integration_test.go;gateway/target_registration_test.go;gateway/client/target_registration_test.go",
+    "evidence": "storage/target_registration_test.go;storage/target_registration_test.go;gateway/target_registration_test.go;gateway/client/target_registration_test.go",
     "worker_pools": "Pool reports first register the current durable owner and execution generation using the actual checkout remote resolved locally. Registration and activity use the existing heartbeat schedule. Lost-ack retries retain report Sequence and ClientRun while re-resolving the checkout; permanent binding conflicts stop admission/provider launch and omit stale native availability without releasing task ownership or deleting run recovery state."
   },
   "native_presence_summary": {
@@ -7018,7 +7018,7 @@
     "hosts": "Retained registered hostname preference is exact instance, same project, then latest timestamp, independent of routing validity. Fallback is source hostname, agent hostname, then case-sensitive source ID. Hostname keys alone are trimmed and case-folded.",
     "verification": "Native real-report tests cover multi-host/provider OS inventories, busy counts, aliases, empty inventories, no-subscriber outbox drain, disk restart, migration cursor preservation, invalid envelope rollback and monotonic TTL expiry. Real HTTP worker-pool reports from distinct sources deduplicate one host, and empty shutdown reports preserve that machine identity. Canonical raw observation tests reproduce duplicate/unresolved agents, distinct empty Windows machines, repeated heartbeat deduplication, Mac inventory and current-source-only expiry.",
     "remaining": "Authenticated remote transport and builtin production activation are present. All14 adapted source presence cases have explicit evidence mappings; remaining peer/session routing features are tracked separately.",
-    "evidence": "storage/presence_summary_test.go;storage/presence_summary_integration_test.go;gateway/presence_summary_test.go;worker/pool_registration_integration_test.go;storage/presence_observation_integration_test.go"
+    "evidence": "storage/presence_summary_test.go;storage/presence_summary_test.go;gateway/presence_test.go;worker/pool_test.go;storage/router_presence_test.go"
   },
   "presence_observation_authority": {
     "storage": "Migration27 makes amux_presence_agents the single live observation authority. report_kind separates strict native reports from event observations; preserved event_agent_json retains unknown fields and exact large numbers. Retained Rust registration/observation tables remain migration history, not a dual-written recipient projection.",
@@ -7027,7 +7027,7 @@
     "events": "Raw heartbeat complete inventories enforce source/session ownership, omission/rejoin, identity changes and replay order. Activity applies only beyond both identity and activity sequence fences, cannot revive gone rows, and never renews heartbeat/manual leases. Repository-marked invalid siblings are skipped individually; valid markerless unknown/unresolved observations remain visible.",
     "boundaries": "Native accepted heartbeat UIDs own the entire source and raw callbacks cannot overwrite it. Observations cannot grant native execution capabilities or create projects. Agent labels and opaque hostname extras stay raw JSON rather than registered host provenance. Manual registration alone retains its independent 120-second lease.",
     "validation": "Actual runtime tests cover causal heartbeat/activity/expiry transitions, independent manual leases and exact payload fields. Partial fanout failure rolls back clock, cursor, canonical rows, outbox and emitted transitions. Full retained Rust profile tests prove archive and unrelated task/review history preservation and a native Sequence=1 after imported global cursor77. ProjectOverviews reuses the typed binding-filtered snapshot in the project read transaction, preventing stale counts after rebinding. The source-case map now accounts for all 14 Rust presence cases, including identity reset, reverse output timestamps, delayed-live heartbeat recovery, global moved-session ownership and registered-host history.",
-    "evidence": "storage/presence_events_test.go;storage/presence_observation_migration_test.go;storage/presence_observation_integration_test.go;storage/presence_authority_test.go;storage/presence_legacy_migration_test.go;plugins/activity_test.go;storage/project_overview_presence_test.go;storage/presence_contract_matrix_test.go"
+    "evidence": "storage/presence_events_test.go;storage/presence_observation_migration_test.go;storage/router_presence_test.go;storage/presence_routing_test.go;storage/presence_legacy_migration_test.go;plugins/activity_test.go;storage/project_overview_test.go;storage/presence_test.go"
   },
   "router_inbound": {
     "contract": "Local-only channel.message_received v1; required strings permit empty values and reject null. Shared typed codec validates both journal admission and ingestion.",
@@ -7046,13 +7046,13 @@
     "storage": "Migration31 adds nullable principal/principal_sequence to Go-owned native sources and reporter_principal to native offer proof. Retained Rust DDL is unchanged; old rows stay unbound.",
     "authority": "HTTP reports receive the server-resolved api-key principal, never a payload or user-header principal. A Source namespace cannot change principals, even after departure. Principal proof applies only to the exact currently accepted native report sequence and receiver membership; raw observations and manual directory rows cannot authorize native commands. Trusted in-process reports remain available without granting network authority.",
     "limits": "The current shared API credential represents one principal. Distinct secure peer principals remain separate work. Authenticated generic remote transport uses server-derived client:api-key and cannot impersonate native sources. No credential or credential hash is stored.",
-    "evidence": "storage/presence_principal_test.go;gateway/presence_principal_test.go;storage/native_delivery_authority_test.go"
+    "evidence": "storage/presence_principal_test.go;gateway/presence_test.go;storage/router_native_delivery_test.go"
   },
   "selected_worker_presence": {
     "storage": "Migration33 adds durable per-run presence_sequence. A logical report snapshot stays unchanged across retries, including current native owner/generation, saved goal, source and runtime lifetime.",
     "runtime": "worker.Config.AdvertisePresence is enabled by standalone CLI and desktop-hosted saved-run entry points. Pool-managed Run uses its existing reporter. Source is worker:<saved-run-id>; selected workers have AutoAssign=false and no fresh-review capability. Busy describes occupied execution, not provider-turn eligibility.",
     "binding": "Current checkout canonical remote is resolved on every registration/report retry before provider admission. A permanent binding failure opens no provider. Cleanup omits the source after owned provider shutdown without releasing its task or deleting run/outbox state.",
-    "evidence": "storage/worker_presence_test.go;worker/presence_test.go;amuxruntime/worker.go;desktop/desktop.go;worker/native_delivery_integration_test.go"
+    "evidence": "storage/worker_presence_test.go;worker/presence_test.go;amuxruntime/worker.go;desktop/desktop.go;worker/pool_test.go"
   },
   "native_notification_delivery": {
     "registry": "NativeDeliveryPlugin subscribes to agent.notify v1 without FIFO, a private ticker or a new switchable setting. Pending attempts use existing router retry ownership. Production newServerRouter acquires the complete builtin catalog including native delivery before readiness.",
@@ -7062,7 +7062,7 @@
     "content": "A bounded UTF-8 chat prompt preserves task identity, supplied review/continuity instructions, comment and immutable host snapshots. The existing worker command engine submits the exact stored text once; shared chat replay leaves unsent human text intact. Delivered records durable accepted intent, not model execution or task completion.",
     "retention": "Old terminal receipts are removed only after journal replay and queued/claimed command obligations end. Cleanup shares the retention/checkpoint transaction. Pending receipts and offline native commands remain protected.",
     "limits": "No-current-conversation delivery stays pending until a matching execution appears or expiry; no arbitrary work is started. Authenticated remote forwarding and complete builtin activation are present. Distinct peer principals, full desktop event cards and the broader source subscription/settings matrix remain incomplete.",
-    "evidence": "plugins/native_delivery_test.go;storage/router_native_delivery_test.go;storage/native_delivery_authority_test.go;storage/native_delivery_retention_test.go;storage/conversation_command_transaction_test.go;worker/native_delivery_integration_test.go;storage/native_notification_format_test.go"
+    "evidence": "plugins/native_delivery_test.go;storage/router_native_delivery_test.go;storage/router_native_delivery_test.go;storage/native_delivery_retention_test.go;storage/conversation_commands_test.go;worker/pool_test.go;storage/native_notification_format_test.go"
   },
   "remote_event_transport": {
     "api": "GET /v1/events/stream, existing bearer authentication, explicit live RemoteConfig attachment. Passive handlers return503 after authentication; shutdown owns and joins accepted sockets.",
@@ -7070,7 +7070,7 @@
     "ownership": "A new connection atomically takes over the consumer. Cursor writes, lease renewal and cleanup are owner-fenced. Only client input or durable skipped cursor progress renews replay leases; outbound heartbeats and empty scans do not.",
     "authority": "Server derives client:api-key, checks Registry.AcceptsRemote and validates correlation UUID. Client source/principal frame fields are rejected. Raw heartbeat/activity observations cannot grant native execution authority. Distinct authenticated peer identities remain pending.",
     "bounds": "64KiB incoming frames,5s write deadline,60s client inactivity,20s heartbeat and owned retry deadlines. Outgoing events preserve full stored snapshots, including task specifications accepted by the1MiB REST body boundary, matching Rust send semantics. Plugin transitions use shared30s ticks; transport deadlines add no polling ticker.",
-    "evidence": "storage/router_remote_consumers_test.go;gateway/remote_stream_test.go;gateway/remote_authority_integration_test.go;plugins/remote_test.go;amuxruntime/command_test.go"
+    "evidence": "storage/router_remote_consumers_test.go;gateway/remote_stream_test.go;gateway/remote_stream_test.go;plugins/remote_test.go;amuxruntime/command_test.go"
   },
   "builtin_router_activation": {
     "registry": "Production composes remote,inbound,presence,assignment,notifier,reminder,review,reclaim,retention,native-delivery,project-inbox together. Acquisition recovers retained subscriptions before readiness; no partial-registry cutover.",
@@ -7081,7 +7081,7 @@
   "plugin_settings_api": {
     "routes": "GET /v1/plugins and PUT /v1/plugins/{id} under existing server bearer authority.",
     "settings": "Exactly assignment/notifier/reminder/review/reclaim in Rust order. Missing settings defaulttrue; only literalfalse disables. PUT requires boolean enabled; unknown/non-switchable plugins404, invalid/null400, missing bearer401. Values persist on reopen and feed existing plugin pre-execution gates.",
-    "evidence": "storage/router_plugin_settings_test.go;gateway/plugin_settings_test.go;storage/router_assignment_integration_test.go",
+    "evidence": "storage/router_plugin_settings_test.go;gateway/plugin_settings_test.go;storage/router_assignment_test.go",
     "client": "Typed gateway PluginSettings and SetPluginEnabled reuse existing bearer transport with nil agent origin and one write attempt. GET requires the full storage-owned whitelist in server order and explicit boolean presence; PUT validates exact ID and requested boolean, including false. Missing/null booleans and malformed success never become confirmation."
   },
   "desktop_task_composer": {
@@ -7094,7 +7094,7 @@
     "routing": "The composer offers automatic, unassigned, broadcast and exact execution routing. A focused Fyne fixture verifies the available choices and the submitted session generation and repository binding. HTTP fixtures cover cold and stale target rejection and competing broadcast claims. Existing-task recipient controls are verified separately.",
     "workspaces": "Fyne supports adding, selecting and closing stable workspaces. Project bindings and filters persist in navigation preferences. Race tests verify that pending and unconfirmed receipts block close, that a late create acknowledgement remains visible in its original workspace after project rebinding, and that directory responses reach surviving workspaces without crossing stale bindings. A checkout can be attached from the worker panel after Git and project-origin validation. Missing-checkout recovery remains open.",
     "remaining": "Composer drafts and receipts are in memory. Native interactive verification remains open. Human workflow controls and cancellation report reading are covered in desktop_task_workflow.",
-    "evidence": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_mutation_uncertain_test.go"
+    "evidence": "desktop/hud/browser_test.go;desktop/hud/task_composer_test.go;gateway/client/task_operations_test.go;gateway/client/task_operations_test.go"
   },
   "desktop_task_workflow": {
     "human_actions": "Close task, Send to user review with a specific request, and Return to queue for parked work use nil-origin human requests. Human closure omits changeset rather than fabricating a no-files answer. Native executing-agent guided confirmation and cancellation writer policy remain unchanged.",
@@ -7105,12 +7105,12 @@
     "cancellation": "Cancelled tasks read the existing typed report without agent headers or POSTs and never imply executor stop when unconfirmed. Failed report loads remain retryable on a later refresh; selection/status changes fence old loads.",
     "verification": "Real-server Fyne integration and race tests cover normal human transitions, unsaved drafts, delayed metadata acknowledgements, unknown outcomes/offscreen refresh, cross-project callbacks, create/workflow interaction, cancellation read retry and current review text. Software layout inspected and native Fyne build passes. Native interactive layout/action checks remain pending the earlier explicit approval request.",
     "remaining": "Fyne live-session assignment is covered by desktop/hud/task_assignment_test.go and the human assignment HTTP contract. Fyne requester set/clear controls are race-tested for user-review and live in-progress tasks, including preservation of the current owner. Original multiworkspace/delegation/repository binding, back-to-list behavior and native interactive verification remain incomplete.",
-    "evidence": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_race_test.go;storage/task_workflow_precondition_test.go"
+    "evidence": "desktop/hud/browser_test.go;desktop/hud/task_workflow_test.go;gateway/client/task_workflow_test.go;gateway/client/task_workflow_test.go;storage/workflow_test.go"
   },
   "conditional_task_transitions": {
     "wire": "Optional expected_status in TaskWorkflowUpdate; unknown enum values are400 and stale valid expectations409. Omission preserves existing transition semantics.",
     "atomicity": "Check current status before metadata/workflow effects or guided preview and in shared apply/confirmation paths. Conflict rolls back task fields, comments, legacy events, router outboxes and confirmation creation. No database schema change.",
-    "evidence": "storage/task_workflow_precondition_test.go;gateway/client/task_workflow_race_test.go"
+    "evidence": "storage/workflow_test.go;gateway/client/task_workflow_test.go"
   },
   "desktop_worker_pools": {
     "engine": "The shared client owns worker pools and the assignment stream. The desktop attaches to the client and uses gateway-backed conversations and approvals.",
@@ -7118,7 +7118,7 @@
     "persistence": "The client journal persists worker pools, slots, and native session recovery records.",
     "lifetime": "Client shutdown cancels and joins worker execution. Closing the desktop leaves the shared client available.",
     "verification": "Tests cover headless startup, client attachment, assignment inbox bootstrap, checkout validation, and gateway approval notices.",
-    "evidence": "cmd/headless_test.go;desktop/local_client_test.go;worker/task_stream_test.go;worker/pool_registration_integration_test.go;desktop/hud/approval_notices_test.go"
+    "evidence": "cmd/headless_test.go;desktop/local_client_test.go;worker/task_stream_test.go;worker/pool_test.go;desktop/hud/approval_notices_test.go"
   },
   "desktop_plugin_settings": {
     "controls": "Collapsed server-wide plugin settings panel in the Projects column reads assignment/notifier/reminder/review/reclaim from the existing authenticated API. Toggles save immediately; values remain server-confirmed rather than optimistic defaults. These remote management controls allow a separate headless server to be configured without an embedded desktop.",
@@ -7139,7 +7139,7 @@
     "bounds": "Actual 16673-path MCP input fits the 4 MiB inbound frame bound without argv expansion. Ordinary trusted local tool results remain full source-compatible output with no 5 MiB cap. CLI path manifests and preference files are bounded single JSON values. Raw Git/gh stderr is excluded from tool errors; command/exit information and safe recovery references remain.",
     "source_cases": "All15 work_submission_contract cases,2 source unit cases, large MCP submission case and2 ownership cases are mapped above with executable Go evidence.",
     "limits": "PR construction retains the Rust commit-tree path and does not run commit hooks. Live GitHub publication, native settings UI, Windows Git/ACL runtime and whole-system descendant lifecycle remain unverified or incomplete. Git publication and gateway comment are separate effects with a preflight, not an atomic cross-system transaction.",
-    "evidence": "tasks/submission/source_contract_test.go;tasks/submission/source_unit_contract_test.go;tasks/submission/concurrency_contract_test.go;tasks/submission/submission_test.go;amuxruntime/work_submission_integration_test.go;tasks/submission/submit_test.go;worker/native_tools_test.go;amuxruntime/mcp_process_test.go;tasks/submission/preferences_test.go;desktop/hud/work_submission_settings_test.go;desktop/hud/browser_test.go",
+    "evidence": "tasks/submission/source_contract_test.go;tasks/submission/submission_test.go;tasks/submission/source_contract_test.go;tasks/submission/submission_test.go;amuxruntime/work_submission_integration_test.go;tasks/submission/submit_test.go;worker/native_tools_test.go;amuxruntime/mcp_process_test.go;tasks/submission/preferences_test.go;desktop/hud/work_submission_settings_test.go;desktop/hud/browser_test.go",
     "desktop_settings": "Fyne browser Work submission settings exposes direct commit-and-push or pull-request mode and branch prefix, with explicit Save/Cancel. CLI, desktop and native worker share one bounded source-compatible codec and path resolver. Desktop --work-preferences and AMUX_WORK_SUBMISSION_PREFERENCES select the same pinned file for hosted workers; unavailable implicit configuration leaves browsing usable with a visible settings error. Save errors retain drafts; closed-browser callbacks cannot persist; saving does not launch workers or publish work.",
     "remaining": "Live provider/GitHub PR validation, native interactive submissions and Windows runtime/ACL verification remain pending. PR commit-tree retains source behavior without commit hooks. Broader general settings and remaining task tool/catalog behavior remain incomplete."
   },
@@ -7151,16 +7151,16 @@
     "migration": "Migration34 preserves Rust-compatible task_delegations and repairs legacy completion-message deletion to SET NULL, retaining unique links and project/task foreign keys. Readiness is a JSON boolean. Event enrichment closes rows before nested lookups on the single-connection store.",
     "requester": "Source requester is validated against current origin, target generation/lease/OS/current canonical binding and stored only on the tracker. Ordinary requester create/set APIs now interoperate with requester_subscriptions=1, including exact SDK acknowledgements and native watch tools. Rebind/archive and nil generations are refused.",
     "evidence": [
-      "storage/task_delegation_contract_test.go",
       "storage/task_delegations_test.go",
-      "storage/task_delegation_updates_test.go",
-      "storage/task_delegation_updates_contract_test.go",
+      "storage/task_delegations_test.go",
+      "storage/task_delegations_test.go",
+      "storage/task_delegations_test.go",
       "gateway/task_delegation_test.go",
-      "gateway/task_delegation_update_test.go",
+      "gateway/task_delegation_test.go",
       "gateway/client/task_delegation_test.go",
-      "gateway/client/task_delegation_tool_test.go",
+      "gateway/client/task_delegation_test.go",
       "gateway/client/task_delegation_update_test.go",
-      "gateway/client/task_delegation_update_integration_test.go",
+      "gateway/client/task_delegation_update_test.go",
       "amuxruntime/task_delegation_test.go",
       "amuxruntime/task_delegation_update_test.go",
       "amuxruntime/mcp_delegation_process_test.go"
@@ -7182,12 +7182,12 @@
       "storage/project_message_list.go",
       "storage/project_message_list_test.go",
       "storage/project_message_delivery_test.go",
-      "storage/project_message_delivery_contract_test.go",
+      "storage/project_message_delivery_test.go",
       "gateway/project_messages.go",
       "gateway/project_message_agent.go",
       "gateway/project_message_agent_test.go",
-      "gateway/project_message_external_test.go",
-      "gateway/project_registration_healing_contract_test.go",
+      "gateway/project_message_agent_test.go",
+      "gateway/projects_test.go",
       "gateway/social_test.go",
       "gateway/project_message_authoring_test.go",
       "gateway/project_message_threads_test.go",
@@ -7196,7 +7196,7 @@
       "storage/project_message_resolution.go",
       "gateway/project_message_resolution.go",
       "gateway/project_message_resolution_test.go",
-      "gateway/project_message_tool_test.go",
+      "gateway/task_tools_test.go",
       "gateway/client/project_messages_test.go",
       "gateway/client/project_message_agent.go",
       "gateway/client/project_message_agent_test.go",
@@ -7204,14 +7204,14 @@
       "gateway/client/project_message_threads_test.go",
       "gateway/client/project_message_list.go",
       "gateway/client/project_message_list_test.go",
-      "gateway/client/project_message_list_integration_test.go",
-      "gateway/client/project_message_tool_test.go",
-      "gateway/client/task_tool_result_test.go",
-      "gateway/client/inline_message_contract_test.go",
+      "gateway/client/project_message_list_test.go",
+      "gateway/client/project_message_threads_test.go",
+      "gateway/client/task_tools_test.go",
+      "gateway/client/project_message_threads_test.go",
       "social/social.go",
       "social/discord.go",
       "plugins/project_inbox_test.go",
-      "worker/project_inbox_integration_test.go",
+      "worker/pool_test.go",
       "worker/native_tools_test.go",
       "amuxruntime/router_test.go",
       "amuxruntime/mcp_project_message_process_test.go",
@@ -7227,14 +7227,14 @@
     "clients": "CLI create/delegate --notify-results and tasks watch TASK_ID [--clear]; native task_create/task_delegate notify_results and task_set_requester. SDK checks capability before writes and exact task/project/requester acknowledgement afterward; null clear acknowledgement is required. Actual local HTTP delegation/source acceptance interoperates with requester subscription.",
     "uncertainty": "A committed PUT with a lost acknowledgement on a reused HTTP connection is not replayed; the SDK retains inspect-before-retry guidance. Missing capabilities send no mutation; missing/malformed acknowledgements never auto-retry.",
     "evidence": [
-      "storage/task_requester_contract_test.go",
+      "storage/task_requesters_test.go",
       "storage/task_requesters_test.go",
       "gateway/task_requester_test.go",
       "gateway/client/task_requester_test.go",
-      "gateway/client/task_requester_tool_test.go",
-      "gateway/client/task_requester_integration_test.go",
+      "gateway/client/task_requester_test.go",
+      "gateway/client/task_requester_test.go",
       "amuxruntime/task_requester_test.go",
-      "storage/task_requester_migration_test.go"
+      "storage/task_requesters_test.go"
     ],
     "remaining": "Explicit human assignment and native CLI reassignment are covered through authenticated HTTP and focused integration tests. Broader session routing, source desktop requester controls, MCP catalog and deployment/platform runtime verification remain incomplete. Full source executor-handoff lifecycle is marked partial.",
     "verification": "Full go test -race -timeout=600s ./... passed, including storage417.288s. Vet, native Fyne build and Linux/Windows CGO0 builds passed. Focused SDK tests include real local HTTP requester/delegation interop and exactly one committed PUT on lost acknowledgement over a reused connection. Independent Luna review found no unresolved scoped defects. Native interactive UI/provider live turns remain separate verification. Added migration-only test after the full run passed separately with race2.573s; no production code changed afterward."

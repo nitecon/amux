@@ -598,3 +598,98 @@ func TestOwnerHandoffOnlyOnChange(t *testing.T) {
 		t.Fatalf("got %d handoffs for one ownership change", count)
 	}
 }
+
+func TestRestartMissingTaskThreadFencesAndPreservesEvents(t *testing.T) {
+	ctx := t.Context()
+	s := taskStore(t)
+	task := makeTask(t, s, nil)
+	actor := taskActor()
+	c, err := s.CreateConversation(ctx, "tasks", task.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restart := func(native string, generation int64, owner *agent.Origin) (*Conversation, error) {
+		return s.RestartMissingTaskThread(ctx, "tasks", c.ID, native, generation, owner, conversation.MissingThreadRecoveryEvent(native, owner.SessionID, generation))
+	}
+	if _, err = s.BindThreadSession(ctx, "tasks", c.ID, "old", c.Generation, actor, ""); err != nil {
+		t.Fatal(err)
+	}
+	event := conversation.Event{Kind: "text_delta", SessionID: "old", Text: "history"}
+	eventID := uuid.NewString()
+	if _, err = s.AppendThreadEvent(ctx, "tasks", c.ID, c.Generation, eventID, event, actor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = restart("old", c.Generation+1, actor); !errors.Is(err, ErrConversationConflict) {
+		t.Fatalf("stale generation: %v", err)
+	}
+	other := *actor
+	other.InstanceID = uuid.NewString()
+	if _, err = restart("old", c.Generation, &other); !errors.Is(err, ErrTaskOwnership) {
+		t.Fatalf("stale owner: %v", err)
+	}
+	if _, err = restart("different", c.Generation, actor); !errors.Is(err, ErrConversationConflict) {
+		t.Fatalf("different native: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err = restart("old", c.Generation, actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = restart("different", c.Generation, actor); !errors.Is(err, ErrConversationConflict) {
+		t.Fatalf("empty binding accepted a different restart expectation: %v", err)
+	}
+	if _, err = s.BindThreadSession(ctx, "tasks", c.ID, "new", c.Generation, actor, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = restart("old", c.Generation, actor); !errors.Is(err, ErrConversationConflict) {
+		t.Fatalf("new binding replaced: %v", err)
+	}
+	if _, err = s.AppendThreadEvent(ctx, "tasks", c.ID, c.Generation, eventID, event, actor); err != nil {
+		t.Fatalf("old committed event not idempotent: %v", err)
+	}
+	events, err := s.ConversationEvents(ctx, "tasks", c.ID, 0, 100)
+	if err != nil || len(events) != 2 || events[0].Event.Text != "history" {
+		t.Fatalf("lost history: %+v %v", events, err)
+	}
+}
+
+func TestConversationResumeFailureRollsBackTaskOwnerAndCommandInterruption(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	owner := taskActor()
+	task := makeTask(t, s, owner)
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", owner); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.CreateConversation(ctx, "tasks", task.ID, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commandID := uuid.NewString()
+	if _, err := s.EnqueueConversationCommand(ctx, "tasks", c.ID, commandID, conversation.Command{Kind: "prompt", Text: "inspect"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimConversationCommand(ctx, "tasks", c.ID, commandID, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER fail_owner_handoff BEFORE UPDATE ON amux_threads BEGIN SELECT RAISE(ABORT,'injected owner handoff failure'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	next := *owner
+	next.InstanceID = uuid.NewString()
+	if _, err := s.ResumeConversation(ctx, "tasks", c.ID, owner.InstanceID, &next); err == nil {
+		t.Fatal("injected transfer failure was swallowed")
+	}
+	loaded, err := s.Task(ctx, "tasks", task.ID)
+	if err != nil || loaded.Task.OwnerOrigin == nil || *loaded.Task.OwnerOrigin != *owner {
+		t.Fatalf("task partially transferred: %+v %v", loaded, err)
+	}
+	saved, err := s.Conversation(ctx, "tasks", c.ID)
+	if err != nil || saved.Owner != *owner {
+		t.Fatalf("conversation partially transferred: %+v %v", saved, err)
+	}
+	commands, err := s.ConversationCommands(ctx, "tasks", c.ID, 0, 100)
+	if err != nil || len(commands) != 1 || commands[0].State != "claimed" {
+		t.Fatalf("command interruption committed on failed handoff: %+v %v", commands, err)
+	}
+}

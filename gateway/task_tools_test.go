@@ -3,8 +3,10 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -448,5 +450,301 @@ func TestGatewayClientAnswerTaskQuestionAcceptsQuotedAcknowledgement(t *testing.
 	}
 	if detail, err := store.Task(ctx, "tasks", task.ID); err != nil || detail.Task.WaitingOnUser {
 		t.Fatalf("answered task still waiting: %+v, %v", detail, err)
+	}
+}
+
+func TestProjectMessageThreadTaskToolIsScopedReadOnlyAndReturnsFullText(t *testing.T) {
+	ctx := context.Background()
+	store, _ := taskAPI(t)
+	actor := apiActor()
+	task, err := store.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Thread reader", Reporter: actor.SessionID, RootReason: stringPtr("user-directed"), Details: stringPtr("Read a project message")}, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := store.CreateConversation(ctx, "tasks", task.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := strings.Repeat("original-full-message-", 4000) + "tail-marker-after-inbox-ack"
+	message, err := store.CreateHumanProjectMessage(ctx, "tasks", storage.HumanProjectMessageInput{Content: content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if confirmed, err := store.ConfirmProjectMessage(ctx, "tasks", actor.SessionID, message.ID); err != nil || !confirmed {
+		t.Fatalf("inbox confirmation=%t err=%v", confirmed, err)
+	}
+	if err := store.InsertProject(ctx, storage.Project{Ident: "other", ChannelName: "none", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := store.CreateHumanProjectMessage(ctx, "other", storage.HumanProjectMessageInput{Content: "foreign project thread"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadBefore, err := store.GetProjectMessageThread(ctx, "tasks", message.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	invoke := func(origin *agent.Origin, args string) storage.ToolResult {
+		t.Helper()
+		w := invokeTaskTool(t, newAPI(store, "unused"), origin, conversation.ID, `{"name":"project_message_thread","arguments":`+args+`}`)
+		if w.Code != 200 {
+			t.Fatalf("tool HTTP %d: %s", w.Code, w.Body.String())
+		}
+		var result storage.ToolResult
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	result := invoke(actor, fmt.Sprintf(`{"id":%d}`, message.ID))
+	if result.IsError || len(result.Content) != 1 {
+		t.Fatalf("thread result=%+v", result)
+	}
+	var thread storage.ProjectMessageThread
+	if err := json.Unmarshal([]byte(result.Content[0].Text), &thread); err != nil {
+		t.Fatal(err)
+	}
+	if thread.Root.ID != message.ID || thread.Root.Content != content || !strings.HasSuffix(thread.Root.Content, "tail-marker-after-inbox-ack") || thread.State != "acknowledged" || len(thread.Confirmations) != 1 || thread.Confirmations[0].AgentID != actor.SessionID {
+		t.Fatalf("thread tool returned truncated or inconsistent original: rootbytes=%d state=%q confirmations=%+v", len(thread.Root.Content), thread.State, thread.Confirmations)
+	}
+	if bad := invoke(actor, fmt.Sprintf(`{"id":%d,"project":"other"}`, message.ID)); !bad.IsError || !strings.Contains(bad.Content[0].Text, "unknown argument") {
+		t.Fatalf("caller-controlled project was accepted: %+v", bad)
+	}
+	if bad := invoke(actor, fmt.Sprintf(`{"id":%d}`, foreign.ID)); !bad.IsError || !strings.Contains(bad.Content[0].Text, "not found in this project") {
+		t.Fatalf("foreign message was exposed: %+v", bad)
+	}
+	if bad := invoke(actor, `{"id":0}`); !bad.IsError {
+		t.Fatalf("non-positive message ID was accepted: %+v", bad)
+	}
+	stale := *actor
+	stale.InstanceID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	w := invokeTaskTool(t, newAPI(store, "unused"), &stale, conversation.ID, `{"name":"project_message_thread","arguments":{"id":1}}`)
+	if w.Code == 200 {
+		t.Fatalf("stale conversation owner was accepted: %s", w.Body.String())
+	}
+	threadAfter, err := store.GetProjectMessageThread(ctx, "tasks", message.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(threadBefore, threadAfter) {
+		t.Fatalf("read tool mutated thread/confirmations: before=%+v after=%+v", threadBefore, threadAfter)
+	}
+}
+
+func TestNativeTaskCommentsPreserveRESTContentLimits(t *testing.T) {
+	s, _ := taskAPI(t)
+	ctx := context.Background()
+	actor := apiActor()
+	task, err := s.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Comment validation", Reporter: "user"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.CreateConversation(ctx, "tasks", task.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAPI(s, "unused")
+	for _, body := range []string{"", " \n\t", strings.Repeat("x", 65537)} {
+		raw, _ := json.Marshal(map[string]any{"name": "task_comment", "arguments": map[string]any{"id": task.ID, "body": body}})
+		w := invokeTaskTool(t, a, actor, c.ID, string(raw))
+		var result storage.ToolResult
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || !result.IsError {
+			t.Fatalf("invalid comment accepted: status=%d error=%v", w.Code, err)
+		}
+	}
+	loaded, err := s.Task(ctx, "tasks", task.ID)
+	if err != nil || len(loaded.Comments) != 0 {
+		t.Fatalf("invalid comments persisted: %+v %v", loaded, err)
+	}
+}
+
+func TestNativeTaskClaimCannotBypassUnboundGoal(t *testing.T) {
+	s, _ := taskAPI(t)
+	ctx := context.Background()
+	goal := "selected-goal-required"
+	task, err := s.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Goal work", Reporter: "user", Goal: &goal}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := apiActor()
+	anchor, err := s.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Unscoped conversation anchor", Reporter: "user"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.CreateConversationWithGoal(ctx, "tasks", anchor.ID, actor, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAPI(s, "unused")
+	w := invokeTaskTool(t, a, actor, c.ID, `{"name":"task_claim","arguments":{"id":"`+task.ID+`"}}`)
+	var result storage.ToolResult
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || !result.IsError {
+		t.Fatalf("goal claim bypass: HTTP%d result=%+v err=%v", w.Code, result, err)
+	}
+	loaded, err := s.Task(ctx, "tasks", task.ID)
+	if err != nil || loaded.Task.Status != "todo" || loaded.Task.OwnerOrigin != nil {
+		t.Fatalf("goal task claimed: %+v %v", loaded, err)
+	}
+}
+
+func invokeTaskToolAtGoal(t *testing.T, a *Gateway, actor *agent.Origin, conversationID, goal, body string, includeGoal bool) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest("POST", "/", strings.NewReader(body))
+	r.SetPathValue("ident", "tasks")
+	r.SetPathValue("conversation", conversationID)
+	r.Header.Set("X-Agent-Session-Id", actor.SessionID)
+	r.Header.Set("X-Agent-Instance-Id", actor.InstanceID)
+	r.Header.Set("X-Agent-Provider", actor.Provider)
+	r.Header.Set("X-Agent-Os", actor.OS)
+	if includeGoal {
+		r.Header.Set("X-Task-Goal", goal)
+	}
+	w := httptest.NewRecorder()
+	a.callTaskTool(w, r)
+	return w
+}
+
+func decodeGoalToolResult(t *testing.T, response *httptest.ResponseRecorder) storage.ToolResult {
+	t.Helper()
+	var result storage.ToolResult
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != 200 {
+		t.Fatalf("task tool HTTP%d: %s (%v)", response.Code, response.Body.String(), err)
+	}
+	return result
+}
+
+func TestTaskToolsCarrySelectedGoalThroughListCreateAndClaim(t *testing.T) {
+	ctx := context.Background()
+	store, _ := taskAPI(t)
+	actor := apiActor()
+	goal := "Release"
+	otherGoal := "Other"
+	parent, err := store.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Conversation scope", Reporter: actor.SessionID}, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := store.CreateConversation(ctx, "tasks", parent.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseTask, err := store.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Release queue", Reporter: "user", Goal: &goal}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTask, err := store.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Other queue", Reporter: "user", Goal: &otherGoal}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unscopedTask, err := store.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Unscoped queue", Reporter: "user"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAPI(store, "unused")
+	list := invokeTaskToolAtGoal(t, a, actor, conversation.ID, "  Release  ", `{"name":"task_list","arguments":{}}`, true)
+	result := decodeGoalToolResult(t, list)
+	if result.IsError {
+		t.Fatalf("selected list: %+v", result)
+	}
+	var listed []storage.TaskSummary
+	if err := json.Unmarshal([]byte(result.Content[0].Text), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].ID != releaseTask.ID {
+		t.Fatalf("selected queue returned %+v; want only %s", listed, releaseTask.ID)
+	}
+	unscoped := invokeTaskToolAtGoal(t, a, actor, conversation.ID, "", `{"name":"task_list","arguments":{}}`, true)
+	result = decodeGoalToolResult(t, unscoped)
+	if result.IsError {
+		t.Fatalf("unscoped list: %+v", result)
+	}
+	listed = nil
+	if err := json.Unmarshal([]byte(result.Content[0].Text), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 2 || listed[0].ID != parent.ID && listed[1].ID != parent.ID || listed[0].ID != unscopedTask.ID && listed[1].ID != unscopedTask.ID {
+		t.Fatalf("explicit unscoped queue returned %+v", listed)
+	}
+	missingHeader := invokeTaskToolAtGoal(t, a, actor, conversation.ID, "", `{"name":"task_list","arguments":{}}`, false)
+	result = decodeGoalToolResult(t, missingHeader)
+	if result.IsError {
+		t.Fatalf("missing-header list: %+v", result)
+	}
+	listed = nil
+	if err := json.Unmarshal([]byte(result.Content[0].Text), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 2 {
+		t.Fatalf("missing X-Task-Goal exposed non-default queues: %+v", listed)
+	}
+
+	created := invokeTaskToolAtGoal(t, a, actor, conversation.ID, goal, `{"name":"task_create","arguments":{"title":"Inherited goal","parent":"`+parent.ID+`"}}`, true)
+	result = decodeGoalToolResult(t, created)
+	if result.IsError {
+		t.Fatalf("selected task create: %+v", result)
+	}
+	var createdTask storage.Task
+	if err := json.Unmarshal([]byte(result.Content[0].Text), &createdTask); err != nil || createdTask.Goal == nil || *createdTask.Goal != goal {
+		t.Fatalf("created task did not inherit selected goal: %+v err=%v", createdTask, err)
+	}
+	unscopedCreate := invokeTaskToolAtGoal(t, a, actor, conversation.ID, "", `{"name":"task_create","arguments":{"title":"Inherited unscoped goal","parent":"`+parent.ID+`"}}`, false)
+	result = decodeGoalToolResult(t, unscopedCreate)
+	if result.IsError {
+		t.Fatalf("missing-header task create: %+v", result)
+	}
+	createdTask = storage.Task{}
+	if err := json.Unmarshal([]byte(result.Content[0].Text), &createdTask); err != nil || createdTask.Goal != nil {
+		t.Fatalf("missing header did not inherit unscoped goal: %+v err=%v", createdTask, err)
+	}
+
+	wrongClaim := invokeTaskToolAtGoal(t, a, actor, conversation.ID, otherGoal, `{"name":"task_claim","arguments":{"id":"`+releaseTask.ID+`"}}`, true)
+	if result := decodeGoalToolResult(t, wrongClaim); !result.IsError {
+		t.Fatalf("wrong selected goal claimed task: %+v", result)
+	}
+	missingClaim := invokeTaskToolAtGoal(t, a, actor, conversation.ID, "", `{"name":"task_claim","arguments":{"id":"`+releaseTask.ID+`"}}`, false)
+	if result := decodeGoalToolResult(t, missingClaim); !result.IsError {
+		t.Fatalf("missing selected goal claimed task: %+v", result)
+	}
+	correctClaim := invokeTaskToolAtGoal(t, a, actor, conversation.ID, goal, `{"name":"task_claim","arguments":{"id":"`+releaseTask.ID+`"}}`, true)
+	if result := decodeGoalToolResult(t, correctClaim); result.IsError {
+		t.Fatalf("matching selected goal did not claim task: %+v", result)
+	}
+	unscopedClaim := invokeTaskToolAtGoal(t, a, actor, conversation.ID, "", `{"name":"task_claim","arguments":{"id":"`+unscopedTask.ID+`"}}`, false)
+	if result := decodeGoalToolResult(t, unscopedClaim); result.IsError {
+		t.Fatalf("missing header did not select unscoped claim queue: %+v", result)
+	}
+	if current, err := store.Task(ctx, "tasks", otherTask.ID); err != nil || current.Task.Status != "todo" {
+		t.Fatalf("other goal task changed: %+v %v", current, err)
+	}
+}
+
+func TestSelectedTaskToolGoalNormalizesAndRejectsAmbiguity(t *testing.T) {
+	header := make(http.Header)
+	header.Add("X-Task-Goal", "  Ship  ")
+	selected, err := selectedTaskGoal(header)
+	if err != nil || selected == nil || *selected != "Ship" {
+		t.Fatalf("normalized goal=%v err=%v", selected, err)
+	}
+	empty := make(http.Header)
+	empty.Set("X-Task-Goal", "")
+	selected, err = selectedTaskGoal(empty)
+	if err != nil || selected == nil || *selected != "" {
+		t.Fatalf("explicit unscoped goal=%v err=%v", selected, err)
+	}
+	ambiguous := make(http.Header)
+	ambiguous.Add("X-Task-Goal", "Ship")
+	ambiguous.Add("X-Task-Goal", "Other")
+	missing, err := selectedTaskGoal(make(http.Header))
+	if err != nil || missing == nil || *missing != "" {
+		t.Fatalf("missing goal header did not select unscoped: %v err=%v", missing, err)
+	}
+	if _, err := selectedTaskGoal(ambiguous); err == nil {
+		t.Fatal("multiple selected goals were accepted")
+	}
+	invalid := make(http.Header)
+	tooLong := strings.Repeat("x", 129)
+	invalid.Set("X-Task-Goal", tooLong)
+	if _, err := selectedTaskGoal(invalid); err == nil {
+		t.Fatal("invalid selected goal was accepted")
 	}
 }

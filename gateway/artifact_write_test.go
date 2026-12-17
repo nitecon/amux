@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/nitecon/amux/storage"
@@ -302,4 +305,269 @@ func TestArtifactMutationsRejectInvalidActorParentAndMissingReadSet(t *testing.T
 			}
 		})
 	}
+}
+
+const artifactQuotaHTTPHelper = "AMUX_ARTIFACT_QUOTA_HTTP_HELPER"
+
+func TestArtifactQuotaHTTPRouteWarningsAndHardReject(t *testing.T) {
+	if os.Getenv(artifactQuotaHTTPHelper) != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestArtifactQuotaHTTPRouteWarningsAndHardReject$")
+		cmd.Env = artifactQuotaTestEnvironment(os.Environ(), map[string]string{"PROJECT_ARTIFACT_SOFT": "2", "PROJECT_ARTIFACT_HARD": "3"})
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("isolated quota HTTP test failed: %v\n%s", err, output)
+		}
+		return
+	}
+
+	store, handler := newArtifactWriteHTTPFixture(t, false)
+	for index := 1; index <= 2; index++ {
+		response := postQuotaArtifact(t, handler, index)
+		if response.Code != http.StatusCreated {
+			t.Fatalf("artifact %d status=%d body=%s", index, response.Code, response.Body.String())
+		}
+		if warnings := artifactWriteJSON(t, response)["provenance"].(map[string]any)["warnings"].([]any); len(warnings) != 0 {
+			t.Fatalf("artifact %d unexpectedly warned: %#v", index, warnings)
+		}
+	}
+
+	soft := postQuotaArtifact(t, handler, 3)
+	softValue := artifactWriteJSON(t, soft)
+	warnings := softValue["provenance"].(map[string]any)["warnings"].([]any)
+	if soft.Code != http.StatusCreated || len(warnings) != 1 || warnings[0] != "quota_artifact_soft" {
+		t.Fatalf("soft quota response status=%d warnings=%#v body=%s", soft.Code, warnings, soft.Body.String())
+	}
+
+	hard := postQuotaArtifact(t, handler, 4)
+	if hard.Code != http.StatusTooManyRequests || !strings.Contains(hard.Body.String(), "quota_artifact_exceeded") {
+		t.Fatalf("hard quota response status=%d body=%s", hard.Code, hard.Body.String())
+	}
+	artifacts, err := store.SearchArtifacts(context.Background(), "write-demo", storage.ArtifactFilters{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifacts) != 3 {
+		t.Fatalf("hard quota rejection changed artifact count: got %d want 3", len(artifacts))
+	}
+}
+
+func postQuotaArtifact(t *testing.T, handler http.Handler, index int) *httptest.ResponseRecorder {
+	t.Helper()
+	return artifactWriteRequest(handler, http.MethodPost, "/v1/projects/write-demo/artifacts", map[string]any{
+		"kind": "spec", "title": fmt.Sprintf("quota fixture %d", index),
+	}, map[string]string{"Idempotency-Key": fmt.Sprintf("quota-fixture-%d", index)})
+}
+
+func artifactQuotaTestEnvironment(parent []string, limits map[string]string) []string {
+	keys := map[string]bool{
+		"ARTIFACT_VERSION_BODY_MAX_BYTES":               true,
+		"ARTIFACT_VERSION_STRUCTURED_PAYLOAD_MAX_BYTES": true,
+		"CONTRIBUTION_BODY_MAX_BYTES":                   true,
+		"COMMENT_BODY_MAX_BYTES":                        true,
+		"READ_SET_MAX_REFS":                             true,
+		"ARTIFACT_LABELS_MAX_COUNT":                     true,
+		"ARTIFACT_LABEL_MAX_BYTES":                      true,
+		"PROJECT_ARTIFACT_SOFT":                         true,
+		"PROJECT_ARTIFACT_HARD":                         true,
+		"PROJECT_VERSION_SOFT":                          true,
+		"PROJECT_VERSION_HARD":                          true,
+		"PROJECT_LINK_SOFT":                             true,
+		"PROJECT_LINK_HARD":                             true,
+	}
+	env := make([]string, 0, len(parent)+3)
+	for _, entry := range parent {
+		key, _, _ := strings.Cut(entry, "=")
+		if key == artifactQuotaHTTPHelper || keys[key] {
+			continue
+		}
+		env = append(env, entry)
+	}
+	env = append(env, artifactQuotaHTTPHelper+"=1")
+	for key, value := range limits {
+		env = append(env, key+"="+value)
+	}
+	return env
+}
+
+func TestArtifactVersionHTTPWriteCompletesResumedRunWithoutDroppingOutputs(t *testing.T) {
+	store, handler := newArtifactWriteHTTPFixture(t, false)
+	artifactID, _ := createArtifactHTTP(t, handler, "Resume output preservation", nil)
+	actor, err := store.ResolveArtifactActor(context.Background(), storage.ArtifactActorIdentity{
+		ActorType: "agent", AgentSystem: stringPointer("codex"), AgentID: stringPointer("agent-17"), DisplayName: "agent-17",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runWrite, err := store.StartWorkflowRun(context.Background(), storage.WorkflowRunInsert{
+		ArtifactID: artifactID, WorkflowKind: "spec_task_generation", CoordinatorActorID: actor.ActorID, IsResumable: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reason := "interrupted"
+	reasonValue := &reason
+	state := "failed"
+	contributions := []string{"contribution-existing"}
+	versions := []string{"version-existing"}
+	tasks := []string{"task-existing"}
+	links := []string{"link-existing"}
+	chunks := []string{"chunk-existing"}
+	if _, err := store.UpdateWorkflowRun(context.Background(), runWrite.Record.WorkflowRunID, storage.WorkflowRunUpdate{
+		State: &state, FailureReason: &reasonValue, GeneratedContributionIDs: &contributions,
+		GeneratedVersionIDs: &versions, GeneratedTaskIDs: &tasks, GeneratedLinkIDs: &links, GeneratedChunkIDs: &chunks,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	response := artifactWriteRequest(handler, http.MethodPost, "/v1/projects/write-demo/artifacts/"+artifactID+"/versions", map[string]string{
+		"body": "recovered output",
+	}, map[string]string{"X-Workflow-Run-ID": runWrite.Record.WorkflowRunID, "Idempotency-Key": "resume-version"})
+	if response.Code != http.StatusCreated {
+		t.Fatalf("resumed version write status=%d body=%s", response.Code, response.Body.String())
+	}
+	versionID := artifactWriteJSON(t, response)["data"].(map[string]any)["artifact_version_id"].(string)
+	run, err := store.WorkflowRun(context.Background(), runWrite.Record.WorkflowRunID)
+	if err != nil || run.State != "succeeded" || run.FailureReason != nil {
+		t.Fatalf("resumed run did not complete atomically: %+v %v", run, err)
+	}
+	if !equalStrings(run.GeneratedContributionIDs, []string{"contribution-existing"}) ||
+		!equalStrings(run.GeneratedVersionIDs, []string{"version-existing", versionID}) ||
+		!equalStrings(run.GeneratedTaskIDs, tasks) || !equalStrings(run.GeneratedLinkIDs, links) || !equalStrings(run.GeneratedChunkIDs, chunks) {
+		t.Fatalf("resumed run output history was lost or duplicated: %+v", run)
+	}
+}
+
+func TestArtifactContributionHTTPWriteUsesTransactionBoundWorkflowHelper(t *testing.T) {
+	store, handler := newArtifactWriteHTTPFixture(t, false)
+	artifactID, _ := createArtifactHTTP(t, handler, "Contribution workflow", nil)
+	versionResponse := artifactWriteRequest(handler, http.MethodPost, "/v1/projects/write-demo/artifacts/"+artifactID+"/versions", map[string]string{"body": "source"}, nil)
+	if versionResponse.Code != http.StatusCreated {
+		t.Fatalf("source version status=%d body=%s", versionResponse.Code, versionResponse.Body.String())
+	}
+	versionID := artifactWriteJSON(t, versionResponse)["data"].(map[string]any)["artifact_version_id"].(string)
+	actor, err := store.ResolveArtifactActor(context.Background(), storage.ArtifactActorIdentity{
+		ActorType: "agent", AgentSystem: stringPointer("codex"), AgentID: stringPointer("agent-17"), DisplayName: "agent-17",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runWrite, err := store.StartWorkflowRun(context.Background(), storage.WorkflowRunInsert{
+		ArtifactID: artifactID, WorkflowKind: "spec_iteration", CoordinatorActorID: actor.ActorID, IsResumable: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reason, state := "interrupted", "failed"
+	reasonValue := &reason
+	previous := []string{"contribution-existing"}
+	if _, err := store.UpdateWorkflowRun(context.Background(), runWrite.Record.WorkflowRunID, storage.WorkflowRunUpdate{
+		State: &state, FailureReason: &reasonValue, GeneratedContributionIDs: &previous,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	response := artifactWriteRequest(handler, http.MethodPost, "/v1/projects/write-demo/artifacts/"+artifactID+"/contributions", map[string]any{
+		"target_kind": "artifact_version", "target_id": versionID, "contribution_kind": "review", "role": "reviewer", "body": "resumed review",
+	}, map[string]string{"X-Workflow-Run-ID": runWrite.Record.WorkflowRunID, "Idempotency-Key": "resume-contribution"})
+	if response.Code != http.StatusCreated {
+		t.Fatalf("resumed contribution status=%d body=%s", response.Code, response.Body.String())
+	}
+	contributionID := artifactWriteJSON(t, response)["data"].(map[string]any)["contribution_id"].(string)
+	run, err := store.WorkflowRun(context.Background(), runWrite.Record.WorkflowRunID)
+	if err != nil || run.State != "succeeded" || !equalStrings(run.GeneratedContributionIDs, []string{"contribution-existing", contributionID}) {
+		t.Fatalf("contribution workflow output was not committed with the contribution: %+v %v", run, err)
+	}
+}
+
+func TestArtifactVersionHTTPWriteRacesCancellationAtomically(t *testing.T) {
+	for i := 0; i < 8; i++ {
+		t.Run(string(rune('a'+i)), func(t *testing.T) {
+			store, handler := newArtifactWriteHTTPFixture(t, false)
+			artifactID, _ := createArtifactHTTP(t, handler, "Workflow cancellation race", nil)
+			actor, err := store.ResolveArtifactActor(context.Background(), storage.ArtifactActorIdentity{
+				ActorType: "agent", AgentSystem: stringPointer("codex"), AgentID: stringPointer("agent-17"), DisplayName: "agent-17",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runWrite, err := store.StartWorkflowRun(context.Background(), storage.WorkflowRunInsert{
+				ArtifactID: artifactID, WorkflowKind: "spec_task_generation", CoordinatorActorID: actor.ActorID, IsResumable: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reason, state := "interrupted", "failed"
+			reasonValue := &reason
+			if _, err := store.UpdateWorkflowRun(context.Background(), runWrite.Record.WorkflowRunID, storage.WorkflowRunUpdate{
+				State: &state, FailureReason: &reasonValue,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			type result struct {
+				responseCode int
+				body         string
+			}
+			start := make(chan struct{})
+			results := make(chan result, 2)
+			var group sync.WaitGroup
+			group.Add(2)
+			go func() {
+				defer group.Done()
+				<-start
+				response := artifactWriteRequest(handler, http.MethodPost, "/v1/projects/write-demo/artifacts/"+artifactID+"/versions", map[string]string{"body": "race output"}, map[string]string{
+					"X-Workflow-Run-ID": runWrite.Record.WorkflowRunID, "Idempotency-Key": "race-version",
+				})
+				results <- result{response.Code, response.Body.String()}
+			}()
+			go func() {
+				defer group.Done()
+				<-start
+				response := artifactWriteRequest(handler, http.MethodPatch, "/v1/projects/write-demo/artifacts/"+artifactID+"/workflow-runs/"+runWrite.Record.WorkflowRunID, map[string]string{"state": "cancelled"}, map[string]string{
+					"Idempotency-Key": "race-cancel",
+				})
+				results <- result{response.Code, response.Body.String()}
+			}()
+			close(start)
+			group.Wait()
+			close(results)
+			var writeResult, cancelResult result
+			for got := range results {
+				if got.responseCode == http.StatusCreated || got.responseCode == http.StatusBadRequest && strings.Contains(got.body, "cancelled workflow_run") {
+					writeResult = got
+				} else {
+					cancelResult = got
+				}
+			}
+			run, err := store.WorkflowRun(context.Background(), runWrite.Record.WorkflowRunID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			versions, err := store.ArtifactVersions(context.Background(), "write-demo", artifactID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case writeResult.responseCode == http.StatusCreated:
+				if run.State != "succeeded" || cancelResult.responseCode != http.StatusBadRequest || len(versions) != 1 || len(run.GeneratedVersionIDs) != 1 || run.GeneratedVersionIDs[0] != versions[0].ArtifactVersionID {
+					t.Fatalf("write won without committing its version and run output together: run=%+v versions=%+v cancel=%+v", run, versions, cancelResult)
+				}
+			case writeResult.responseCode == http.StatusBadRequest:
+				if run.State != "cancelled" || cancelResult.responseCode != http.StatusOK || len(versions) != 0 {
+					t.Fatalf("cancellation won but version mutation leaked: run=%+v versions=%+v write=%+v cancel=%+v", run, versions, writeResult, cancelResult)
+				}
+			default:
+				t.Fatalf("unexpected workflow write result: write=%+v cancel=%+v", writeResult, cancelResult)
+			}
+		})
+	}
+}
+
+func equalStrings(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
 }
