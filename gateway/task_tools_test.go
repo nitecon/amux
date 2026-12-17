@@ -719,32 +719,36 @@ func TestTaskToolsCarrySelectedGoalThroughListCreateAndClaim(t *testing.T) {
 }
 
 func TestSelectedTaskToolGoalNormalizesAndRejectsAmbiguity(t *testing.T) {
-	header := make(http.Header)
-	header.Add("X-Task-Goal", "  Ship  ")
-	selected, err := selectedTaskGoal(header)
-	if err != nil || selected == nil || *selected != "Ship" {
-		t.Fatalf("normalized goal=%v err=%v", selected, err)
+	tests := []struct {
+		name    string
+		values  []string
+		want    string
+		wantErr bool
+	}{
+		{name: "normalized", values: []string{"  Ship  "}, want: "Ship"},
+		{name: "explicit unscoped", values: []string{""}},
+		{name: "missing"},
+		{name: "ambiguous", values: []string{"Ship", "Other"}, wantErr: true},
+		{name: "too long", values: []string{strings.Repeat("x", 129)}, wantErr: true},
 	}
-	empty := make(http.Header)
-	empty.Set("X-Task-Goal", "")
-	selected, err = selectedTaskGoal(empty)
-	if err != nil || selected == nil || *selected != "" {
-		t.Fatalf("explicit unscoped goal=%v err=%v", selected, err)
-	}
-	ambiguous := make(http.Header)
-	ambiguous.Add("X-Task-Goal", "Ship")
-	ambiguous.Add("X-Task-Goal", "Other")
-	missing, err := selectedTaskGoal(make(http.Header))
-	if err != nil || missing == nil || *missing != "" {
-		t.Fatalf("missing goal header did not select unscoped: %v err=%v", missing, err)
-	}
-	if _, err := selectedTaskGoal(ambiguous); err == nil {
-		t.Fatal("multiple selected goals were accepted")
-	}
-	invalid := make(http.Header)
-	tooLong := strings.Repeat("x", 129)
-	invalid.Set("X-Task-Goal", tooLong)
-	if _, err := selectedTaskGoal(invalid); err == nil {
-		t.Fatal("invalid selected goal was accepted")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			header := make(http.Header)
+			for _, value := range tt.values {
+				header.Add("X-Task-Goal", value)
+			}
+			got, err := selectedTaskGoal(header)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("selectedTaskGoal error\n Recv: %v\n Want error: %v", err, tt.wantErr)
+			}
+			if !tt.wantErr {
+				if got == nil {
+					t.Fatal("selectedTaskGoal returned a nil goal")
+				}
+				if *got != tt.want {
+					t.Errorf("selectedTaskGoal\n Recv: %q\n Want: %q", *got, tt.want)
+				}
+			}
+		})
 	}
 }

@@ -258,8 +258,16 @@ func TestPoolPresenceRetriesOnePersistedSequenceAndUsesCurrentRunOwner(t *testin
 }
 
 func TestRunPoolFinishesTaskBeforeReusingSlotAndSurvivesOfflinePrompt(t *testing.T) {
-	t.Run("polling", func(t *testing.T) { testRunPoolFollowUps(t, false) })
-	t.Run("streamed", func(t *testing.T) { testRunPoolFollowUps(t, true) })
+	tests := []struct {
+		name     string
+		streamed bool
+	}{
+		{name: "polling", streamed: false},
+		{name: "streamed", streamed: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { testRunPoolFollowUps(t, tt.streamed) })
+	}
 }
 
 func testRunPoolFollowUps(t *testing.T, streamed bool) {
@@ -2314,8 +2322,16 @@ func TestRunPoolIsolatesFailedSlot(t *testing.T) {
 }
 
 func TestPoolReassignedTaskResumesExistingNativeSession(t *testing.T) {
-	t.Run("adhoc", func(t *testing.T) { testPoolReassignedTaskResumesExistingNativeSession(t, false) })
-	t.Run("repository pending work", func(t *testing.T) { testPoolReassignedTaskResumesExistingNativeSession(t, true) })
+	tests := []struct {
+		name       string
+		repository bool
+	}{
+		{name: "adhoc", repository: false},
+		{name: "repository pending work", repository: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { testPoolReassignedTaskResumesExistingNativeSession(t, tt.repository) })
+	}
 }
 
 func testPoolReassignedTaskResumesExistingNativeSession(t *testing.T, repository bool) {
@@ -3107,46 +3123,44 @@ func captureRequestBody(request *http.Request) (*http.Request, []byte, error) {
 }
 
 func TestReviewPoolFixtureNotificationsRespectCancellation(t *testing.T) {
-	t.Run("prompt", func(t *testing.T) {
-		prompt := make(chan struct{}, 1)
-		prompt <- struct{}{}
-		session := &reviewPoolPromptSession{prompt: prompt, reviewPoolSession: &reviewPoolSession{
-			sink: func(ctx context.Context, _ conversation.Event) error { return ctx.Err() },
-		}}
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error, 1)
-		go func() { _, err := session.Prompt(ctx, "test"); done <- err }()
-		cancel()
-		select {
-		case err := <-done:
-			if !errors.Is(err, context.Canceled) {
-				t.Fatalf("prompt error = %v", err)
+	tests := []struct {
+		name  string
+		setup func() (func(context.Context) error, func())
+	}{
+		{name: "prompt", setup: func() (func(context.Context) error, func()) {
+			prompt := make(chan struct{}, 1)
+			prompt <- struct{}{}
+			session := &reviewPoolPromptSession{prompt: prompt, reviewPoolSession: &reviewPoolSession{
+				sink: func(ctx context.Context, _ conversation.Event) error { return ctx.Err() },
+			}}
+			return func(ctx context.Context) error { _, err := session.Prompt(ctx, "test"); return err }, func() { <-prompt }
+		}},
+		{name: "open", setup: func() (func(context.Context) error, func()) {
+			opened := make(chan reviewPoolOpenedRun, 1)
+			opened <- reviewPoolOpenedRun{}
+			return func(ctx context.Context) error { return notifyReviewPoolOpened(ctx, opened, reviewPoolOpenedRun{}) }, func() { <-opened }
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			notify, drain := tt.setup()
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- notify(ctx) }()
+			cancel()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("notification error\n Recv: %v\n Want: %v", err, context.Canceled)
+				}
+			case <-time.After(time.Second):
+				// Drain the full queue before joining a blocked fixture.
+				drain()
+				<-done
+				t.Fatal("notification blocked on a full channel after cancellation")
 			}
-		case <-time.After(time.Second):
-			// Drain the queue so the pre-fix fixture cannot leak a goroutine.
-			<-prompt
-			<-done
-			t.Fatal("prompt blocked on a full notification channel after cancellation")
-		}
-	})
-	t.Run("open", func(t *testing.T) {
-		opened := make(chan reviewPoolOpenedRun, 1)
-		opened <- reviewPoolOpenedRun{}
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error, 1)
-		go func() { done <- notifyReviewPoolOpened(ctx, opened, reviewPoolOpenedRun{}) }()
-		cancel()
-		select {
-		case err := <-done:
-			if !errors.Is(err, context.Canceled) {
-				t.Fatalf("open notification error = %v", err)
-			}
-		case <-time.After(time.Second):
-			<-opened
-			<-done
-			t.Fatal("open blocked on a full notification channel after cancellation")
-		}
-	})
+		})
+	}
 }
 
 type reviewPoolSession struct {

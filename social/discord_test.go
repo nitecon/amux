@@ -333,33 +333,50 @@ func TestDiscordRejectsNullChannelListWithoutCreatingRoom(t *testing.T) {
 }
 
 func TestDiscordResponseLimitAndTransportCauses(t *testing.T) {
-	t.Run("response limit", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = io.WriteString(w, strings.Repeat("x", discordMaxResponse+1))
-		}))
-		defer server.Close()
-		adapter := newTestDiscord(t, server)
-		if _, err := adapter.EnsureRoom(context.Background(), "demo"); err == nil || !strings.Contains(err.Error(), "size limit") {
-			t.Fatalf("oversized response error=%v", err)
-		}
-	})
-	t.Run("response read error", func(t *testing.T) {
-		want := errors.New("synthetic read failure")
-		adapter, err := NewDiscord(DiscordConfig{
-			Token: testDiscordToken, GuildID: testGuildID,
-			APIBaseURL: "http://127.0.0.1:1234/api/v10",
-			HTTPClient: &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: errorReader{err: want}}, nil
-			})},
+	readFailure := errors.New("synthetic read failure")
+	tests := []struct {
+		name    string
+		check   func(*testing.T) error
+		message string
+		cause   error
+	}{
+		{
+			name: "response limit", message: "size limit",
+			check: func(t *testing.T) error {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = io.WriteString(w, strings.Repeat("x", discordMaxResponse+1))
+				}))
+				defer server.Close()
+				_, err := newTestDiscord(t, server).EnsureRoom(context.Background(), "demo")
+				return err
+			},
+		},
+		{
+			name: "response read error", cause: readFailure,
+			check: func(t *testing.T) error {
+				adapter, err := NewDiscord(DiscordConfig{
+					Token: testDiscordToken, GuildID: testGuildID,
+					APIBaseURL: "http://127.0.0.1:1234/api/v10",
+					HTTPClient: &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
+						return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: errorReader{err: readFailure}}, nil
+					})},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = adapter.SendText(context.Background(), testRoomID, nil, "body")
+				return err
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.check(t)
+			if err == nil || tt.cause != nil && !errors.Is(err, tt.cause) || tt.message != "" && !strings.Contains(err.Error(), tt.message) {
+				t.Errorf("Discord response error\n Recv: %v\n Want: message %q, cause %v", err, tt.message, tt.cause)
+			}
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = adapter.SendText(context.Background(), testRoomID, nil, "body")
-		if !errors.Is(err, want) {
-			t.Fatalf("read error=%v", err)
-		}
-	})
+	}
 }
 
 func assertDiscordRequest(t *testing.T, r *http.Request, method, path string) {

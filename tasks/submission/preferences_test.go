@@ -16,35 +16,40 @@ import (
 func TestPreferencesPathUsesTrimmedOverrideThenEnvironment(t *testing.T) {
 	override := filepath.Join(t.TempDir(), "override.json")
 	configured := filepath.Join(t.TempDir(), "environment.json")
-	got, err := PreferencesPath(" "+override+" ", configured)
-	want, _ := filepath.Abs(override)
-	if err != nil || got != want {
-		t.Fatalf("explicit preference path = %q, %v; want %q", got, err, want)
+	tests := []struct {
+		name, override, configured, want string
+	}{
+		{name: "explicit override", override: " " + override + " ", configured: configured, want: override},
+		{name: "configured fallback", configured: " " + configured + " ", want: configured},
 	}
-	got, err = PreferencesPath("", " "+configured+" ")
-	want, _ = filepath.Abs(configured)
-	if err != nil || got != want {
-		t.Fatalf("environment preference path = %q, %v; want %q", got, err, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := PreferencesPath(tt.override, tt.configured)
+			if err != nil || got != tt.want {
+				t.Errorf("PreferencesPath()\n Recv: %#v, %v\n Want: %#v, nil", got, err, tt.want)
+			}
+		})
 	}
 }
 
 func TestOptionalPreferencesPathKeepsExplicitPinsAndAllowsHeadlessDefault(t *testing.T) {
 	clearUserConfigEnvironment(t)
 	configured := filepath.Join(t.TempDir(), "environment.json")
-	got, err := OptionalPreferencesPath(" \t ", " "+configured+" ")
-	want, absErr := filepath.Abs(configured)
-	if err != nil || absErr != nil || got != want {
-		t.Fatalf("explicit environment path = %q, %v; want %q", got, err, want)
-	}
 	override := filepath.Join(t.TempDir(), "override.json")
-	got, err = OptionalPreferencesPath(override, configured)
-	want, absErr = filepath.Abs(override)
-	if err != nil || absErr != nil || got != want {
-		t.Fatalf("explicit override path = %q, %v; want %q", got, err, want)
+	tests := []struct {
+		name, override, configured, want string
+	}{
+		{name: "configured fallback", override: " \t ", configured: " " + configured + " ", want: configured},
+		{name: "explicit override", override: override, configured: configured, want: override},
+		{name: "unconfigured headless client", override: " \t ", configured: " \t "},
 	}
-	got, err = OptionalPreferencesPath(" \t ", " \t ")
-	if err != nil || got != "" {
-		t.Fatalf("unconfigured headless preferences = %q, %v; want empty path without error", got, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := OptionalPreferencesPath(tt.override, tt.configured)
+			if err != nil || got != tt.want {
+				t.Errorf("OptionalPreferencesPath()\n Recv: %#v, %v\n Want: %#v, nil", got, err, tt.want)
+			}
+		})
 	}
 }
 

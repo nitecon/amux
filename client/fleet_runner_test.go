@@ -272,8 +272,16 @@ func (s *blockingCloseSession) ResolvePermission(context.Context, string, string
 func (s *blockingCloseSession) Close() error { <-s.release; return nil }
 
 func TestFleetRestartsConversationDesiredAgainDuringStop(t *testing.T) {
-	t.Run("running", func(t *testing.T) { testFleetRestartDuringStop(t, false) })
-	t.Run("starting", func(t *testing.T) { testFleetRestartDuringStop(t, true) })
+	tests := []struct {
+		name          string
+		duringStartup bool
+	}{
+		{name: "running", duringStartup: false},
+		{name: "starting", duringStartup: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { testFleetRestartDuringStop(t, tt.duringStartup) })
+	}
 }
 
 func testFleetRestartDuringStop(t *testing.T, duringStartup bool) {

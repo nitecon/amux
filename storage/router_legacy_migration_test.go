@@ -116,34 +116,36 @@ func TestMigrateLegacyRouterDeliveriesReopenAndIdempotent(t *testing.T) {
 }
 
 func TestMigrateLegacyRouterDeliveriesSkipAndReject(t *testing.T) {
-	t.Run("missing table", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "empty.sqlite")
-		db := openRouterMigrationDB(t, path)
-		defer db.Close()
-		if err := migrateLegacyRouterDeliveries(context.Background(), db, path); err != nil {
-			t.Fatal(err)
-		}
-	})
-	t.Run("unknown state list", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "unknown.sqlite")
-		db := openRouterMigrationDB(t, path)
-		defer db.Close()
-		createLegacyRouterDelivery(t, db, `CHECK(state IN ('pending','running','retrying','completed','stopped','skipped','FAILED'))`)
-		if err := migrateLegacyRouterDeliveries(context.Background(), db, path); err == nil || !strings.Contains(err.Error(), "unrecognized router_deliveries state constraint") {
-			t.Fatalf("expected fail-closed state error, got %v", err)
-		}
-		assertEqual(t, db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='router_deliveries_state_rebuild'", int64(0))
-	})
-	t.Run("keyword case and spacing", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "formatted.sqlite")
-		db := openRouterMigrationDB(t, path)
-		defer db.Close()
-		createLegacyRouterDelivery(t, db, `cHeCk ( STATE in ( 'pending' , 'running' , 'retrying' , 'completed' , 'stopped' , 'skipped' ) )`)
-		if err := migrateLegacyRouterDeliveries(context.Background(), db, path); err != nil {
-			t.Fatal(err)
-		}
-		assertSchemaContainsFragment(t, db, "router_deliveries", currentRouterDeliveryStateCheck)
-	})
+	tests := []struct {
+		name    string
+		file    string
+		check   string
+		wantErr string
+	}{
+		{name: "missing table", file: "empty.sqlite"},
+		{name: "unknown state list", file: "unknown.sqlite", check: "CHECK(state IN ('pending','running','retrying','completed','stopped','skipped','FAILED'))", wantErr: "unrecognized router_deliveries state constraint"},
+		{name: "keyword case and spacing", file: "formatted.sqlite", check: "cHeCk ( STATE in ( 'pending' , 'running' , 'retrying' , 'completed' , 'stopped' , 'skipped' ) )"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), tt.file)
+			db := openRouterMigrationDB(t, path)
+			if tt.check != "" {
+				createLegacyRouterDelivery(t, db, tt.check)
+			}
+			err := migrateLegacyRouterDeliveries(context.Background(), db, path)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("migration error\n Recv: %v\n Want: %q", err, tt.wantErr)
+				}
+				assertEqual(t, db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='router_deliveries_state_rebuild'", int64(0))
+			} else if err != nil {
+				t.Errorf("migration error\n Recv: %v\n Want: <nil>", err)
+			} else if tt.check != "" {
+				assertSchemaContainsFragment(t, db, "router_deliveries", currentRouterDeliveryStateCheck)
+			}
+		})
+	}
 }
 
 func openRouterMigrationDB(t *testing.T, path string) *sql.DB {

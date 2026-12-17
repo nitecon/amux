@@ -362,56 +362,64 @@ func TestLocalGraphPublicNamespaceFallbackAndErrors(t *testing.T) {
 			t.Fatalf("git config: %s %v", out, err)
 		}
 	}
-	t.Run("missing origin", func(t *testing.T) {
-		root := makeGit(t)
-		want, err := localGraphNamespace(root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := graphPublicNamespace(t.Context(), root, true)
-		if err != nil || got != want {
-			t.Fatalf("namespace=%q err=%v", got, err)
-		}
-	})
-	t.Run("corrupt git", func(t *testing.T) {
-		root := t.TempDir()
-		if err := os.WriteFile(filepath.Join(root, ".git"), []byte("invalid gitdir"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		identity, err := projectid.FromParts(root, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		want, err := localGraphNamespace(identity.Directory)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := graphPublicNamespace(t.Context(), identity.Directory, true)
-		if err != nil || got != want {
-			t.Fatalf("namespace=%q err=%v", got, err)
-		}
-	})
-	t.Run("malformed origin", func(t *testing.T) {
-		root := makeGit(t)
-		configure(t, root, "invalid-origin")
-		if got, err := graphPublicNamespace(t.Context(), root, true); err == nil || got != "" {
-			t.Fatalf("malformed origin accepted: %q %v", got, err)
-		}
-	})
-	t.Run("output limit", func(t *testing.T) {
-		root := makeGit(t)
-		configure(t, root, "https://github.com/"+strings.Repeat("a", 4100))
-		if got, err := graphPublicNamespace(t.Context(), root, true); !errors.Is(err, projectid.ErrGitOutputLimit) || got != "" {
-			t.Fatalf("oversized origin=%q err=%v", got, err)
-		}
-	})
-	t.Run("cancellation", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		if got, err := graphPublicNamespace(ctx, t.TempDir(), true); !errors.Is(err, context.Canceled) || got != "" {
-			t.Fatalf("canceled namespace=%q err=%v", got, err)
-		}
-	})
+	tests := []struct {
+		name          string
+		origin        string
+		corruptGit    bool
+		canceled      bool
+		wantErr       error
+		invalidOrigin bool
+	}{
+		{name: "missing origin"},
+		{name: "corrupt git", corruptGit: true},
+		{name: "malformed origin", origin: "invalid-origin", invalidOrigin: true},
+		{name: "output limit", origin: "https://github.com/" + strings.Repeat("a", 4100), wantErr: projectid.ErrGitOutputLimit},
+		{name: "cancellation", canceled: true, wantErr: context.Canceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			var root string
+			switch {
+			case tt.corruptGit:
+				root = t.TempDir()
+				if err := os.WriteFile(filepath.Join(root, ".git"), []byte("invalid gitdir"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				identity, err := projectid.FromParts(root, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				root = identity.Directory
+			case tt.canceled:
+				root = t.TempDir()
+				canceled, cancel := context.WithCancel(ctx)
+				cancel()
+				ctx = canceled
+			default:
+				root = makeGit(t)
+			}
+			if tt.origin != "" {
+				configure(t, root, tt.origin)
+			}
+			var want string
+			if !tt.invalidOrigin && tt.wantErr == nil {
+				var err error
+				want, err = localGraphNamespace(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := graphPublicNamespace(ctx, root, true)
+			if tt.invalidOrigin {
+				if got != "" || err == nil {
+					t.Errorf("malformed origin namespace\n Recv: %q, %v\n Want: empty namespace and error", got, err)
+				}
+			} else if got != want || !errors.Is(err, tt.wantErr) {
+				t.Errorf("graphPublicNamespace\n Recv: %q, %v\n Want: %q, %v", got, err, want, tt.wantErr)
+			}
+		})
+	}
 	t.Run("successful empty origin", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("POSIX synthetic Git executable")

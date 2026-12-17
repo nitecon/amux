@@ -43,47 +43,66 @@ func TestRequiredOS(t *testing.T) {
 
 func TestLabelsWithOS(t *testing.T) {
 	original := []string{"autoreview-finding", "os:windows", "project"}
-	got, err := LabelsWithOS(original, "linux")
-	if err != nil || !reflect.DeepEqual(got, []string{"autoreview-finding", "project", "os:linux"}) {
-		t.Fatalf("retag: %q, %v", got, err)
+	tests := []struct {
+		name    string
+		input   []string
+		os      string
+		want    []string
+		wantErr bool
+	}{
+		{name: "replace", input: original, os: "linux", want: []string{"autoreview-finding", "project", "os:linux"}},
+		{name: "clear", input: original, want: []string{"autoreview-finding", "project"}},
+		{name: "unsupported", input: original, os: "plan9", wantErr: true},
+		{name: "repair invalid tags", input: []string{"OS:Windows", "os:plan9", "keep"}, os: "macos", want: []string{"keep", "os:macos"}},
 	}
-	if !reflect.DeepEqual(original, []string{"autoreview-finding", "os:windows", "project"}) {
-		t.Fatalf("input mutated: %q", original)
-	}
-	got, err = LabelsWithOS(original, "")
-	if err != nil || !reflect.DeepEqual(got, []string{"autoreview-finding", "project"}) {
-		t.Fatalf("clear: %q, %v", got, err)
-	}
-	if _, err = LabelsWithOS(original, "plan9"); err == nil {
-		t.Fatal("unsupported OS accepted")
-	}
-	got, err = LabelsWithOS([]string{"OS:Windows", "os:plan9", "keep"}, "macos")
-	if err != nil || !reflect.DeepEqual(got, []string{"keep", "os:macos"}) {
-		t.Fatalf("repair: %q, %v", got, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := append([]string(nil), tt.input...)
+			got, err := LabelsWithOS(input, tt.os)
+			if (err != nil) != tt.wantErr || !tt.wantErr && !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("LabelsWithOS(%q, %q)\n Recv: %#v, %v\n Want: %#v, error=%v", tt.input, tt.os, got, err, tt.want, tt.wantErr)
+			}
+			if !reflect.DeepEqual(input, tt.input) {
+				t.Errorf("input labels\n Recv: %#v\n Want: %#v", input, tt.input)
+			}
+		})
 	}
 }
 
 // Ported from the malformed JSON label cases in src/task_platform.rs.
 func TestJSONLabelsFailClosed(t *testing.T) {
-	for _, input := range []string{
-		`{"title":"WINDOWS ONLY"}`, `{"labels":null}`, `{"labels":[]}`,
-	} {
-		labels, err := ParseLabels([]byte(input))
-		if err != nil || !Matches(labels, "") {
-			t.Fatalf("unrestricted task %s: %q, %v", input, labels, err)
-		}
+	tests := []struct {
+		name    string
+		input   string
+		wantOS  string
+		wantErr bool
+	}{
+		{name: "omitted labels", input: `{"title":"WINDOWS ONLY"}`},
+		{name: "null labels", input: `{"labels":null}`},
+		{name: "empty labels", input: `{"labels":[]}`},
+		{name: "numeric label", input: `{"labels":[12]}`, wantErr: true},
+		{name: "mixed labels", input: `{"labels":["os:linux",12]}`, wantErr: true},
+		{name: "scalar label", input: `{"labels":"os:linux"}`, wantErr: true},
+		{name: "null label", input: `{"labels":[null]}`, wantErr: true},
+		{name: "duplicate OS", input: `{"labels":["os:linux","os:linux"]}`, wantErr: true},
+		{name: "uppercase prefix", input: `{"labels":["OS:linux"]}`, wantErr: true},
+		{name: "object labels", input: `{"labels":{}}`, wantErr: true},
+		{name: "unsupported OS", input: `{"labels":["os:plan9"]}`, wantErr: true},
+		{name: "boolean labels", input: `{"labels":true}`, wantErr: true},
+		{name: "array task", input: `[]`, wantErr: true},
+		{name: "null task", input: `null`, wantErr: true},
+		{name: "truncated task", input: `{`, wantErr: true},
+		{name: "linux task", input: `{"labels":["ordinary","os:linux"]}`, wantOS: "linux"},
 	}
-	for _, input := range []string{
-		`{"labels":[12]}`, `{"labels":["os:linux",12]}`, `{"labels":"os:linux"}`,
-		`{"labels":[null]}`, `{"labels":["os:linux","os:linux"]}`, `{"labels":["OS:linux"]}`,
-		`{"labels":{}}`, `{"labels":["os:plan9"]}`, `{"labels":true}`, `[]`, `null`, `{`,
-	} {
-		if labels, err := ParseLabels([]byte(input)); err == nil {
-			t.Fatalf("malformed task accepted: %s => %q", input, labels)
-		}
-	}
-	labels, err := ParseLabels([]byte(`{"labels":["ordinary","os:linux"]}`))
-	if err != nil || !Matches(labels, "linux") || Matches(labels, "windows") {
-		t.Fatalf("linux task: %q, %v", labels, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			labels, err := ParseLabels([]byte(tt.input))
+			if (err != nil) != tt.wantErr {
+				t.Errorf("ParseLabels(%q)\n Recv: %#v, %v\n Want error: %v", tt.input, labels, err, tt.wantErr)
+			}
+			if !tt.wantErr && (!Matches(labels, tt.wantOS) || tt.wantOS != "" && Matches(labels, "windows")) {
+				t.Errorf("OS matching for %q\n Recv: %#v\n Want: %q", tt.input, labels, tt.wantOS)
+			}
+		})
 	}
 }

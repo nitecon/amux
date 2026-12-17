@@ -10,9 +10,13 @@ import (
 )
 
 func TestArtifactWriteLimitsDefaultsAndEnvironment(t *testing.T) {
-	defaults, err := parseArtifactWriteLimits(func(string) (string, bool) { return "", false })
-	if err != nil || defaults.VersionBodyMaxBytes != 1<<20 || defaults.StructuredPayloadMaxBytes != 512<<10 || defaults.ContributionBodyMaxBytes != 256<<10 || defaults.CommentBodyMaxBytes != 32<<10 || defaults.ReadSetMaxRefs != 256 || defaults.LabelsMaxCount != 32 || defaults.LabelMaxBytes != 64 || defaults.ArtifactSoft != 5000 || defaults.ArtifactHard != 10000 || defaults.VersionSoft != 50000 || defaults.VersionHard != 100000 || defaults.LinkSoft != 200000 || defaults.LinkHard != 400000 {
-		t.Fatalf("unexpected artifact limits: %+v, %v", defaults, err)
+	defaults := ArtifactWriteLimits{
+		VersionBodyMaxBytes: 1 << 20, StructuredPayloadMaxBytes: 512 << 10,
+		ContributionBodyMaxBytes: 256 << 10, CommentBodyMaxBytes: 32 << 10,
+		ChunkTextMaxBytes: 8 << 10, ReadSetMaxRefs: 256,
+		LabelsMaxCount: 32, LabelMaxBytes: 64,
+		ArtifactSoft: 5000, ArtifactHard: 10000, VersionSoft: 50000, VersionHard: 100000,
+		LinkSoft: 200000, LinkHard: 400000, ChunkSoft: 100000, ChunkHard: 200000,
 	}
 	values := map[string]string{
 		"ARTIFACT_VERSION_BODY_MAX_BYTES": "41", "ARTIFACT_VERSION_STRUCTURED_PAYLOAD_MAX_BYTES": "42",
@@ -22,34 +26,46 @@ func TestArtifactWriteLimitsDefaultsAndEnvironment(t *testing.T) {
 		"PROJECT_VERSION_SOFT": "7", "PROJECT_VERSION_HARD": "8",
 		"PROJECT_LINK_SOFT": "9", "PROJECT_LINK_HARD": "10",
 	}
-	configured, err := parseArtifactWriteLimits(func(key string) (string, bool) { v, ok := values[key]; return v, ok })
-	if err != nil || configured.VersionBodyMaxBytes != 41 || configured.StructuredPayloadMaxBytes != 42 || configured.ContributionBodyMaxBytes != 43 || configured.CommentBodyMaxBytes != 44 || configured.ReadSetMaxRefs != 45 || configured.LabelsMaxCount != 3 || configured.LabelMaxBytes != 4 || configured.ArtifactSoft != 5 || configured.ArtifactHard != 6 || configured.VersionSoft != 7 || configured.VersionHard != 8 || configured.LinkSoft != 9 || configured.LinkHard != 10 {
-		t.Fatalf("environment values not applied: %+v, %v", configured, err)
+	tests := []struct {
+		name    string
+		values  map[string]string
+		want    ArtifactWriteLimits
+		wantErr string
+	}{
+		{name: "defaults", want: defaults},
+		{
+			name: "environment overrides", values: values,
+			want: ArtifactWriteLimits{
+				VersionBodyMaxBytes: 41, StructuredPayloadMaxBytes: 42,
+				ContributionBodyMaxBytes: 43, CommentBodyMaxBytes: 44,
+				ChunkTextMaxBytes: defaults.ChunkTextMaxBytes, ReadSetMaxRefs: 45,
+				LabelsMaxCount: 3, LabelMaxBytes: 4,
+				ArtifactSoft: 5, ArtifactHard: 6, VersionSoft: 7, VersionHard: 8,
+				LinkSoft: 9, LinkHard: 10, ChunkSoft: defaults.ChunkSoft, ChunkHard: defaults.ChunkHard,
+			},
+		},
+		{name: "inverted artifact thresholds", values: map[string]string{"PROJECT_ARTIFACT_SOFT": "7", "PROJECT_ARTIFACT_HARD": "6"}, wantErr: "PROJECT_ARTIFACT_SOFT"},
+		{name: "zero artifact limit", values: map[string]string{"PROJECT_ARTIFACT_SOFT": "0"}, wantErr: "PROJECT_ARTIFACT_SOFT"},
+		{name: "malformed contribution limit", values: map[string]string{"CONTRIBUTION_BODY_MAX_BYTES": "not-a-number"}, wantErr: "CONTRIBUTION_BODY_MAX_BYTES"},
+		{name: "zero chunk limit", values: map[string]string{"CHUNK_TEXT_MAX_BYTES": "0"}, wantErr: "CHUNK_TEXT_MAX_BYTES"},
+		{name: "inverted link thresholds", values: map[string]string{"PROJECT_LINK_SOFT": "11", "PROJECT_LINK_HARD": "10"}, wantErr: "PROJECT_LINK_SOFT"},
 	}
-	values["PROJECT_ARTIFACT_SOFT"] = "7"
-	if _, err := parseArtifactWriteLimits(func(key string) (string, bool) { v, ok := values[key]; return v, ok }); err == nil {
-		t.Fatal("inverted thresholds should fail")
-	}
-	values["PROJECT_ARTIFACT_SOFT"] = "0"
-	if _, err := parseArtifactWriteLimits(func(key string) (string, bool) { v, ok := values[key]; return v, ok }); err == nil {
-		t.Fatal("zero limit should fail")
-	}
-	values["PROJECT_ARTIFACT_SOFT"] = "5"
-	values["CONTRIBUTION_BODY_MAX_BYTES"] = "not-a-number"
-	if _, err := parseArtifactWriteLimits(func(key string) (string, bool) { v, ok := values[key]; return v, ok }); err == nil ||
-		!strings.Contains(err.Error(), "CONTRIBUTION_BODY_MAX_BYTES") {
-		t.Fatalf("malformed contribution size limit: %v", err)
-	}
-	values["CONTRIBUTION_BODY_MAX_BYTES"] = "43"
-	values["CHUNK_TEXT_MAX_BYTES"] = "0"
-	if _, err := parseArtifactWriteLimits(func(key string) (string, bool) { v, ok := values[key]; return v, ok }); err == nil ||
-		!strings.Contains(err.Error(), "CHUNK_TEXT_MAX_BYTES") {
-		t.Fatalf("zero chunk size limit: %v", err)
-	}
-	delete(values, "CHUNK_TEXT_MAX_BYTES")
-	values["PROJECT_LINK_SOFT"], values["PROJECT_LINK_HARD"] = "11", "10"
-	if _, err := parseArtifactWriteLimits(func(key string) (string, bool) { v, ok := values[key]; return v, ok }); err == nil || !strings.Contains(err.Error(), "PROJECT_LINK_SOFT") {
-		t.Fatalf("inverted link thresholds should fail clearly: %v", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseArtifactWriteLimits(func(key string) (string, bool) {
+				value, ok := tt.values[key]
+				return value, ok
+			})
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("parseArtifactWriteLimits() error\n Recv: %v\n Want: error containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Errorf("parseArtifactWriteLimits()\n Recv: %+v, %v\n Want: %+v, nil", got, err, tt.want)
+			}
+		})
 	}
 }
 

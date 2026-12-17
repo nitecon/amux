@@ -174,15 +174,22 @@ func TestAddToolApprovalConcurrentSavesKeepEveryRule(t *testing.T) {
 func TestToolApprovalOptionSelectsAllowOnce(t *testing.T) {
 	event := conversation.Event{Kind: "permission", Data: json.RawMessage(`{"command":"git log -3"}`),
 		Options: []conversation.PermissionOption{{ID: "decline", Kind: "reject_once"}, {ID: "accept", Kind: "allow_once"}}}
-	if got := ToolApprovalOption([]string{"git log *"}, event); got != "accept" {
-		t.Fatalf("option = %q, want accept", got)
+	tests := []struct {
+		name, rule, want string
+		options          []conversation.PermissionOption
+	}{
+		{name: "matching rule", rule: "git log *", options: event.Options, want: "accept"},
+		{name: "unmatched rule", rule: "git status", options: event.Options},
+		{name: "allow once unavailable", rule: "git log *", options: event.Options[:1]},
 	}
-	if got := ToolApprovalOption([]string{"git status"}, event); got != "" {
-		t.Fatalf("unmatched option = %q", got)
-	}
-	event.Options = event.Options[:1]
-	if got := ToolApprovalOption([]string{"git log *"}, event); got != "" {
-		t.Fatalf("request without allow_once option = %q", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := event
+			input.Options = tt.options
+			if got := ToolApprovalOption([]string{tt.rule}, input); got != tt.want {
+				t.Errorf("ToolApprovalOption(%q)\n Recv: %#v\n Want: %#v", tt.rule, got, tt.want)
+			}
+		})
 	}
 }
 

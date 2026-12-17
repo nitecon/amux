@@ -172,19 +172,23 @@ func TestProjectSearchSegmentsPreservesPinnedFieldOrder(t *testing.T) {
 }
 
 func TestCosineSimilarityMatchesPinnedFormula(t *testing.T) {
-	if got := CosineSimilarity([]float32{1, 2}, []float32{2, 4}); math.Abs(float64(got-1)) > 1e-6 {
-		t.Fatalf("parallel vector cosine = %f, want 1", got)
+	tests := []struct {
+		name            string
+		a, b            []float32
+		want, tolerance float32
+	}{
+		{name: "parallel", a: []float32{1, 2}, b: []float32{2, 4}, want: 1, tolerance: 1e-6},
+		{name: "orthogonal", a: []float32{1, 0}, b: []float32{0, 1}},
+		{name: "zero vector", a: []float32{0, 0}, b: []float32{1, 1}},
+		// The pinned implementation zips the dot product but uses complete norms.
+		{name: "mismatched dimensions", a: []float32{1, 1}, b: []float32{1}, want: 1 / math.Sqrt2, tolerance: 1e-6},
 	}
-	if got := CosineSimilarity([]float32{1, 0}, []float32{0, 1}); got != 0 {
-		t.Fatalf("orthogonal vector cosine = %f, want 0", got)
-	}
-	if got := CosineSimilarity([]float32{0, 0}, []float32{1, 1}); got != 0 {
-		t.Fatalf("zero vector cosine = %f, want 0", got)
-	}
-	// The pinned implementation zips the dot product but computes each norm
-	// over its complete vector; retain that behavior for mismatched dimensions.
-	if got := CosineSimilarity([]float32{1, 1}, []float32{1}); math.Abs(float64(got-float32(1/math.Sqrt2))) > 1e-6 {
-		t.Fatalf("mismatched vector cosine = %f", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := CosineSimilarity(tt.a, tt.b); math.Abs(float64(got-tt.want)) > float64(tt.tolerance) {
+				t.Errorf("CosineSimilarity(%v, %v)\n Recv: %v\n Want: %v", tt.a, tt.b, got, tt.want)
+			}
+		})
 	}
 }
 

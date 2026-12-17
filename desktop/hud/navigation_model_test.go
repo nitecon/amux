@@ -62,18 +62,25 @@ func TestFilterTasksIncludesExactAndPartialMatchesInInputOrder(t *testing.T) {
 		{ID: "prepare", Title: "Different title"},
 		{ID: "id-3", Title: "prepare the notes"},
 	}
-	before := append([]storage.TaskSummary(nil), rows...)
-	got := FilterTasks(rows, " PREPARE ")
-	if want := []string{"id-1", "prepare", "id-3"}; !reflect.DeepEqual(taskIDs(got), want) {
-		t.Fatalf("exact and partial matches = %v, want %v", taskIDs(got), want)
+	tests := []struct {
+		name  string
+		query string
+		want  []storage.TaskSummary
+	}{
+		{name: "exact and partial matches", query: " PREPARE ", want: rows},
+		{name: "substring", query: "release", want: rows[:1]},
+		{name: "blank", query: "  ", want: rows},
 	}
-	got = FilterTasks(rows, "release")
-	if want := []string{"id-1"}; !reflect.DeepEqual(taskIDs(got), want) {
-		t.Fatalf("substring filter = %v, want %v", taskIDs(got), want)
-	}
-	got = FilterTasks(rows, "  ")
-	if !reflect.DeepEqual(got, rows) || !reflect.DeepEqual(rows, before) {
-		t.Fatal("empty filtering changed task order or input rows")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := append([]storage.TaskSummary(nil), rows...)
+			if got := FilterTasks(input, tt.query); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("FilterTasks(%q)\n Recv: %#v\n Want: %#v", tt.query, got, tt.want)
+			}
+			if !reflect.DeepEqual(input, rows) {
+				t.Errorf("input rows\n Recv: %#v\n Want: %#v", input, rows)
+			}
+		})
 	}
 	if taskSearchIncludesAllStates("todo", " ##  ") || !taskSearchIncludesAllStates("todo", " #id-1 ") {
 		t.Fatal("task search scope disagrees with short-ID query normalization")
@@ -86,17 +93,24 @@ func TestFilterTasksMatchesShortIDsTitleTermsAndLabels(t *testing.T) {
 		{ID: "task-2", Title: "Linux terminal", Status: "todo"},
 		{ID: "task-3", Title: "Windows check complete", Status: "done", Labels: []string{"bug"}},
 	}
-	for query, want := range map[string][]string{
-		" #01A16C87 ":                          {"01a16c87-1234-4567-890a-123456789abc"},
-		"01a16c87-1234-4567-890a-123456789abc": {"01a16c87-1234-4567-890a-123456789abc"},
-		"check WINDOWS":                        {"01a16c87-1234-4567-890a-123456789abc", "task-3"},
-		"os:WINDOWS":                           {"01a16c87-1234-4567-890a-123456789abc"},
-		"bug":                                  {"task-3"},
-		"missing":                              {},
-	} {
-		if got := taskIDs(FilterTasks(rows, query)); !reflect.DeepEqual(got, want) {
-			t.Errorf("FilterTasks(%q) = %v, want %v", query, got, want)
-		}
+	tests := []struct {
+		name  string
+		query string
+		want  []string
+	}{
+		{name: "short ID", query: " #01A16C87 ", want: []string{rows[0].ID}},
+		{name: "full ID", query: rows[0].ID, want: []string{rows[0].ID}},
+		{name: "title terms", query: "check WINDOWS", want: []string{rows[0].ID, rows[2].ID}},
+		{name: "OS label", query: "os:WINDOWS", want: []string{rows[0].ID}},
+		{name: "label", query: "bug", want: []string{rows[2].ID}},
+		{name: "no matches", query: "missing", want: []string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := taskIDs(FilterTasks(rows, tt.query)); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("FilterTasks(%q)\n Recv: %#v\n Want: %#v", tt.query, got, tt.want)
+			}
+		})
 	}
 }
 

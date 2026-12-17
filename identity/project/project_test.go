@@ -12,30 +12,38 @@ import (
 // Rust: tests/project_identity_contract.rs::upstream_and_checkout_directory_define_identity.
 func TestCheckoutIdentity(t *testing.T) {
 	first, second := t.TempDir(), t.TempDir()
-	ssh, err := FromParts(first, "git@github.com:Nitecon/AMUX.git")
+	baseline, err := FromParts(first, "git@github.com:Nitecon/AMUX.git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	https, err := FromParts(first, "https://github.com/nitecon/amux")
-	if err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name, dir, remote, project string
+		same                       bool
+	}{
+		{name: "equivalent HTTPS origin", dir: first, remote: "https://github.com/nitecon/amux", project: "amux", same: true},
+		{name: "different directory", dir: second, remote: "https://github.com/nitecon/amux", project: "amux"},
+		{name: "different repository", dir: first, remote: "https://github.com/nitecon/SRE.git", project: "sre"},
 	}
-	if ssh != https || ssh.GatewayProject != "amux" {
-		t.Fatalf("equivalent origins diverge: %+v, %+v", ssh, https)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := FromParts(tt.dir, tt.remote)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.GatewayProject != tt.project || (got.ID == baseline.ID) != tt.same {
+				t.Errorf("checkout identity\n Recv: project=%q same ID=%v\n Want: project=%q same ID=%v", got.GatewayProject, got.ID == baseline.ID, tt.project, tt.same)
+			}
+			if tt.same && (got != baseline || got.SessionID("codex-1") != baseline.SessionID("codex-1")) {
+				t.Errorf("equivalent identity\n Recv: %#v\n Want: %#v", got, baseline)
+			}
+		})
 	}
-	other, err := FromParts(second, "https://github.com/nitecon/amux")
-	if err != nil {
-		t.Fatal(err)
-	}
-	changed, err := FromParts(first, "https://github.com/nitecon/SRE.git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if other.ID == ssh.ID || changed.ID == ssh.ID || changed.GatewayProject != "sre" {
-		t.Fatal("checkout/upstream identity collision")
-	}
-	if ssh.SessionID("codex-1") != https.SessionID("codex-1") || ssh.SessionID("codex-1") == ssh.SessionID("codex-2") || ssh.SessionID("codex-1") == ssh.SessionID("claude-1") {
-		t.Fatal("session namespace collision")
+	for _, name := range []string{"codex-2", "claude-1"} {
+		t.Run(name, func(t *testing.T) {
+			if got, wantDifferent := baseline.SessionID(name), baseline.SessionID("codex-1"); got == wantDifferent {
+				t.Errorf("session namespace collision\n Recv: %q\n Want: distinct from %q", got, wantDifferent)
+			}
+		})
 	}
 }
 
