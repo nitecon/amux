@@ -148,7 +148,11 @@ func CloneOrigin(ctx context.Context, directory string) (*string, error) {
 	if err != nil {
 		return nil, err
 	}
-	origin, err := ObserveGit(ctx, identity.Directory, "config", "--local", "--get", "remote.origin.url")
+	return readCloneOrigin(ctx, identity.Directory, ObserveGit)
+}
+
+func readCloneOrigin(ctx context.Context, directory string, observeGit func(context.Context, string, ...string) (string, error)) (*string, error) {
+	origin, err := observeGit(ctx, directory, "config", "--local", "--get", "remote.origin.url")
 	if err != nil {
 		if IsGitContextError(err) {
 			return nil, err

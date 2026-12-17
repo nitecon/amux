@@ -85,6 +85,10 @@ const (
 )
 
 func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session, error) {
+	return start(ctx, config, sink, process.Start)
+}
+
+func start(ctx context.Context, config Config, sink conversation.Sink, launch func(context.Context, process.Options) (*process.Process, error)) (*Session, error) {
 	if sink == nil {
 		return nil, fmt.Errorf("Claude session requires an event sink")
 	}
@@ -106,7 +110,7 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 		command = append(command, "--session-id", config.ResumeID)
 	}
 	sessionCtx, sessionCancel := context.WithCancel(ctx)
-	child, err := process.Start(sessionCtx, process.Options{Command: command, Directory: directory, Env: config.Env})
+	child, err := launch(sessionCtx, process.Options{Command: command, Directory: directory, Env: config.Env})
 	if err != nil {
 		sessionCancel()
 		return nil, err

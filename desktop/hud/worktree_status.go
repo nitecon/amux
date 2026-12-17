@@ -12,6 +12,7 @@ import (
 )
 
 type worktreeStatusView struct {
+	readStatus func(context.Context, string) (worktrees.WorktreeStatus, error)
 	accordion  *widget.Accordion
 	branch     *widget.Label
 	changes    *widget.Label
@@ -24,6 +25,9 @@ type worktreeStatusView struct {
 
 func newWorktreeStatusView(onRefresh func()) *worktreeStatusView {
 	v := &worktreeStatusView{branch: widget.NewLabel(""), changes: widget.NewLabel(""), commits: widget.NewLabel(""), status: widget.NewLabel("Attach a checkout to view Git status."), refresh: widget.NewButton("Refresh Git status", onRefresh)}
+	v.readStatus = func(ctx context.Context, checkout string) (worktrees.WorktreeStatus, error) {
+		return worktrees.New(checkout).ReadWorktreeStatus(ctx)
+	}
 	v.branch.Wrapping = fyne.TextWrapWord
 	v.changes.Wrapping = fyne.TextWrapWord
 	v.commits.Wrapping = fyne.TextWrapWord
@@ -114,11 +118,12 @@ func (b *Browser) refreshWorktreeStatus() {
 		b.wg.Done()
 		return
 	}
+	readStatus := b.worktreeStatus.readStatus
 	go func() {
 		defer b.wg.Done()
 		readCtx, cancel := context.WithTimeout(ctx, 11*time.Second)
 		defer cancel()
-		result, err := worktrees.New(checkout).ReadWorktreeStatus(readCtx)
+		result, err := readStatus(readCtx, checkout)
 		b.dispatch(func() {
 			b.mu.Lock()
 			closing := b.closing

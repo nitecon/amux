@@ -3,10 +3,8 @@ package hud
 import (
 	"context"
 	"net/http"
-	"os/exec"
 	"testing"
 
-	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/worktrees"
 )
 
@@ -14,20 +12,24 @@ func TestBrowserWorktreeStatusLoadsAttachedCheckout(t *testing.T) {
 	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler { return next })
 	b := fixture.browser
 	checkout := t.TempDir()
-	if output, err := exec.Command("git", "-C", checkout, "init", "--quiet", "-b", "fixture-branch").CombinedOutput(); err != nil {
-		t.Fatalf("initialize fixture checkout: %v: %s", err, output)
-	}
-	identity, err := projectid.ResolveCheckout(context.Background(), checkout)
-	if err != nil {
-		t.Fatal(err)
+	readPath := make(chan string, 1)
+	b.worktreeStatus.readStatus = func(_ context.Context, path string) (worktrees.WorktreeStatus, error) {
+		select {
+		case readPath <- path:
+		default:
+		}
+		return worktrees.WorktreeStatus{Branch: "fixture-branch"}, nil
 	}
 	workspace := b.activeWorkspaceID
-	if !b.bindWorkspaceCheckoutWithOrigin(workspace, b.workspaceBindingGeneration[workspace], "demo", identity.Directory, nil) {
+	if !b.bindWorkspaceCheckoutWithOrigin(workspace, b.workspaceBindingGeneration[workspace], "demo", checkout, nil) {
 		t.Fatal("attach fixture checkout")
 	}
 	waitBrowser(t, fixture.callbacks, func() bool {
 		return b.worktreeStatus.branch.Text == "fixture-branch"
 	})
+	if got := <-readPath; got != checkout {
+		t.Errorf("status read path = %q, want %q", got, checkout)
+	}
 	if b.worktreeStatus.changes.Text != "Clean working tree" || b.worktreeStatus.commits.Text != "No commits yet" {
 		t.Fatalf("unexpected worktree view: %q, %q", b.worktreeStatus.changes.Text, b.worktreeStatus.commits.Text)
 	}

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,29 +54,58 @@ func TestCloneRepositoryReusesCanonicalRemoteAcrossTransports(t *testing.T) {
 	}
 }
 
-func TestCloneOriginReadsConfiguredURLWithoutCanonicalizingOrLeakingHTTPCredentials(t *testing.T) {
+func TestCloneOriginReadsConfiguredURL(t *testing.T) {
 	directory := t.TempDir()
 	cloneGit(t, directory, "init", "--quiet")
 	raw := "https://user:secret@example.org/Team/Project.git?token=fixture"
 	cloneGit(t, directory, "remote", "add", "origin", raw)
 	origin, err := CloneOrigin(context.Background(), directory)
 	if err != nil || origin == nil || *origin != "https://example.org/Team/Project.git" {
-		t.Fatalf("clone origin=%v, err=%v", origin, err)
+		t.Fatalf("clone origin = %v, %v, want sanitized HTTPS URL", origin, err)
 	}
-	cloneGit(t, directory, "remote", "remove", "origin")
-	origin, err = CloneOrigin(context.Background(), directory)
-	if err != nil || origin != nil {
-		t.Fatalf("missing origin=%v, err=%v; want nil", origin, err)
+}
+
+func TestReadCloneOrigin(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+		gitErr error
+		want   string
+	}{
+		{name: "HTTPS credentials", output: "https://user:secret@example.org/Team/Project.git?token=fixture\r\n", want: "https://example.org/Team/Project.git"},
+		{name: "missing origin", gitErr: errors.New("git config exited with status 1")},
+		{name: "empty origin", output: "\n"},
+		{name: "conventional SSH user", output: "ssh://git@example.org/Team/Project.git\n", want: "ssh://git@example.org/Team/Project.git"},
+		{name: "nonstandard SSH user", output: "ssh://deploy@example.org/Team/Project.git\n"},
+		{name: "canceled", gitErr: context.Canceled},
 	}
-	cloneGit(t, directory, "remote", "add", "origin", "ssh://git@example.org/Team/Project.git")
-	origin, err = CloneOrigin(context.Background(), directory)
-	if err != nil || origin == nil || *origin != "ssh://git@example.org/Team/Project.git" {
-		t.Fatalf("SSH clone origin=%v, err=%v", origin, err)
-	}
-	cloneGit(t, directory, "remote", "set-url", "origin", "ssh://deploy@example.org/Team/Project.git")
-	origin, err = CloneOrigin(context.Background(), directory)
-	if err != nil || origin != nil {
-		t.Fatalf("nonstandard SSH user origin=%v, err=%v; want nil", origin, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			directory := t.TempDir()
+			origin, err := readCloneOrigin(ctx, directory, func(gotCtx context.Context, gotDirectory string, args ...string) (string, error) {
+				if gotCtx != ctx || gotDirectory != directory || !slices.Equal(args, []string{"config", "--local", "--get", "remote.origin.url"}) {
+					t.Fatalf("unexpected Git invocation in %q with args %q", gotDirectory, args)
+				}
+				return tt.output, tt.gitErr
+			})
+			var wantErr error
+			if errors.Is(tt.gitErr, context.Canceled) {
+				wantErr = context.Canceled
+			}
+			if !errors.Is(err, wantErr) {
+				t.Errorf("readCloneOrigin error\n Recv: %v\n Want: %v", err, wantErr)
+			}
+			if tt.want == "" {
+				if origin != nil {
+					t.Errorf("readCloneOrigin\n Recv: %q\n Want: nil", *origin)
+				}
+			} else if origin == nil {
+				t.Errorf("readCloneOrigin\n Recv: nil\n Want: %q", tt.want)
+			} else if *origin != tt.want {
+				t.Errorf("readCloneOrigin\n Recv: %q\n Want: %q", *origin, tt.want)
+			}
+		})
 	}
 }
 

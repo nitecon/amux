@@ -233,6 +233,11 @@ func TestClaudeSessionErrorIncludesProcessStderr(t *testing.T) {
 	}
 }
 
+func startTestProcess(ctx context.Context, options process.Options) (*process.Process, error) {
+	options.ShutdownTimeout = 200 * time.Millisecond
+	return process.Start(ctx, options)
+}
+
 func startFixture(t *testing.T, resume string, fixtureEnv ...string) (*Session, <-chan conversation.Event) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -240,14 +245,14 @@ func startFixture(t *testing.T, resume string, fixtureEnv ...string) (*Session, 
 	events := make(chan conversation.Event, 32)
 	env := append(os.Environ(), "GORACE=atexit_sleep_ms=0", "AMUX_CLAUDE_FIXTURE=1")
 	env = append(env, fixtureEnv...)
-	session, err := Start(ctx, Config{Directory: t.TempDir(), ResumeID: resume, Command: []string{os.Args[0], "--"}, Env: env}, func(ctx context.Context, event conversation.Event) error {
+	session, err := start(ctx, Config{Directory: t.TempDir(), ResumeID: resume, Command: []string{os.Args[0], "--"}, Env: env}, func(ctx context.Context, event conversation.Event) error {
 		select {
 		case events <- event:
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-	})
+	}, startTestProcess)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,10 +402,10 @@ func TestOversizedNativeFrameIsRejected(t *testing.T) {
 func TestCancelUnblocksStalledControlResponseWriter(t *testing.T) {
 	parent, cancel := context.WithCancel(context.Background())
 	events := make(chan conversation.Event, 16)
-	session, err := Start(parent, Config{Directory: t.TempDir(), Command: []string{os.Args[0], "--"}, Env: append(os.Environ(), "GORACE=atexit_sleep_ms=0", "AMUX_CLAUDE_FIXTURE=1", "AMUX_CLAUDE_STALLED_CONTROL=1")}, func(_ context.Context, event conversation.Event) error {
+	session, err := start(parent, Config{Directory: t.TempDir(), Command: []string{os.Args[0], "--"}, Env: append(os.Environ(), "GORACE=atexit_sleep_ms=0", "AMUX_CLAUDE_FIXTURE=1", "AMUX_CLAUDE_STALLED_CONTROL=1")}, func(_ context.Context, event conversation.Event) error {
 		events <- event
 		return nil
-	})
+	}, startTestProcess)
 	if err != nil {
 		cancel()
 		t.Fatal(err)
