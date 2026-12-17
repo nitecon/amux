@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/fism"
 	server "github.com/nitecon/amux/gateway"
@@ -387,6 +386,7 @@ func TestRunCompetingHandoffDoesNotPublishAfterOwnershipLost(t *testing.T) {
 
 func testRunIdleHandoff(t *testing.T, competing bool) {
 	setupCtx := t.Context()
+	// The isolated home also isolates the default worktree directory.
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	transport := &competingHandoffTransport{}
@@ -427,19 +427,8 @@ func testRunIdleHandoff(t *testing.T, competing bool) {
 	if err := local.SaveWorkerRun(setupCtx, run); err != nil {
 		t.Fatal(err)
 	}
-	clientSettings := filepath.Join(t.TempDir(), "config.yaml")
-	worktrees := filepath.Join(t.TempDir(), "worktrees")
-	if err := os.WriteFile(clientSettings, []byte("gateway_endpoint: "+host.URL+"\napi_key_env: GATEWAY_API_KEY\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(clientSettings), "device.yaml"), []byte("worktrees_directory: "+worktrees+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GATEWAY_API_KEY", "pool-registration-secret")
-	if err := config.LoadClient(clientSettings); err != nil {
-		t.Fatal(err)
-	}
-	runCtx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	// Checkout preparation and handoff publication each spawn Git processes.
+	runCtx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	opened := make(chan storage.WorkerRun, 1)
 	done := make(chan error, 1)
