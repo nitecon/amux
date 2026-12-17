@@ -431,6 +431,13 @@ func configuredBindings(parent context.Context, client *gatewayclient.Client, se
 }
 
 func resolveConfiguredBindings(parent context.Context, client *gatewayclient.Client, settings config.Client, recreate string) (map[string]string, error) {
+	return resolveBindings(parent, client, settings, recreate, projectid.DiscoverLocalCheckouts, projectid.ResolveCheckout)
+}
+
+func resolveBindings(parent context.Context, client *gatewayclient.Client, settings config.Client, recreate string,
+	discover func(context.Context, string) []projectid.LocalCheckout,
+	resolve func(context.Context, string) (projectid.Identity, error),
+) (map[string]string, error) {
 	bindings := make(map[string]string, len(settings.Projects))
 	if settings.ProjectsDirectory != "" {
 		info, err := os.Stat(settings.ProjectsDirectory)
@@ -451,7 +458,7 @@ func resolveConfiguredBindings(parent context.Context, client *gatewayclient.Cli
 		return nil, fmt.Errorf("read gateway projects: %w", err)
 	}
 	checkouts := make(map[string]string)
-	for _, checkout := range projectid.DiscoverLocalCheckouts(ctx, settings.ProjectsDirectory) {
+	for _, checkout := range discover(ctx, settings.ProjectsDirectory) {
 		if checkout.CanonicalRemote != nil && checkouts[*checkout.CanonicalRemote] == "" {
 			checkouts[*checkout.CanonicalRemote] = checkout.Directory
 		}
@@ -476,7 +483,7 @@ func resolveConfiguredBindings(parent context.Context, client *gatewayclient.Cli
 	}
 	pending := make(map[string]string)
 	for id, path := range settings.Projects {
-		checkout, err := projectid.ResolveCheckout(ctx, path)
+		checkout, err := resolve(ctx, path)
 		if err != nil {
 			return nil, fmt.Errorf("project %s: %w", id, err)
 		}

@@ -12,12 +12,14 @@ func requiresPackaging(repository, branch string) bool {
 	return strings.EqualFold(repository, "github.com/nitecon/amux") && strings.HasPrefix(branch, "amux/")
 }
 
+type loadCIRuns func(context.Context, string, string, string) ([]CIRun, error)
+
 // GitHub can acknowledge the push before Actions indexes its run.
-func packagingRun(ctx context.Context, root, sha, branch string) (CIRun, error) {
+func (load loadCIRuns) packagingRun(ctx context.Context, root, sha, branch string) (CIRun, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	for {
-		runs, err := readRepositoryCI(ctx, root, "nitecon/amux", sha)
+		runs, err := load(ctx, root, "nitecon/amux", sha)
 		if err != nil && !errors.Is(err, errNoCIRuns) && ctx.Err() == nil {
 			return CIRun{}, err
 		}
@@ -45,8 +47,8 @@ func packagingURL(run CIRun) string {
 
 var errPackagingPending = errors.New("packaging still running; monitor the run then retry integration")
 
-func requireSuccessfulPackaging(ctx context.Context, root, sha, branch string) error {
-	run, err := packagingRun(ctx, root, sha, branch)
+func (load loadCIRuns) requireSuccessfulPackaging(ctx context.Context, root, sha, branch string) error {
+	run, err := load.packagingRun(ctx, root, sha, branch)
 	if err != nil {
 		return err
 	}

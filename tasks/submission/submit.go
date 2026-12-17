@@ -41,6 +41,12 @@ type Receipt struct {
 }
 
 func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, preferencesPath string) (Receipt, error) {
+	return submitTask(ctx, client, input, preferencesPath, projectid.Resolve)
+}
+
+type resolveSubmissionIdentity func(context.Context, string) (projectid.Identity, error)
+
+func submitTask(ctx context.Context, client *gatewayclient.Client, input Input, preferencesPath string, resolve resolveSubmissionIdentity) (Receipt, error) {
 	var receipt Receipt
 	if client == nil || input.Origin == nil {
 		return receipt, fmt.Errorf("work submission requires a native agent execution")
@@ -53,7 +59,7 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 		return receipt, err
 	}
 	input.TaskID = taskID
-	root, identity, err := canonicalSubmissionRoot(ctx, input.Root)
+	root, identity, err := canonicalSubmissionRoot(ctx, input.Root, resolve)
 	if err != nil {
 		return receipt, err
 	}
@@ -209,7 +215,7 @@ func SubmitTask(ctx context.Context, client *gatewayclient.Client, input Input, 
 	comment := submissionComment(outcome)
 	taskPackaging := binding != nil && requiresPackaging(binding.Repository, binding.Branch)
 	if taskPackaging {
-		run, err := packagingRun(ctx, repository.root, outcome.Reference, binding.Branch)
+		run, err := loadCIRuns(readRepositoryCI).packagingRun(ctx, repository.root, outcome.Reference, binding.Branch)
 		link := ""
 		if err == nil {
 			link = "Packaging run: " + packagingURL(run)
@@ -300,7 +306,7 @@ func submissionComment(outcome *Outcome) string {
 	return fmt.Sprintf("Work submitted: %s\n\n%d files submitted. The complete file list is in the submission receipt.", outcome.Reference, len(outcome.Files))
 }
 
-func canonicalSubmissionRoot(ctx context.Context, inputRoot string) (string, projectid.Identity, error) {
+func canonicalSubmissionRoot(ctx context.Context, inputRoot string, resolve resolveSubmissionIdentity) (string, projectid.Identity, error) {
 	if inputRoot == "" {
 		return "", projectid.Identity{}, fmt.Errorf("work submission requires an explicit checkout directory")
 	}
@@ -316,7 +322,7 @@ func canonicalSubmissionRoot(ctx context.Context, inputRoot string) (string, pro
 	if err != nil || !info.IsDir() {
 		return "", projectid.Identity{}, fmt.Errorf("explicit checkout directory is unavailable")
 	}
-	identity, err := projectid.Resolve(ctx, root)
+	identity, err := resolve(ctx, root)
 	if err != nil {
 		return "", projectid.Identity{}, fmt.Errorf("resolve explicit checkout identity: %w", err)
 	}

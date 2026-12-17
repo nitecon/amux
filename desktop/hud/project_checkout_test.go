@@ -17,6 +17,9 @@ import (
 )
 
 func TestProjectCheckoutUsesExactLocationAndReusesExistingFolder(t *testing.T) {
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		t.Skip("set AMUX_INTEGRATION=1 to exercise real Git checkout preparation")
+	}
 	root := t.TempDir()
 	source := filepath.Join(root, "source.git")
 	if output, err := exec.Command("git", "init", "--bare", source).CombinedOutput(); err != nil {
@@ -50,17 +53,18 @@ func TestProjectsDirectoryDiscoveryMatchesGatewayByOrigin(t *testing.T) {
 	if err := os.Mkdir(checkout, 0755); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"init", "--quiet"}, {"remote", "add", "origin", "git@github.com:nitecon/amux.git"}} {
-		if output, err := exec.Command("git", append([]string{"-C", checkout}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("prepare local checkout: %v: %s", err, output)
-		}
-	}
-	if err := b.saveProjectsDirectory(parent); err != nil {
-		t.Fatal(err)
-	}
 	project := storage.ProjectOverview{Project: storage.Project{Ident: "amux", CanonicalRemote: stringPtrDesktop("github.com/nitecon/amux")}}
 	want, err := filepath.EvalSymlinks(checkout)
 	if err != nil {
+		t.Fatal(err)
+	}
+	b.discoverLocalCheckouts = func(_ context.Context, directory string) []projectid.LocalCheckout {
+		if directory != parent {
+			return nil
+		}
+		return []projectid.LocalCheckout{{Directory: want, CanonicalRemote: project.CanonicalRemote}}
+	}
+	if err := b.saveProjectsDirectory(parent); err != nil {
 		t.Fatal(err)
 	}
 	waitBrowser(t, fixture.callbacks, func() bool {

@@ -3,11 +3,13 @@ package tools
 import (
 	"context"
 	"encoding/json"
+
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worker/identity/agent"
@@ -113,32 +115,39 @@ func TestPromptContextPatternsWithoutIndexAndReceiptScope(t *testing.T) {
 		t.Fatalf("notification injected: %+v", out)
 	}
 }
+
 func TestPromptContextUsesOnlyFreshBoundIndex(t *testing.T) {
-	_, root := importGitFixture(t)
-	importGitCommand(t, root, "remote", "add", "origin", "https://github.com/example/demo.git")
+	root := t.TempDir()
+	repo := &checkoutFixtureGit{origin: "https://github.com/example/demo.git", revision: strings.Repeat("a", 40)}
+	ops := CheckoutTools{Git: repo}
 	writeFixture(t, root, ".agents/knowledge/needle.md", "---\ntype: Guide\ntitle: Needle Guide\nstatus: stable\nverified:\n  human: reviewer\n---\n# Needle Guide\nNeedle decisions preserve durable behavior.\n")
 	b := promptFixtureBinding(root)
 	remote := "github.com/example/demo"
 	g := &promptFixtureGateway{projects: []storage.ProjectOverview{{Project: storage.Project{Ident: "demo", Kind: "repo", CanonicalRemote: &remote}}}}
-	if got := BuildPromptContext(t.Context(), g, b, "Needle decisions", nil); got.Text != "" {
+	if got := ops.buildPromptContext(t.Context(), g, b, "Needle decisions", nil); got.Text != "" {
 		t.Fatalf("missing index produced context: %+v", got)
 	}
-	index, err := BuildIndex(t.Context(), "demo", root)
+	index, err := ops.BuildIndex(t.Context(), "demo", root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	g.index = index
-	got := BuildPromptContext(t.Context(), g, b, "Needle decisions", nil)
+	got := ops.buildPromptContext(t.Context(), g, b, "Needle decisions", nil)
 	if !strings.Contains(got.Text, "Needle Guide") || !strings.Contains(got.Text, "repository · stable · verified") {
 		t.Fatalf("knowledge context=%+v", got)
 	}
 	var seen PromptState
 	seen.Accept(got.Receipt)
-	if next := BuildPromptContext(t.Context(), g, b, "Needle decisions", &seen); strings.Contains(next.Text, "Needle Guide") {
+	if next := ops.buildPromptContext(t.Context(), g, b, "Needle decisions", &seen); strings.Contains(next.Text, "Needle Guide") {
 		t.Fatalf("duplicate context=%+v", next)
 	}
+	repo.revision = strings.Repeat("b", 40)
+	if next := ops.buildPromptContext(t.Context(), g, b, "Needle decisions", nil); strings.Contains(next.Text, "Needle") {
+		t.Fatalf("index from previous revision accepted=%+v", next)
+	}
+	repo.revision = index.Revision
 	writeFixture(t, root, ".agents/knowledge/needle.md", "changed")
-	if next := BuildPromptContext(t.Context(), g, b, "Needle decisions", nil); strings.Contains(next.Text, "Needle") {
+	if next := ops.buildPromptContext(t.Context(), g, b, "Needle decisions", nil); strings.Contains(next.Text, "Needle") {
 		t.Fatalf("stale index accepted=%+v", next)
 	}
 }

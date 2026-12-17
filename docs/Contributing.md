@@ -5,11 +5,13 @@ Start with the [source build guide](SourceBuilds.md) and read the [Go coding gui
 Check your changes from the repository root:
 
 ```sh
-go test ./...
+go test -count=1 ./...
 go vet ./...
 ```
 
-Use `go test -race ./...` with a working C toolchain for race detection. The [packaging workflow](../.github/workflows/go-packaging.yml) checks native builds and upgrades on Linux, Windows, and macOS.
+Set `AMUX_INTEGRATION=1` to also run scenarios that exercise real Git or external processes. On Windows, run `$env:AMUX_INTEGRATION = '1'; go test -p=1 -count=1 -timeout 20m ./...` in PowerShell to match the packaging test step. The packaging workflow enables these scenarios on Linux, Windows, and macOS. [Packaging workflow](../.github/workflows/go-packaging.yml)
+
+Use `go test -race ./...` with a working C toolchain for race detection.
 
 ## Test file layout
 
@@ -21,7 +23,6 @@ build constraints agree.
 | --- | --- |
 | [Client memory CRUD](../gateway/client/memories_integration_test.go), [client memory moves](../gateway/client/memory_move_integration_test.go) | External-package tests exercise the public client over HTTP. The matching files use internal client helpers. |
 | [Memory import](../memory/import_stale_integration_test.go), [records](../memory/records_integration_test.go), [structured updates](../memory/update_structured_integration_test.go) | External-package tests use a real gateway. The matching files use internal memory types and helpers. |
-| [Submission contract](../tasks/submission/source_contract_test.go) | End-to-end Git tests use the exported submission API. The matching file tests submission internals. |
 | [Index validation](../tools/index_validation_test.go), [cleanup internals](../worktrees/cleanup_internal_test.go) | These tests need unexported types or helpers. The matching files exercise the public API from external test packages. |
 | [Inference proof](../memory/inference_proof_test.go) | The `inferenceproof` tag gates the downloaded model and reference tests. |
 | [Windows virtual drives](../mcp/virtual_drive_windows_test.go), [Windows graph paths](../tools/local_graph_windows_test.go), [Unix FIFOs](../tools/knowledge_fifo_unix_test.go), [Unix updater subprocess](../update/update_e2e_test.go) | These tests require platform-specific filesystem or process behavior. The ordinary tests build on other platforms. |

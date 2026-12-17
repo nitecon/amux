@@ -12,6 +12,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/storage"
 )
@@ -36,10 +37,17 @@ func TestNativeMemoryExtraToolsPrivateGateway(t *testing.T) {
 	host := httptest.NewServer(handler)
 	defer host.Close()
 	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AMUX_CODE_SYMBOL_TEST_KEY", "code-symbol-test-secret")
 	if err = config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: host.URL, APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
 		t.Fatal(err)
 	}
-	session, sessionCtx := connectCodeSymbolMCP(t, home, t.TempDir(), t.TempDir(), true)
+	api, err := gatewayclient.New(host.URL, "code-symbol-test-secret", host.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, sessionCtx := connectCheckoutMCP(t, api, t.TempDir(), checkoutTestGit{})
 	defer session.Close()
 	tools, err := session.ListTools(sessionCtx, nil)
 	if err != nil {
@@ -179,7 +187,7 @@ func TestNativeMemoryExtraToolsPrivateGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	call("memory_move", bulkArgs, true) // The old scope clock cannot replay a completed move.
-	local, localCtx := connectCodeSymbolMCP(t, home, t.TempDir(), t.TempDir(), false)
+	local, localCtx := startUnboundFixtureWithGit(t, t.TempDir(), checkoutTestGit{})
 	defer local.Close()
 	unbound, err := local.CallTool(localCtx, &sdk.CallToolParams{Name: "memory_recall", Arguments: map[string]any{}})
 	if err != nil || !unbound.IsError || !strings.Contains(codeSymbolText(t, unbound), "Git checkout") {
@@ -191,18 +199,11 @@ func TestNativeMemoryExtraToolsPrivateGateway(t *testing.T) {
 	if err != nil || unbound.IsError || !strings.Contains(codeSymbolText(t, unbound), `"dry_run":true`) {
 		t.Fatalf("unbound global move preview: %+v %v", unbound, err)
 	}
-	wrongHandler, err := gateway.NewHandler(store, "different-key")
+	wrongClient, err := gatewayclient.New(host.URL, "different-key", host.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer wrongHandler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
-	wrongHost := httptest.NewServer(wrongHandler)
-	defer wrongHost.Close()
-	wrongHome := t.TempDir()
-	if err = config.SaveClient(filepath.Join(wrongHome, ".amux", "config.yaml"), config.Client{GatewayEndpoint: wrongHost.URL, APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
-		t.Fatal(err)
-	}
-	wrong, wrongCtx := connectCodeSymbolMCP(t, wrongHome, t.TempDir(), t.TempDir(), true)
+	wrong, wrongCtx := connectCheckoutMCP(t, wrongClient, t.TempDir(), checkoutTestGit{})
 	defer wrong.Close()
 	denied, err := wrong.CallTool(wrongCtx, &sdk.CallToolParams{Name: "memory_recall", Arguments: map[string]any{}})
 	if err != nil || !denied.IsError || !strings.Contains(codeSymbolText(t, denied), "401") {

@@ -291,14 +291,15 @@ func (r *repo) publishIntegration(ctx context.Context, repository string, submis
 		return "", fmt.Errorf("%w: merge the current %s tip %s into the approved submission and verify again", errIntegrationTargetMoved, submission.Target, target)
 	}
 	if requiresPackaging(repository, submission.Branch) {
-		if err := requireSuccessfulPackaging(ctx, r.root, submission.Commit, submission.Branch); err != nil {
+		load := loadCIRuns(readRepositoryCI)
+		if err := load.requireSuccessfulPackaging(ctx, r.root, submission.Commit, submission.Branch); err != nil {
 			return "", err
 		}
 		if candidateRef != "" {
 			if _, err := r.git(ctx, "push", "--", submission.Remote, head+":"+candidateRef); err != nil {
 				return "", err
 			}
-			if err := requireSuccessfulPackaging(ctx, r.root, head, strings.TrimPrefix(candidateRef, "refs/heads/")); err != nil {
+			if err := load.requireSuccessfulPackaging(ctx, r.root, head, strings.TrimPrefix(candidateRef, "refs/heads/")); err != nil {
 				return "", err
 			}
 		}

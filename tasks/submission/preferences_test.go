@@ -186,6 +186,7 @@ func TestPreferencesProcessWriter(t *testing.T) {
 // TestSeparateProcessWritersKeepEveryUpdate models the CLI, desktop and inline
 // approval writers sharing one preferences file from separate processes.
 func TestSeparateProcessWritersKeepEveryUpdate(t *testing.T) {
+	requireIntegration(t)
 	if os.Getenv(processWriterEnv) != "" {
 		t.Skip("parent test")
 	}

@@ -51,8 +51,9 @@ type Client struct {
 	nodeID    string
 	// caller is the bound agent sent on requests that name no other origin,
 	// with the conversation it runs in, if any.
-	caller       *agent.Origin
-	conversation string
+	caller                  *agent.Origin
+	conversation            string
+	verifyPublishedCheckout func(context.Context, string, string, string, string) (string, error)
 }
 
 // WithCaller returns a client whose requests carry origin as the caller

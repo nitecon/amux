@@ -31,10 +31,14 @@ type SearchOptions struct {
 // currentIndex builds a fresh local snapshot or publishes and verifies the
 // matching gateway snapshot before using stored source positions.
 func currentIndex(ctx context.Context, gateway IndexGateway, project, directory string) (*storage.CodeIndex, error) {
+	return (CheckoutTools{}).currentIndex(ctx, gateway, project, directory)
+}
+
+func (ops CheckoutTools) currentIndex(ctx context.Context, gateway IndexGateway, project, directory string) (*storage.CodeIndex, error) {
 	if gateway == nil {
 		return localIndex(ctx, directory)
 	}
-	snapshot, err := Index(ctx, gateway, project, directory)
+	snapshot, err := ops.Index(ctx, gateway, project, directory)
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +65,10 @@ func localIndex(ctx context.Context, directory string) (*storage.CodeIndex, erro
 
 // Search searches the current checkout's stored symbol or file index.
 func Search(ctx context.Context, gateway IndexGateway, project, directory, query string, options SearchOptions) (string, error) {
+	return (CheckoutTools{}).Search(ctx, gateway, project, directory, query, options)
+}
+
+func (ops CheckoutTools) Search(ctx context.Context, gateway IndexGateway, project, directory, query string, options SearchOptions) (string, error) {
 	kind := options.Type
 	if kind == "" {
 		kind = "symbol"
@@ -76,7 +84,7 @@ func Search(ctx context.Context, gateway IndexGateway, project, directory, query
 	var knowledgeSnapshot *KnowledgeSnapshot
 	var knowledgeMatches []KnowledgeSearchResult
 	if kind == "knowledge" || kind == "all" {
-		snapshot, err := LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
+		snapshot, err := ops.LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
 		if err != nil {
 			return "", err
 		}
@@ -95,7 +103,7 @@ func Search(ctx context.Context, gateway IndexGateway, project, directory, query
 		}
 	} else {
 		var err error
-		index, err = currentIndex(ctx, gateway, project, directory)
+		index, err = ops.currentIndex(ctx, gateway, project, directory)
 		if err != nil {
 			return "", err
 		}
@@ -220,7 +228,11 @@ func findIndexedSymbols(ctx context.Context, index *storage.CodeIndex, query, fi
 
 // SymbolLookup extracts an exact symbol from the highest-ranked index result.
 func SymbolLookup(ctx context.Context, gateway IndexGateway, project, directory, name, kind string) (string, error) {
-	index, err := currentIndex(ctx, gateway, project, directory)
+	return (CheckoutTools{}).SymbolLookup(ctx, gateway, project, directory, name, kind)
+}
+
+func (ops CheckoutTools) SymbolLookup(ctx context.Context, gateway IndexGateway, project, directory, name, kind string) (string, error) {
+	index, err := ops.currentIndex(ctx, gateway, project, directory)
 	if err != nil {
 		return "", err
 	}
@@ -228,7 +240,7 @@ func SymbolLookup(ctx context.Context, gateway IndexGateway, project, directory,
 	if index.Repository == "" {
 		checkout, err = projectid.FromParts(directory, "")
 	} else {
-		checkout, err = projectid.ResolveCheckout(ctx, directory)
+		checkout, err = ops.git().Resolve(ctx, directory)
 	}
 	if err != nil {
 		return "", err
@@ -263,7 +275,7 @@ func SymbolLookup(ctx context.Context, gateway IndexGateway, project, directory,
 		}
 		for _, symbol := range symbols {
 			if symbol.Name == name && (kind == "" || symbol.Kind == kind) {
-				ObserveKnowledgePaths(ctx, gateway, project, directory, []string{file.Path})
+				ops.ObserveKnowledgePaths(ctx, gateway, project, directory, []string{file.Path})
 				return renderSymbol(source, symbol), nil
 			}
 		}

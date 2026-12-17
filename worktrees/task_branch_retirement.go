@@ -26,7 +26,7 @@ func (w *Worktrees) DeleteTaskRemoteBranch(ctx context.Context, branch, expected
 	if branch == defaultBranch {
 		return fmt.Errorf("the default branch cannot be retired")
 	}
-	tip, err := remoteBranchTip(ctx, directory, branch)
+	tip, err := w.remoteBranchTip(ctx, directory, branch)
 	if err != nil || tip == "" {
 		return err
 	}
@@ -34,8 +34,8 @@ func (w *Worktrees) DeleteTaskRemoteBranch(ctx context.Context, branch, expected
 		return fmt.Errorf("%w: %s", ErrTaskBranchMoved, branch)
 	}
 	ref := "refs/heads/" + branch
-	if _, err := gitValue(ctx, directory, "push", "--force-with-lease="+ref+":"+expectedCommit, "--", "origin", ":"+ref); err != nil {
-		latest, inspectErr := remoteBranchTip(ctx, directory, branch)
+	if _, err := w.gitValue(ctx, directory, "push", "--force-with-lease="+ref+":"+expectedCommit, "--", "origin", ":"+ref); err != nil {
+		latest, inspectErr := w.remoteBranchTip(ctx, directory, branch)
 		if inspectErr == nil {
 			switch {
 			case latest == "":

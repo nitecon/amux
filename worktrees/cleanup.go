@@ -496,14 +496,14 @@ func (w *Worktrees) unpublishedReview(ctx context.Context, path string, task sto
 	if err != nil || head != binding.RequiredCommit && !task.IntegrationEvaluation {
 		return fmt.Errorf("worktree head is not the required commit")
 	}
-	if err := New(path).ValidatePushRepository(ctx, binding.Repository); err != nil {
+	if err := w.at(path).ValidatePushRepository(ctx, binding.Repository); err != nil {
 		return err
 	}
 	for _, branch := range []string{binding.BaseBranch, binding.IntegrationTarget} {
 		if branch == "" {
 			continue
 		}
-		if found, err := commitOnRemoteBranch(ctx, path, branch, head); err == nil && found {
+		if found, err := w.commitOnRemoteBranch(ctx, path, branch, head); err == nil && found {
 			return nil
 		}
 	}

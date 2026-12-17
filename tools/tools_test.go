@@ -3,9 +3,12 @@ package tools
 import (
 	"bytes"
 	"context"
+	"fmt"
+	projectid "github.com/nitecon/amux/identity/project"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -156,4 +159,37 @@ func TestReferenceParity(t *testing.T) {
 			}
 		})
 	}
+}
+
+type checkoutFixtureGit struct{ origin, revision string }
+
+func (repo *checkoutFixtureGit) Resolve(ctx context.Context, directory string) (projectid.Identity, error) {
+	if err := ctx.Err(); err != nil {
+		return projectid.Identity{}, err
+	}
+	return projectid.FromParts(directory, repo.origin)
+}
+
+func (repo *checkoutFixtureGit) Observe(ctx context.Context, _ string, args ...string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	switch {
+	case slices.Equal(args, []string{"remote", "get-url", "origin"}):
+		return repo.origin + "\n", nil
+	case slices.Equal(args, []string{"rev-parse", "HEAD"}):
+		return repo.revision + "\n", nil
+	default:
+		return "", fmt.Errorf("unexpected Git observation %q", args)
+	}
+}
+
+func (*checkoutFixtureGit) ReadIndex(ctx context.Context, _ string, args ...string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !slices.Equal(args, []string{"ls-files", "-z", "--cached", "--", "."}) {
+		return nil, fmt.Errorf("unexpected Git index read %q", args)
+	}
+	return nil, nil
 }

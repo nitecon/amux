@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -55,16 +56,22 @@ type WorkReport struct {
 	Partial              []string               `json:"partial"`
 }
 
-func reportGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+type reportGitRunner func(context.Context, string, io.Reader, ...string) ([]byte, error)
+
+func reportGit(ctx context.Context, root string, input io.Reader, args ...string) ([]byte, error) {
 	all := []string{"-C", root, "--no-optional-locks", "-c", "core.hooksPath=/dev/null"}
 	all = append(all, args...)
 	c := exec.CommandContext(ctx, "git", all...)
 	hidewindow.Apply(c)
 	c.Env = append(cleanEnv(), "GIT_TERMINAL_PROMPT=0")
+	c.Stdin = input
 	out, err := c.Output()
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if input != nil {
+			return nil, fmt.Errorf("read-only Git report file listing failed: %w", err)
 		}
 		return nil, fmt.Errorf("read-only Git report command failed: %w", err)
 	}
@@ -82,16 +89,16 @@ func reportDate(s string) (int64, error) {
 	return d.UnixMilli(), nil
 }
 
-func resolveReportRef(ctx context.Context, root, ref string) (string, int64, error) {
+func (git reportGitRunner) resolveRef(ctx context.Context, root, ref string) (string, int64, error) {
 	if ref == "" {
 		return "", 0, fmt.Errorf("range needs two nonempty refs")
 	}
-	out, err := reportGit(ctx, root, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	out, err := git(ctx, root, nil, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
 	if err != nil {
 		return "", 0, fmt.Errorf("cannot resolve ref %q to a commit: %w", ref, err)
 	}
 	sha := strings.TrimSpace(string(out))
-	out, err = reportGit(ctx, root, "show", "-s", "--format=%ct", sha, "--")
+	out, err = git(ctx, root, nil, "show", "-s", "--format=%ct", sha, "--")
 	if err != nil {
 		return "", 0, err
 	}
@@ -254,6 +261,10 @@ func containsReportLabel(labels []string, want string) bool {
 
 // BuildLocalReport builds a read-only work inventory from local Git history.
 func BuildLocalReport(ctx context.Context, root string, options ReportOptions) (*WorkReport, error) {
+	return buildLocalReport(ctx, root, options, reportGit)
+}
+
+func buildLocalReport(ctx context.Context, root string, options ReportOptions, git reportGitRunner) (*WorkReport, error) {
 	var from *string
 	var to string
 	var since, until int64
@@ -267,11 +278,11 @@ func BuildLocalReport(ctx context.Context, root string, options ReportOptions) (
 		if len(parts) != 2 || parts[0] == "" || parts[1] == "" || strings.HasPrefix(parts[1], ".") {
 			return nil, fmt.Errorf("use a two-dot FROM..TO range")
 		}
-		f, ft, err := resolveReportRef(ctx, root, parts[0])
+		f, ft, err := git.resolveRef(ctx, root, parts[0])
 		if err != nil {
 			return nil, err
 		}
-		t, tt, err := resolveReportRef(ctx, root, parts[1])
+		t, tt, err := git.resolveRef(ctx, root, parts[1])
 		if err != nil {
 			return nil, err
 		}
@@ -296,7 +307,7 @@ func BuildLocalReport(ctx context.Context, root string, options ReportOptions) (
 		if since >= until {
 			return nil, fmt.Errorf("Since must precede Until")
 		}
-		to, _, err = resolveReportRef(ctx, root, "HEAD")
+		to, _, err = git.resolveRef(ctx, root, "HEAD")
 		if err != nil {
 			return nil, err
 		}
@@ -306,7 +317,7 @@ func BuildLocalReport(ctx context.Context, root string, options ReportOptions) (
 	args := []string{"log", "-z", "--reverse", "--format=%H%x00%ct%x00%s%x00%(trailers:key=AmuxID,valueonly,separator=%x1f)"}
 	args = append(args, revisions...)
 	args = append(args, "--")
-	log, err := reportGit(ctx, root, args...)
+	log, err := git(ctx, root, nil, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -356,16 +367,9 @@ func BuildLocalReport(ctx context.Context, root string, options ReportOptions) (
 		}
 	}
 	if len(r.Commits) > 0 {
-		cmd := exec.CommandContext(ctx, "git", "-C", root, "--no-optional-locks", "-c", "core.hooksPath=/dev/null", "diff-tree", "--stdin", "--root", "-m", "-r", "--no-commit-id", "--no-renames", "--name-only", "-z")
-		hidewindow.Apply(cmd)
-		cmd.Env = append(cleanEnv(), "GIT_TERMINAL_PROMPT=0")
-		cmd.Stdin = strings.NewReader(shaInput.String())
-		out, e := cmd.Output()
+		out, e := git(ctx, root, strings.NewReader(shaInput.String()), "diff-tree", "--stdin", "--root", "-m", "-r", "--no-commit-id", "--no-renames", "--name-only", "-z")
 		if e != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, fmt.Errorf("read-only Git report file listing failed: %w", e)
+			return nil, e
 		}
 		set := map[string]bool{}
 		for _, name := range strings.Split(string(out), "\x00") {
@@ -378,7 +382,7 @@ func BuildLocalReport(ctx context.Context, root string, options ReportOptions) (
 		}
 		sort.Strings(r.Files)
 	}
-	shallow, err := reportGit(ctx, root, "rev-parse", "--is-shallow-repository")
+	shallow, err := git(ctx, root, nil, "rev-parse", "--is-shallow-repository")
 	if err == nil && strings.TrimSpace(string(shallow)) == "true" {
 		r.Partial = append(r.Partial, "Shallow checkout: local history may be incomplete")
 	}

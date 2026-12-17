@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,35 +19,28 @@ func TestCodeIndexSnapshotsAreScopedToAuthenticatedOwner(t *testing.T) {
 	ctx := context.Background()
 	repository := "github.com/example/scoped"
 	checkout := t.TempDir()
-	runGit := func(args ...string) {
-		t.Helper()
-		command := exec.CommandContext(ctx, "git", append([]string{"-C", checkout}, args...)...)
-		command.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.test", "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.test")
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v (%s)", args, err, output)
-		}
-	}
-	runGit("init", "--initial-branch=main")
-	runGit("remote", "add", "origin", "git@github.com:example/scoped.git")
 	file := filepath.Join(checkout, "code.go")
 	if err := os.WriteFile(file, []byte("package fixture\nfunc MachineA() {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	runGit("add", ".")
-	runGit("commit", "-m", "initial")
-	first, err := tools.BuildIndex(ctx, "scoped", checkout)
+	first, err := tools.Index(ctx, localCodeIndexWriter{}, "local", checkout)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(file, []byte("package fixture\nfunc MachineB() {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	second, err := tools.BuildIndex(ctx, "scoped", checkout)
+	second, err := tools.Index(ctx, localCodeIndexWriter{}, "local", checkout)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.CheckoutID != second.CheckoutID || first.ContentFingerprint == second.ContentFingerprint {
 		t.Fatalf("fixture does not model colliding checkout identities: first=%+v second=%+v", first, second)
+	}
+	for _, index := range []*storage.CodeIndex{first, second} {
+		index.ProjectIdent = "scoped"
+		index.Repository = repository
+		index.Revision = strings.Repeat("a", 40)
 	}
 
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))

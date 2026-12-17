@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -13,6 +12,7 @@ import (
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worktrees"
 )
 
 func TestProjectFavoriteReconcilesLocalCheckoutAfterProjectResolution(t *testing.T) {
@@ -136,19 +136,13 @@ func TestBrowserProjectResolutionReconcilesSavedCheckoutFavorite(t *testing.T) {
 	if err := os.MkdirAll(checkout, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := exec.Command("git", "-C", checkout, "init", "--quiet").CombinedOutput(); err != nil {
-		t.Fatalf("initialize checkout: %s: %v", output, err)
-	}
-	if output, err := exec.Command("git", "-C", checkout, "remote", "add", "origin", "git@github.com:example/widget.git").CombinedOutput(); err != nil {
-		t.Fatalf("set checkout origin: %s: %v", output, err)
-	}
-	identity, err := projectid.ResolveCheckout(context.Background(), checkout)
+	identity, err := projectid.FromParts(checkout, "github.com/example/widget")
 	if err != nil {
 		t.Fatal(err)
 	}
-	origin, err := projectid.CloneOrigin(context.Background(), identity.Directory)
-	if err != nil || origin == nil {
-		t.Fatalf("resolve checkout origin: %v %v", origin, err)
+	origin := stringPtrDesktop("git@github.com:example/widget.git")
+	b.worktreeStatus.readStatus = func(context.Context, string) (worktrees.WorktreeStatus, error) {
+		return worktrees.WorktreeStatus{Branch: "fixture"}, nil
 	}
 	matchedRemote := identity.Upstream
 	unmatchedRemote, err := projectid.CanonicalRemote("github.com/example/other")
@@ -194,10 +188,6 @@ func TestBrowserProjectResolutionReconcilesSavedCheckoutFavorite(t *testing.T) {
 		t.Fatalf("could not select matching gateway project: %q", b.selectedProject)
 	}
 	binding := b.workspaceBindingGeneration[workspaceID]
-	resolved, err := projectid.ResolveCheckout(context.Background(), identity.Directory)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var matchingProject *storage.ProjectOverview
 	for i := range b.projectItems {
 		if b.projectItems[i].Ident == "zzz-verified" {
@@ -208,10 +198,10 @@ func TestBrowserProjectResolutionReconcilesSavedCheckoutFavorite(t *testing.T) {
 	if matchingProject == nil {
 		t.Fatal("matching gateway project disappeared from inventory")
 	}
-	if err := projectid.ValidateBinding(matchingProject.Kind, matchingProject.CanonicalRemote, resolved); err != nil {
+	if err := projectid.ValidateBinding(matchingProject.Kind, matchingProject.CanonicalRemote, identity); err != nil {
 		t.Fatalf("fixture checkout is not an exact project match: %v", err)
 	}
-	if !b.bindWorkspaceCheckoutWithOrigin(workspaceID, binding, "zzz-verified", resolved.Directory, origin) {
+	if !b.bindWorkspaceCheckoutWithOrigin(workspaceID, binding, "zzz-verified", identity.Directory, origin) {
 		t.Fatalf("verified checkout attach rejected (captured binding generation %d)", binding)
 	}
 	remoteKey := FavoriteKey(b.endpoint, "zzz-verified")

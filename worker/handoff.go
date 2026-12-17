@@ -15,6 +15,11 @@ import (
 	"github.com/nitecon/amux/worktrees"
 )
 
+type handoffCheckoutReader struct {
+	resolve func(context.Context, string) (projectid.Identity, error)
+	managed func(context.Context, string) bool
+}
+
 // finishStagedHandoff drains the durable source transcript only after the
 // provider turn has ended, then confirms the exact staged operation. The local
 // journal fence makes the empty outbox observation stable against concurrent
@@ -79,19 +84,28 @@ func finishStagedHandoff(ctx context.Context, config Config, run *storage.Worker
 		if !filepath.IsAbs(handoff.Directory) {
 			return cancelStagedHandoff(ctx, config, run, handoff, "the staged handoff checkout path is invalid")
 		}
-		checkout, resolveErr := projectid.ResolveCheckout(ctx, handoff.Directory)
+		reader := config.handoffCheckout
+		if reader == nil {
+			reader = &handoffCheckoutReader{
+				resolve: projectid.ResolveCheckout,
+				managed: func(ctx context.Context, directory string) bool {
+					return worktrees.New(directory).IsManagedWorktree(ctx)
+				},
+			}
+		}
+		checkout, resolveErr := reader.resolve(ctx, handoff.Directory)
 		if resolveErr != nil || filepath.Clean(checkout.Directory) != filepath.Clean(handoff.Directory) || checkout.Upstream != binding.Repository {
 			return cancelStagedHandoff(ctx, config, run, handoff, "the exact staged task checkout is no longer available")
 		}
 		if binding.LargeRepository {
-			root, rootErr := projectid.ResolveCheckout(ctx, run.Directory)
+			root, rootErr := reader.resolve(ctx, run.Directory)
 			if rootErr != nil || root.Directory != checkout.Directory {
 				return cancelStagedHandoff(ctx, config, run, handoff, "the staged large-repository checkout changed")
 			}
-		} else if !worktrees.New(checkout.Directory).IsManagedWorktree(ctx) {
+		} else if !reader.managed(ctx, checkout.Directory) {
 			return cancelStagedHandoff(ctx, config, run, handoff, "the staged task checkout is not an Amux-managed worktree")
 		}
-		current, currentErr := projectid.ResolveCheckout(ctx, run.Directory)
+		current, currentErr := reader.resolve(ctx, run.Directory)
 		alreadyReserved := currentErr == nil && current.Directory == checkout.Directory
 		if recoverTurn || !alreadyReserved {
 			checkoutLease, err = worktrees.New(checkout.Directory).LockCheckout()

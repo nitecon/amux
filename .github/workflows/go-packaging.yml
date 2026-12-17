@@ -74,10 +74,14 @@ jobs:
       - name: Fetch pinned tools for parity tests
         run: go run ./cmd/amux-release tools --target ${{ matrix.target }} --output target/bundled
       - name: Test Go packages
+        env:
+          AMUX_INTEGRATION: '1'
         # Windows Git subprocess fixtures can exceed the default package timeout.
         run: go test ${{ runner.os == 'Windows' && '-p=1' || '' }} -count=1 -timeout 20m ./...
       - name: Check concurrent checkout and workflow operations
         if: runner.os == 'Linux'
+        env:
+          AMUX_INTEGRATION: '1'
         # The serial SQLite storage suite can exceed 30 minutes under race instrumentation.
         run: go test -race -timeout 45m ./identity/project ./worktrees ./tasks/schedule ./tasks/submission ./worker ./storage
       - name: Verify static server image and native parser

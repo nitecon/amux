@@ -25,6 +25,7 @@ import (
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
 	client "github.com/nitecon/amux/gateway/client"
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
 	"github.com/nitecon/amux/worker/identity/agent"
@@ -392,21 +393,34 @@ func TestToolsCommsUncertainWriteNeverRetries(t *testing.T) {
 
 func TestToolsDocumentVirtualAndPhysicalCheckoutSelection(t *testing.T) {
 	home, main, task := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "task")
+	const repository = "https://github.com/example/virtual"
+	const initial = "fixture"
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "missing"))
-	toolsMigrationGit(t, main, "init", "-q")
-	toolsMigrationGit(t, main, "config", "user.name", "Fixture")
-	toolsMigrationGit(t, main, "config", "user.email", "fixture@example.invalid")
-	toolsMigrationGit(t, main, "remote", "add", "origin", "https://github.com/example/virtual")
-	if err := os.WriteFile(filepath.Join(main, "initial.txt"), []byte("fixture"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(main, "initial.txt"), []byte(initial), 0600); err != nil {
 		t.Fatal(err)
 	}
-	toolsMigrationGit(t, main, "add", "initial.txt")
-	toolsMigrationGit(t, main, "commit", "-qm", "fixture")
-	toolsMigrationGit(t, main, "worktree", "add", "-qb", "task", task)
+	var checkout tools.CheckoutTools
+	if os.Getenv("AMUX_INTEGRATION") == "1" {
+		toolsMigrationGit(t, main, "init", "-q")
+		toolsMigrationGit(t, main, "config", "user.name", "Fixture")
+		toolsMigrationGit(t, main, "config", "user.email", "fixture@example.invalid")
+		toolsMigrationGit(t, main, "remote", "add", "origin", repository)
+		toolsMigrationGit(t, main, "add", "initial.txt")
+		toolsMigrationGit(t, main, "commit", "-qm", "fixture")
+		toolsMigrationGit(t, main, "worktree", "add", "-qb", "task", task)
+	} else {
+		if err := os.Mkdir(task, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(task, "initial.txt"), []byte(initial), 0600); err != nil {
+			t.Fatal(err)
+		}
+		checkout = fixtureCommandCheckout(t, repository, map[string]string{"initial.txt": initial}, main, task)
+	}
 	write := func(dir, name, title, body string) {
 		t.Helper()
 		target := filepath.Join(dir, ".agents", "knowledge")
@@ -427,7 +441,7 @@ func TestToolsDocumentVirtualAndPhysicalCheckoutSelection(t *testing.T) {
 	}
 	run := func(dir string, args ...string) (string, error) {
 		t.Helper()
-		out, _, err := runTextCommand(t, append([]string{"tools", "--directory", dir}, args...), "")
+		out, _, err := runTextCommandWithCheckout(t, append([]string{"tools", "--directory", dir}, args...), "", checkout)
 		return out, err
 	}
 	// A real path wins even with --project and no gateway configuration.
@@ -485,7 +499,7 @@ func TestToolsDocumentVirtualAndPhysicalCheckoutSelection(t *testing.T) {
 			t.Fatalf("accepted %v: %q", tc.args, out)
 		}
 	}
-	command := newCommand()
+	command := newCommandWithCheckout(checkout)
 	var output bytes.Buffer
 	command.Writer = &output
 	ctx, cancel := context.WithCancel(t.Context())
@@ -577,9 +591,6 @@ func TestToolsDocumentReferenceParity(t *testing.T) {
 }
 
 func TestToolsCodeGraphCommands(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git unavailable")
-	}
 	ctx := context.Background()
 	dir := t.TempDir()
 	git := func(args ...string) {
@@ -591,19 +602,26 @@ func TestToolsCodeGraphCommands(t *testing.T) {
 			t.Fatalf("git %v: %s %v", args, out, err)
 		}
 	}
-	git("init", "-q")
-	git("remote", "add", "origin", "https://github.com/example/demo")
-	for name, body := range map[string]string{
+	const origin = "https://github.com/example/demo"
+	files := map[string]string{
 		"main.go":    "package demo\nimport \"./helper\"\nfunc Foo() { Bar(); Missing() }\n",
 		"helper.go":  "package demo\nfunc Bar() {}\n",
 		"service.ts": "interface ITask {}\nclass Worker implements ITask {}\n",
-	} {
+	}
+	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	git("add", ".")
-	git("commit", "-qm", "fixture")
+	var checkout tools.CheckoutTools
+	if os.Getenv("AMUX_INTEGRATION") == "1" {
+		git("init", "-q")
+		git("remote", "add", "origin", origin)
+		git("add", ".")
+		git("commit", "-qm", "fixture")
+	} else {
+		checkout = fixtureCommandCheckout(t, origin, files, dir)
+	}
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -646,7 +664,7 @@ func TestToolsCodeGraphCommands(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			command := newCommand()
+			command := newCommandWithCheckout(checkout)
 			var out bytes.Buffer
 			command.Writer = &out
 			command.ErrWriter = &bytes.Buffer{}
@@ -702,10 +720,6 @@ func TestToolsKnowledgeImportedAndAuthoredCLI(t *testing.T) {
 	t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(root, "no-git-config"))
-	toolsMigrationGit(t, repo, "init", "-q")
-	toolsMigrationGit(t, repo, "config", "user.name", "Fixture")
-	toolsMigrationGit(t, repo, "config", "user.email", "fixture@example.invalid")
-	toolsMigrationGit(t, repo, "remote", "add", "origin", "https://github.com/example/fixture")
 	if err := os.MkdirAll(filepath.Join(repo, ".agents/knowledge"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -715,57 +729,79 @@ func TestToolsKnowledgeImportedAndAuthoredCLI(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, ".agents/knowledge/b.md"), []byte("---\ntype: Service\ntitle: Beta service\n---\n# Beta service\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	toolsMigrationGit(t, repo, "add", ".")
-	toolsMigrationGit(t, repo, "commit", "-qm", "fixture")
-	path := migrationToolsSource(t, filepath.Join(root, "source.sqlite"))
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`UPDATE resources SET external_id='source-id',title='Imported service',kind='Service',origin_id='bundle' WHERE id=1; INSERT INTO edges(id,src_resource_id,dst_ref,relation,confidence,extractor,source_resource_id,source_version_id,content_hash) VALUES(21,1,'https://example.invalid/opaque','cites','extracted','okf/0.2',1,102,'edge-hash')`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	source, err := tools.ReadKnowledgeSource(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = tools.ImportKnowledgeGit(t.Context(), source, tools.KnowledgeGitImport{SourceNamespace: "agent-tools", SourceProject: "source-project", DestinationProject: "target", Checkout: repo, Directory: "knowledge/import"}); err != nil {
-		t.Fatal(err)
+	const origin = "https://github.com/example/fixture"
+	integration := os.Getenv("AMUX_INTEGRATION") == "1"
+	var checkout tools.CheckoutTools
+	if integration {
+		toolsMigrationGit(t, repo, "init", "-q")
+		toolsMigrationGit(t, repo, "config", "user.name", "Fixture")
+		toolsMigrationGit(t, repo, "config", "user.email", "fixture@example.invalid")
+		toolsMigrationGit(t, repo, "remote", "add", "origin", origin)
+		toolsMigrationGit(t, repo, "add", ".")
+		toolsMigrationGit(t, repo, "commit", "-qm", "fixture")
+	} else {
+		staged := map[string]string{}
+		for _, name := range []string{".agents/knowledge/a.md", ".agents/knowledge/b.md"} {
+			data, err := os.ReadFile(filepath.Join(repo, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			staged[name] = string(data)
+		}
+		checkout = fixtureCommandCheckout(t, origin, staged, repo)
 	}
 	run := func(args ...string) (string, error) {
 		t.Helper()
-		out, _, err := runTextCommand(t, append([]string{"tools", "--directory", repo, "knowledge"}, args...), "")
+		out, _, err := runTextCommandWithCheckout(t, append([]string{"tools", "--directory", repo, "knowledge"}, args...), "", checkout)
 		return out, err
 	}
 	uri := "okf://source-project/guide"
-	out, err := run("--project", "target", "--import-directory", "knowledge/import", "get", uri)
-	if err != nil || !strings.Contains(out, "uri: "+uri) || !strings.Contains(out, "current private body") {
-		t.Fatalf("import get=%q %v", out, err)
-	}
-	out, err = run("--import-directory", "knowledge/import", "get", uri)
-	if err != nil || !strings.Contains(out, "uri: "+uri) || !strings.Contains(out, "current private body") {
-		t.Fatalf("local import get=%q %v", out, err)
-	}
-	out, err = run("--project", "target", "--import-directory", "knowledge/import", "graph", uri)
-	if err != nil || !strings.Contains(out, "cites "+uri+" -> ?https://example.invalid/opaque") {
-		t.Fatalf("import graph=%q %v", out, err)
-	}
-	out, err = run("--project", "target", "--import-directory", "knowledge/import", "graph", "--depth", "0", uri)
-	if err != nil || !strings.Contains(out, "No matching relationships") {
-		t.Fatalf("zero-depth graph=%q %v", out, err)
-	}
-	for _, args := range [][]string{{"--project", "wrong", "--import-directory", "knowledge/import", "get", uri}, {"--project", "target", "--import-directory", "knowledge/import", "get", "missing"}, {"--project", "target", "--import-directory", "../escape", "get", uri}, {"--project", "", "--import-directory", "knowledge/import", "get", uri}} {
-		if out, err := run(args...); err == nil {
-			t.Fatalf("accepted %v: %q", args, out)
+	if integration {
+		path := migrationToolsSource(t, filepath.Join(root, "source.sqlite"))
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	for _, args := range [][]string{{"--project", "target", "--import-directory", "knowledge/import", "graph", "--direction", "bad", uri}, {"--project", "target", "--import-directory", "knowledge/import", "graph", "--depth", "-1", uri}, {"--project", "target", "--import-directory", "knowledge/import", "get"}} {
-		if out, err := run(args...); err == nil {
-			t.Fatalf("accepted invalid args %v: %q", args, out)
+		_, err = db.Exec(`UPDATE resources SET external_id='source-id',title='Imported service',kind='Service',origin_id='bundle' WHERE id=1; INSERT INTO edges(id,src_resource_id,dst_ref,relation,confidence,extractor,source_resource_id,source_version_id,content_hash) VALUES(21,1,'https://example.invalid/opaque','cites','extracted','okf/0.2',1,102,'edge-hash')`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		source, err := tools.ReadKnowledgeSource(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = tools.ImportKnowledgeGit(t.Context(), source, tools.KnowledgeGitImport{SourceNamespace: "agent-tools", SourceProject: "source-project", DestinationProject: "target", Checkout: repo, Directory: "knowledge/import"}); err != nil {
+			t.Fatal(err)
+		}
+
+		out, err := run("--project", "target", "--import-directory", "knowledge/import", "get", uri)
+		if err != nil || !strings.Contains(out, "uri: "+uri) || !strings.Contains(out, "current private body") {
+			t.Fatalf("import get=%q %v", out, err)
+		}
+		out, err = run("--import-directory", "knowledge/import", "get", uri)
+		if err != nil || !strings.Contains(out, "uri: "+uri) || !strings.Contains(out, "current private body") {
+			t.Fatalf("local import get=%q %v", out, err)
+		}
+		out, err = run("--project", "target", "--import-directory", "knowledge/import", "graph", uri)
+		if err != nil || !strings.Contains(out, "cites "+uri+" -> ?https://example.invalid/opaque") {
+			t.Fatalf("import graph=%q %v", out, err)
+		}
+		out, err = run("--project", "target", "--import-directory", "knowledge/import", "graph", "--depth", "0", uri)
+		if err != nil || !strings.Contains(out, "No matching relationships") {
+			t.Fatalf("zero-depth graph=%q %v", out, err)
+		}
+		for _, args := range [][]string{{"--project", "wrong", "--import-directory", "knowledge/import", "get", uri}, {"--project", "target", "--import-directory", "knowledge/import", "get", "missing"}, {"--project", "target", "--import-directory", "../escape", "get", uri}, {"--project", "", "--import-directory", "knowledge/import", "get", uri}} {
+			if out, err := run(args...); err == nil {
+				t.Fatalf("accepted %v: %q", args, out)
+			}
+		}
+		for _, args := range [][]string{{"--project", "target", "--import-directory", "knowledge/import", "graph", "--direction", "bad", uri}, {"--project", "target", "--import-directory", "knowledge/import", "graph", "--depth", "-1", uri}, {"--project", "target", "--import-directory", "knowledge/import", "get"}} {
+			if out, err := run(args...); err == nil {
+				t.Fatalf("accepted invalid args %v: %q", args, out)
+			}
 		}
 	}
 	store, err := storage.Open(t.Context(), filepath.Join(root, "gateway.sqlite"))
@@ -788,13 +824,15 @@ func TestToolsKnowledgeImportedAndAuthoredCLI(t *testing.T) {
 	if err = config.SaveClient(filepath.Join(root, "home/.amux/config.yaml"), config.Client{GatewayEndpoint: host.URL, APIKeyEnv: "AMUX_KNOWLEDGE_TEST_KEY"}); err != nil {
 		t.Fatal(err)
 	}
-	out, err = run("--project", "target", "get", "Alpha service")
+	out, err := run("--project", "target", "get", "Alpha service")
 	if err != nil || !strings.Contains(out, "uri: okf://") || !strings.Contains(out, "Alpha service") {
 		t.Fatalf("authored get=%q %v", out, err)
 	}
-	out, err = run("--project", "target", "get", uri)
-	if err != nil || !strings.Contains(out, "current private body") {
-		t.Fatalf("composed imported get=%q %v", out, err)
+	if integration {
+		out, err = run("--project", "target", "get", uri)
+		if err != nil || !strings.Contains(out, "current private body") {
+			t.Fatalf("composed imported get=%q %v", out, err)
+		}
 	}
 	out, err = run("--project", "target", "graph", "Alpha service")
 	if err != nil || !strings.Contains(out, "links_to") || !strings.Contains(out, "b.md") {
@@ -862,6 +900,10 @@ func TestToolsLocalIndexAndSearchCLI(t *testing.T) {
 	if err = config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: host.URL, APIKeyEnv: "AMUX_LOCAL_INDEX_KEY"}); err != nil {
 		t.Fatal(err)
 	}
+	var checkout tools.CheckoutTools
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		checkout = fixtureCommandCheckout(t, "", nil)
+	}
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -875,20 +917,20 @@ func TestToolsLocalIndexAndSearchCLI(t *testing.T) {
 		{[]string{"tools", "--directory", root, "search", "--project", "local", "--type", "file", "local.go"}, "local.go"},
 		{[]string{"tools", "--directory", root, "symbol", "--project", "local", "LocalNeedle"}, "func LocalNeedle()"},
 	} {
-		out, stderr, err := runTextCommand(t, tc.args, "")
+		out, stderr, err := runTextCommandWithCheckout(t, tc.args, "", checkout)
 		if err != nil || stderr != "" || !strings.Contains(out, tc.want) {
 			t.Fatalf("%v stdout=%q stderr=%q err=%v", tc.args, out, stderr, err)
 		}
 	}
-	out, stderr, err := runTextCommand(t, []string{"tools", "--directory", root, "search", "--project", "local", "--kind", "struct", "LocalNeedle"}, "")
+	out, stderr, err := runTextCommandWithCheckout(t, []string{"tools", "--directory", root, "search", "--project", "local", "--kind", "struct", "LocalNeedle"}, "", checkout)
 	if err != nil || stderr != "" || out != "" {
 		t.Fatalf("wrong kind stdout=%q stderr=%q err=%v", out, stderr, err)
 	}
-	out, stderr, err = runTextCommand(t, []string{"tools", "--directory", root, "search", "--project", "local", "--type", "knowledge", `"unfinished`}, "")
+	out, stderr, err = runTextCommandWithCheckout(t, []string{"tools", "--directory", root, "search", "--project", "local", "--type", "knowledge", `"unfinished`}, "", checkout)
 	if err == nil {
 		t.Fatalf("invalid MATCH accepted: stdout=%q stderr=%q", out, stderr)
 	}
-	out, stderr, err = runTextCommand(t, []string{"tools", "--directory", root, "search", "--project", "local", "--type", "knowledge", "--limit", "0", "needle"}, "")
+	out, stderr, err = runTextCommandWithCheckout(t, []string{"tools", "--directory", root, "search", "--project", "local", "--type", "knowledge", "--limit", "0", "needle"}, "", checkout)
 	if err != nil || stderr != "" || out != "" {
 		t.Fatalf("zero knowledge limit stdout=%q stderr=%q err=%v", out, stderr, err)
 	}
@@ -907,17 +949,27 @@ func TestToolsLocalCLIWithoutGatewayOrHelpers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	toolsMigrationGit(t, root, "init", "-q")
-	toolsMigrationGit(t, root, "config", "user.name", "Fixture")
-	toolsMigrationGit(t, root, "config", "user.email", "fixture@example.invalid")
-	toolsMigrationGit(t, root, "remote", "add", "origin", "https://github.com/example/demo")
-	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package demo\nfunc Foo() { Bar() }\nfunc Bar() {}\n"), 0600); err != nil {
+	const origin = "https://github.com/example/demo"
+	const initial = "package demo\nfunc Foo() { Bar() }\nfunc Bar() {}\n"
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte(initial), 0600); err != nil {
 		t.Fatal(err)
 	}
-	toolsMigrationGit(t, root, "add", "main.go")
-	toolsMigrationGit(t, root, "commit", "-qm", "fixture")
 	other := filepath.Join(t.TempDir(), "other")
-	toolsMigrationGit(t, root, "worktree", "add", "-q", "-b", "other", other)
+	var checkout tools.CheckoutTools
+	if os.Getenv("AMUX_INTEGRATION") == "1" {
+		toolsMigrationGit(t, root, "init", "-q")
+		toolsMigrationGit(t, root, "config", "user.name", "Fixture")
+		toolsMigrationGit(t, root, "config", "user.email", "fixture@example.invalid")
+		toolsMigrationGit(t, root, "remote", "add", "origin", origin)
+		toolsMigrationGit(t, root, "add", "main.go")
+		toolsMigrationGit(t, root, "commit", "-qm", "fixture")
+		toolsMigrationGit(t, root, "worktree", "add", "-q", "-b", "other", other)
+	} else {
+		if err := os.Mkdir(other, 0700); err != nil {
+			t.Fatal(err)
+		}
+		checkout = fixtureCommandCheckout(t, origin, map[string]string{"main.go": initial}, root, other)
+	}
 	for _, tc := range []struct{ dir, title string }{{root, "Primary Guide"}, {other, "Other Guide"}} {
 		dir := filepath.Join(tc.dir, ".agents/knowledge")
 		if err := os.MkdirAll(dir, 0700); err != nil {
@@ -932,7 +984,7 @@ func TestToolsLocalCLIWithoutGatewayOrHelpers(t *testing.T) {
 	}
 	run := func(dir string, args ...string) (string, error) {
 		t.Helper()
-		out, _, err := runTextCommand(t, append([]string{"tools", "--directory", dir}, args...), "")
+		out, _, err := runTextCommandWithCheckout(t, append([]string{"tools", "--directory", dir}, args...), "", checkout)
 		return out, err
 	}
 	for _, tc := range []struct {
@@ -1021,11 +1073,15 @@ func TestToolsLocalCLINoGitOrConfiguration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".agents/knowledge/local.md"), []byte("---\ntype: Guide\ntitle: Local manual\n---\n# Local manual\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	var checkout tools.CheckoutTools
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		checkout = fixtureCommandCheckout(t, "", nil)
+	}
 	for _, tc := range []struct {
 		args []string
 		want string
 	}{{[]string{"search", "LocalOnly"}, "LocalOnly"}, {[]string{"knowledge", "get", "Local manual"}, "Local manual"}, {[]string{"read", "Local manual"}, "# Local manual"}} {
-		out, _, err := runTextCommand(t, append([]string{"tools", "--directory", root}, tc.args...), "")
+		out, _, err := runTextCommandWithCheckout(t, append([]string{"tools", "--directory", root}, tc.args...), "", checkout)
 		if err != nil || !strings.Contains(out, tc.want) {
 			t.Fatalf("%v=%q err=%v", tc.args, out, err)
 		}
@@ -1060,7 +1116,11 @@ func TestToolsOKFExportCLIPrivateGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := []string{"tools", "--directory", root, "okf", "export", "--project", "local", "--destination", "export", "--with-index"}
-	out, stderr, err := runTextCommand(t, args, "")
+	var checkout tools.CheckoutTools
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		checkout = fixtureCommandCheckout(t, "", nil)
+	}
+	out, stderr, err := runTextCommandWithCheckout(t, args, "", checkout)
 	if err != nil || stderr != "" || !strings.Contains(out, "Exported 2 concepts") {
 		t.Fatalf("out=%q stderr=%q err=%v", out, stderr, err)
 	}
@@ -1098,15 +1158,31 @@ func TestToolsOKFImportCLIPrivateGateway(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("AMUX_IMPORT_KEY", "private-key")
-	toolsMigrationGit(t, root, "init", "-q")
-	toolsMigrationGit(t, root, "config", "user.name", "Fixture")
-	toolsMigrationGit(t, root, "config", "user.email", "fixture@example.invalid")
-	toolsMigrationGit(t, root, "remote", "add", "origin", "https://github.com/example/demo")
+	const origin = "https://github.com/example/demo"
 	if err := os.WriteFile(filepath.Join(root, "seed"), []byte("fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	toolsMigrationGit(t, root, "add", "seed")
-	toolsMigrationGit(t, root, "commit", "-qm", "fixture")
+	var checkout tools.CheckoutTools
+	if os.Getenv("AMUX_INTEGRATION") == "1" {
+		toolsMigrationGit(t, root, "init", "-q")
+		toolsMigrationGit(t, root, "config", "user.name", "Fixture")
+		toolsMigrationGit(t, root, "config", "user.email", "fixture@example.invalid")
+		toolsMigrationGit(t, root, "remote", "add", "origin", origin)
+		toolsMigrationGit(t, root, "add", "seed")
+		toolsMigrationGit(t, root, "commit", "-qm", "fixture")
+	} else {
+		checkout = fixtureCommandCheckout(t, origin, map[string]string{"seed": "fixture"}, root)
+		checkout.CheckIgnored = func(ctx context.Context, directory string, paths []string) error {
+			want, err := projectid.CanonicalDirectory(root)
+			if err != nil {
+				return err
+			}
+			if directory != want || !slices.Equal(paths, []string{filepath.Join(".agents", "knowledge", "guide.md")}) {
+				return fmt.Errorf("unexpected ignored-path check in %q: %q", directory, paths)
+			}
+			return ctx.Err()
+		}
+	}
 	document := "---\ntype: Guide\ntitle: Imported CLI\nx-exact: 9007199254740993\n---\n# Imported CLI\n"
 	if err := os.WriteFile(filepath.Join(source, "guide.md"), []byte(document), 0600); err != nil {
 		t.Fatal(err)
@@ -1137,7 +1213,7 @@ func TestToolsOKFImportCLIPrivateGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := []string{"tools", "--directory", root, "okf", "import", "--project", "demo", source}
-	out, stderr, err := runTextCommand(t, args, "")
+	out, stderr, err := runTextCommandWithCheckout(t, args, "", checkout)
 	if err != nil || stderr != "" || !strings.Contains(out, "okf://github.com/example/demo/.agents/knowledge/guide.md") || mutations.Load() != 0 {
 		t.Fatalf("preview=%q stderr=%q err=%v writes=%d", out, stderr, err, mutations.Load())
 	}
@@ -1145,7 +1221,7 @@ func TestToolsOKFImportCLIPrivateGateway(t *testing.T) {
 		t.Fatalf("preview created files: %v", err)
 	}
 	args = append(args, "--apply")
-	out, stderr, err = runTextCommand(t, args, "")
+	out, stderr, err = runTextCommandWithCheckout(t, args, "", checkout)
 	if err != nil || stderr != "" || !strings.Contains(out, "Imported 1 concepts") || mutations.Load() != 0 {
 		t.Fatalf("apply=%q stderr=%q err=%v writes=%d", out, stderr, err, mutations.Load())
 	}
@@ -1913,9 +1989,91 @@ func TestToolsSyncAllRelativeDirectoryPullsToSelectedCheckout(t *testing.T) {
 	}
 }
 
+type commandCheckoutGit struct {
+	roots  map[string]bool
+	origin string
+	staged map[string]string
+}
+
+func fixtureCommandCheckout(t *testing.T, origin string, staged map[string]string, roots ...string) tools.CheckoutTools {
+	t.Helper()
+	git := commandCheckoutGit{origin: origin, staged: staged, roots: make(map[string]bool)}
+	for _, path := range roots {
+		root, err := projectid.CanonicalDirectory(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		git.roots[root] = true
+	}
+	return tools.CheckoutTools{Git: git}
+}
+
+func (git commandCheckoutGit) Resolve(ctx context.Context, directory string) (projectid.Identity, error) {
+	if err := ctx.Err(); err != nil {
+		return projectid.Identity{}, err
+	}
+	root, err := projectid.CanonicalDirectory(directory)
+	if err != nil {
+		return projectid.Identity{}, err
+	}
+	if !git.roots[root] {
+		return projectid.Identity{}, fmt.Errorf("no Git fixture at %q", directory)
+	}
+	return projectid.FromParts(root, git.origin)
+}
+
+func (git commandCheckoutGit) Observe(ctx context.Context, directory string, args ...string) (string, error) {
+	if _, err := git.Resolve(ctx, directory); err != nil {
+		return "", err
+	}
+	switch strings.Join(args, " ") {
+	case "remote get-url origin":
+		return git.origin + "\n", nil
+	case "rev-parse HEAD":
+		return strings.Repeat("a", 40) + "\n", nil
+	default:
+		return "", fmt.Errorf("unexpected Git observation %q", args)
+	}
+}
+
+func (git commandCheckoutGit) ReadIndex(ctx context.Context, directory string, args ...string) ([]byte, error) {
+	if len(git.roots) == 0 && slices.Equal(args, []string{"ls-files", "-z", "--cached", "--", "."}) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, &exec.ExitError{Stderr: []byte("fatal: not a git repository")}
+	}
+	if _, err := git.Resolve(ctx, directory); err != nil {
+		return nil, err
+	}
+	if slices.Equal(args, []string{"ls-files", "-z", "--cached", "--", "."}) {
+		names := make([]string, 0, len(git.staged))
+		for name := range git.staged {
+			names = append(names, name+"\x00")
+		}
+		slices.Sort(names)
+		return []byte(strings.Join(names, "")), nil
+	}
+	if len(args) == 2 && args[0] == "show" {
+		for _, prefix := range []string{":./", "HEAD:./"} {
+			if name, ok := strings.CutPrefix(args[1], prefix); ok {
+				if body, ok := git.staged[name]; ok {
+					return []byte(body), nil
+				}
+			}
+		}
+	}
+	return nil, fmt.Errorf("unexpected Git index read %q", args)
+}
+
 func runTextCommand(t *testing.T, args []string, stdin string) (string, string, error) {
 	t.Helper()
-	command := newCommand()
+	return runTextCommandWithCheckout(t, args, stdin, tools.CheckoutTools{})
+}
+
+func runTextCommandWithCheckout(t *testing.T, args []string, stdin string, checkout tools.CheckoutTools) (string, string, error) {
+	t.Helper()
+	command := newCommandWithCheckout(checkout)
 	var stdout, stderr bytes.Buffer
 	command.Writer = &stdout
 	command.ErrWriter = &stderr

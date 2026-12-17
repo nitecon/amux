@@ -3,16 +3,43 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	projectid "github.com/nitecon/amux/identity/project"
 )
 
+var emptyStoreSnapshot = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "amux-empty-store-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "amux.db")
+	store, err := Open(context.Background(), path)
+	if err != nil {
+		return nil, err
+	}
+	if err := store.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+})
+
 func testStore(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "amux.db"))
+	snapshot, err := emptyStoreSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "amux.db")
+	if err := os.WriteFile(path, snapshot, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}

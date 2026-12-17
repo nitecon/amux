@@ -96,7 +96,7 @@ func TestSubmissionRootKeepsExplicitRepositorySubdirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, identity, err := canonicalSubmissionRoot(context.Background(), requested)
+	root, identity, err := canonicalSubmissionRoot(context.Background(), requested, projectid.Resolve)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestSubmissionRootKeepsExplicitRepositorySubdirectory(t *testing.T) {
 func TestAdhocProjectAcceptsLocalBareCheckoutRemote(t *testing.T) {
 	repo := t.TempDir()
 	gitFixture(t, repo, "remote", filepath.Join(t.TempDir(), "local-bare.git"))
-	_, identity, err := canonicalSubmissionRoot(context.Background(), repo)
+	_, identity, err := canonicalSubmissionRoot(context.Background(), repo, projectid.Resolve)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,12 +155,12 @@ func TestWorkSubmissionOwnerPreflightRunsBeforePathFileRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := t.TempDir()
-	gitFixture(t, repo, "origin", "https://github.com/team/demo.git")
+	resolve := fixtureSubmissionIdentity(t, repo, remote)
 	wrongOwner := owner
 	wrongOwner.InstanceID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-	_, err = SubmitTask(ctx, client, Input{
+	_, err = submitTask(ctx, client, Input{
 		Project: "demo", Root: repo, TaskID: task.ID, Message: "publish", PathsFile: filepath.Join(t.TempDir(), "must-not-be-read.json"), Origin: &wrongOwner,
-	}, filepath.Join(t.TempDir(), "preferences.json"))
+	}, filepath.Join(t.TempDir(), "preferences.json"), resolve)
 	if err == nil || !strings.Contains(err.Error(), "exact execution") || strings.Contains(err.Error(), "must-not-be-read") {
 		t.Fatalf("work submission did not reject ownership before reading paths: %v", err)
 	}
@@ -173,9 +173,9 @@ func TestWorkSubmissionOwnerPreflightRunsBeforePathFileRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	missingPaths := filepath.Join(t.TempDir(), "must-not-be-read.json")
-	_, err = SubmitTask(ctx, client, Input{
+	_, err = submitTask(ctx, client, Input{
 		Project: "demo", Root: repo, TaskID: task.ID, Message: "publish", PathsFile: missingPaths, Origin: &owner,
-	}, invalidPreferences)
+	}, invalidPreferences, resolve)
 	if err == nil || !strings.Contains(err.Error(), "mode cannot be null") || strings.Contains(err.Error(), missingPaths) {
 		t.Fatalf("invalid settings were not rejected before path/Git submission: %v", err)
 	}
@@ -221,14 +221,28 @@ func TestWorkSubmissionAllowsAnotherOwnedTaskInBoundConversationProject(t *testi
 		t.Fatal(err)
 	}
 	repo := t.TempDir()
-	gitFixture(t, repo, "origin", "https://github.com/team/demo.git")
+	resolve := fixtureSubmissionIdentity(t, repo, remote)
 	missingPaths := filepath.Join(t.TempDir(), "paths.json")
-	_, err = SubmitTask(ctx, client, Input{
+	_, err = submitTask(ctx, client, Input{
 		Project: "demo", ConversationID: conversation.ID, Root: repo, TaskID: ownedTask.ID,
 		Message: "submit owned task", PathsFile: missingPaths, Origin: &owner,
-	}, filepath.Join(t.TempDir(), "preferences.json"))
+	}, filepath.Join(t.TempDir(), "preferences.json"), resolve)
 	if err == nil || !strings.Contains(err.Error(), "cannot read path list") || strings.Contains(err.Error(), "bound conversation") {
 		t.Fatalf("same-project owned task was rejected by the conversation's different task binding: %v", err)
+	}
+}
+
+func fixtureSubmissionIdentity(t *testing.T, root, upstream string) resolveSubmissionIdentity {
+	t.Helper()
+	canonical, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(_ context.Context, directory string) (projectid.Identity, error) {
+		if directory != canonical {
+			t.Fatalf("resolved checkout = %q, want %q", directory, canonical)
+		}
+		return projectid.Identity{Directory: canonical, Upstream: upstream}, nil
 	}
 }
 
@@ -423,6 +437,7 @@ func (roundTrip roundTripFunc) RoundTrip(request *http.Request) (*http.Response,
 
 func gitFixture(t *testing.T, directory, name, remote string) {
 	t.Helper()
+	requireIntegration(t)
 	commands := [][]string{{"init", "-b", "main", directory}, {"-C", directory, "remote", "add", name, remote}}
 	for _, args := range commands {
 		command := exec.Command("git", args...)

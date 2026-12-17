@@ -295,6 +295,9 @@ func TestCompletedSourceRetiresBranchAfterVerifiedMerge(t *testing.T) {
 
 func managedFixture(t *testing.T, task string) (checkout, root, path string) {
 	t.Helper()
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		t.Skip("set AMUX_INTEGRATION=1 to exercise real Git cleanup")
+	}
 	base := t.TempDir()
 	remote := filepath.Join(base, "remote.git")
 	checkout = filepath.Join(base, "checkout")

@@ -25,6 +25,10 @@ type KnowledgeImportReceipt struct {
 // contributions. A failed batch can have an uncertain outcome; callers may
 // explicitly rerun the same import, whose contributions are idempotent.
 func ImportKnowledgeWithAccess(ctx context.Context, gateway KnowledgeImportGateway, source KnowledgeSource, options KnowledgeGitImport) (KnowledgeImportReceipt, error) {
+	return importKnowledgeWithAccess(ctx, gateway, source, options, nativeKnowledgeImportRepository{})
+}
+
+func importKnowledgeWithAccess(ctx context.Context, gateway KnowledgeImportGateway, source KnowledgeSource, options KnowledgeGitImport, git knowledgeImportRepository) (KnowledgeImportReceipt, error) {
 	var receipt KnowledgeImportReceipt
 	if gateway == nil {
 		return receipt, fmt.Errorf("knowledge import requires a gateway")
@@ -45,7 +49,7 @@ func ImportKnowledgeWithAccess(ctx context.Context, gateway KnowledgeImportGatew
 	if matches != 1 {
 		return receipt, fmt.Errorf("destination project %q not found or ambiguous", options.DestinationProject)
 	}
-	if err := ImportKnowledgeGit(ctx, source, options); err != nil {
+	if err := importKnowledgeGit(ctx, source, options, git); err != nil {
 		return receipt, err
 	}
 	receipt.FilesImported = true

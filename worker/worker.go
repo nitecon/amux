@@ -45,8 +45,10 @@ type Config struct {
 	RunID             string
 	Open              Open
 	followUp          bool
+	followUpDeadline  <-chan time.Time
 	takeover          func(context.Context, *storage.WorkerRun, agent.Origin) (*storage.WorkerRun, error)
 	checkoutReserved  *os.File
+	handoffCheckout   *handoffCheckoutReader
 	AdvertisePresence bool
 }
 
@@ -541,9 +543,12 @@ func Run(parent context.Context, config Config) (runErr error) {
 	}
 	var followUpDeadline <-chan time.Time
 	if config.followUp {
-		timer := time.NewTimer(30 * time.Second)
-		defer timer.Stop()
-		followUpDeadline = timer.C
+		followUpDeadline = config.followUpDeadline
+		if followUpDeadline == nil {
+			timer := time.NewTimer(30 * time.Second)
+			defer timer.Stop()
+			followUpDeadline = timer.C
+		}
 	}
 	turns := make(chan turnResult, 1)
 	activeID := ""

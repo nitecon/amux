@@ -131,10 +131,50 @@ func checkKnowledgeGitIgnore(ctx context.Context, command *exec.Cmd, paths []str
 	return nil
 }
 
+type knowledgeImportRepository interface {
+	run(context.Context, string, ...string) ([]byte, error)
+	checkDestination(context.Context, string, string) error
+	checkPaths(context.Context, string, []string) error
+}
+
+type nativeKnowledgeImportRepository struct{}
+
+func (nativeKnowledgeImportRepository) run(ctx context.Context, checkout string, args ...string) ([]byte, error) {
+	command := exec.CommandContext(ctx, "git", append([]string{"-C", checkout}, args...)...)
+	command.Env = gitLiteralPathspecEnv()
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return output, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(output)))
+	}
+	return output, nil
+}
+
+func (nativeKnowledgeImportRepository) checkDestination(ctx context.Context, checkout, manifest string) error {
+	check := exec.CommandContext(ctx, "git", "-C", checkout, "check-ignore", "-q", "--", manifest)
+	if err := check.Run(); err == nil {
+		return errors.New("knowledge destination is Git-ignored")
+	} else {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return fmt.Errorf("check Git ignore: %w", err)
+		}
+	}
+	return nil
+}
+
+func (nativeKnowledgeImportRepository) checkPaths(ctx context.Context, checkout string, paths []string) error {
+	command := exec.CommandContext(ctx, "git", "-C", checkout, "check-ignore", "--no-index", "-q", "--stdin", "-z")
+	return checkKnowledgeGitIgnore(ctx, command, paths)
+}
+
 // ImportKnowledgeGit replays a selected source project's versions as commits.
 // It never pushes, resets or overwrites a dirty or mismatching checkout. An
 // interrupted committed import resumes only after its exact files are verified.
 func ImportKnowledgeGit(ctx context.Context, source KnowledgeSource, options KnowledgeGitImport) error {
+	return importKnowledgeGit(ctx, source, options, nativeKnowledgeImportRepository{})
+}
+
+func importKnowledgeGit(ctx context.Context, source KnowledgeSource, options KnowledgeGitImport, git knowledgeImportRepository) error {
 	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"} {
 		if os.Getenv(name) != "" {
 			return fmt.Errorf("%s must be unset for an explicit checkout import", name)
@@ -153,13 +193,7 @@ func ImportKnowledgeGit(ctx context.Context, source KnowledgeSource, options Kno
 		return err
 	}
 	run := func(args ...string) ([]byte, error) {
-		command := exec.CommandContext(ctx, "git", append([]string{"-C", checkout}, args...)...)
-		command.Env = gitLiteralPathspecEnv()
-		output, err := command.CombinedOutput()
-		if err != nil {
-			return output, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(output)))
-		}
-		return output, nil
+		return git.run(ctx, checkout, args...)
 	}
 	top, err := run("rev-parse", "--show-toplevel")
 	if err != nil {
@@ -204,14 +238,8 @@ func ImportKnowledgeGit(ctx context.Context, source KnowledgeSource, options Kno
 			return errors.New("knowledge destination contains a symlink or non-directory")
 		}
 	}
-	check := exec.CommandContext(ctx, "git", "-C", checkout, "check-ignore", "-q", "--", filepath.Join(options.Directory, "manifest.json"))
-	if err := check.Run(); err == nil {
-		return errors.New("knowledge destination is Git-ignored")
-	} else {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-			return fmt.Errorf("check Git ignore: %w", err)
-		}
+	if err := git.checkDestination(ctx, checkout, filepath.Join(options.Directory, "manifest.json")); err != nil {
+		return err
 	}
 	excluded := map[string]int{"derived_code": 0, "local_derived": 0, "external_reference": 0}
 	files, steps, err := knowledgeGitPlan(source, options.SourceProject, excluded)
@@ -224,8 +252,7 @@ func ImportKnowledgeGit(ctx context.Context, source KnowledgeSource, options Kno
 			ignorePaths = append(ignorePaths, filepath.Join(options.Directory, name))
 		}
 	}
-	ignoreCheck := exec.CommandContext(ctx, "git", "-C", checkout, "check-ignore", "--no-index", "-q", "--stdin", "-z")
-	if err := checkKnowledgeGitIgnore(ctx, ignoreCheck, ignorePaths); err != nil {
+	if err := git.checkPaths(ctx, checkout, ignorePaths); err != nil {
 		return err
 	}
 	marker := knowledgeGitMarker{SourceNamespace: options.SourceNamespace, SourceProject: options.SourceProject, DestinationProject: options.DestinationProject, SourceSHA256: source.SHA256, Excluded: excluded, Total: len(steps) + 1}

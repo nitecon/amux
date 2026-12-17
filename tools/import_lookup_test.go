@@ -10,7 +10,7 @@ import (
 )
 
 func TestImportedKnowledgeReadsCurrentAndTraversesOpaqueEdges(t *testing.T) {
-	_, repo := importGitFixture(t)
+	repo, git := newFixtureImportCheckout(t)
 	path := knowledgeSourceFixture(t, 2, false)
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -35,7 +35,7 @@ func TestImportedKnowledgeReadsCurrentAndTraversesOpaqueEdges(t *testing.T) {
 	if err != nil || preview.Directory != "knowledge/import" {
 		t.Fatalf("portable directory preview=%+v %v", preview, err)
 	}
-	if err := ImportKnowledgeGit(t.Context(), source, opts); err != nil {
+	if err := importKnowledgeGit(t.Context(), source, opts, git); err != nil {
 		t.Fatal(err)
 	}
 	catalog, err := LoadImportedKnowledge(t.Context(), repo, opts.Directory, "target")

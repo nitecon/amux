@@ -42,12 +42,12 @@ func reconcileWorktrees(ctx context.Context, store *storage.Store, client *gatew
 }
 
 func startWorktreeReconciliation(ctx context.Context, store *storage.Store, client *gatewayclient.Client) func() {
-	return watchWorktreeReconciliation(ctx, client, func(ctx context.Context) error {
+	return watchWorktreeReconciliation(ctx, client, time.Second, func(ctx context.Context) error {
 		return reconcileWorktrees(ctx, store, client, storage.WorkerRun{})
 	})
 }
 
-func watchWorktreeReconciliation(parent context.Context, client *gatewayclient.Client, reconcile func(context.Context) error) func() {
+func watchWorktreeReconciliation(parent context.Context, client *gatewayclient.Client, reconnectDelay time.Duration, reconcile func(context.Context) error) func() {
 	ctx, cancel := context.WithCancel(parent)
 	wake := make(chan struct{}, 1)
 	watchDone := make(chan struct{})
@@ -65,7 +65,7 @@ func watchWorktreeReconciliation(parent context.Context, client *gatewayclient.C
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(time.Second):
+			case <-time.After(reconnectDelay):
 			}
 		}
 	}()

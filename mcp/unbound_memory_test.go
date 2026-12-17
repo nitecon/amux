@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -18,6 +18,7 @@ import (
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/testfixture"
+	"github.com/nitecon/amux/tools"
 )
 
 func TestUnboundGlobalMemoryDoesNotRequireGit(t *testing.T) {
@@ -63,19 +64,13 @@ func TestUnboundGlobalMemoryDoesNotRequireGit(t *testing.T) {
 			name = "invalid_origin"
 		}
 		t.Run(name, func(t *testing.T) {
-			directory := t.TempDir()
+			directory, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixture := checkoutTestGit{}
 			if gitRepo {
-				if _, err := exec.LookPath("git"); err != nil {
-					t.Skip("git unavailable")
-				}
-				for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "/nonexistent/private-remote"}} {
-					cmd := exec.Command("git", args...)
-					cmd.Dir = directory
-					cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
-					if output, e := cmd.CombinedOutput(); e != nil {
-						t.Fatalf("git: %s %v", output, e)
-					}
-				}
+				fixture[directory] = &checkoutTestRepository{origin: "/nonexistent/private-remote"}
 			}
 			if err := os.MkdirAll(filepath.Join(directory, "knowledge", "import"), 0700); err != nil {
 				t.Fatal(err)
@@ -83,7 +78,7 @@ func TestUnboundGlobalMemoryDoesNotRequireGit(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(directory, "knowledge", "import", "manifest.json"), []byte(`{"destination_project":"foreign","source_project":"__global__"}`), 0600); err != nil {
 				t.Fatal(err)
 			}
-			session, sessionCtx := startUnboundFixture(t, directory)
+			session, sessionCtx := startUnboundFixtureWithGit(t, directory, fixture)
 			call := func(name string, args map[string]any, fail bool) string {
 				t.Helper()
 				r := unboundCall(t, sessionCtx, session, name, args)
@@ -136,7 +131,7 @@ func TestUnboundGlobalMemoryDoesNotRequireGit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(unauthorizedDir, "knowledge", "import", "manifest.json"), []byte(`{"destination_project":"foreign","source_project":"__global__"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	session, sessionCtx := startUnboundFixture(t, unauthorizedDir)
+	session, sessionCtx := startUnboundFixtureWithGit(t, unauthorizedDir, checkoutTestGit{})
 	for _, tc := range []struct {
 		name string
 		args map[string]any
@@ -150,10 +145,19 @@ func TestUnboundGlobalMemoryDoesNotRequireGit(t *testing.T) {
 
 func startUnboundFixture(t *testing.T, directory string) (*sdk.ClientSession, context.Context) {
 	t.Helper()
+	return startUnboundFixtureWithGit(t, directory, nil)
+}
+
+func startUnboundFixtureWithGit(t *testing.T, directory string, git checkoutTestGit) (*sdk.ClientSession, context.Context) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	sv, cl := sdk.NewInMemoryTransports()
 	done := make(chan error, 1)
-	go func() { done <- Start(ctx, sv, Binding{Directory: &directory}) }()
+	ops := tools.CheckoutTools{}
+	if git != nil {
+		ops.Git = git
+	}
+	go func() { done <- startWithCheckout(ctx, sv, Binding{Directory: &directory}, ops) }()
 	client := sdk.NewClient(&sdk.Implementation{Name: "unbound-fixture", Version: "1"}, nil)
 	session, err := client.Connect(ctx, cl, nil)
 	if err != nil {
@@ -192,7 +196,7 @@ func TestUnboundNativeCheckoutWithoutConfigurationOrHelpers(t *testing.T) {
 	for _, name := range []string{"agent-tools", "memory"} {
 		testfixture.CopyExecutable(t, exe, filepath.Join(helpers, bundledToolFileName(name)))
 	}
-	main, other := symbolMCPWorktrees(t)
+	main, other, git := checkoutTestWorktrees(t)
 	for _, fixture := range []struct{ root, title string }{{main, "Primary guide"}, {other, "Other guide"}} {
 		root := filepath.Join(fixture.root, ".agents/knowledge")
 		if err := os.MkdirAll(root, 0700); err != nil {
@@ -203,8 +207,8 @@ func TestUnboundNativeCheckoutWithoutConfigurationOrHelpers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a, ctx := startUnboundFixture(t, main)
-	b, otherCtx := startUnboundFixture(t, other)
+	a, ctx := startUnboundFixtureWithGit(t, main, git)
+	b, otherCtx := startUnboundFixtureWithGit(t, other, git)
 	checks := []struct {
 		name string
 		args map[string]any
@@ -261,20 +265,12 @@ func TestUnboundNativeCheckoutWithoutConfigurationOrHelpers(t *testing.T) {
 }
 func TestUnboundMemoryBindsUniqueCanonicalOrigin(t *testing.T) {
 	ctx := t.Context()
-	home, root := t.TempDir(), t.TempDir()
+	home := t.TempDir()
+	root, _, git := checkoutTestWorktrees(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("AMUX_UNBOUND_KEY", "secret")
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.CommandContext(ctx, "git", args...)
-		cmd.Dir = root
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %s %v", args, out, err)
-		}
-	}
-	git("init", "-q")
-	git("remote", "add", "origin", "https://github.com/example/unique.git")
+	git[root].origin = "https://github.com/example/unique.git"
 	if err := os.MkdirAll(filepath.Join(root, "knowledge/import"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +278,7 @@ func TestUnboundMemoryBindsUniqueCanonicalOrigin(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "knowledge/import/manifest.json"), []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
-	git("add", "knowledge/import/manifest.json")
+	git[root].staged["knowledge/import/manifest.json"] = []byte(manifest)
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -302,7 +298,7 @@ func TestUnboundMemoryBindsUniqueCanonicalOrigin(t *testing.T) {
 	if err := config.SaveClient(filepath.Join(home, ".amux/config.yaml"), config.Client{GatewayEndpoint: server.URL, APIKeyEnv: "AMUX_UNBOUND_KEY"}); err != nil {
 		t.Fatal(err)
 	}
-	session, callCtx := startUnboundFixture(t, root)
+	session, callCtx := startUnboundFixtureWithGit(t, root, git)
 	local := unboundCall(t, callCtx, session, "code_search", map[string]any{"query": "fixture", "type": "knowledge"})
 	if local.IsError {
 		t.Fatalf("local manifest=%s", codeSymbolText(t, local))
@@ -328,7 +324,7 @@ func TestUnboundMemoryBindsUniqueCanonicalOrigin(t *testing.T) {
 	if !ambiguous.IsError || !strings.Contains(codeSymbolText(t, ambiguous), "multiple gateway projects") {
 		t.Fatalf("ambiguity=%s err=%v", codeSymbolText(t, ambiguous), ambiguous.IsError)
 	}
-	git("remote", "set-url", "origin", "https://github.com/example/not-matched.git")
+	git[root].origin = "https://github.com/example/not-matched.git"
 	absent := unboundCall(t, callCtx, session, "memory_store", map[string]any{"content": "must not write"})
 	if !absent.IsError || !strings.Contains(codeSymbolText(t, absent), "no gateway project") {
 		t.Fatalf("missing=%s err=%v", codeSymbolText(t, absent), absent.IsError)
@@ -336,18 +332,12 @@ func TestUnboundMemoryBindsUniqueCanonicalOrigin(t *testing.T) {
 }
 
 func TestUnboundInitializationIgnoresUnavailableGateway(t *testing.T) {
-	home, root := t.TempDir(), t.TempDir()
+	home := t.TempDir()
+	root, _, git := checkoutTestWorktrees(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("AMUX_UNBOUND_KEY", "fixture")
-	git := exec.CommandContext(t.Context(), "git", "init", "-q", root)
-	if out, err := git.CombinedOutput(); err != nil {
-		t.Fatalf("git init: %s %v", out, err)
-	}
-	git = exec.CommandContext(t.Context(), "git", "-C", root, "remote", "add", "origin", "https://github.com/example/missing")
-	if out, err := git.CombinedOutput(); err != nil {
-		t.Fatalf("git remote: %s %v", out, err)
-	}
+	git[root].origin = "https://github.com/example/missing"
 	if err := os.WriteFile(filepath.Join(root, "local.go"), []byte("package fixture\nfunc LocalOnly() {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +347,7 @@ func TestUnboundInitializationIgnoresUnavailableGateway(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".amux/config.yaml"), []byte("invalid: ["), 0600); err != nil {
 		t.Fatal(err)
 	}
-	session, ctx := startUnboundFixture(t, root)
+	session, ctx := startUnboundFixtureWithGit(t, root, git)
 	result := unboundCall(t, ctx, session, "code_search", map[string]any{"query": "LocalOnly"})
 	if result.IsError || !strings.Contains(codeSymbolText(t, result), "LocalOnly") {
 		t.Fatalf("offline=%s err=%v", codeSymbolText(t, result), result.IsError)

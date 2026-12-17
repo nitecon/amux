@@ -3,19 +3,14 @@ package project
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 )
 
 func initCheckout(t *testing.T, directory string) {
 	t.Helper()
-	if err := os.MkdirAll(directory, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(directory, ".git"), 0o755); err != nil {
 		t.Fatal(err)
-	}
-	command := exec.Command("git", "-C", directory, "init", "--quiet")
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("initialize fixture checkout: %s: %v", output, err)
 	}
 }
 
@@ -28,22 +23,20 @@ func TestDiscoverLocalCheckoutsListsImmediateCheckoutsReadOnly(t *testing.T) {
 	initCheckout(t, zeta)
 	initCheckout(t, invalid)
 	initCheckout(t, filepath.Join(parent, "nested", "checkout"))
-	if output, err := exec.Command("git", "-C", alpha, "remote", "add", "origin", "https://github.com/example/alpha.git").CombinedOutput(); err != nil {
-		t.Fatalf("configure fixture origin: %s: %v", output, err)
+	git, observations := cloneFixture(t)
+	for path, origin := range map[string]string{alpha: "https://github.com/example/alpha.git", invalid: "file:///tmp/not-a-supported-origin", zeta: ""} {
+		directory, err := CanonicalDirectory(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		observations[directory] = cloneFixtureCheckout{origin: origin}
+		if err := os.WriteFile(filepath.Join(path, ".git", "config"), []byte(origin), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if output, err := exec.Command("git", "-C", invalid, "remote", "add", "origin", "file:///tmp/not-a-supported-origin").CombinedOutput(); err != nil {
-		t.Fatalf("configure invalid fixture origin: %s: %v", output, err)
-	}
-	alphaConfig, err := os.ReadFile(filepath.Join(alpha, ".git", "config"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	invalidConfig, err := os.ReadFile(filepath.Join(invalid, ".git", "config"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	checkouts := DiscoverLocalCheckouts(context.Background(), parent)
+	checkouts := discoverLocalCheckouts(context.Background(), parent, func(ctx context.Context, path string) (Identity, error) {
+		return resolve(ctx, path, git.observe)
+	})
 	if len(checkouts) != 3 {
 		t.Fatalf("discovered %d checkouts, want immediate alpha, unsupported origin, and zeta: %+v", len(checkouts), checkouts)
 	}
@@ -64,11 +57,11 @@ func TestDiscoverLocalCheckoutsListsImmediateCheckoutsReadOnly(t *testing.T) {
 		t.Fatalf("unsupported or absent origins should remain unbound: %+v", checkouts)
 	}
 	after, err := os.ReadFile(filepath.Join(alpha, ".git", "config"))
-	if err != nil || string(after) != string(alphaConfig) {
+	if err != nil || string(after) != "https://github.com/example/alpha.git" {
 		t.Fatalf("discovery modified alpha config: err=%v", err)
 	}
 	after, err = os.ReadFile(filepath.Join(invalid, ".git", "config"))
-	if err != nil || string(after) != string(invalidConfig) {
+	if err != nil || string(after) != "file:///tmp/not-a-supported-origin" {
 		t.Fatalf("discovery modified invalid-origin config: err=%v", err)
 	}
 }

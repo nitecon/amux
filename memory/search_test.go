@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,9 +62,36 @@ func (m *searchFixtureModel) Rerank(ctx context.Context, query string, texts []s
 	return scores, nil
 }
 
+var searchFixtureDB struct {
+	once sync.Once
+	data []byte
+	err  error
+}
+
 func searchFixtureStore(t *testing.T) *storage.Store {
 	t.Helper()
-	store, err := storage.Open(t.Context(), filepath.Join(t.TempDir(), "search.sqlite"))
+	searchFixtureDB.once.Do(func() {
+		path := filepath.Join(t.TempDir(), "search-template.sqlite")
+		store, err := storage.Open(t.Context(), path)
+		if err != nil {
+			searchFixtureDB.err = err
+			return
+		}
+		if err := store.Close(); err != nil {
+			searchFixtureDB.err = err
+			return
+		}
+		searchFixtureDB.data, searchFixtureDB.err = os.ReadFile(path)
+	})
+	if searchFixtureDB.err != nil {
+		t.Fatalf("initialize SQLite search fixture: %v", searchFixtureDB.err)
+	}
+	// Clone the closed database so every test has isolated SQLite state.
+	path := filepath.Join(t.TempDir(), "search.sqlite")
+	if err := os.WriteFile(path, searchFixtureDB.data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}

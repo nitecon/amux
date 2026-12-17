@@ -126,6 +126,8 @@ type Browser struct {
 	projectItems                                        []storage.ProjectOverview
 	checkoutItems                                       []storage.CheckoutOverview
 	localCheckouts                                      []projectid.LocalCheckout
+	discoverLocalCheckouts                              func(context.Context, string) []projectid.LocalCheckout
+	navigationRefreshWindow                             time.Duration
 	checkoutScan                                        uint64
 	projectsDirectoryEntry                              *widget.Entry
 	localCheckoutSummary                                *widget.Label
@@ -294,6 +296,8 @@ func NewBrowser(config BrowserConfig) (*Browser, error) {
 	b.configureGlobalNotifications(config.NotifyGlobal)
 	b.taskComposer = newTaskComposer(b)
 	b.worktreeStatus = newWorktreeStatusView(func() { b.refreshWorktreeStatus() })
+	b.discoverLocalCheckouts = projectid.DiscoverLocalCheckouts
+	b.navigationRefreshWindow = time.Second
 	if b.dispatch == nil {
 		b.dispatch = fyne.Do
 	}
@@ -1000,7 +1004,7 @@ func (b *Browser) Start(parent context.Context) {
 				b.dispatch(func() { b.setGatewayReconnecting(false) })
 				delay := 10 * time.Second
 				if !polling {
-					delay = browserRefreshCoalesceWindow
+					delay = b.navigationRefreshWindow
 				}
 				polling = true
 				timer := time.NewTimer(delay)
@@ -1036,8 +1040,6 @@ func (b *Browser) Start(parent context.Context) {
 	}()
 }
 
-const browserRefreshCoalesceWindow = time.Second
-
 func (b *Browser) runNavigationRefreshes(ctx context.Context) {
 	defer b.wg.Done()
 	var lastRefresh time.Time
@@ -1061,13 +1063,13 @@ func (b *Browser) runNavigationRefreshes(ctx context.Context) {
 			if !ok {
 				return
 			}
-			if lastRefresh.IsZero() || time.Since(lastRefresh) >= browserRefreshCoalesceWindow {
+			if lastRefresh.IsZero() || time.Since(lastRefresh) >= b.navigationRefreshWindow {
 				dispatchRefresh()
 				continue
 			}
 			pending = true
 			if timer == nil {
-				timer = time.NewTimer(time.Until(lastRefresh.Add(browserRefreshCoalesceWindow)))
+				timer = time.NewTimer(time.Until(lastRefresh.Add(b.navigationRefreshWindow)))
 				timerC = timer.C
 			}
 		case <-timerC:

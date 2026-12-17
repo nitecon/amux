@@ -157,14 +157,15 @@ func TestPinnedVirtualDocumentMCPFallback(t *testing.T) {
 }
 
 func TestVirtualDocumentMissingHelperAndExistingDirectory(t *testing.T) {
-	root, home, empty := t.TempDir(), t.TempDir(), t.TempDir()
-	if err := config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: "http://127.0.0.1:1", APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
 	if err := os.Mkdir(filepath.Join(root, "existing"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	session, ctx := connectCodeSymbolMCP(t, home, empty, root, false)
+	session, ctx := startUnboundFixtureWithGit(t, root, checkoutTestGit{root: &checkoutTestRepository{}})
 	defer session.Close()
 	call := func(ctx context.Context, name, path string) *sdk.CallToolResult {
 		t.Helper()

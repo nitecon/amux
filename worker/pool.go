@@ -30,7 +30,9 @@ type PoolConfig struct {
 	// PresenceChanged wakes local fleet chat allocation after a slot report is accepted.
 	PresenceChanged func()
 	// ClientRun identifies this worker engine lifetime across transport retries.
-	ClientRun string
+	ClientRun               string
+	resolvePresenceCheckout presenceCheckoutResolver
+	followUpDeadline        <-chan time.Time
 }
 
 var poolGuards sync.Map
@@ -126,7 +128,7 @@ func poolPresence(ctx context.Context, config PoolConfig, pool storage.WorkerPoo
 		report.ClientRun = &config.ClientRun
 	}
 	err = retry(ctx, func() error {
-		return registerAndReportPresence(ctx, config.Client, pool.Project, pool.Directory, current.Owner, hostname, current.Ordinal, report)
+		return registerAndReportPresence(ctx, config.Client, pool.Project, pool.Directory, current.Owner, hostname, current.Ordinal, report, config.resolvePresenceCheckout)
 	})
 	if err == nil && config.PresenceChanged != nil {
 		config.PresenceChanged()
@@ -283,7 +285,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		followUpDone = make(chan error, 1)
 		done := followUpDone
 		go func() {
-			done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true, takeover: takeover(true)})
+			done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true, followUpDeadline: config.followUpDeadline, takeover: takeover(true)})
 		}()
 		return nil
 	}

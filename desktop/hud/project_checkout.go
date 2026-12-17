@@ -167,6 +167,7 @@ func (b *Browser) scanProjectCheckouts() {
 		b.showLocalCheckouts(nil)
 		return
 	}
+	discover := b.discoverLocalCheckouts
 	b.launch(func(ctx context.Context) {
 		var found []projectid.LocalCheckout
 		var workspace control.Workspace
@@ -178,7 +179,7 @@ func (b *Browser) scanProjectCheckouts() {
 			}
 			found = workspace.LocalCheckouts
 		} else {
-			found = projectid.DiscoverLocalCheckouts(ctx, parent)
+			found = discover(ctx, parent)
 		}
 		b.dispatch(func() {
 			b.mu.Lock()

@@ -5,8 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -97,24 +95,23 @@ func TestPublishedTaskHandoffRoundTripWithLargeHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	origin, checkout := t.TempDir(), t.TempDir()
+	checkout, other := t.TempDir(), t.TempDir()
 	branch := "amux/" + task.ID
-	git := func(directory string, args ...string) string {
-		command := exec.CommandContext(ctx, "git", append([]string{"-C", directory}, args...)...)
-		data, err := command.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, data)
+	commit := strings.Repeat("a", 40)
+	publishedCommits := map[string]string{checkout: commit, other: commit}
+	checkoutErrors := make(map[string]error)
+	checkoutReads := make(map[string]int)
+	client.verifyPublishedCheckout = func(_ context.Context, directory, gotRepository, remote, gotBranch string) (string, error) {
+		if gotRepository != repository || remote != "origin" || gotBranch != branch {
+			t.Fatalf("checkout verification\n Recv: %q, %q, %q\n Want: %q, %q, %q", gotRepository, remote, gotBranch, repository, "origin", branch)
 		}
-		return strings.TrimSpace(string(data))
+		published, ok := publishedCommits[directory]
+		if !ok {
+			t.Fatalf("unexpected checkout verification directory %q", directory)
+		}
+		checkoutReads[directory]++
+		return published, checkoutErrors[directory]
 	}
-	git(origin, "init", "--bare", "--initial-branch=main")
-	git(checkout, "init", "--initial-branch=main")
-	git(checkout, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "https://"+repository)
-	git(checkout, "remote", "add", "origin", "https://"+repository)
-	git(checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "base")
-	git(checkout, "push", "origin", "main")
-	git(checkout, "checkout", "-b", branch)
-	git(checkout, "push", "--set-upstream", "origin", branch)
 	binding := storage.TaskCheckoutBinding{Repository: repository, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true}
 	if _, err := client.BindTaskCheckout(ctx, "portable", task.ID, binding, linux); err != nil {
 		t.Fatal(err)
@@ -155,21 +152,22 @@ func TestPublishedTaskHandoffRoundTripWithLargeHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	preview.Proof.Confirmed = true
-	dirty := filepath.Join(checkout, "unpublished")
-	if err := os.WriteFile(dirty, []byte("keep this work"), 0600); err != nil {
-		t.Fatal(err)
+	dirty := errors.New("checkout has pending changes")
+	checkoutErrors[checkout] = dirty
+	if _, err := client.ConfirmTaskHandoff(ctx, "portable", task.ID, checkout, *preview, linux); !errors.Is(err, dirty) {
+		t.Fatalf("dirty checkout confirmation\n Recv: %v\n Want: %v", err, dirty)
 	}
-	if _, err := client.ConfirmTaskHandoff(ctx, "portable", task.ID, checkout, *preview, linux); err == nil {
-		t.Fatal("dirty checkout transferred ownership")
+	delete(checkoutErrors, checkout)
+	publishedCommits[checkout] = strings.Repeat("b", 40)
+	if _, err := client.ConfirmTaskHandoff(ctx, "portable", task.ID, checkout, *preview, linux); err == nil || !strings.Contains(err.Error(), "request a fresh handoff preview") {
+		t.Fatalf("changed commit confirmation = %v, want fresh preview error", err)
 	}
-	if err := os.Remove(dirty); err != nil {
-		t.Fatal(err)
-	}
+	publishedCommits[checkout] = commit
 	if _, err := store.AddTaskComment(ctx, "portable", task.ID, "user", "user", "Revision changed.", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.ConfirmTaskHandoff(ctx, "portable", task.ID, checkout, *preview, linux); err == nil {
-		t.Fatal("superseded task revision transferred ownership")
+	if _, err := client.ConfirmTaskHandoff(ctx, "portable", task.ID, checkout, *preview, linux); err == nil || !strings.Contains(err.Error(), "request a fresh handoff preview") {
+		t.Fatalf("changed task revision confirmation = %v, want fresh preview error", err)
 	}
 	preview, err = client.PreviewTaskHandoff(ctx, "portable", task.ID, windows.SessionID, checkout, "Run on Windows.", linux)
 	if err != nil {
@@ -183,20 +181,19 @@ func TestPublishedTaskHandoffRoundTripWithLargeHistory(t *testing.T) {
 	if _, err := store.AppendConversationEvent(bearer, "portable", thread.ID, uuid.NewString(), original, &linux); !errors.Is(err, storage.ErrTaskOwnership) {
 		t.Fatalf("prior writer was not fenced: %v", err)
 	}
+	readsBeforeReplay := checkoutReads[checkout]
 	replay, err := client.ConfirmTaskHandoff(ctx, "portable", task.ID, checkout, *preview, linux)
 	if err != nil || replay.Handoff == nil || *replay.Handoff != *first.Handoff {
 		t.Fatalf("same handoff did not replay its receipt: %+v %v", replay, err)
+	}
+	if checkoutReads[checkout] != readsBeforeReplay {
+		t.Error("receipt replay rechecked the retired owner's checkout")
 	}
 	adopted, err := client.AdoptWorkerTask(ctx, "portable", task.ID, windows, nil)
 	if err != nil || adopted == nil || adopted.Conversation.ID != thread.ID {
 		t.Fatalf("Windows could not adopt existing task thread: %+v %v", adopted, err)
 	}
 
-	other := filepath.Join(t.TempDir(), "second-clone")
-	git(filepath.Dir(other), "clone", origin, other)
-	git(other, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "https://"+repository)
-	git(other, "remote", "set-url", "origin", "https://"+repository)
-	git(other, "checkout", "--track", "origin/"+branch)
 	linuxReturn := linux
 	linuxReturn.InstanceID = uuid.NewString()
 	if _, err := client.RegisterTarget(ctx, "portable", storage.TargetRegistration{Origin: linuxReturn, Generation: linuxReturn.InstanceID, CanonicalRemote: &repository}); err != nil {

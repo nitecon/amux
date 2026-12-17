@@ -21,6 +21,21 @@ type TaskHandoffRequest struct {
 	Proof  storage.TaskHandoffProof         `json:"proof"`
 }
 
+// WithPublishedCheckoutVerifier returns a client using the supplied local
+// checkout verifier for handoff previews and confirmations.
+func (c *Client) WithPublishedCheckoutVerifier(verify func(ctx context.Context, directory, repository, remote, branch string) (string, error)) *Client {
+	copy := *c
+	copy.verifyPublishedCheckout = verify
+	return &copy
+}
+
+func (c *Client) publishedTaskCommit(ctx context.Context, directory, repository, remote, branch string) (string, error) {
+	if c.verifyPublishedCheckout != nil {
+		return c.verifyPublishedCheckout(ctx, directory, repository, remote, branch)
+	}
+	return worktrees.New(directory).PublishedTaskCommit(ctx, repository, remote, branch)
+}
+
 func (c *Client) SetTaskCheckoutBlock(ctx context.Context, project, id string, actor agent.Origin, reason string) error {
 	path := taskPath(project) + "/" + url.PathEscape(id) + "/checkout-block"
 	return c.do(ctx, http.MethodPut, path, struct {
@@ -103,7 +118,7 @@ func (c *Client) PreviewTaskHandoff(ctx context.Context, project, id, recipient,
 		}
 		return nil, fmt.Errorf("recipient is unavailable, incompatible, or not registered for the project")
 	}
-	commit, err := worktrees.New(directory).PublishedTaskCommit(ctx, binding.Repository, binding.Remote, binding.Branch)
+	commit, err := c.publishedTaskCommit(ctx, directory, binding.Repository, binding.Remote, binding.Branch)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +143,7 @@ func (c *Client) ConfirmTaskHandoff(ctx context.Context, project, id, directory 
 		return nil, err
 	}
 	if task.OwnerOrigin != nil && *task.OwnerOrigin == actor {
-		commit, err := worktrees.New(directory).PublishedTaskCommit(ctx, request.Proof.Repository, request.Proof.Remote, request.Proof.Branch)
+		commit, err := c.publishedTaskCommit(ctx, directory, request.Proof.Repository, request.Proof.Remote, request.Proof.Branch)
 		if err != nil {
 			return nil, err
 		}

@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nitecon/amux/config"
@@ -41,8 +40,14 @@ func TestPackagingRequiresLatestMatchingPush(t *testing.T) {
 				record("3", "pull_request", branch, workflow, "completed", "success") + "," +
 				record("4", "push", "main", workflow, "completed", "success") + "," +
 				record("5", "push", branch, "other.yml", "completed", "success") + "]}"
-			testfixture.InstallGH(t, "nitecon/amux", pages, "repos/nitecon/amux/actions/runs?head_sha="+reportCITestSHA+"&per_page=100")
-			err := requireSuccessfulPackaging(context.Background(), t.TempDir(), reportCITestSHA, branch)
+			root := t.TempDir()
+			load := loadCIRuns(func(_ context.Context, directory, repository, sha string) ([]CIRun, error) {
+				if directory != root || repository != "nitecon/amux" || sha != reportCITestSHA {
+					t.Fatalf("unexpected Actions lookup: %q, %q, %q", directory, repository, sha)
+				}
+				return decodeCIRuns(strings.NewReader(pages), sha)
+			})
+			err := load.requireSuccessfulPackaging(t.Context(), root, reportCITestSHA, branch)
 			if (err == nil) != tc.success || errors.Is(err, errPackagingPending) != tc.pending {
 				t.Fatalf("unexpected packaging result: %v", err)
 			}
@@ -52,10 +57,13 @@ func TestPackagingRequiresLatestMatchingPush(t *testing.T) {
 
 func TestPackagingAbsentRunExplainsResubmit(t *testing.T) {
 	const branch = "amux/test"
-	testfixture.InstallGH(t, "nitecon/amux", `{"workflow_runs":[]}`, packagingEndpoint(reportCITestSHA))
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	err := requireSuccessfulPackaging(ctx, t.TempDir(), reportCITestSHA, branch)
+	load := loadCIRuns(func(context.Context, string, string, string) ([]CIRun, error) {
+		cancel()
+		return nil, errNoCIRuns
+	})
+	err := load.requireSuccessfulPackaging(ctx, t.TempDir(), reportCITestSHA, branch)
 	if err == nil || !strings.Contains(err.Error(), "merge the current main into the task branch and resubmit") || !strings.Contains(err.Error(), branch) {
 		t.Fatalf("absent run error = %v", err)
 	}
@@ -102,6 +110,7 @@ func TestPackagingIntegrationCandidate(t *testing.T) {
 // Exercise the deployed stdio entry point, task comment and review transition
 // against a disposable gateway. Git pushes are confined to the fixture mirror.
 func TestBinarySubmissionRecordsPackaging(t *testing.T) {
+	requireIntegration(t)
 	binary := filepath.Join(t.TempDir(), "amux.exe")
 	if output, err := exec.Command("go", "build", "-o", binary, "github.com/nitecon/amux/cmd").CombinedOutput(); err != nil {
 		t.Fatalf("build amux: %v: %s", err, output)

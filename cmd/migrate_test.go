@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -22,6 +23,8 @@ import (
 	client "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/tools"
+	"github.com/urfave/cli/v3"
 )
 
 func TestMigrateArgumentsFailBeforeGatewayOrDesktop(t *testing.T) {
@@ -344,6 +347,9 @@ func migrationCLIFixture(t *testing.T, root string) (sourcePath, mappingPath, pr
 }
 
 func TestToolsMigrationCLIReviewApplyRetryAndDirtyRefusal(t *testing.T) {
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		t.Skip("set AMUX_INTEGRATION=1 to exercise real checkout history and retry")
+	}
 	root := t.TempDir()
 	source := migrationToolsSource(t, filepath.Join(root, "knowledge-v2.sqlite"))
 	before, err := os.ReadFile(source)
@@ -509,6 +515,73 @@ func TestToolsMigrationCLIReviewApplyRetryAndDirtyRefusal(t *testing.T) {
 	}
 	if data, err := os.ReadFile(body); err != nil || string(data) != "user change\n" {
 		t.Fatalf("dirty destination was overwritten: %q %v", data, err)
+	}
+}
+
+func TestToolsMigrationCLIPreviewAndImportDispatch(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("USERPROFILE", root)
+	t.Setenv("AMUX_TOOLS_MIGRATE_TEST_KEY", "fixture-key")
+	configPath, err := config.DefaultClientPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := config.SaveClient(configPath, config.Client{GatewayEndpoint: "https://fixture.example", APIKeyEnv: "AMUX_TOOLS_MIGRATE_TEST_KEY"}); err != nil {
+		t.Fatal(err)
+	}
+	source := migrationToolsSource(t, filepath.Join(root, "source.sqlite"))
+	checkout := filepath.Join(root, "checkout")
+	mapping := filepath.Join(root, "mapping.json")
+	if err := os.WriteFile(mapping, []byte(`{"source_namespace":"agent-tools-v2","source_project":"source-project","destination_project":"stable-project","checkout":`+mustJSON(checkout)+`,"directory":"knowledge/imported"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name      string
+		args      []string
+		want      string
+		wantError string
+		wantCalls int
+	}{
+		{name: "preview", want: `"intended_commit_count":4`},
+		{name: "apply requires backup", args: []string{"--apply"}, wantError: "--backup"},
+		{name: "apply", args: []string{"--apply", "--backup", filepath.Join(root, "backup.sqlite")}, want: `"files_imported":true`, wantCalls: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			action := func(ctx context.Context, command *cli.Command) error {
+				return runKnowledgeMigration(ctx, command, func(_ context.Context, gateway tools.KnowledgeImportGateway, input tools.KnowledgeSource, options tools.KnowledgeGitImport) (tools.KnowledgeImportReceipt, error) {
+					calls++
+					if gateway == nil || input.SHA256 == "" || options.Checkout != checkout || options.DestinationProject != "stable-project" || options.Directory != "knowledge/imported" {
+						t.Errorf("invalid import arguments: gateway=%v digest=%q options=%+v", gateway != nil, input.SHA256, options)
+					}
+					before, err := os.ReadFile(source)
+					if err != nil {
+						t.Fatal(err)
+					}
+					backup, err := os.ReadFile(command.String("backup"))
+					if err != nil || !bytes.Equal(before, backup) {
+						t.Errorf("import started without a verified backup: %v", err)
+					}
+					return tools.KnowledgeImportReceipt{FilesImported: true}, nil
+				})
+			}
+			var output bytes.Buffer
+			command := &cli.Command{Writer: &output, ErrWriter: io.Discard, Commands: []*cli.Command{exportMigrationCommand("tools", "Import knowledge", action)}}
+			args := append([]string{"migrate", "tools", "--source", source, "--mapping", mapping}, tt.args...)
+			err := command.Run(t.Context(), args)
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+					t.Errorf("migration error\n Recv: %v\n Want: error containing %q", err, tt.wantError)
+				}
+			} else if err != nil || !strings.Contains(output.String(), tt.want) {
+				t.Errorf("migration result\n Recv: %q, %v\n Want: output containing %q", output.String(), err, tt.want)
+			}
+			if calls != tt.wantCalls {
+				t.Errorf("import calls\n Recv: %d\n Want: %d", calls, tt.wantCalls)
+			}
+		})
 	}
 }
 

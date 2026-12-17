@@ -3,9 +3,10 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -19,14 +20,33 @@ import (
 func TestConfiguredBindingsMatchFirstCheckoutAndRegisterOnlyExplicitProjects(t *testing.T) {
 	root := t.TempDir()
 	remote := "https://github.com/nitecon/sample"
-	makeConfiguredCheckout(t, root, "sample.bak", remote)
-	first := makeConfiguredCheckout(t, root, "sample", remote)
-	makeConfiguredCheckout(t, root, "sample_gorebuild", remote)
+	first := filepath.Join(root, "sample")
 	newRemote := "https://github.com/nitecon/new-repo"
-	newCheckout := makeConfiguredCheckout(t, root, "new-repo", newRemote)
+	newCheckout := filepath.Join(root, "new-repo")
+	sampleRepo, newRepo := "github.com/nitecon/sample", "github.com/nitecon/new-repo"
+	second, wrong := t.TempDir(), t.TempDir()
+	discover := func(_ context.Context, parent string) []projectid.LocalCheckout {
+		if parent != root {
+			t.Fatalf("discover root = %q, want %q", parent, root)
+		}
+		return []projectid.LocalCheckout{
+			{Directory: newCheckout, CanonicalRemote: &newRepo},
+			{Directory: first, CanonicalRemote: &sampleRepo},
+			{Directory: filepath.Join(root, "sample.bak"), CanonicalRemote: &sampleRepo},
+			{Directory: filepath.Join(root, "sample_gorebuild"), CanonicalRemote: &sampleRepo},
+		}
+	}
+	resolve := func(_ context.Context, directory string) (projectid.Identity, error) {
+		switch directory {
+		case second:
+			return projectid.Identity{Directory: directory, Upstream: sampleRepo}, nil
+		case wrong:
+			return projectid.Identity{Directory: directory, Upstream: "github.com/nitecon/wrong"}, nil
+		default:
+			return projectid.Identity{}, fmt.Errorf("unexpected checkout %q", directory)
+		}
+	}
 	var registered atomic.Bool
-	second := makeConfiguredCheckout(t, t.TempDir(), "second", remote)
-	wrong := makeConfiguredCheckout(t, t.TempDir(), "wrong", "https://github.com/nitecon/wrong")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/projects" {
 			http.NotFound(w, r)
@@ -52,45 +72,29 @@ func TestConfiguredBindingsMatchFirstCheckoutAndRegisterOnlyExplicitProjects(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings := config.Client{ProjectsDirectory: root}
-	ctx := context.Background()
-	bindings, err := configuredBindings(ctx, client, settings)
-	if err != nil || len(bindings) != 1 || bindings["sample"] != first {
-		t.Fatalf("discovery did not select the first matching checkout only: %v, %v", bindings, err)
+	tests := []struct {
+		name         string
+		urls         []string
+		explicit     map[string]string
+		want         map[string]string
+		wantRegister bool
+		wantError    bool
+	}{
+		{name: "discovery selects first matching checkout", want: map[string]string{"sample": first}},
+		{name: "existing URL resolves the discovered checkout", urls: []string{remote + ".git"}, want: map[string]string{"sample": first}},
+		{name: "explicit checkout overrides discovery", urls: []string{remote + ".git"}, explicit: map[string]string{"sample": second}, want: map[string]string{"sample": second}},
+		{name: "explicit checkout for another repository is rejected", explicit: map[string]string{"sample": wrong}, wantError: true},
+		{name: "explicit URL registers new project", urls: []string{newRemote}, want: map[string]string{"sample": first, "new-repo": newCheckout}, wantRegister: true},
 	}
-	settings.ProjectURLs = []string{remote + ".git"}
-	bindings, err = configuredBindings(ctx, client, settings)
-	if err != nil || bindings["sample"] != first {
-		t.Fatalf("URL did not resolve existing checkout: %v, %v", bindings, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registered.Store(false)
+			settings := config.Client{ProjectsDirectory: root, Projects: tt.explicit, ProjectURLs: tt.urls}
+			bindings, err := resolveBindings(t.Context(), client, settings, "", discover, resolve)
+			if !maps.Equal(bindings, tt.want) || (err != nil) != tt.wantError || registered.Load() != tt.wantRegister {
+				t.Errorf("resolveBindings\n Recv: bindings=%v, error=%v, registered=%t\n Want: bindings=%v, error=%t, registered=%t",
+					bindings, err, registered.Load(), tt.want, tt.wantError, tt.wantRegister)
+			}
+		})
 	}
-	settings.Projects = map[string]string{"sample": second}
-	bindings, err = configuredBindings(ctx, client, settings)
-	if err != nil || bindings["sample"] != second {
-		t.Fatalf("moved %v, %v; expected %s", bindings, err, second)
-	}
-	settings.Projects["sample"] = wrong
-	if _, err := configuredBindings(ctx, client, settings); err == nil {
-		t.Fatal("accepted a checkout for a different repository")
-	}
-	settings.Projects = nil
-	settings.ProjectURLs = []string{newRemote}
-	bindings, err = configuredBindings(ctx, client, settings)
-	if err != nil || len(bindings) != 2 || bindings["new-repo"] != newCheckout {
-		t.Fatalf("explicit registration did not bind its checkout: %v, %v", bindings, err)
-	}
-}
-
-func makeConfiguredCheckout(t *testing.T, root, name, remote string) string {
-	t.Helper()
-	dir := filepath.Join(root, name)
-	for _, args := range [][]string{{"init", "--quiet", dir}, {"-C", dir, "remote", "add", "origin", remote}} {
-		if output, err := exec.Command("git", args...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, output)
-		}
-	}
-	checkout, err := projectid.ResolveCheckout(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return checkout.Directory
 }

@@ -24,15 +24,15 @@ func LoadCheckoutAuthoredKnowledge(ctx context.Context, gateway IndexGateway, pr
 	if err != nil {
 		return nil, err
 	}
-	return loadCheckoutAuthoredKnowledge(ctx, index, directory)
+	return (CheckoutTools{}).loadCheckoutAuthoredKnowledge(ctx, index, directory)
 }
 
-func loadCheckoutAuthoredKnowledge(ctx context.Context, index *storage.CodeIndex, directory string) (*CheckoutAuthoredKnowledge, error) {
-	checkout, err := indexedCheckout(ctx, index, directory)
+func (ops CheckoutTools) loadCheckoutAuthoredKnowledge(ctx context.Context, index *storage.CodeIndex, directory string) (*CheckoutAuthoredKnowledge, error) {
+	checkout, err := ops.indexedCheckout(ctx, index, directory)
 	if err != nil {
 		return nil, err
 	}
-	public, err := graphPublicNamespace(ctx, checkout.Directory, index.Repository == "")
+	public, err := ops.graphPublicNamespace(ctx, checkout.Directory, index.Repository == "")
 	if err != nil {
 		return nil, err
 	}

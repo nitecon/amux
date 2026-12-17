@@ -50,12 +50,29 @@ func graphFixture(t *testing.T) string {
 	}
 	git("init", "-q")
 	git("remote", "add", "origin", "https://github.com/example/demo")
-	writeFixture(t, dir, "main.go", "package demo\nimport \"./helper\"\nfunc Foo() { Bar(); Missing() }\n")
-	writeFixture(t, dir, "helper.go", "package demo\nfunc Bar() { Baz() }\nfunc Baz() {}\n")
-	writeFixture(t, dir, "service.ts", "interface ITask {}\nclass Worker implements ITask { run() {} }\nclass Base {}\nclass Child extends Base {}\n")
+	writeGraphFixture(t, dir)
 	git("add", ".")
 	git("commit", "-qm", "fixture")
 	return dir
+}
+
+func writeGraphFixture(t *testing.T, dir string) {
+	t.Helper()
+	writeFixture(t, dir, "main.go", "package demo\nimport \"./helper\"\nfunc Foo() { Bar(); Missing() }\n")
+	writeFixture(t, dir, "helper.go", "package demo\nfunc Bar() { Baz() }\nfunc Baz() {}\n")
+	writeFixture(t, dir, "service.ts", "interface ITask {}\nclass Worker implements ITask { run() {} }\nclass Base {}\nclass Child extends Base {}\n")
+}
+
+func graphCheckoutFixture(t *testing.T) (string, CheckoutTools) {
+	t.Helper()
+	if os.Getenv("AMUX_REFERENCE_AGENT_TOOLS") != "" {
+		return graphFixture(t), CheckoutTools{}
+	}
+	dir := t.TempDir()
+	writeGraphFixture(t, dir)
+	return dir, CheckoutTools{Git: &checkoutFixtureGit{
+		origin: "https://github.com/example/demo", revision: strings.Repeat("a", 40),
+	}}
 }
 
 func TestCodeGraphReferenceParity(t *testing.T) {
@@ -123,39 +140,39 @@ func TestCodeGraphReferenceParity(t *testing.T) {
 }
 
 func TestCodeGraphUsesFreshCheckoutSnapshot(t *testing.T) {
-	dir := graphFixture(t)
+	dir, ops := graphCheckoutFixture(t)
 	gateway := &graphTestGateway{}
 	ctx := context.Background()
 	foo := "symbol://github.com/example/demo/main.go#Foo:fn"
-	before, err := Refs(ctx, gateway, "demo", dir, foo, 20, true)
+	before, err := ops.Refs(ctx, gateway, "demo", dir, foo, 20, true)
 	if err != nil || !strings.Contains(before, "#Bar:fn [resolved]") {
 		t.Fatalf("initial graph=%q err=%v", before, err)
 	}
 	writeFixture(t, dir, "helper.go", "package demo\nfunc Baz() {}\n")
-	after, err := Refs(ctx, gateway, "demo", dir, foo, 20, true)
+	after, err := ops.Refs(ctx, gateway, "demo", dir, foo, 20, true)
 	if err != nil || !strings.Contains(after, "-> ?Bar [extracted]") || strings.Contains(after, "#Bar:fn [resolved]") {
 		t.Fatalf("edited graph=%q err=%v", after, err)
 	}
-	if _, err := Graph(ctx, gateway, "demo", dir, "Foo", GraphOptions{Depth: 1, Limit: 20}); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+	if _, err := ops.Graph(ctx, gateway, "demo", dir, "Foo", GraphOptions{Depth: 1, Limit: 20}); err == nil || !strings.Contains(err.Error(), "ambiguous") {
 		t.Fatalf("name lookup=%v", err)
 	}
 	writeFixture(t, dir, ".agents/knowledge/flow.md", "---\ntype: Runbook\ntitle: Local call map\n---\n# Local call map\n[Foo]("+foo+")\n")
-	if got, err := Graph(ctx, gateway, "demo", dir, "Local call map", GraphOptions{Depth: 1, Limit: 20}); err != nil || !strings.Contains(got, "cites") || !strings.Contains(got, foo) {
+	if got, err := ops.Graph(ctx, gateway, "demo", dir, "Local call map", GraphOptions{Depth: 1, Limit: 20}); err != nil || !strings.Contains(got, "cites") || !strings.Contains(got, foo) {
 		t.Fatalf("authored graph=%q err=%v", got, err)
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := Refs(canceled, gateway, "demo", dir, foo, 20, true); err != context.Canceled {
+	if _, err := ops.Refs(canceled, gateway, "demo", dir, foo, 20, true); err != context.Canceled {
 		t.Fatalf("canceled=%v", err)
 	}
 }
 
 func TestCodeGraphAmbiguousTarget(t *testing.T) {
-	dir := graphFixture(t)
+	dir, ops := graphCheckoutFixture(t)
 	writeFixture(t, dir, "other.go", "package demo\nfunc Bar() {}\n")
 	gateway := &graphTestGateway{}
 	foo := "symbol://github.com/example/demo/main.go#Foo:fn"
-	got, err := Refs(context.Background(), gateway, "demo", dir, foo, 20, true)
+	got, err := ops.Refs(context.Background(), gateway, "demo", dir, foo, 20, true)
 	if err != nil || !strings.Contains(got, "-> ?Bar [ambiguous]") {
 		t.Fatalf("graph=%s err=%v", fmt.Sprint(got), err)
 	}
@@ -174,13 +191,13 @@ func TestCodeGraphAmbiguousTarget(t *testing.T) {
 }
 
 func TestGraphParentRelativeImportAmbiguity(t *testing.T) {
-	dir := graphFixture(t)
+	dir, ops := graphCheckoutFixture(t)
 	writeFixture(t, dir, "app/caller.go", "package app\nimport \"../duplicate\"\n")
 	writeFixture(t, dir, "duplicate.go", "package root\n")
 	writeFixture(t, dir, "other/duplicate.go", "package other\n")
 	gateway := &graphTestGateway{}
 	uri := "repo://github.com/example/demo/app/caller.go"
-	got, err := Imports(context.Background(), gateway, "demo", dir, uri, 20)
+	got, err := ops.Imports(t.Context(), gateway, "demo", dir, uri, 20)
 	if err != nil || !strings.Contains(got, "-> ?../duplicate [ambiguous]") {
 		t.Fatalf("graph=%q err=%v", got, err)
 	}

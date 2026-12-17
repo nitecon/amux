@@ -3,9 +3,13 @@ package tools
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -24,6 +28,21 @@ func importGitFixture(t *testing.T) (KnowledgeSource, string) {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "missing"))
+	source := importSourceFixture(t)
+	repo := t.TempDir()
+	importGitCommand(t, repo, "init", "-q")
+	importGitCommand(t, repo, "config", "user.name", "Fixture")
+	importGitCommand(t, repo, "config", "user.email", "fixture@example.invalid")
+	if err := os.WriteFile(filepath.Join(repo, "existing.txt"), []byte("preserve\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	importGitCommand(t, repo, "add", "existing.txt")
+	importGitCommand(t, repo, "commit", "-qm", "initial")
+	return source, repo
+}
+
+func importSourceFixture(t *testing.T) KnowledgeSource {
+	t.Helper()
 	path := knowledgeSourceFixture(t, 2, false)
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -42,19 +61,202 @@ func importGitFixture(t *testing.T) (KnowledgeSource, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return source
+}
+
+type fixtureImportRepository struct {
+	committed   []map[string]string
+	staged      string
+	ignored     string
+	afterCommit func(checkout string) error
+}
+
+func importFixtureFiles(checkout string) (map[string]string, error) {
+	files := make(map[string]string)
+	err := fs.WalkDir(os.DirFS(checkout), ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		content, err := os.ReadFile(filepath.Join(checkout, filepath.FromSlash(path)))
+		if err != nil {
+			return err
+		}
+		files[path] = string(content)
+		return nil
+	})
+	return files, err
+}
+
+func (repo *fixtureImportRepository) run(ctx context.Context, checkout string, args ...string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	switch {
+	case slices.Equal(args, []string{"rev-parse", "--show-toplevel"}):
+		return []byte(checkout + "\n"), nil
+	case slices.Equal(args, []string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}):
+		files, err := importFixtureFiles(checkout)
+		if err != nil {
+			return nil, err
+		}
+		head := repo.committed[len(repo.committed)-1]
+		var status strings.Builder
+		for path, body := range files {
+			switch prior, tracked := head[path]; {
+			case !tracked:
+				status.WriteString("?? " + path + "\x00")
+			case body != prior:
+				status.WriteString(" M " + path + "\x00")
+			}
+		}
+		for path := range head {
+			if _, present := files[path]; !present {
+				status.WriteString(" D " + path + "\x00")
+			}
+		}
+		return []byte(status.String()), nil
+	case len(args) == 3 && slices.Equal(args[:2], []string{"add", "--"}):
+		repo.staged = args[2]
+		return nil, nil
+	case len(args) == 6 && slices.Equal(args[:5], []string{"commit", "--quiet", "-m", "Import knowledge snapshot", "--"}):
+		if repo.staged != args[5] {
+			return nil, fmt.Errorf("commit destination %q differs from staged path %q", args[5], repo.staged)
+		}
+		files, err := importFixtureFiles(checkout)
+		if err != nil {
+			return nil, err
+		}
+		previous := repo.committed[len(repo.committed)-1]
+		if maps.Equal(previous, files) {
+			return nil, fmt.Errorf("commit has no changes")
+		}
+		repo.committed = append(repo.committed, files)
+		repo.staged = ""
+		if repo.afterCommit != nil {
+			return nil, repo.afterCommit(checkout)
+		}
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("unexpected Git import operation %q", args)
+	}
+}
+
+func (repo *fixtureImportRepository) checkDestination(ctx context.Context, checkout, manifest string) error {
+	return repo.checkPaths(ctx, checkout, []string{manifest})
+}
+
+func (repo *fixtureImportRepository) checkPaths(ctx context.Context, _ string, paths []string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, path := range paths {
+		if repo.ignored != "" && strings.HasPrefix(filepath.ToSlash(path), repo.ignored+"/") {
+			return fmt.Errorf("ignored import fixture path %s", path)
+		}
+	}
+	return nil
+}
+
+func newFixtureImportCheckout(t *testing.T) (string, *fixtureImportRepository) {
+	t.Helper()
 	repo := t.TempDir()
-	importGitCommand(t, repo, "init", "-q")
-	importGitCommand(t, repo, "config", "user.name", "Fixture")
-	importGitCommand(t, repo, "config", "user.email", "fixture@example.invalid")
 	if err := os.WriteFile(filepath.Join(repo, "existing.txt"), []byte("preserve\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	importGitCommand(t, repo, "add", "existing.txt")
-	importGitCommand(t, repo, "commit", "-qm", "initial")
-	return source, repo
+	snapshot, err := importFixtureFiles(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return repo, &fixtureImportRepository{committed: []map[string]string{snapshot}}
+}
+
+func requireKnowledgeGitIntegration(t *testing.T) {
+	t.Helper()
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		t.Skip("requires the native Git import adapter")
+	}
+}
+
+func TestKnowledgeImportRepositoryOperations(t *testing.T) {
+	const directory = "knowledge[1]/import"
+	options := KnowledgeGitImport{SourceNamespace: "fixture", SourceProject: "project", DestinationProject: "mapped-project", Directory: directory}
+	tests := []struct {
+		name     string
+		setup    func(*testing.T, string, *fixtureImportRepository)
+		wantErr  string
+		wantBody string
+	}{
+		{name: "literal path and raw body", wantBody: "body"},
+		{name: "dirty checkout", setup: func(t *testing.T, root string, _ *fixtureImportRepository) {
+			writeFixture(t, root, "unrelated.txt", "user change")
+		}, wantErr: "checkout is not clean"},
+		{name: "ignored destination", setup: func(_ *testing.T, _ string, repo *fixtureImportRepository) {
+			repo.ignored = "knowledge[1]"
+		}, wantErr: "ignored import fixture path"},
+		{name: "post commit mutation", setup: func(_ *testing.T, _ string, repo *fixtureImportRepository) {
+			repo.afterCommit = func(root string) error {
+				if len(repo.committed) != 6 {
+					return nil
+				}
+				return os.WriteFile(filepath.Join(root, directory, "resources/1/body.md"), []byte("changed by hook\n"), 0600)
+			}
+		}, wantErr: "commit changed its files", wantBody: "changed by hook\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			source := importSourceFixture(t)
+			root, repo := newFixtureImportCheckout(t)
+			selection := options
+			selection.Checkout = root
+			if tt.setup != nil {
+				tt.setup(t, root, repo)
+			}
+			err := importKnowledgeGit(t.Context(), source, selection, repo)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("import error\n Recv: %v\n Want: error containing %q", err, tt.wantErr)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantBody == "" {
+				if _, err := os.Stat(filepath.Join(root, directory)); !os.IsNotExist(err) {
+					t.Errorf("rejected import wrote destination: %v", err)
+				}
+				return
+			}
+			got, err := os.ReadFile(filepath.Join(root, directory, "resources/1/body.md"))
+			if err != nil || string(got) != tt.wantBody {
+				t.Errorf("import body\n Recv: %q, %v\n Want: %q, nil", got, err, tt.wantBody)
+			}
+			if tt.wantErr != "" {
+				return
+			}
+			if got := len(repo.committed); got != 6 {
+				t.Fatalf("commit count = %d, want 6", got)
+			}
+			if err := importKnowledgeGit(t.Context(), source, selection, repo); err != nil || len(repo.committed) != 6 {
+				t.Fatalf("completed replay left %d commits with error %v", len(repo.committed), err)
+			}
+			start := repo.committed[2]
+			resumeRoot := t.TempDir()
+			for path, body := range start {
+				writeFixture(t, resumeRoot, path, body)
+			}
+			selection.Checkout = resumeRoot
+			resume := &fixtureImportRepository{committed: []map[string]string{start}}
+			if err := importKnowledgeGit(t.Context(), source, selection, resume); err != nil {
+				t.Fatalf("resume import: %v", err)
+			}
+			if got := resume.committed[len(resume.committed)-1]; !maps.Equal(got, repo.committed[5]) {
+				t.Error("resumed import and completed import differ")
+			}
+		})
+	}
 }
 
 func TestKnowledgeGitReplayAndResume(t *testing.T) {
+	requireKnowledgeGitIntegration(t)
 	source, repo := importGitFixture(t)
 	options := KnowledgeGitImport{SourceNamespace: "agent-tools-fixture", SourceProject: "project", DestinationProject: "mapped-project", Checkout: repo, Directory: "knowledge/imported"}
 	if err := ImportKnowledgeGit(t.Context(), source, options); err != nil {
@@ -128,37 +330,35 @@ func TestKnowledgeGitReplayAndResume(t *testing.T) {
 }
 
 func TestKnowledgeGitRejectsDirtyIgnoredAndConflictingDestination(t *testing.T) {
-	source, repo := importGitFixture(t)
+	source := importSourceFixture(t)
+	repo, git := newFixtureImportCheckout(t)
 	options := KnowledgeGitImport{SourceNamespace: "fixture", SourceProject: "project", DestinationProject: "target", Checkout: repo, Directory: "knowledge"}
 	if err := os.WriteFile(filepath.Join(repo, "dirty"), []byte("user work"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := ImportKnowledgeGit(context.Background(), source, options); err == nil {
+	if err := importKnowledgeGit(context.Background(), source, options, git); err == nil {
 		t.Fatal("accepted dirty checkout")
 	}
 	if data, err := os.ReadFile(filepath.Join(repo, "dirty")); err != nil || string(data) != "user work" {
 		t.Fatalf("user file changed: %q %v", data, err)
 	}
-	importGitCommand(t, repo, "add", "dirty")
-	importGitCommand(t, repo, "commit", "-qm", "save fixture")
-	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("knowledge/\n"), 0600); err != nil {
+	if err := os.Remove(filepath.Join(repo, "dirty")); err != nil {
 		t.Fatal(err)
 	}
-	importGitCommand(t, repo, "add", ".gitignore")
-	importGitCommand(t, repo, "commit", "-qm", "ignore fixture")
-	if err := ImportKnowledgeGit(context.Background(), source, options); err == nil {
+	git.ignored = "knowledge"
+	if err := importKnowledgeGit(context.Background(), source, options, git); err == nil {
 		t.Fatal("accepted ignored destination")
 	}
 	if _, err := os.Stat(filepath.Join(repo, "knowledge")); !os.IsNotExist(err) {
 		t.Fatalf("ignored destination was written: %v", err)
 	}
 	options.Directory = "../escape"
-	if err := ImportKnowledgeGit(context.Background(), source, options); err == nil {
+	if err := importKnowledgeGit(context.Background(), source, options, git); err == nil {
 		t.Fatal("accepted escaping destination")
 	}
 	options.Directory = "safe"
 	options.SourceProject = "__global__"
-	if err := ImportKnowledgeGit(context.Background(), source, options); err == nil {
+	if err := importKnowledgeGit(context.Background(), source, options, git); err == nil {
 		t.Fatal("accepted global source")
 	}
 	path := knowledgeSourceFixture(t, 2, false)
@@ -177,7 +377,7 @@ func TestKnowledgeGitRejectsDirtyIgnoredAndConflictingDestination(t *testing.T) 
 		t.Fatal(err)
 	}
 	options.SourceProject = "project"
-	if err = ImportKnowledgeGit(t.Context(), unknown, options); err == nil || !strings.Contains(err.Error(), "unsupported knowledge") {
+	if err = importKnowledgeGit(t.Context(), unknown, options, git); err == nil || !strings.Contains(err.Error(), "unsupported knowledge") {
 		t.Fatalf("unknown namespace: %v", err)
 	}
 	if _, err = os.Stat(filepath.Join(repo, "safe")); !os.IsNotExist(err) {
@@ -185,12 +385,13 @@ func TestKnowledgeGitRejectsDirtyIgnoredAndConflictingDestination(t *testing.T) 
 	}
 	options.SourceProject = "project"
 	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "unrelated"))
-	if err := ImportKnowledgeGit(t.Context(), source, options); err == nil || !strings.Contains(err.Error(), "GIT_DIR") {
+	if err := importKnowledgeGit(t.Context(), source, options, git); err == nil || !strings.Contains(err.Error(), "GIT_DIR") {
 		t.Fatalf("accepted redirected Git environment: %v", err)
 	}
 }
 
 func TestKnowledgeGitRejectsPostCommitHookMutation(t *testing.T) {
+	requireKnowledgeGitIntegration(t)
 	source, repo := importGitFixture(t)
 	hooks := filepath.Join(t.TempDir(), "hooks")
 	if err := os.MkdirAll(hooks, 0700); err != nil {
@@ -235,9 +436,9 @@ func TestKnowledgeGitPreservesEmptyBlobBody(t *testing.T) {
 	if _, ok := versionTable.Rows[0][bodyColumn].([]byte); !ok {
 		t.Fatalf("empty SQLite BLOB was not preserved as a BLOB: %#v", versionTable.Rows[0][bodyColumn])
 	}
-	_, repo := importGitFixture(t)
+	repo, git := newFixtureImportCheckout(t)
 	options := KnowledgeGitImport{SourceNamespace: "agent-tools-fixture", SourceProject: "project", DestinationProject: "mapped-project", Checkout: repo, Directory: "knowledge/empty-blob"}
-	if err := ImportKnowledgeGit(t.Context(), source, options); err != nil {
+	if err := importKnowledgeGit(t.Context(), source, options, git); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(filepath.Join(repo, options.Directory, "resources/1/body.md"))
@@ -247,6 +448,7 @@ func TestKnowledgeGitPreservesEmptyBlobBody(t *testing.T) {
 }
 
 func TestKnowledgeGitUsesLiteralDestinationPathspec(t *testing.T) {
+	requireKnowledgeGitIntegration(t)
 	source, repo := importGitFixture(t)
 	options := KnowledgeGitImport{SourceNamespace: "agent-tools-fixture", SourceProject: "project", DestinationProject: "mapped-project", Checkout: repo, Directory: "knowledge[1]"}
 	if err := ImportKnowledgeGit(t.Context(), source, options); err != nil {
@@ -261,6 +463,7 @@ func TestKnowledgeGitUsesLiteralDestinationPathspec(t *testing.T) {
 }
 
 func TestKnowledgeGitPreservesRawBodiesAcrossAutocrlfClone(t *testing.T) {
+	requireKnowledgeGitIntegration(t)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "missing"))
 	path := knowledgeSourceFixture(t, 2, false)
@@ -312,7 +515,7 @@ func TestKnowledgeGitPreservesRawBodiesAcrossAutocrlfClone(t *testing.T) {
 }
 
 func TestKnowledgeGitPreservesObservationsAndExcludesSynthesis(t *testing.T) {
-	_, repo := importGitFixture(t)
+	repo, git := newFixtureImportCheckout(t)
 	path := knowledgeSourceFixture(t, 2, false)
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -341,7 +544,7 @@ INSERT INTO edges(id,src_resource_id,dst_resource_id,relation,confidence,extract
 		t.Fatal(err)
 	}
 	opts := KnowledgeGitImport{SourceNamespace: "legacy", SourceProject: "project", DestinationProject: "target", Checkout: repo, Directory: "knowledge/observations"}
-	if err := ImportKnowledgeGit(t.Context(), source, opts); err != nil {
+	if err := importKnowledgeGit(t.Context(), source, opts, git); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"4", "5"} {
@@ -361,13 +564,15 @@ INSERT INTO edges(id,src_resource_id,dst_resource_id,relation,confidence,extract
 	if err != nil || !strings.Contains(graph, "?symbol://project/path#key") {
 		t.Fatalf("observation graph=%q err=%v", graph, err)
 	}
-	commits := strings.Split(importGitCommand(t, repo, "log", "--format=%H", "--", filepath.Join(opts.Directory, "resources/3/body.md")), "\n")
-	if len(commits) < 2 {
-		t.Fatalf("observation version commits=%v", commits)
+	bodyPath := opts.Directory + "/resources/3/body.md"
+	var versions []string
+	for _, commit := range git.committed {
+		if body, present := commit[bodyPath]; present && (len(versions) == 0 || body != versions[len(versions)-1]) {
+			versions = append(versions, body)
+		}
 	}
-	old := importGitCommand(t, repo, "show", commits[len(commits)-1]+":"+filepath.ToSlash(filepath.Join(opts.Directory, "resources/3/body.md")))
-	if old != "original observation" {
-		t.Fatalf("historical observation body=%q", old)
+	if want := []string{"original observation", "durable observation"}; !slices.Equal(versions, want) {
+		t.Fatalf("observation versions\n Recv: %q\n Want: %q", versions, want)
 	}
 	unknownPath := knowledgeSourceFixture(t, 2, false)
 	unknownDB, err := sql.Open("sqlite", unknownPath)
@@ -385,7 +590,7 @@ INSERT INTO edges(id,src_resource_id,dst_resource_id,relation,confidence,extract
 		t.Fatal(err)
 	}
 	opts.Directory = "knowledge/unknown"
-	if err = ImportKnowledgeGit(t.Context(), unknown, opts); err == nil || !strings.Contains(err.Error(), "unrecognized-producer") {
+	if err = importKnowledgeGit(t.Context(), unknown, opts, git); err == nil || !strings.Contains(err.Error(), "unrecognized-producer") {
 		t.Fatalf("unknown origin: %v", err)
 	}
 	if _, err = os.Stat(filepath.Join(repo, opts.Directory)); !os.IsNotExist(err) {

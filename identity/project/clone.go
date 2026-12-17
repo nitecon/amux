@@ -17,14 +17,23 @@ import (
 
 const cloneMarker = ".git/amux-clone-complete"
 
+type cloneGitOperations struct {
+	observe gitObserver
+	clone   func(ctx context.Context, parent, repository, destination string) error
+}
+
 // CloneRepository clones repository below parent and reuses only a verified
 // checkout. It never removes or overwrites an existing directory.
 func CloneRepository(ctx context.Context, parent, repository string) (string, error) {
+	return (cloneGitOperations{observe: ObserveGit, clone: runGitClone}).cloneRepository(ctx, parent, repository)
+}
+
+func (git cloneGitOperations) cloneRepository(ctx context.Context, parent, repository string) (string, error) {
 	destination, err := CloneDestination(parent, repository)
 	if err != nil {
 		return "", err
 	}
-	return cloneRepositoryAt(ctx, filepath.Dir(destination), filepath.Base(destination), strings.TrimSpace(repository))
+	return git.cloneRepositoryAt(ctx, filepath.Dir(destination), filepath.Base(destination), strings.TrimSpace(repository))
 }
 
 // CloneDestination returns the folder CloneRepository uses beneath parent.
@@ -52,10 +61,10 @@ func CloneRepositoryAt(ctx context.Context, destination, repository string) (str
 	if parent == destination || name == "." || strings.ContainsAny(name, "?#%\"<>|*") {
 		return "", fmt.Errorf("clone needs a usable destination folder")
 	}
-	return cloneRepositoryAt(ctx, parent, name, strings.TrimSpace(repository))
+	return (cloneGitOperations{observe: ObserveGit, clone: runGitClone}).cloneRepositoryAt(ctx, parent, name, strings.TrimSpace(repository))
 }
 
-func cloneRepositoryAt(ctx context.Context, parent, name, repository string) (string, error) {
+func (git cloneGitOperations) cloneRepositoryAt(ctx context.Context, parent, name, repository string) (string, error) {
 	if repository == "" {
 		return "", fmt.Errorf("enter a repository URL or Git path")
 	}
@@ -100,7 +109,7 @@ func cloneRepositoryAt(ctx context.Context, parent, name, repository string) (st
 			useExistingEmptyDirectory = len(entries) == 0 && len(state) == 0
 		}
 		if !useExistingEmptyDirectory {
-			return reusableCheckout(ctx, destination, repository, parent)
+			return git.reusableCheckout(ctx, destination, repository, parent)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("inspect clone destination: %w", err)
@@ -116,13 +125,7 @@ func cloneRepositoryAt(ctx context.Context, parent, name, repository string) (st
 
 	cloneCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(cloneCtx, "git", "clone", "--", repository, destination)
-	hidewindow.Apply(cmd)
-	cmd.Dir = parent
-	cmd.Env = cloneEnvironment()
-	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
-	cmd.WaitDelay = 100 * time.Millisecond
-	if err := cmd.Run(); err != nil {
+	if err := git.clone(cloneCtx, parent, repository, destination); err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
@@ -140,6 +143,16 @@ func cloneRepositoryAt(ctx context.Context, parent, name, repository string) (st
 	return CanonicalDirectory(destination)
 }
 
+func runGitClone(ctx context.Context, parent, repository, destination string) error {
+	cmd := exec.CommandContext(ctx, "git", "clone", "--", repository, destination)
+	hidewindow.Apply(cmd)
+	cmd.Dir = parent
+	cmd.Env = cloneEnvironment()
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	cmd.WaitDelay = 100 * time.Millisecond
+	return cmd.Run()
+}
+
 // CloneOrigin returns the checkout's configured origin in cloneable form.
 // Credentials, queries, and fragments are removed before the value can be
 // shared with another machine. The clone origin is not canonicalized.
@@ -151,7 +164,7 @@ func CloneOrigin(ctx context.Context, directory string) (*string, error) {
 	return readCloneOrigin(ctx, identity.Directory, ObserveGit)
 }
 
-func readCloneOrigin(ctx context.Context, directory string, observeGit func(context.Context, string, ...string) (string, error)) (*string, error) {
+func readCloneOrigin(ctx context.Context, directory string, observeGit gitObserver) (*string, error) {
 	origin, err := observeGit(ctx, directory, "config", "--local", "--get", "remote.origin.url")
 	if err != nil {
 		if IsGitContextError(err) {
@@ -277,12 +290,12 @@ func validSCPRemote(source string) bool {
 	return ok && strings.Contains(userHost, "@") && path != "" && !strings.HasPrefix(path, "-") && !strings.ContainsAny(source, " \t")
 }
 
-func reusableCheckout(ctx context.Context, destination, repository, parent string) (string, error) {
+func (git cloneGitOperations) reusableCheckout(ctx context.Context, destination, repository, parent string) (string, error) {
 	path, err := CanonicalDirectory(destination)
 	if err != nil {
 		return "", fmt.Errorf("%s already exists and is not a verified checkout", destination)
 	}
-	root, err := ObserveGit(ctx, path, "rev-parse", "--show-toplevel")
+	root, err := git.observe(ctx, path, "rev-parse", "--show-toplevel")
 	if err != nil {
 		if IsGitContextError(err) {
 			return "", fmt.Errorf("verify checkout %s: %w", destination, err)
@@ -299,7 +312,7 @@ func reusableCheckout(ctx context.Context, destination, repository, parent strin
 		// commit; root identity and the reservation are the relevant proofs here.
 		return path, nil
 	}
-	origin, originErr := ObserveGit(ctx, path, "config", "--local", "--get", "remote.origin.url")
+	origin, originErr := git.observe(ctx, path, "config", "--local", "--get", "remote.origin.url")
 	if originErr != nil {
 		if IsGitContextError(originErr) {
 			return "", fmt.Errorf("verify checkout %s: %w", destination, originErr)
@@ -309,11 +322,11 @@ func reusableCheckout(ctx context.Context, destination, repository, parent strin
 	if !sameRepository(parent, repository, strings.TrimRight(origin, "\r\n"), path) {
 		return "", fmt.Errorf("%s already exists and is not a checkout of the requested repository", destination)
 	}
-	return completeCheckout(ctx, path, destination)
+	return git.completeCheckout(ctx, path, destination)
 }
 
-func completeCheckout(ctx context.Context, path, destination string) (string, error) {
-	_, headErr := ObserveGit(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
+func (git cloneGitOperations) completeCheckout(ctx context.Context, path, destination string) (string, error) {
+	_, headErr := git.observe(ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
 	if IsGitContextError(headErr) {
 		return "", fmt.Errorf("verify checkout %s: %w", destination, headErr)
 	}

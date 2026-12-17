@@ -22,22 +22,26 @@ func (w *Worktrees) ReadWorktreeStatus(ctx context.Context) (WorktreeStatus, err
 	if err != nil {
 		return WorktreeStatus{}, err
 	}
-	branch, err := projectid.ObserveGit(ctx, checkout.Directory, "branch", "--show-current")
+	return w.readWorktreeStatus(ctx, checkout.Directory)
+}
+
+func (w *Worktrees) readWorktreeStatus(ctx context.Context, directory string) (WorktreeStatus, error) {
+	branch, err := w.readGit(ctx, directory, "branch", "--show-current")
 	if err != nil {
 		return WorktreeStatus{}, err
 	}
-	changes, err := projectid.ObserveGit(ctx, checkout.Directory, "-c", "core.fsmonitor=false", "status", "--short")
+	changes, err := w.readGit(ctx, directory, "-c", "core.fsmonitor=false", "status", "--short")
 	if err != nil {
 		return WorktreeStatus{}, err
 	}
-	commits, err := projectid.ObserveGit(ctx, checkout.Directory, "log", "-8", "--format=%h  %s")
+	commits, err := w.readGit(ctx, directory, "log", "-8", "--format=%h  %s")
 	if err != nil {
 		if projectid.IsGitContextError(err) {
 			return WorktreeStatus{}, err
 		}
 		// Git treats log on an unborn branch as an error; the branch and short
 		// status remain useful, with no recent commits to display.
-		if _, headErr := projectid.ObserveGit(ctx, checkout.Directory, "rev-parse", "--verify", "--quiet", "HEAD"); headErr == nil {
+		if _, headErr := w.readGit(ctx, directory, "rev-parse", "--verify", "--quiet", "HEAD"); headErr == nil {
 			return WorktreeStatus{}, err
 		} else if projectid.IsGitContextError(headErr) {
 			return WorktreeStatus{}, headErr

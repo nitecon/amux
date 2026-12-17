@@ -26,12 +26,20 @@ import (
 	"github.com/nitecon/amux/fism"
 	server "github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worker/identity/agent"
 	"github.com/nitecon/amux/worktrees"
 )
+
+func resolveAdhocPoolCheckout(ctx context.Context, directory string) (projectid.Identity, error) {
+	if err := ctx.Err(); err != nil {
+		return projectid.Identity{}, err
+	}
+	return projectid.FromParts(directory, "")
+}
 
 type poolFixtureSession struct {
 	done        chan struct{}
@@ -358,7 +366,7 @@ func testRunPoolFollowUps(t *testing.T, streamed bool) {
 	poolDone := make(chan error, 1)
 	go func() {
 		defer close(poolDone)
-		poolDone <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, StreamAssignments: streamed, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+		poolDone <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, StreamAssignments: streamed, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
 	}()
 	defer func() {
 		stopPool()
@@ -671,7 +679,7 @@ func TestPoolParksRunWhenProviderRejectsSavedConversation(t *testing.T) {
 	poolCtx, stop := context.WithCancel(ctx)
 	poolDone := make(chan error, 1)
 	go func() {
-		poolDone <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+		poolDone <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
 	}()
 	defer func() {
 		stop()
@@ -910,7 +918,7 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 	poolCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: time.Second})
+		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: time.Second})
 	}()
 	poolStopped := false
 	followReleased := false
@@ -1034,7 +1042,7 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 		done = make(chan error, 1)
 		poolStopped = false
 		go func() {
-			done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: time.Second})
+			done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: time.Second})
 		}()
 	}
 	wait("resumed provider", func() (bool, error) { return len(opened) > 0, nil })
@@ -1157,7 +1165,7 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 		done = make(chan error, 1)
 		poolStopped = false
 		go func() {
-			done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: time.Second})
+			done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: time.Second})
 		}()
 		wait("recovered provider", func() (bool, error) { return len(opened) > 0, nil })
 		recovered := <-opened
@@ -1311,8 +1319,9 @@ func TestSuccessfulIdleFollowUpBacksOffAndReleasesCapacity(t *testing.T) {
 	poolCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	retryTime := time.Now()
+	followUpDeadline := make(chan time.Time, 1)
 	go func() {
-		done <- runPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond}, func() time.Time { return retryTime })
+		done <- runPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond, followUpDeadline: followUpDeadline}, func() time.Time { return retryTime })
 	}()
 	defer func() {
 		stop()
@@ -1397,6 +1406,7 @@ func TestSuccessfulIdleFollowUpBacksOffAndReleasesCapacity(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("successful follow-up provider did not open")
 	}
+	followUpDeadline <- retryTime
 	wait("idle follow-up capacity release", func() (bool, error) {
 		presence, err := remote.Presence(ctx, pool.Project)
 		if err != nil {
@@ -1557,7 +1567,7 @@ func testFailedFollowUpDoesNotStarveAssignments(t *testing.T, streamed bool) {
 	}
 	go func() {
 		defer close(done)
-		done <- runPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, StreamAssignments: streamed, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond}, func() time.Time { return time.Unix(0, retryNanos.Load()) })
+		done <- runPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, StreamAssignments: streamed, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond}, func() time.Time { return time.Unix(0, retryNanos.Load()) })
 	}()
 	defer func() {
 		stop()
@@ -1746,7 +1756,7 @@ func TestNativeDeliveryUsesOneAdoptionPromptAndDeliversReminderAfterTurn(t *test
 	poolCtx, stopPool := context.WithCancel(ctx)
 	poolDone := make(chan error, 1)
 	go func() {
-		poolDone <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond,
+		poolDone <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond,
 			Maintenance: func(_ context.Context, run storage.WorkerRun) error { maintained <- run; return nil }})
 	}()
 	defer func() {
@@ -2020,7 +2030,7 @@ func TestRunPoolCarriesSelectedGoalThroughAllocationAndSavedNativeRun(t *testing
 	done := make(chan error, 1)
 	go func() {
 		defer close(done)
-		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
 	}()
 	defer func() {
 		stopPool()
@@ -2099,7 +2109,7 @@ func TestRunPoolCarriesSelectedGoalThroughAllocationAndSavedNativeRun(t *testing
 	done = make(chan error, 1)
 	go func() {
 		defer close(done)
-		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
 	}()
 	select {
 	case resumed := <-opened:
@@ -2205,7 +2215,7 @@ func TestRunPoolIsolatesFailedSlot(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		defer close(done)
-		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
 	}()
 	defer func() {
 		stop()
@@ -2980,7 +2990,7 @@ func TestProjectInboxSharedTickKeepsNudgesOutOfTaskWorker(t *testing.T) {
 	poolCtx, stopPool := context.WithCancel(ctx)
 	poolDone := make(chan error, 1)
 	go func() {
-		poolDone <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+		poolDone <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
 	}()
 	defer func() {
 		stopPool()
@@ -3254,7 +3264,7 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 	poolDone := make(chan struct{})
 	var poolErr error
 	go func() {
-		poolErr = RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+		poolErr = RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
 		close(poolDone)
 	}()
 	defer func() {

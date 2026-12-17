@@ -7,13 +7,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 )
 
 // ImportKnowledgeBundle previews or creates source bundle files in the selected
 // Git checkout's conventional authored knowledge root. It does not commit.
 func ImportKnowledgeBundle(ctx context.Context, gateway IndexWriter, project, directory, source string, apply bool) (string, error) {
+	return (CheckoutTools{}).ImportKnowledgeBundle(ctx, gateway, project, directory, source, apply)
+}
+
+func (ops CheckoutTools) ImportKnowledgeBundle(ctx context.Context, gateway IndexWriter, project, directory, source string, apply bool) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -27,14 +30,14 @@ func ImportKnowledgeBundle(ctx context.Context, gateway IndexWriter, project, di
 	if selected.Kind != "repo" || selected.CanonicalRemote == nil || *selected.CanonicalRemote == "" {
 		return "", fmt.Errorf("knowledge import requires a repository-backed project")
 	}
-	checkout, err := projectid.ResolveCheckout(ctx, directory)
+	checkout, err := ops.git().Resolve(ctx, directory)
 	if err != nil {
 		return "", err
 	}
 	if checkout.Upstream == "" || checkout.Upstream != *selected.CanonicalRemote {
 		return "", fmt.Errorf("checkout origin does not match selected project")
 	}
-	public, err := graphPublicNamespace(ctx, checkout.Directory, false)
+	public, err := ops.graphPublicNamespace(ctx, checkout.Directory, false)
 	if err != nil {
 		return "", err
 	}
@@ -91,6 +94,9 @@ func ImportKnowledgeBundle(ctx context.Context, gateway IndexWriter, project, di
 		paths = append(paths, filepath.Join(origin, name))
 	}
 	checkIgnored := func() error {
+		if ops.CheckIgnored != nil {
+			return ops.CheckIgnored(ctx, checkout.Directory, paths)
+		}
 		return checkKnowledgeGitIgnore(ctx, knowledgeGitRead(ctx, checkout.Directory, "check-ignore", "--no-index", "-q", "--stdin", "-z"), paths)
 	}
 	if err := checkIgnored(); err != nil {
@@ -100,14 +106,14 @@ func ImportKnowledgeBundle(ctx context.Context, gateway IndexWriter, project, di
 		fmt.Fprintf(&out, "%s -> okf://%s/%s/%s\n", doc.ID, public, filepath.ToSlash(origin), doc.ID)
 	}
 	if apply {
-		current, err := projectid.ResolveCheckout(ctx, directory)
+		current, err := ops.git().Resolve(ctx, directory)
 		if err != nil {
 			return "", err
 		}
 		if current.ID != checkout.ID || current.Upstream != checkout.Upstream {
 			return "", fmt.Errorf("checkout repository changed before import")
 		}
-		currentPublic, err := graphPublicNamespace(ctx, current.Directory, false)
+		currentPublic, err := ops.graphPublicNamespace(ctx, current.Directory, false)
 		if err != nil {
 			return "", err
 		}

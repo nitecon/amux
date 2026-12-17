@@ -48,8 +48,8 @@ func unboundMemoryClient(ctx context.Context) (*gatewayclient.Client, error) {
 }
 
 // unboundMemoryGateway resolves the checkout's exact canonical origin.
-func unboundMemoryGateway(ctx context.Context, directory string) (*gatewayclient.Client, string, error) {
-	checkout, err := projectid.ResolveCheckout(ctx, directory)
+func unboundMemoryGateway(ctx context.Context, directory string, resolve func(context.Context, string) (projectid.Identity, error)) (*gatewayclient.Client, string, error) {
+	checkout, err := resolve(ctx, directory)
 	if err != nil {
 		return nil, "", fmt.Errorf("memory tools require a Git checkout with a configured origin: %w", err)
 	}
@@ -77,7 +77,7 @@ func unboundMemoryGateway(ctx context.Context, directory string) (*gatewayclient
 	if project == "" {
 		return nil, "", fmt.Errorf("no gateway project matches the checkout origin")
 	}
-	current, err := projectid.ResolveCheckout(ctx, directory)
+	current, err := resolve(ctx, directory)
 	if err != nil {
 		return nil, "", err
 	}

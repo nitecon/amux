@@ -3,9 +3,11 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +22,30 @@ type bundleImportGateway struct {
 	kind     string
 }
 
+func bundleImportCheckoutTools(t *testing.T, ignored bool) CheckoutTools {
+	t.Helper()
+	return CheckoutTools{
+		Git: &checkoutFixtureGit{origin: "https://github.com/example/search", revision: strings.Repeat("a", 40)},
+		CheckIgnored: func(ctx context.Context, _ string, paths []string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			actual := make([]string, 0, len(paths))
+			for _, path := range paths {
+				actual = append(actual, filepath.ToSlash(path))
+			}
+			slices.Sort(actual)
+			if want := []string{".agents/knowledge/first.md", ".agents/knowledge/sub/second.md"}; !slices.Equal(actual, want) {
+				return fmt.Errorf("ignore check paths = %q, want %q", actual, want)
+			}
+			if ignored {
+				return errors.New("a knowledge import file is Git-ignored")
+			}
+			return nil
+		},
+	}
+}
+
 func (g *bundleImportGateway) Projects(context.Context) ([]storage.ProjectOverview, error) {
 	g.projects++
 	kind := g.kind
@@ -30,9 +56,26 @@ func (g *bundleImportGateway) Projects(context.Context) ([]storage.ProjectOvervi
 }
 
 func TestKnowledgeBundleImportHonorsGitIgnore(t *testing.T) {
+	checkKnowledgeBundleImportHonorsGitIgnore(t, false)
+}
+
+func TestKnowledgeBundleImportNativeGitIgnore(t *testing.T) {
+	requireKnowledgeGitIntegration(t)
+	checkKnowledgeBundleImportHonorsGitIgnore(t, true)
+}
+
+func checkKnowledgeBundleImportHonorsGitIgnore(t *testing.T, native bool) {
+	t.Helper()
 	for _, rule := range []string{".agents/knowledge/\n", "*.md\n"} {
 		t.Run(strings.TrimSpace(rule), func(t *testing.T) {
-			root := searchFixture(t)
+			var root string
+			var ops CheckoutTools
+			if native {
+				root = searchFixture(t)
+			} else {
+				root = t.TempDir()
+				ops = bundleImportCheckoutTools(t, true)
+			}
 			source := bundleImportSource(t)
 			ignore := filepath.Join(root, ".gitignore")
 			if err := os.WriteFile(ignore, []byte(rule), 0600); err != nil {
@@ -40,7 +83,7 @@ func TestKnowledgeBundleImportHonorsGitIgnore(t *testing.T) {
 			}
 			gateway := &bundleImportGateway{searchIndexGateway: searchIndexGateway{indexes: map[string]storage.CodeIndex{}}, remote: "github.com/example/search"}
 			for _, apply := range []bool{false, true} {
-				_, err := ImportKnowledgeBundle(t.Context(), gateway, "project", root, source, apply)
+				_, err := ops.ImportKnowledgeBundle(t.Context(), gateway, "project", root, source, apply)
 				if err == nil || !strings.Contains(err.Error(), "Git-ignored") {
 					t.Fatalf("apply=%v error=%v", apply, err)
 				}
@@ -87,10 +130,11 @@ func bundleImportSource(t *testing.T) string {
 	return root
 }
 func TestKnowledgeBundleImportPreviewApplyAndIsolation(t *testing.T) {
-	root := searchFixture(t)
+	root := t.TempDir()
+	ops := bundleImportCheckoutTools(t, false)
 	source := bundleImportSource(t)
 	g := &bundleImportGateway{searchIndexGateway: searchIndexGateway{indexes: map[string]storage.CodeIndex{}}, remote: "github.com/example/search"}
-	output, err := ImportKnowledgeBundle(t.Context(), g, "project", root, source, false)
+	output, err := ops.ImportKnowledgeBundle(t.Context(), g, "project", root, source, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +144,7 @@ func TestKnowledgeBundleImportPreviewApplyAndIsolation(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, ".agents")); !os.IsNotExist(err) {
 		t.Fatalf("preview changed checkout: %v", err)
 	}
-	output, err = ImportKnowledgeBundle(t.Context(), g, "project", root, source, true)
+	output, err = ops.ImportKnowledgeBundle(t.Context(), g, "project", root, source, true)
 	if err != nil || !strings.Contains(output, "Imported 2 concepts") {
 		t.Fatalf("apply=%q err=%v", output, err)
 	}
@@ -112,7 +156,7 @@ func TestKnowledgeBundleImportPreviewApplyAndIsolation(t *testing.T) {
 	if err != nil || string(got) != string(expected) {
 		t.Fatalf("bytes=%q err=%v", got, err)
 	}
-	snapshot, err := LoadKnowledgeSnapshot(t.Context(), g, "project", root, nil)
+	snapshot, err := ops.LoadKnowledgeSnapshot(t.Context(), g, "project", root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,16 +168,15 @@ func TestKnowledgeBundleImportPreviewApplyAndIsolation(t *testing.T) {
 	if err != nil || !strings.Contains(graph, "sub/second.md") {
 		t.Fatalf("graph=%q err=%v", graph, err)
 	}
-	if _, err := ImportKnowledgeBundle(t.Context(), g, "project", root, source, true); err == nil {
+	if _, err := ops.ImportKnowledgeBundle(t.Context(), g, "project", root, source, true); err == nil {
 		t.Fatal("overwrote existing files")
 	}
 	again, _ := os.ReadFile(filepath.Join(root, ".agents/knowledge/first.md"))
 	if string(again) != string(expected) {
 		t.Fatal("existing file changed")
 	}
-	second := filepath.Join(t.TempDir(), "worktree")
-	searchGit(t, root, "worktree", "add", "-b", "task", second)
-	secondOut, err := ImportKnowledgeBundle(t.Context(), g, "project", second, source, false)
+	second := t.TempDir()
+	secondOut, err := ops.ImportKnowledgeBundle(t.Context(), g, "project", second, source, false)
 	if err != nil || !strings.Contains(secondOut, "Preview: 2 concepts") {
 		t.Fatalf("second=%q err=%v", secondOut, err)
 	}
@@ -142,17 +185,17 @@ func TestKnowledgeBundleImportPreviewApplyAndIsolation(t *testing.T) {
 	}
 	bad := *g
 	bad.remote = "github.com/example/other"
-	if _, err := ImportKnowledgeBundle(t.Context(), &bad, "project", second, source, true); err == nil {
+	if _, err := ops.ImportKnowledgeBundle(t.Context(), &bad, "project", second, source, true); err == nil {
 		t.Fatal("wrong remote accepted")
 	}
 	bad = *g
 	bad.kind = "adhoc"
-	if _, err := ImportKnowledgeBundle(t.Context(), &bad, "project", second, source, true); err == nil {
+	if _, err := ops.ImportKnowledgeBundle(t.Context(), &bad, "project", second, source, true); err == nil {
 		t.Fatal("non-repository project accepted")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := ImportKnowledgeBundle(ctx, g, "project", second, source, true); err == nil {
+	if _, err := ops.ImportKnowledgeBundle(ctx, g, "project", second, source, true); err == nil {
 		t.Fatal("cancellation ignored")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"sync"
@@ -44,10 +45,15 @@ type permission struct {
 	choices map[string]any
 	cancel  any
 }
+type nativeProcess interface {
+	io.ReadWriteCloser
+	Diagnostics(error) error
+}
+
 type Session struct {
 	ctx            context.Context
 	peer           *rpc.Peer
-	process        *process.Process
+	process        nativeProcess
 	sink           conversation.Sink
 	mu             sync.Mutex
 	id             string
@@ -64,6 +70,12 @@ type Session struct {
 }
 
 func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session, error) {
+	return start(ctx, config, sink, func(ctx context.Context, options process.Options) (nativeProcess, error) {
+		return process.Start(ctx, options)
+	})
+}
+
+func start(ctx context.Context, config Config, sink conversation.Sink, launch func(context.Context, process.Options) (nativeProcess, error)) (*Session, error) {
 	if sink == nil {
 		return nil, fmt.Errorf("Codex requires an event sink")
 	}
@@ -77,7 +89,7 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 	}
 	command = appendMCPConfig(command, config.MCP)
 	command = appendDeveloperInstructions(command, config.DeveloperInstructions)
-	child, err := process.Start(ctx, process.Options{Command: command, Directory: directory, Env: config.Env})
+	child, err := launch(ctx, process.Options{Command: command, Directory: directory, Env: config.Env})
 	if err != nil {
 		return nil, err
 	}

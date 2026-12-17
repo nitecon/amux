@@ -3,6 +3,7 @@ package submission
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -69,21 +70,56 @@ func TestBuildLocalReportDateBoundsAndRejectsUnsafeOrInvalidSelections(t *testin
 }
 
 func TestBuildLocalReportHandlesRustLargeRangeContract(t *testing.T) {
-	f := newFixture(t)
-	f.git(t, f.root, "tag", "v1.2.3")
+	root := t.TempDir()
+	from, to := fmt.Sprintf("%040x", 0), fmt.Sprintf("%040x", 254)
+	var records, files, shas strings.Builder
+	add := func(index int, subject, trailers string) {
+		sha := fmt.Sprintf("%040x", index)
+		fmt.Fprintf(&records, "%s\x00%d\x00%s\x00%s\x00", sha, 100+index, subject, trailers)
+		shas.WriteString(sha + "\n")
+	}
+	add(1, "bulk", taskID())
 	for i := 0; i < 310; i++ {
-		write(t, filepath.Join(f.root, fmt.Sprintf("file %d", i)), "one\n")
+		fmt.Fprintf(&files, "file %d\x00", i)
 	}
-	f.git(t, f.root, "add", ".")
-	f.git(t, f.root, "commit", "-m", "bulk\n\nAmuxID: "+taskID())
-	for i := 0; i < 251; i++ {
-		f.git(t, f.root, "commit", "--allow-empty", "-m", fmt.Sprintf("extra %d", i))
+	for i := 2; i <= 252; i++ {
+		add(i, fmt.Sprintf("extra %d", i), "")
 	}
-	write(t, filepath.Join(f.root, "file 0"), "two\n")
-	f.git(t, f.root, "commit", "-am", "two tasks\n\nAmuxID: "+taskID()+"\nAmuxID: "+taskID()+"\nAmuxID: "+otherReportTaskID)
-	f.git(t, f.root, "commit", "--allow-empty", "-m", "invalid\n\nAmuxID: not-an-id")
-	f.git(t, f.root, "tag", "v1.2.4")
-	r, err := BuildLocalReport(context.Background(), f.root, ReportOptions{Range: "v1.2.3..v1.2.4"})
+	add(253, "two tasks", strings.Join([]string{taskID(), taskID(), otherReportTaskID}, "\x1f"))
+	add(254, "invalid", "not-an-id")
+	files.WriteString("file 0\x00")
+	git := func(_ context.Context, directory string, input io.Reader, args ...string) ([]byte, error) {
+		if directory != root {
+			t.Fatalf("Git directory = %q, want %q", directory, root)
+		}
+		switch strings.Join(args, " ") {
+		case "rev-parse --verify --end-of-options v1.2.3^{commit}":
+			return []byte(from + "\n"), nil
+		case "rev-parse --verify --end-of-options v1.2.4^{commit}":
+			return []byte(to + "\n"), nil
+		case "show -s --format=%ct " + from + " --":
+			return []byte("100\n"), nil
+		case "show -s --format=%ct " + to + " --":
+			return []byte("354\n"), nil
+		case "log -z --reverse --format=%H%x00%ct%x00%s%x00%(trailers:key=AmuxID,valueonly,separator=%x1f) " + from + ".." + to + " --":
+			return []byte(records.String()), nil
+		case "diff-tree --stdin --root -m -r --no-commit-id --no-renames --name-only -z":
+			if input == nil {
+				t.Fatal("missing diff-tree commit list")
+			}
+			data, err := io.ReadAll(input)
+			if err != nil || string(data) != shas.String() {
+				t.Fatalf("diff-tree did not receive all selected commits in order: %v", err)
+			}
+			return []byte(files.String()), nil
+		case "rev-parse --is-shallow-repository":
+			return []byte("false\n"), nil
+		default:
+			t.Fatalf("unexpected Git invocation: %q", args)
+			return nil, nil
+		}
+	}
+	r, err := buildLocalReport(t.Context(), root, ReportOptions{Range: "v1.2.3..v1.2.4"}, git)
 	if err != nil {
 		t.Fatal(err)
 	}

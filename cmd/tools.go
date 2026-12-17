@@ -19,7 +19,7 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-func toolsCommand() *cli.Command {
+func toolsCommand(checkout tools.CheckoutTools) *cli.Command {
 	return &cli.Command{
 		Name:  "tools",
 		Usage: "Read, inspect, and index checkout files",
@@ -28,15 +28,15 @@ func toolsCommand() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "directory", Value: ".", Usage: "Checkout directory"},
 		},
-		Commands: append(append(codeGraphCommands(), textToolCommands()...), []*cli.Command{
-			knowledgeCommand(),
+		Commands: append(append(codeGraphCommands(checkout), textToolCommands()...), []*cli.Command{
+			knowledgeCommand(checkout),
 			toolsSessionCommand(),
 			toolsSpecsCommand(),
 			toolsArtifactsCommand(),
 			toolsReviewsCommand(),
 			toolsCommsCommand(),
 			toolsFindFilesCommand(),
-			toolsOKFCommand(),
+			toolsOKFCommand(checkout),
 			toolsPatternsCommand(),
 			toolsSyncCommand(),
 			{
@@ -157,7 +157,7 @@ func toolsCommand() *cli.Command {
 						value := cmd.String(name)
 						return &value
 					}
-					output, err := tools.Search(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), tools.SearchOptions{Type: cmd.String("type"), File: optional("file"), Kind: optional("kind"), Namespace: optional("namespace"), Status: optional("status"), Origin: optional("origin"), Language: optional("language"), Relation: optional("relation"), Limit: cmd.Int("limit")})
+					output, err := checkout.Search(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), tools.SearchOptions{Type: cmd.String("type"), File: optional("file"), Kind: optional("kind"), Namespace: optional("namespace"), Status: optional("status"), Origin: optional("origin"), Language: optional("language"), Relation: optional("relation"), Limit: cmd.Int("limit")})
 					if err != nil {
 						return err
 					}
@@ -184,14 +184,14 @@ func toolsCommand() *cli.Command {
 						if connectionErr != nil {
 							return connectionErr
 						}
-						output, err = tools.SymbolLookup(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), cmd.String("type"))
+						output, err = checkout.SymbolLookup(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), cmd.String("type"))
 					}
 					if err != nil {
 						return err
 					}
 					if cmd.String("file") != "" {
 						if gateway, e := optionalToolsGateway(cmd); e == nil {
-							tools.ObserveKnowledgePaths(ctx, gateway, cmd.String("project"), cmd.String("directory"), []string{cmd.String("file")})
+							checkout.ObserveKnowledgePaths(ctx, gateway, cmd.String("project"), cmd.String("directory"), []string{cmd.String("file")})
 						}
 					}
 					_, err = io.WriteString(cmd.Writer, output)
@@ -210,14 +210,14 @@ func toolsCommand() *cli.Command {
 						return err
 					}
 					if gateway == nil {
-						output, err := tools.RefreshIndex(ctx, nil, "", cmd.String("directory"), nil, false)
+						output, err := checkout.RefreshIndex(ctx, nil, "", cmd.String("directory"), nil, false)
 						if err != nil {
 							return err
 						}
 						_, err = io.WriteString(cmd.Writer, output)
 						return err
 					}
-					index, err := tools.Index(ctx, gateway, cmd.String("project"), cmd.String("directory"))
+					index, err := checkout.Index(ctx, gateway, cmd.String("project"), cmd.String("directory"))
 					if err != nil {
 						return err
 					}
@@ -240,7 +240,7 @@ func toolsCommand() *cli.Command {
 						return err
 					}
 					if gateway, e := optionalToolsGateway(cmd); e == nil {
-						tools.ObserveKnowledgePaths(ctx, gateway, cmd.String("project"), cmd.String("directory"), []string{cmd.Args().First()})
+						checkout.ObserveKnowledgePaths(ctx, gateway, cmd.String("project"), cmd.String("directory"), []string{cmd.Args().First()})
 					}
 					_, err = io.WriteString(cmd.Writer, output)
 					return err
@@ -258,7 +258,7 @@ func toolsCommand() *cli.Command {
 					if err := exactArguments(cmd, 1); err != nil {
 						return err
 					}
-					return toolsDocument(ctx, cmd, "read", cmd.Args().First(), cmd.String("lines"))
+					return toolsDocument(ctx, cmd, checkout, "read", cmd.Args().First(), cmd.String("lines"))
 				},
 			},
 			{
@@ -274,7 +274,7 @@ func toolsCommand() *cli.Command {
 							if err := exactArguments(cmd, 1); err != nil {
 								return err
 							}
-							return toolsDocument(ctx, cmd, "outline", cmd.Args().First(), "")
+							return toolsDocument(ctx, cmd, checkout, "outline", cmd.Args().First(), "")
 						},
 					},
 					{
@@ -286,7 +286,7 @@ func toolsCommand() *cli.Command {
 							if err := exactArguments(cmd, 2); err != nil {
 								return err
 							}
-							return toolsDocument(ctx, cmd, "section", cmd.Args().Get(0), cmd.Args().Get(1))
+							return toolsDocument(ctx, cmd, checkout, "section", cmd.Args().Get(0), cmd.Args().Get(1))
 						},
 					},
 				},
@@ -650,7 +650,7 @@ func toolsCommsCommand() *cli.Command {
 }
 
 // toolsDocument dispatches an existing path before resolving virtual knowledge.
-func toolsDocument(ctx context.Context, cmd *cli.Command, operation, target, option string) error {
+func toolsDocument(ctx context.Context, cmd *cli.Command, checkout tools.CheckoutTools, operation, target, option string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -676,7 +676,7 @@ func toolsDocument(ctx context.Context, cmd *cli.Command, operation, target, opt
 		if connectErr != nil {
 			return connectErr
 		}
-		snapshot, err = tools.LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
+		snapshot, err = checkout.LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
 		if err != nil {
 			return err
 		}
@@ -694,7 +694,7 @@ func toolsDocument(ctx context.Context, cmd *cli.Command, operation, target, opt
 	}
 	if operation == "read" && physical {
 		if gateway, e := optionalToolsGateway(cmd); e == nil {
-			tools.ObserveKnowledgePaths(ctx, gateway, project, directory, []string{target})
+			checkout.ObserveKnowledgePaths(ctx, gateway, project, directory, []string{target})
 		}
 	}
 	_, err = io.WriteString(cmd.Writer, output)
@@ -733,7 +733,8 @@ func toolsFindFilesCommand() *cli.Command {
 }
 
 // codeGraphCommands are thin CLI adapters over checkout-backed code graphs.
-func codeGraphCommands() []*cli.Command {
+func codeGraphCommands(checkout tools.CheckoutTools) []*cli.Command {
+	action := func(ctx context.Context, cmd *cli.Command) error { return runCodeGraphCommand(ctx, cmd, checkout) }
 	project := func() cli.Flag {
 		return &cli.StringFlag{Name: "project", Usage: "Gateway project; omitted uses a fresh local snapshot"}
 	}
@@ -744,17 +745,17 @@ func codeGraphCommands() []*cli.Command {
 	const description = "Accepts a current checkout resource URI or an unambiguous name."
 	return []*cli.Command{
 		{Name: "graph", Usage: "Traverse checkout code relationships", Description: description, ArgsUsage: resource,
-			Flags: []cli.Flag{project(), &cli.StringFlag{Name: "relation", Aliases: []string{"r"}, Usage: "Relationship type"}, &cli.StringFlag{Name: "direction", Aliases: []string{"d"}, Value: "both", Usage: "Direction: in, out, or both"}, &cli.IntFlag{Name: "depth", Aliases: []string{"D"}, Value: 1, Usage: "Maximum traversal depth"}, limit()}, Action: runCodeGraphCommand},
+			Flags: []cli.Flag{project(), &cli.StringFlag{Name: "relation", Aliases: []string{"r"}, Usage: "Relationship type"}, &cli.StringFlag{Name: "direction", Aliases: []string{"d"}, Value: "both", Usage: "Direction: in, out, or both"}, &cli.IntFlag{Name: "depth", Aliases: []string{"D"}, Value: 1, Usage: "Maximum traversal depth"}, limit()}, Action: action},
 		{Name: "refs", Usage: "Show incoming and outgoing code calls", Description: description, ArgsUsage: resource,
-			Flags: []cli.Flag{project(), limit(), &cli.BoolFlag{Name: "all", Usage: "Include unresolved references"}}, Action: runCodeGraphCommand},
+			Flags: []cli.Flag{project(), limit(), &cli.BoolFlag{Name: "all", Usage: "Include unresolved references"}}, Action: action},
 		{Name: "imports", Usage: "Show incoming and outgoing code imports", Description: description, ArgsUsage: resource,
-			Flags: []cli.Flag{project(), limit()}, Action: runCodeGraphCommand},
+			Flags: []cli.Flag{project(), limit()}, Action: action},
 		{Name: "impls", Usage: "Show code inheritance and implementation relationships", Description: description, ArgsUsage: resource,
-			Flags: []cli.Flag{project(), limit()}, Action: runCodeGraphCommand},
+			Flags: []cli.Flag{project(), limit()}, Action: action},
 	}
 }
 
-func runCodeGraphCommand(ctx context.Context, cmd *cli.Command) error {
+func runCodeGraphCommand(ctx context.Context, cmd *cli.Command, checkout tools.CheckoutTools) error {
 	if err := exactArguments(cmd, 1); err != nil {
 		return err
 	}
@@ -766,13 +767,13 @@ func runCodeGraphCommand(ctx context.Context, cmd *cli.Command) error {
 	var output string
 	switch cmd.Name {
 	case "graph":
-		output, err = tools.Graph(ctx, gateway, project, directory, resource, tools.GraphOptions{Relation: cmd.String("relation"), Direction: cmd.String("direction"), Depth: cmd.Int("depth"), Limit: cmd.Int("limit")})
+		output, err = checkout.Graph(ctx, gateway, project, directory, resource, tools.GraphOptions{Relation: cmd.String("relation"), Direction: cmd.String("direction"), Depth: cmd.Int("depth"), Limit: cmd.Int("limit")})
 	case "refs":
-		output, err = tools.Refs(ctx, gateway, project, directory, resource, cmd.Int("limit"), cmd.Bool("all"))
+		output, err = checkout.Refs(ctx, gateway, project, directory, resource, cmd.Int("limit"), cmd.Bool("all"))
 	case "imports":
-		output, err = tools.Imports(ctx, gateway, project, directory, resource, cmd.Int("limit"))
+		output, err = checkout.Imports(ctx, gateway, project, directory, resource, cmd.Int("limit"))
 	case "impls":
-		output, err = tools.Implementations(ctx, gateway, project, directory, resource, cmd.Int("limit"))
+		output, err = checkout.Implementations(ctx, gateway, project, directory, resource, cmd.Int("limit"))
 	default:
 		return fmt.Errorf("unknown code graph command %q", cmd.Name)
 	}
@@ -783,22 +784,23 @@ func runCodeGraphCommand(ctx context.Context, cmd *cli.Command) error {
 	return err
 }
 
-func knowledgeCommand() *cli.Command {
+func knowledgeCommand(checkout tools.CheckoutTools) *cli.Command {
+	action := func(ctx context.Context, cmd *cli.Command) error { return runKnowledgeCommand(ctx, cmd, checkout) }
 	return &cli.Command{Name: "knowledge", Usage: "Read knowledge from the selected checkout", Description: "Without --import-directory, reads the composed checkout. With --import-directory, reads that completed Git-backed import only.", Flags: []cli.Flag{
 		&cli.StringFlag{Name: "project", Usage: "Gateway project (defaults to the bound worker or Amux-owned checkout; a local snapshot elsewhere)"},
 		&cli.StringFlag{Name: "import-directory", Usage: "Relative checkout path of a completed knowledge import"},
 	}, Commands: []*cli.Command{
-		{Name: "get", Usage: "Show a compact knowledge card", ArgsUsage: "RESOURCE", Flags: []cli.Flag{&cli.BoolFlag{Name: "json", Usage: "Emit the full resource, its direct edges and access count as JSON"}}, Action: runKnowledgeCommand},
+		{Name: "get", Usage: "Show a compact knowledge card", ArgsUsage: "RESOURCE", Flags: []cli.Flag{&cli.BoolFlag{Name: "json", Usage: "Emit the full resource, its direct edges and access count as JSON"}}, Action: action},
 		{Name: "graph", Usage: "Traverse links within the selected knowledge source", ArgsUsage: "RESOURCE", Flags: []cli.Flag{
 			&cli.StringFlag{Name: "relation", Aliases: []string{"r"}},
 			&cli.StringFlag{Name: "direction", Aliases: []string{"d"}, Value: "both", Usage: "Direction: in, out, or both"},
 			&cli.IntFlag{Name: "depth", Aliases: []string{"D"}, Value: 1},
 			&cli.IntFlag{Name: "limit", Aliases: []string{"l"}, Value: 20},
-		}, Action: runKnowledgeCommand},
+		}, Action: action},
 	}}
 }
 
-func runKnowledgeCommand(ctx context.Context, cmd *cli.Command) error {
+func runKnowledgeCommand(ctx context.Context, cmd *cli.Command, checkout tools.CheckoutTools) error {
 	if err := exactArguments(cmd, 1); err != nil {
 		return err
 	}
@@ -839,7 +841,7 @@ func runKnowledgeCommand(ctx context.Context, cmd *cli.Command) error {
 			}
 			gateway = client
 		}
-		catalog, e := tools.LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
+		catalog, e := checkout.LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
 		if e != nil {
 			return e
 		}
@@ -876,7 +878,7 @@ func optionalToolsGateway(cmd *cli.Command) (tools.IndexGateway, error) {
 	return configuredGateway()
 }
 
-func toolsOKFCommand() *cli.Command {
+func toolsOKFCommand(checkout tools.CheckoutTools) *cli.Command {
 	return &cli.Command{Name: "okf", Usage: "Inspect checkout OKF bundles", Commands: []*cli.Command{{
 		Name: "validate", Usage: "Validate and summarize a bundle without changing the index", ArgsUsage: "PATH",
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -904,7 +906,7 @@ func toolsOKFCommand() *cli.Command {
 			if err != nil {
 				return err
 			}
-			output, err := tools.ImportKnowledgeBundle(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), cmd.Bool("apply"))
+			output, err := checkout.ImportKnowledgeBundle(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), cmd.Bool("apply"))
 			if err != nil {
 				return err
 			}
@@ -929,7 +931,7 @@ func toolsOKFCommand() *cli.Command {
 				}
 				gateway = client
 			}
-			output, err := tools.ExportKnowledgeBundle(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), cmd.String("destination"), cmd.Bool("with-index"))
+			output, err := checkout.ExportKnowledgeBundle(ctx, gateway, cmd.String("project"), cmd.String("directory"), cmd.Args().First(), cmd.String("destination"), cmd.Bool("with-index"))
 			if err != nil {
 				return err
 			}

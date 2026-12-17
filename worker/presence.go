@@ -10,8 +10,10 @@ import (
 	"github.com/nitecon/amux/worker/identity/agent"
 )
 
-func registerAndReportPresence(ctx context.Context, client *gatewayclient.Client, project, directory string, origin agent.Origin, hostname *string, slot int, report storage.PresenceReport) error {
-	registered, err := registerTaskTarget(ctx, client, project, directory, origin, hostname, slot)
+type presenceCheckoutResolver func(context.Context, string) (projectid.Identity, error)
+
+func registerAndReportPresence(ctx context.Context, client *gatewayclient.Client, project, directory string, origin agent.Origin, hostname *string, slot int, report storage.PresenceReport, resolve presenceCheckoutResolver) error {
+	registered, err := registerTaskTargetWithResolver(ctx, client, project, directory, origin, hostname, slot, resolve)
 	if err != nil {
 		return err
 	}
@@ -31,7 +33,14 @@ func RegisterTaskTarget(ctx context.Context, client *gatewayclient.Client, proje
 }
 
 func registerTaskTarget(ctx context.Context, client *gatewayclient.Client, project, directory string, origin agent.Origin, hostname *string, ordinal int) (storage.RegisteredTarget, error) {
-	identity, err := projectid.Resolve(ctx, directory)
+	return registerTaskTargetWithResolver(ctx, client, project, directory, origin, hostname, ordinal, nil)
+}
+
+func registerTaskTargetWithResolver(ctx context.Context, client *gatewayclient.Client, project, directory string, origin agent.Origin, hostname *string, ordinal int, resolve presenceCheckoutResolver) (storage.RegisteredTarget, error) {
+	if resolve == nil {
+		resolve = projectid.Resolve
+	}
+	identity, err := resolve(ctx, directory)
 	if err != nil {
 		return storage.RegisteredTarget{}, err
 	}
@@ -77,7 +86,7 @@ func nextRunPresence(ctx context.Context, store *storage.Store, runID, clientRun
 }
 
 func sendRunPresence(ctx context.Context, client *gatewayclient.Client, run storage.WorkerRun, report storage.PresenceReport, hostname *string) error {
-	return registerAndReportPresence(ctx, client, run.Project, run.Directory, run.Owner, hostname, 0, report)
+	return registerAndReportPresence(ctx, client, run.Project, run.Directory, run.Owner, hostname, 0, report, nil)
 }
 
 func omitRunPresence(client *gatewayclient.Client, store *storage.Store, runID, clientRun string) {

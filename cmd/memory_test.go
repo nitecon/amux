@@ -2044,6 +2044,8 @@ func TestMemoryRetrievalCommandsUseExplicitGatewayScope(t *testing.T) {
 // memory_update tool, and requires the same stored result from both.
 func TestMemoryUpdateCLIAndMCPStoreTheSameRecord(t *testing.T) {
 	ctx := t.Context()
+	// The launcher supplied guidance, so this update test needs no startup recall.
+	t.Setenv("AMUX_DESKTOP_GUIDANCE", "")
 	// Compare adapters running as the same caller, including writer attribution.
 	for key, value := range map[string]string{
 		"AMUX_AGENT_SESSION_ID":  "22222222-2222-4222-8222-222222222222",
@@ -2165,6 +2167,17 @@ func TestMemoryUpdateCLIAndMCPStoreTheSameRecord(t *testing.T) {
 		{name: "type only", typ: text("feedback"), wantTy: "feedback", wantTags: startTags},
 		{name: "all three", content: text("all new"), typ: text("reference"), tags: text("five"), wantContent: "all new", wantTy: "reference", wantTags: []string{"five"}},
 	}
+	// Cover both scopes, all record layouts, and all update shapes in the
+	// default matrix. The integration run exercises every combination.
+	defaultChanges := map[string]string{
+		"project/stored":                    "content only",
+		"project/plain":                     "tags only",
+		"project/document without snapshot": "clear tags",
+		"global/stored":                     "type only",
+		"global/plain":                      "all three",
+		"global/document without snapshot":  "content only",
+	}
+	integration := os.Getenv("AMUX_INTEGRATION") == "1"
 	for _, scope := range []string{"parity", memory.GlobalScopeIdent} {
 		scopeArgs, scopeName := []string{"--project", "parity"}, "project"
 		if scope == memory.GlobalScopeIdent {
@@ -2172,6 +2185,9 @@ func TestMemoryUpdateCLIAndMCPStoreTheSameRecord(t *testing.T) {
 		}
 		for kind, create := range kinds {
 			for _, change := range updates {
+				if !integration && change.name != defaultChanges[scopeName+"/"+kind] {
+					continue
+				}
 				t.Run(scopeName+"/"+kind+"/"+change.name, func(t *testing.T) {
 					cliStart, mcpStart := nextContent(), nextContent()
 					cliID, mcpID := create(scope, cliStart), create(scope, mcpStart)

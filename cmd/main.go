@@ -13,6 +13,7 @@ import (
 	"github.com/nitecon/amux/desktop"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/providers/process"
+	"github.com/nitecon/amux/tools"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/urfave/cli/v3"
@@ -55,6 +56,10 @@ func main() {
 }
 
 func newCommand() *cli.Command {
+	return newCommandWithCheckout(tools.CheckoutTools{})
+}
+
+func newCommandWithCheckout(checkout tools.CheckoutTools) *cli.Command {
 	cmd := &cli.Command{
 		Name:    "amux",
 		Usage:   "Run the Amux desktop, server, or headless client",
@@ -75,7 +80,7 @@ func newCommand() *cli.Command {
 		},
 		Action: startDesktop,
 		Commands: []*cli.Command{updateCommand(), fleetCommand(), conversationCommand(), scheduleCommand(), tasksCommand(),
-			toolsCommand(),
+			toolsCommand(checkout),
 			memoryCommand(), serverCommand(), headlessCommand(), migrateCommand(),
 		},
 	}

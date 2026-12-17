@@ -19,6 +19,10 @@ type LocalCheckout struct {
 // a Git metadata entry. It observes each checkout through Resolve and does not
 // register or modify
 func DiscoverLocalCheckouts(ctx context.Context, parent string) []LocalCheckout {
+	return discoverLocalCheckouts(ctx, parent, Resolve)
+}
+
+func discoverLocalCheckouts(ctx context.Context, parent string, resolve func(context.Context, string) (Identity, error)) []LocalCheckout {
 	parent = strings.TrimSpace(parent)
 	if parent == "" {
 		return nil
@@ -53,7 +57,7 @@ func DiscoverLocalCheckouts(ctx context.Context, parent string) []LocalCheckout 
 		if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
 			continue
 		}
-		identity, err := Resolve(ctx, path)
+		identity, err := resolve(ctx, path)
 		if err != nil {
 			continue
 		}

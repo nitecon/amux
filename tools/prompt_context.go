@@ -215,7 +215,7 @@ func compactPrompt(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-func promptSnapshot(ctx context.Context, g PromptGateway, b PromptBinding) (*KnowledgeSnapshot, error) {
+func (ops CheckoutTools) promptSnapshot(ctx context.Context, g PromptGateway, b PromptBinding) (*KnowledgeSnapshot, error) {
 	projects, err := g.Projects(ctx)
 	if err != nil {
 		return nil, err
@@ -235,7 +235,7 @@ func promptSnapshot(ctx context.Context, g PromptGateway, b PromptBinding) (*Kno
 	if selected.CanonicalRemote == nil || strings.TrimSpace(*selected.CanonicalRemote) == "" {
 		return nil, fmt.Errorf("prompt knowledge requires a Git repository")
 	}
-	checkout, err := projectid.ResolveCheckout(ctx, b.Directory)
+	checkout, err := ops.git().Resolve(ctx, b.Directory)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +253,7 @@ func promptSnapshot(ctx context.Context, g PromptGateway, b PromptBinding) (*Kno
 		return nil, fmt.Errorf("checkout mismatch")
 	}
 	if checkout.Upstream != "" {
-		head, e := projectid.ObserveGit(ctx, checkout.Directory, "rev-parse", "HEAD")
+		head, e := ops.git().Observe(ctx, checkout.Directory, "rev-parse", "HEAD")
 		if e != nil || strings.TrimSpace(head) != index.Revision {
 			return nil, fmt.Errorf("index revision changed")
 		}
@@ -272,7 +272,7 @@ func promptSnapshot(ctx context.Context, g PromptGateway, b PromptBinding) (*Kno
 			return nil, fmt.Errorf("indexed file changed")
 		}
 	}
-	return snapshotFromIndex(ctx, index, b.Project, b.Directory, nil, g, false)
+	return ops.snapshotFromIndex(ctx, index, b.Project, b.Directory, nil, g, false)
 }
 
 // promptLower mirrors the reference's ASCII-only case folding.
@@ -316,8 +316,8 @@ func promptPatterns(ctx context.Context, g PromptGateway, b PromptBinding, promp
 	return "Relevant patterns:\n" + strings.Join(lines, "\n"), ids
 }
 
-func promptKnowledgeCandidates(ctx context.Context, g PromptGateway, b PromptBinding, tokens []string) ([]KnowledgeSearchResult, map[string]int64) {
-	snapshot, err := promptSnapshot(ctx, g, b)
+func (ops CheckoutTools) promptKnowledgeCandidates(ctx context.Context, g PromptGateway, b PromptBinding, tokens []string) ([]KnowledgeSearchResult, map[string]int64) {
+	snapshot, err := ops.promptSnapshot(ctx, g, b)
 	if err != nil || ctx.Err() != nil {
 		return nil, nil
 	}
@@ -427,12 +427,12 @@ func promptKnowledgeSnippet(m KnowledgeSearchResult, tokens []string, access int
 	return promptSnippet{res.OriginKind + ":" + res.OriginID, res.URI, fmt.Sprintf("\n- %s [%s · %s · %s] %s\n  %s", res.Title, res.Authority, life, trust, res.URI, excerpt)}, true
 }
 
-func promptKnowledge(ctx context.Context, g PromptGateway, b PromptBinding, prompt string, seen *PromptState) (string, []string) {
+func (ops CheckoutTools) promptKnowledge(ctx context.Context, g PromptGateway, b PromptBinding, prompt string, seen *PromptState) (string, []string) {
 	tokens := promptQuery(prompt, b.Project)
 	if len(tokens) == 0 || ctx.Err() != nil {
 		return "", nil
 	}
-	matches, counts := promptKnowledgeCandidates(ctx, g, b, tokens)
+	matches, counts := ops.promptKnowledgeCandidates(ctx, g, b, tokens)
 	if ctx.Err() != nil {
 		return "", nil
 	}
@@ -480,6 +480,10 @@ func renderPromptKnowledge(snippets []promptSnippet) (string, []string) {
 }
 
 func BuildPromptContext(parent context.Context, g PromptGateway, b PromptBinding, prompt string, seen *PromptState) PromptContext {
+	return (CheckoutTools{}).buildPromptContext(parent, g, b, prompt, seen)
+}
+
+func (ops CheckoutTools) buildPromptContext(parent context.Context, g PromptGateway, b PromptBinding, prompt string, seen *PromptState) PromptContext {
 	if parent == nil || parent.Err() != nil || g == nil || strings.TrimSpace(prompt) == "" || skipPrompt(prompt) || b.Project == "" || b.Directory == "" || b.ConversationID == "" || b.NativeSessionID == "" {
 		return PromptContext{}
 	}
@@ -492,7 +496,7 @@ func BuildPromptContext(parent context.Context, g PromptGateway, b PromptBinding
 		seen = &PromptState{}
 	}
 	patterns, patternIDs := promptPatterns(ctx, g, b, prompt, seen)
-	knowledge, knowledgeIDs := promptKnowledge(ctx, g, b, prompt, seen)
+	knowledge, knowledgeIDs := ops.promptKnowledge(ctx, g, b, prompt, seen)
 	if patterns == "" && knowledge == "" {
 		return PromptContext{}
 	}

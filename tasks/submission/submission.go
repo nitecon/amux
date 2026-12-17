@@ -391,8 +391,9 @@ func prepare(req Request) (*repo, string, error) {
 }
 
 type repo struct {
-	root  string
-	index string
+	root   string
+	index  string
+	runGit func(context.Context, ...string) ([]byte, error)
 }
 
 func (r *repo) command(ctx context.Context, args ...string) *exec.Cmd {
@@ -420,6 +421,9 @@ func cleanEnv() []string {
 	return out
 }
 func (r *repo) run(ctx context.Context, args ...string) ([]byte, error) {
+	if r.runGit != nil {
+		return r.runGit(ctx, args...)
+	}
 	c := r.command(ctx, args...)
 	var out bytes.Buffer
 	var stderr bytes.Buffer

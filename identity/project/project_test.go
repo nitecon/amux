@@ -2,10 +2,12 @@ package project
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -66,6 +68,9 @@ func git(t *testing.T, dir string, args ...string) {
 // Rust: tests/project_identity_contract.rs::git_subdirectory_resolves_to_same_checkout
 // and directory_without_origin_has_stable_local_identity.
 func TestResolveCheckout(t *testing.T) {
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		t.Skip("set AMUX_INTEGRATION=1 to exercise real Git and inherited environment")
+	}
 	dir := t.TempDir()
 	git(t, dir, "init", "--quiet")
 	local, err := Resolve(context.Background(), dir)
@@ -94,6 +99,52 @@ func TestResolveCheckout(t *testing.T) {
 	nested, err = Resolve(context.Background(), child)
 	if err != nil || root != nested {
 		t.Fatalf("inherited Git override: %+v, %v", nested, err)
+	}
+}
+
+func TestResolveIdentityFromGitObservation(t *testing.T) {
+	root, err := CanonicalDirectory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(root, "sub")
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, path, origin, upstream string
+	}{
+		{name: "unbound root", path: root},
+		{name: "nested checkout", path: child, origin: "git@github.com:nitecon/amux.git", upstream: "github.com/nitecon/amux"},
+		{name: "unsupported origin", path: child, origin: "file:///unsupported"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			observe := func(_ context.Context, directory string, args ...string) (string, error) {
+				switch {
+				case directory == tt.path && strings.Join(args, " ") == "rev-parse --show-toplevel":
+					return root + "\n", nil
+				case directory == root && strings.Join(args, " ") == "config --local --get remote.origin.url":
+					if tt.origin == "" {
+						return "", errors.New("no origin")
+					}
+					return tt.origin + "\n", nil
+				default:
+					t.Fatalf("unexpected Git observation in %q: %q", directory, args)
+					return "", nil
+				}
+			}
+			want, err := FromParts(root, tt.upstream)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := resolve(t.Context(), tt.path, observe); err != nil || got != want {
+				t.Errorf("resolve\n Recv: %+v, %v\n Want: %+v", got, err, want)
+			}
+			if got, err := resolveCheckout(t.Context(), tt.path, observe); err != nil || got != want {
+				t.Errorf("resolveCheckout\n Recv: %+v, %v\n Want: %+v", got, err, want)
+			}
+		})
 	}
 }
 
@@ -174,6 +225,9 @@ func TestFromPartsPreservesDirectoryComponents(t *testing.T) {
 }
 
 func TestResolveCheckoutUsesFilesystemDirectoryTarget(t *testing.T) {
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		t.Skip("set AMUX_INTEGRATION=1 to exercise real Git through aliased paths")
+	}
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix component-order semantics")
 	}

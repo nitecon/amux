@@ -9,7 +9,7 @@ import (
 	"github.com/nitecon/amux/tools"
 )
 
-func callNativeKnowledge(ctx context.Context, client tools.IndexGateway, project, directory string, spec bundledToolSpec, raw json.RawMessage) storage.ToolResult {
+func callNativeKnowledge(ctx context.Context, checkout tools.CheckoutTools, client tools.IndexGateway, project, directory string, spec bundledToolSpec, raw json.RawMessage) storage.ToolResult {
 	if spec.Name == "knowledge_graph" {
 		var supplied map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &supplied); err != nil || supplied == nil {
@@ -38,7 +38,7 @@ func callNativeKnowledge(ctx context.Context, client tools.IndexGateway, project
 			return bundledToolError("graph limit must be a nonnegative integer")
 		}
 	}
-	snapshot, err := tools.LoadKnowledgeSnapshot(ctx, client, project, directory, nil)
+	snapshot, err := checkout.LoadKnowledgeSnapshot(ctx, client, project, directory, nil)
 	if err != nil {
 		return bundledToolError(err.Error())
 	}
@@ -54,12 +54,12 @@ func callNativeKnowledge(ctx context.Context, client tools.IndexGateway, project
 	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}
 }
 
-func callNativeKnowledgeDocument(ctx context.Context, client tools.IndexGateway, project, directory string, spec bundledToolSpec, raw json.RawMessage) storage.ToolResult {
+func callNativeKnowledgeDocument(ctx context.Context, checkout tools.CheckoutTools, client tools.IndexGateway, project, directory string, spec bundledToolSpec, raw json.RawMessage) storage.ToolResult {
 	args, err := toolArguments(spec, raw)
 	if err != nil {
 		return bundledToolError(err.Error())
 	}
-	snapshot, err := tools.LoadKnowledgeSnapshot(ctx, client, project, directory, nil)
+	snapshot, err := checkout.LoadKnowledgeSnapshot(ctx, client, project, directory, nil)
 	if err != nil {
 		return bundledToolError(err.Error())
 	}

@@ -2,19 +2,20 @@ package worktrees
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/testfixture"
 )
 
 func TestTaskCheckoutPublishesAndRecreatesManagedBranch(t *testing.T) {
+	requireGitIntegration(t)
 	ctx := context.Background()
 	origin := t.TempDir()
 	fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
@@ -74,6 +75,7 @@ func TestTaskCheckoutPublishesAndRecreatesManagedBranch(t *testing.T) {
 }
 
 func TestRepositoryLimitIncludesExternalLFSAndExcludesCheckout(t *testing.T) {
+	requireGitIntegration(t)
 	ctx := context.Background()
 	directory := t.TempDir()
 	fixtureGit(t, directory, "init")
@@ -95,6 +97,7 @@ func TestRepositoryLimitIncludesExternalLFSAndExcludesCheckout(t *testing.T) {
 }
 
 func TestHandoffPreservesUnpublishedWork(t *testing.T) {
+	requireGitIntegration(t)
 	t.Run("forced receipt has no pinned commit", func(t *testing.T) { testHandoffPreservesUnpublishedWork(t, false) })
 	t.Run("voluntary receipt pins the verified commit", func(t *testing.T) { testHandoffPreservesUnpublishedWork(t, true) })
 }
@@ -195,6 +198,7 @@ func testHandoffPreservesUnpublishedWork(t *testing.T, pinned bool) {
 }
 
 func TestReviewUsesExactCommitOnSurvivingTarget(t *testing.T) {
+	requireGitIntegration(t)
 	ctx := t.Context()
 	origin, directory := t.TempDir(), t.TempDir()
 	fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
@@ -250,6 +254,7 @@ func TestReviewUsesExactCommitOnSurvivingTarget(t *testing.T) {
 // An integration evaluation starts at the tip of a base branch origin already
 // has, so its branch stays local until work submission pushes a correction.
 func TestIntegrationEvaluationStaysLocalAtBaseTip(t *testing.T) {
+	requireGitIntegration(t)
 	ctx := t.Context()
 	origin, directory := t.TempDir(), t.TempDir()
 	fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
@@ -338,6 +343,7 @@ func TestIntegrationEvaluationStaysLocalAtBaseTip(t *testing.T) {
 }
 
 func TestPublishedTaskCheckoutOnlyRecreatesMissingRefWithRemoteEvidence(t *testing.T) {
+	requireGitIntegration(t)
 	ctx := t.Context()
 	origin, directory := t.TempDir(), t.TempDir()
 	fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
@@ -376,6 +382,7 @@ func TestPublishedTaskCheckoutOnlyRecreatesMissingRefWithRemoteEvidence(t *testi
 }
 
 func TestMissingWorktreeRetainsPublishedAncestorAndRejectsUnpublishedCommits(t *testing.T) {
+	requireGitIntegration(t)
 	for _, mode := range []string{"published ancestor", "unpublished descendant", "divergent"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
@@ -453,6 +460,7 @@ func TestMissingWorktreeRetainsPublishedAncestorAndRejectsUnpublishedCommits(t *
 }
 
 func TestOwnedFollowUpPreservesWorkAndRequiresPublishedHead(t *testing.T) {
+	requireGitIntegration(t)
 	ctx := t.Context()
 	origin, directory := t.TempDir(), t.TempDir()
 	fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
@@ -579,29 +587,197 @@ func TestOwnedFollowUpPreservesWorkAndRequiresPublishedHead(t *testing.T) {
 	check()
 }
 
-// The copied test executable delegates to real Git, then simulates an error
-// after Git has successfully created the worktree and branch.
-func TestMain(m *testing.M) {
-	if os.Getenv("AMUX_CHECKOUT_GIT_WRAPPER") == "1" {
-		command := exec.Command(os.Getenv("AMUX_CHECKOUT_REAL_GIT"), os.Args[1:]...)
-		command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
-		if err := command.Run(); err != nil {
-			if exit, ok := err.(*exec.ExitError); ok {
-				os.Exit(exit.ExitCode())
-			}
-			os.Exit(1)
-		}
-		for i := 1; i+1 < len(os.Args); i++ {
-			if os.Args[i] == "worktree" && os.Args[i+1] == "add" {
-				os.Exit(73)
-			}
-		}
-		os.Exit(0)
+func gitValue(ctx context.Context, directory string, args ...string) (string, error) {
+	return New(directory).gitValue(ctx, directory, args...)
+}
+
+func markManagedWorktree(ctx context.Context, directory string) error {
+	return New(directory).markManagedWorktree(ctx, directory)
+}
+
+func remoteBranchTip(ctx context.Context, directory, branch string) (string, error) {
+	return New(directory).remoteBranchTip(ctx, directory, branch)
+}
+
+func TestRecoverInterruptedTaskCheckout(t *testing.T) {
+	base := strings.Repeat("a", 40)
+	advanced := strings.Repeat("b", 40)
+	tests := []struct {
+		name, lock, status, intent, wantError string
+		mark, advance                         bool
+	}{
+		{name: "recover clean"},
+		{name: "preserve dirty", status: "?? user-work.txt", wantError: "pending changes"},
+		{name: "malformed intent", intent: "{broken", wantError: "invalid checkout creation intent"},
+		{name: "foreign lock", lock: "foreign", wantError: "does not own the Git worktree"},
+		{name: "missing lock", lock: "remove", wantError: "does not own the Git worktree"},
+		{name: "managed and locked, base advanced", mark: true, advance: true},
+		{name: "managed and unlocked, base advanced", lock: "remove", mark: true, advance: true},
+		{name: "unmarked, base advanced", advance: true, wantError: "does not match the current base"},
 	}
-	os.Exit(m.Run())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			directory := t.TempDir()
+			path := filepath.Join(t.TempDir(), "task")
+			common := filepath.Join(directory, ".git")
+			gitDir := filepath.Join(common, "worktrees", "task")
+			if err := os.MkdirAll(gitDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			gitLock := filepath.Join(gitDir, "locked")
+			marker := filepath.Join(gitDir, managedWorktreeMarker)
+			userFile := filepath.Join(path, "user-work.txt")
+			request := TaskCheckoutRequest{Path: path, Branch: "amux/task", BaseBranch: "main"}
+			ref := "refs/heads/" + request.Branch
+			mainTip, head := base, ""
+			status, published, upstream := "", "", ""
+			var lockValue string
+			interrupted := errors.New("interrupted after Git created worktree")
+			checkout := New(directory)
+			checkout.observeGit = func(_ context.Context, runDir string, args ...string) (string, error) {
+				switch strings.Join(args, " ") {
+				case "check-ref-format " + ref, "check-ref-format refs/heads/main":
+					return "", nil
+				case "rev-parse --path-format=absolute --git-common-dir":
+					return common, nil
+				case "rev-parse --absolute-git-dir":
+					return gitDir, nil
+				case "rev-parse --show-toplevel":
+					if runDir != path {
+						t.Fatalf("checkout validation ran in %q, want %q", runDir, path)
+					}
+					return path, nil
+				case "symbolic-ref --short HEAD":
+					return request.Branch, nil
+				case "-c core.fsmonitor=false status --porcelain --untracked-files=all":
+					return status, nil
+				case "ls-remote --refs origin " + ref:
+					return "", nil
+				case "ls-remote --refs origin refs/heads/main":
+					return mainTip + "\trefs/heads/main", nil
+				case "fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main":
+					return "", nil
+				case "rev-parse --verify refs/remotes/origin/main":
+					return mainTip, nil
+				case "rev-parse --verify " + ref:
+					return "", errors.New("task branch absent")
+				case "rev-parse --verify HEAD":
+					return head, nil
+				case "worktree unlock " + path:
+					return "", os.Remove(gitLock)
+				case "merge-base --is-ancestor " + base + " " + advanced:
+					return "", nil
+				case "merge --ff-only " + advanced:
+					head = advanced
+					return "", nil
+				case "push --set-upstream --force-with-lease=" + ref + ": origin " + ref + ":" + ref:
+					published = head
+					return "", nil
+				case "branch --set-upstream-to=origin/" + request.Branch + " " + request.Branch:
+					upstream = "origin/" + request.Branch
+					return "", nil
+				}
+				if len(args) == 4 && slices.Equal(args[:3], []string{"rev-parse", "--path-format=absolute", "--git-path"}) {
+					return filepath.Join(gitDir, args[3]), nil
+				}
+				if len(args) == 9 && slices.Equal(args[:3], []string{"worktree", "add", "--lock"}) &&
+					strings.HasPrefix(args[3], "--reason=amux:") && slices.Equal(args[4:], []string{"-b", request.Branch, "--", path, base}) && runDir == directory {
+					head = base
+					lockValue = strings.TrimPrefix(args[3], "--reason=")
+					if err := os.Mkdir(path, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(gitLock, []byte(lockValue), 0600); err != nil {
+						t.Fatal(err)
+					}
+					return "", interrupted
+				}
+				t.Fatalf("unexpected Git command in %q: %q", runDir, args)
+				return "", nil
+			}
+			ctx := t.Context()
+			if lease, err := checkout.EnsureTaskCheckout(ctx, request); lease != nil || !errors.Is(err, interrupted) {
+				if lease != nil {
+					lease.Close()
+				}
+				t.Fatalf("initial attempt = %v, %v, want no lease and %v", lease, err, interrupted)
+			}
+			reservation, err := New(path).LockCheckout()
+			if err != nil {
+				t.Fatalf("interrupted attempt kept its lease: %v", err)
+			}
+			intent, err := readCheckoutIntent(reservation)
+			if err != nil || intent == nil || intent.Head != base || "amux:"+intent.Nonce != lockValue {
+				reservation.Close()
+				t.Fatalf("interrupted intent = %#v, %v, want base and Git lock nonce", intent, err)
+			}
+			if tt.intent != "" {
+				if err := storage.WriteLockedFile(reservation, []byte(tt.intent)); err != nil {
+					reservation.Close()
+					t.Fatal(err)
+				}
+			}
+			reservation.Close()
+			if tt.lock == "remove" {
+				if err := os.Remove(gitLock); err != nil {
+					t.Fatal(err)
+				}
+			} else if tt.lock != "" {
+				if err := os.WriteFile(gitLock, []byte(tt.lock), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.mark {
+				if err := os.WriteFile(marker, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.advance {
+				mainTip = advanced
+			}
+			status = tt.status
+			if status != "" {
+				if err := os.WriteFile(userFile, []byte("user work"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			lease, err := checkout.EnsureTaskCheckout(ctx, request)
+			if lease != nil {
+				defer lease.Close()
+			}
+			if tt.wantError != "" {
+				if lease != nil || err == nil || !strings.Contains(err.Error(), tt.wantError) || published != "" {
+					t.Fatalf("retry = lease %v, error %v, published %q, want rejection containing %q", lease, err, published, tt.wantError)
+				}
+				if status != "" {
+					if data, err := os.ReadFile(userFile); err != nil || string(data) != "user work" {
+						t.Errorf("user file = %q, %v, want original content", data, err)
+					}
+				}
+				return
+			}
+			if err != nil || lease == nil {
+				t.Fatalf("retry = %v, %v, want checkout lease", lease, err)
+			}
+			if intent, err := readCheckoutIntent(lease); err != nil || intent != nil {
+				t.Errorf("recovered intent = %#v, %v, want cleared", intent, err)
+			}
+			if _, err := os.Stat(gitLock); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("recovered worktree lock = %v, want absent", err)
+			}
+			if !checkout.at(path).IsManagedWorktree(ctx) || published != mainTip || upstream != "origin/"+request.Branch {
+				t.Errorf("recovered checkout = published %q, upstream %q, want managed checkout at %q tracking origin/%s", published, upstream, mainTip, request.Branch)
+			}
+			if other, err := New(path).LockCheckout(); err == nil {
+				other.Close()
+				t.Error("recovered checkout allowed a second lease")
+			}
+		})
+	}
 }
 
 func TestTaskCheckoutRetriesInterruptedGitWorktreeCreation(t *testing.T) {
+	requireGitIntegration(t)
 	for _, name := range []string{"clean", "user-file", "malformed", "oversized", "wrong-lock", "unlocked-unmarked", "replaced-worktree", "symlink-replacement", "managed-locked", "managed-unlocked", "unmarked-base-advanced"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
@@ -611,38 +787,21 @@ func TestTaskCheckoutRetriesInterruptedGitWorktreeCreation(t *testing.T) {
 			fixtureGit(t, directory, "remote", "add", "origin", origin)
 			fixtureGit(t, directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "base")
 			fixtureGit(t, directory, "push", "origin", "main")
-			realGit, err := exec.LookPath("git")
-			if err != nil {
-				t.Fatal(err)
-			}
-			realGit, err = filepath.Abs(realGit)
-			if err != nil {
-				t.Fatal(err)
-			}
-			wrapper := t.TempDir()
-			binaryName := "git"
-			if runtime.GOOS == "windows" {
-				binaryName += ".exe"
-			}
-			executable, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
-			testfixture.CopyExecutable(t, executable, filepath.Join(wrapper, binaryName))
-			t.Setenv("AMUX_CHECKOUT_REAL_GIT", realGit)
-			t.Setenv("AMUX_CHECKOUT_GIT_WRAPPER", "1")
-			// The copied race-enabled test binary is launched once per Git
-			// command. Avoid the race runtime's one-second exit delay in those
-			// short-lived fixture children.
-			t.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
-			originalPath := os.Getenv("PATH")
-			t.Setenv("PATH", wrapper+string(os.PathListSeparator)+originalPath)
 			path, err := TaskWorktreePath(t.TempDir(), "demo", uuid.NewString())
 			if err != nil {
 				t.Fatal(err)
 			}
 			request := TaskCheckoutRequest{Path: path, Branch: "amux/" + filepath.Base(path), BaseBranch: "main"}
-			lease, err := New(directory).EnsureTaskCheckout(ctx, request)
+			checkout := New(directory)
+			observe := checkout.observeGit
+			checkout.observeGit = func(ctx context.Context, directory string, args ...string) (string, error) {
+				value, err := observe(ctx, directory, args...)
+				if err == nil && len(args) >= 2 && args[0] == "worktree" && args[1] == "add" {
+					return value, errors.New("interrupted after Git created worktree")
+				}
+				return value, err
+			}
+			lease, err := checkout.EnsureTaskCheckout(ctx, request)
 			if lease != nil {
 				lease.Close()
 			}
@@ -660,8 +819,7 @@ func TestTaskCheckoutRetriesInterruptedGitWorktreeCreation(t *testing.T) {
 			} else {
 				lease.Close()
 			}
-			t.Setenv("AMUX_CHECKOUT_GIT_WRAPPER", "0")
-			t.Setenv("PATH", originalPath)
+
 			if name == "user-file" {
 				if err := os.WriteFile(filepath.Join(path, "user-work.txt"), []byte("keep user work\n"), 0600); err != nil {
 					t.Fatal(err)
@@ -782,6 +940,7 @@ func TestTaskCheckoutRetriesInterruptedGitWorktreeCreation(t *testing.T) {
 }
 
 func TestTaskCheckoutRejectsUnrelatedUnmarkedWorktree(t *testing.T) {
+	requireGitIntegration(t)
 	ctx := t.Context()
 	origin, directory := t.TempDir(), t.TempDir()
 	fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
@@ -811,6 +970,7 @@ func TestTaskCheckoutRejectsUnrelatedUnmarkedWorktree(t *testing.T) {
 }
 
 func TestTaskCheckoutExistingLocalAncestorFastForwards(t *testing.T) {
+	requireGitIntegration(t)
 	ctx := t.Context()
 	origin, directory := t.TempDir(), t.TempDir()
 	fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")

@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -18,13 +21,16 @@ import (
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/testfixture"
+	"github.com/nitecon/amux/tools"
+	"github.com/nitecon/amux/worker"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
-	ctx := t.Context()
-	main, task := symbolMCPWorktrees(t)
+	main, task, git := checkoutTestWorktrees(t)
 	write := func(dir, target string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package demo\nfunc Foo() { "+target+"() }\nfunc "+target+"() {}\nfunc Incoming() { Foo() }\nfunc MissingOnly() { MissingCall() }\n"), 0600); err != nil {
@@ -33,29 +39,10 @@ func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	}
 	write(main, "MainOnly")
 	write(task, "TaskOnly")
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	remote := "github.com/example/demo"
-	if err := store.InsertProject(ctx, storage.Project{Ident: "demo", ChannelName: "demo", Kind: "repo", CanonicalRemote: &remote}); err != nil {
-		t.Fatal(err)
-	}
-	handler, err := gateway.NewHandler(store, "code-symbol-test-secret")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(handler)
-	defer server.Close()
-	defer handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
-	home, bundles := t.TempDir(), t.TempDir()
-	if err := config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: server.URL, APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
-		t.Fatal(err)
-	}
-	a, ca := connectCodeSymbolMCP(t, home, bundles, main, true)
+	api := checkoutTestGateway(t)
+	a, ca := connectCheckoutMCP(t, api, main, git)
 	defer a.Close()
-	b, cb := connectCodeSymbolMCP(t, home, bundles, task, true)
+	b, cb := connectCheckoutMCP(t, api, task, git)
 	defer b.Close()
 	list, err := a.ListTools(ca, nil)
 	if err != nil {
@@ -228,27 +215,21 @@ func TestNativeCodeGraphUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 	if r := callRefs(ca, a, "Local call reference"); r.IsError || !strings.Contains(codeSymbolText(t, r), ".agents/knowledge/calls.md") {
 		t.Fatalf("authored name refs=%q error=%v", codeSymbolText(t, r), r.IsError)
 	}
-	local, localCtx := connectCodeSymbolMCP(t, home, bundles, main, false)
+	local, localCtx := connectCheckoutMCP(t, nil, main, git)
 	defer local.Close()
 	localGraph := call(localCtx, local, map[string]string{"resource": "Local call reference"})
 	if localGraph.IsError || !strings.Contains(codeSymbolText(t, localGraph), ".agents/knowledge/calls.md") {
 		t.Fatalf("local graph=%q err=%v", codeSymbolText(t, localGraph), localGraph.IsError)
 	}
-	cmd := exec.Command("git", "-C", main, "remote", "set-url", "origin", "https://github.com/foreign/repo")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("change fixture origin: %s: %v", out, err)
-	}
+	git[main].origin = "https://github.com/foreign/repo"
 	if result := call(ca, a, map[string]string{"resource": uri}); !result.IsError {
 		t.Fatalf("wrong repository accepted: %q", codeSymbolText(t, result))
 	}
 }
 
 func TestNativeCodeSearchUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git unavailable")
-	}
-	ctx := t.Context()
-	main, task := symbolMCPWorktrees(t)
+
+	main, task, git := checkoutTestWorktrees(t)
 	if err := os.WriteFile(filepath.Join(main, "main.go"), []byte("package demo\nfunc MainOnly() {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -267,29 +248,10 @@ func TestNativeCodeSearchUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	remote := "github.com/example/demo"
-	if err = store.InsertProject(ctx, storage.Project{Ident: "demo", ChannelName: "demo", Kind: "repo", CanonicalRemote: &remote}); err != nil {
-		t.Fatal(err)
-	}
-	handler, err := gateway.NewHandler(store, "code-symbol-test-secret")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(handler)
-	defer server.Close()
-	defer handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
-	home, bundles := t.TempDir(), t.TempDir()
-	if err = config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: server.URL, APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
-		t.Fatal(err)
-	}
-	a, ca := connectCodeSymbolMCP(t, home, bundles, main, true)
+	api := checkoutTestGateway(t)
+	a, ca := connectCheckoutMCP(t, api, main, git)
 	defer a.Close()
-	b, cb := connectCodeSymbolMCP(t, home, bundles, task, true)
+	b, cb := connectCheckoutMCP(t, api, task, git)
 	defer b.Close()
 	list, err := a.ListTools(ca, nil)
 	if err != nil {
@@ -371,7 +333,7 @@ func TestNativeCodeSearchUsesSelectedWorktreesWithoutHelpers(t *testing.T) {
 			t.Fatalf("accepted unsupported args=%v output=%q", args, codeSymbolText(t, r))
 		}
 	}
-	local, cl := connectCodeSymbolMCP(t, home, bundles, main, false)
+	local, cl := connectCheckoutMCP(t, nil, main, git)
 	defer local.Close()
 	result := call(cl, local, map[string]string{"query": "MainOnly"})
 	if result.IsError || !strings.Contains(codeSymbolText(t, result), "MainOnly") {
@@ -459,10 +421,7 @@ func TestAdhocCodeSearchMatchesPinnedWithoutHelperOrGit(t *testing.T) {
 }
 
 func TestCodeSearchDoesNotFallbackOnAuthorizationOrRepositoryErrors(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git unavailable")
-	}
-	checkout, _ := symbolMCPWorktrees(t)
+	checkout, _, git := checkoutTestWorktrees(t)
 	bundle := t.TempDir()
 	executable, err := os.Executable()
 	if err != nil {
@@ -552,7 +511,7 @@ func TestCodeSearchDoesNotFallbackOnAuthorizationOrRepositoryErrors(t *testing.T
 		{"adhoc with repository binding", "demo", boundClient, "http 403"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := callCodeSearch(t.Context(), tc.client, tc.project, checkout, spec, json.RawMessage(`{"query":"Shared"}`))
+			result, err := callCodeSearch(t.Context(), tools.CheckoutTools{Git: git}, tc.client, tc.project, checkout, spec, json.RawMessage(`{"query":"Shared"}`))
 			if err != nil || !result.IsError || len(result.Content) != 1 || !strings.Contains(strings.ToLower(result.Content[0].Text), tc.want) {
 				t.Fatalf("result=%+v err=%v", result, err)
 			}
@@ -564,35 +523,9 @@ func TestCodeSearchDoesNotFallbackOnAuthorizationOrRepositoryErrors(t *testing.T
 }
 
 func TestNativeCodeSymbolMCPUsesBoundCheckoutWithoutHelpers(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git unavailable")
-	}
-	ctx := context.Background()
-	root, task := symbolMCPWorktrees(t)
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	remote := "github.com/example/demo"
-	if err := store.InsertProject(ctx, storage.Project{Ident: "demo", ChannelName: "demo", Kind: "repo", CanonicalRemote: &remote}); err != nil {
-		t.Fatal(err)
-	}
-	handler, err := gateway.NewHandler(store, "code-symbol-test-secret")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(handler)
-	defer server.Close()
-	defer handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
-
-	home := t.TempDir()
-	if err := config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: server.URL, APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
-		t.Fatal(err)
-	}
-	emptyBundleDir := t.TempDir()
-
-	mainSession, mainCtx := connectCodeSymbolMCP(t, home, emptyBundleDir, root, true)
+	root, task, git := checkoutTestWorktrees(t)
+	api := checkoutTestGateway(t)
+	mainSession, mainCtx := connectCheckoutMCP(t, api, root, git)
 	tools, err := mainSession.ListTools(mainCtx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -642,14 +575,14 @@ func TestNativeCodeSymbolMCPUsesBoundCheckoutWithoutHelpers(t *testing.T) {
 		t.Fatalf("missing symbol result error=%v text=%q", missing.IsError, codeSymbolText(t, missing))
 	}
 	mainSession.Close()
-	taskSession, taskCtx := connectCodeSymbolMCP(t, home, emptyBundleDir, task, true)
+	taskSession, taskCtx := connectCheckoutMCP(t, api, task, git)
 	result = callCodeSymbolMCP(t, taskCtx, taskSession, map[string]string{"name": "Shared"})
 	if result.IsError || !strings.Contains(codeSymbolText(t, result), `return "task"`) {
 		t.Fatalf("task checkout result error=%v text=%q", result.IsError, codeSymbolText(t, result))
 	}
 
 	taskSession.Close()
-	localSession, localCtx := connectCodeSymbolMCP(t, home, emptyBundleDir, root, false)
+	localSession, localCtx := connectCheckoutMCP(t, nil, root, git)
 	result = callCodeSymbolMCP(t, localCtx, localSession, map[string]string{"name": "Shared", "file": "main.go"})
 	if result.IsError || !strings.Contains(codeSymbolText(t, result), `return "edited"`) {
 		t.Fatalf("local explicit-file result error=%v text=%q", result.IsError, codeSymbolText(t, result))
@@ -660,6 +593,152 @@ func TestNativeCodeSymbolMCPUsesBoundCheckoutWithoutHelpers(t *testing.T) {
 	}
 }
 
+type checkoutTestRepository struct {
+	origin string
+	staged map[string][]byte
+}
+
+type checkoutTestGit map[string]*checkoutTestRepository
+
+func (git checkoutTestGit) repository(ctx context.Context, directory string) (*checkoutTestRepository, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	checkout, err := projectid.FromParts(directory, "")
+	if err != nil {
+		return nil, err
+	}
+	repo := git[checkout.Directory]
+	if repo == nil {
+		return nil, fmt.Errorf("no fixture checkout at %s", directory)
+	}
+	return repo, nil
+}
+
+func (git checkoutTestGit) Resolve(ctx context.Context, directory string) (projectid.Identity, error) {
+	repo, err := git.repository(ctx, directory)
+	if err != nil {
+		return projectid.Identity{}, err
+	}
+	return projectid.FromParts(directory, repo.origin)
+}
+
+func (git checkoutTestGit) Observe(ctx context.Context, directory string, args ...string) (string, error) {
+	repo, err := git.repository(ctx, directory)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case slices.Equal(args, []string{"remote", "get-url", "origin"}):
+		return repo.origin + "\n", nil
+	case slices.Equal(args, []string{"rev-parse", "HEAD"}):
+		return strings.Repeat("a", 40) + "\n", nil
+	default:
+		return "", fmt.Errorf("unexpected Git observation %q", args)
+	}
+}
+
+func (git checkoutTestGit) ReadIndex(ctx context.Context, directory string, args ...string) ([]byte, error) {
+	repo, err := git.repository(ctx, directory)
+	if err != nil {
+		return nil, err
+	}
+	if slices.Equal(args, []string{"ls-files", "-z", "--cached", "--", "."}) {
+		names := make([]string, 0, len(repo.staged))
+		for name := range repo.staged {
+			names = append(names, name+"\x00")
+		}
+		sort.Strings(names)
+		return []byte(strings.Join(names, "")), nil
+	}
+	if len(args) == 2 && args[0] == "show" {
+		if name, ok := strings.CutPrefix(args[1], ":./"); ok {
+			if data, exists := repo.staged[name]; exists {
+				return data, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("unexpected Git index read %q", args)
+}
+
+func checkoutTestWorktrees(t *testing.T) (string, string, checkoutTestGit) {
+	t.Helper()
+	paths := make([]string, 0, 2)
+	git := checkoutTestGit{}
+	for _, branch := range []string{"main", "task"} {
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := fmt.Sprintf("package demo\nfunc Shared() string { return %q }\n", branch)
+		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		git[dir] = &checkoutTestRepository{origin: "https://github.com/example/demo", staged: map[string][]byte{"main.go": []byte(body)}}
+		paths = append(paths, dir)
+	}
+	return paths[0], paths[1], git
+}
+
+func checkoutTestGateway(t *testing.T) *gatewayclient.Client {
+	t.Helper()
+	ctx := t.Context()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	remote := "github.com/example/demo"
+	if err := store.InsertProject(ctx, storage.Project{Ident: "demo", ChannelName: "demo", Kind: "repo", CanonicalRemote: &remote}); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := gateway.NewHandler(store, "code-symbol-test-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := httptest.NewServer(handler)
+	t.Cleanup(host.Close)
+	t.Cleanup(func() {
+		_ = handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	})
+	client, err := gatewayclient.New(host.URL, "code-symbol-test-secret", host.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+func connectCheckoutMCP(t *testing.T, api *gatewayclient.Client, directory string, git checkoutTestGit) (*sdk.ClientSession, context.Context) {
+	t.Helper()
+	ctx := t.Context()
+	binding := worker.HandoffBinding{
+		Project: "demo", ConversationID: "aaaaaaaa-0000-4000-8000-000000000001", Directory: directory,
+		Owner: agent.Origin{
+			SessionID: "aaaaaaaa-0000-4000-8000-000000000002", InstanceID: "aaaaaaaa-0000-4000-8000-000000000003",
+			Provider: "codex", OS: "linux",
+		},
+	}
+	if api == nil {
+		binding.Project = ""
+		binding.Owner = agent.Origin{}
+	}
+	serverTransport, clientTransport := sdk.NewInMemoryTransports()
+	done := make(chan error, 1)
+	catalog := mcpToolsWithCheckout(ctx, api, binding, directory, "", nil, false, tools.CheckoutTools{Git: git})
+	go func() { done <- serveCatalog(ctx, serverTransport, catalog) }()
+	t.Cleanup(func() {
+		if err := <-done; err != nil {
+			t.Errorf("serve MCP checkout fixture: %v", err)
+		}
+	})
+	client := sdk.NewClient(&sdk.Implementation{Name: "amux-checkout-test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	return session, ctx
+}
 func symbolMCPWorktrees(t *testing.T) (string, string) {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "main")

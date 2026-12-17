@@ -53,7 +53,8 @@ func (f *importAccessFixture) KnowledgeAccess(ctx context.Context, project strin
 
 func TestKnowledgeImportAccessResumeAndDelta(t *testing.T) {
 	ctx := t.Context()
-	source, repo := importGitFixture(t)
+	source := importSourceFixture(t)
+	repo, git := newFixtureImportCheckout(t)
 	resources := source.Tables["resources"]
 	for _, row := range resources.Rows {
 		for i, column := range resources.Columns {
@@ -73,13 +74,13 @@ func TestKnowledgeImportAccessResumeAndDelta(t *testing.T) {
 	store := knowledgeAccessFixture(t)
 	fixture := &importAccessFixture{store: store, failAfterCommit: true}
 	options := KnowledgeGitImport{SourceNamespace: "install", SourceProject: "project", DestinationProject: "first", Checkout: repo, Directory: "knowledge/imported"}
-	before := importGitCommand(t, repo, "rev-parse", "HEAD")
+	before := len(git.committed)
 	missing := options
 	missing.DestinationProject = "absent"
-	if receipt, err := ImportKnowledgeWithAccess(ctx, fixture, source, missing); err == nil || receipt.FilesImported || importGitCommand(t, repo, "rev-parse", "HEAD") != before {
+	if receipt, err := importKnowledgeWithAccess(ctx, fixture, source, missing, git); err == nil || receipt.FilesImported || len(git.committed) != before {
 		t.Fatalf("missing project wrote Git: %+v err=%v", receipt, err)
 	}
-	receipt, err := ImportKnowledgeWithAccess(ctx, fixture, source, options)
+	receipt, err := importKnowledgeWithAccess(ctx, fixture, source, options, git)
 	if err == nil || !receipt.FilesImported || receipt.CountsImported || receipt.CountContributions != 0 {
 		t.Fatalf("uncertain receipt %+v err=%v", receipt, err)
 	}
@@ -87,9 +88,13 @@ func TestKnowledgeImportAccessResumeAndDelta(t *testing.T) {
 	if _, err := KnowledgeAccess(ctx, store, "first", KnowledgeAccessRequest{Resources: []string{uri}, Increment: true}); err != nil {
 		t.Fatal(err)
 	}
-	receipt, err = ImportKnowledgeWithAccess(ctx, fixture, source, options)
+	committed := len(git.committed)
+	receipt, err = importKnowledgeWithAccess(ctx, fixture, source, options, git)
 	if err != nil || !receipt.FilesImported || !receipt.CountsImported || receipt.CountContributions != 2 {
 		t.Fatalf("resume %+v err=%v", receipt, err)
+	}
+	if len(git.committed) != committed {
+		t.Fatalf("retry made additional Git commits: got %d, want %d", len(git.committed), committed)
 	}
 	read := func(want int64) {
 		t.Helper()

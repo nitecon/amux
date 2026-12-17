@@ -360,9 +360,12 @@ func TestGatewaySettingsEnrollmentPersistsAuthenticatingPeerAcrossRestart(t *tes
 	profile := filepath.Join(t.TempDir(), "server-profile")
 	stateDir := filepath.Join(t.TempDir(), "client-state")
 	prefsPath := filepath.Join(t.TempDir(), "gateway.json")
-	// PairRemote's secure request timeout is 15 seconds. This controlled delay
-	// exceeds the old five-second UI wait while remaining inside that budget.
-	host := startDesktopGatewayFixtureWithEnrollmentDelay(t, profile, 0, true, "", 6*time.Second)
+	var delay time.Duration
+	if os.Getenv("AMUX_INTEGRATION") == "1" {
+		// Exercise the old five-second UI deadline in the dedicated integration run.
+		delay = 6 * time.Second
+	}
+	host := startDesktopGatewayFixtureWithEnrollmentDelay(t, profile, 0, true, "", delay)
 	admin := gatewayAdminClient(t, profile)
 	defer admin.CloseIdleConnections()
 	first, status := requestGatewayInvitation(t, admin, host.endpoint, http.MethodPost)

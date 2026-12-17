@@ -139,11 +139,17 @@ func FromParts(directory, upstream string) (Identity, error) {
 // Resolve uses the checkout root when Git can resolve it. As in Rust, absent or
 // unsupported upstreams produce a stable local identity, not a guessed binding.
 func Resolve(ctx context.Context, directory string) (Identity, error) {
+	return resolve(ctx, directory, ObserveGit)
+}
+
+type gitObserver func(context.Context, string, ...string) (string, error)
+
+func resolve(ctx context.Context, directory string, observe gitObserver) (Identity, error) {
 	local, err := FromParts(directory, "")
 	if err != nil {
 		return Identity{}, err
 	}
-	root, err := ObserveGit(ctx, local.Directory, "rev-parse", "--show-toplevel")
+	root, err := observe(ctx, local.Directory, "rev-parse", "--show-toplevel")
 	if ctx.Err() != nil {
 		return Identity{}, ctx.Err()
 	}
@@ -160,17 +166,21 @@ func Resolve(ctx context.Context, directory string) (Identity, error) {
 			}
 		}
 	}
-	return resolveOrigin(ctx, local)
+	return resolveOrigin(ctx, local, observe)
 }
 
 // ResolveCheckout requires directory to belong to a Git checkout. Unlike
 // Resolve, it does not fall back to a local-only identity when Git is absent.
 func ResolveCheckout(ctx context.Context, directory string) (Identity, error) {
+	return resolveCheckout(ctx, directory, ObserveGit)
+}
+
+func resolveCheckout(ctx context.Context, directory string, observe gitObserver) (Identity, error) {
 	local, err := FromParts(directory, "")
 	if err != nil {
 		return Identity{}, err
 	}
-	root, err := ObserveGit(ctx, local.Directory, "rev-parse", "--show-toplevel")
+	root, err := observe(ctx, local.Directory, "rev-parse", "--show-toplevel")
 	if err != nil {
 		if IsGitContextError(err) {
 			return Identity{}, fmt.Errorf("inspect Git checkout: %w", err)
@@ -185,11 +195,11 @@ func ResolveCheckout(ctx context.Context, directory string) (Identity, error) {
 	if err != nil {
 		return Identity{}, err
 	}
-	return resolveOrigin(ctx, local)
+	return resolveOrigin(ctx, local, observe)
 }
 
-func resolveOrigin(ctx context.Context, local Identity) (Identity, error) {
-	upstream, err := ObserveGit(ctx, local.Directory, "config", "--local", "--get", "remote.origin.url")
+func resolveOrigin(ctx context.Context, local Identity, observe gitObserver) (Identity, error) {
+	upstream, err := observe(ctx, local.Directory, "config", "--local", "--get", "remote.origin.url")
 	if ctx.Err() != nil {
 		return Identity{}, ctx.Err()
 	}

@@ -14,6 +14,10 @@ import (
 // ObserveKnowledgePaths counts indexed physical files, without building an index.
 // Counting is best effort and never affects the caller's result.
 func ObserveKnowledgePaths(ctx context.Context, gateway IndexGateway, project, directory string, paths []string) {
+	(CheckoutTools{}).ObserveKnowledgePaths(ctx, gateway, project, directory, paths)
+}
+
+func (ops CheckoutTools) ObserveKnowledgePaths(ctx context.Context, gateway IndexGateway, project, directory string, paths []string) {
 	if gateway == nil || (reflect.ValueOf(gateway).Kind() == reflect.Ptr && reflect.ValueOf(gateway).IsNil()) || project == "" || len(paths) == 0 || knowledgeObservationDisabled() || ctx.Err() != nil {
 		return
 	}
@@ -28,7 +32,7 @@ func ObserveKnowledgePaths(ctx context.Context, gateway IndexGateway, project, d
 		return
 	}
 	identities := []projectid.Identity{local}
-	if repo, err := projectid.ResolveCheckout(ctx, directory); err == nil && repo.ID != local.ID {
+	if repo, err := ops.git().Resolve(ctx, directory); err == nil && repo.ID != local.ID {
 		identities = append(identities, repo)
 	}
 	var index *storage.CodeIndex
@@ -38,7 +42,7 @@ func ObserveKnowledgePaths(ctx context.Context, gateway IndexGateway, project, d
 		if err != nil || candidate == nil || candidate.CheckoutID != identity.ID || ValidateCodeIndex(*candidate, project, identity.Upstream) != nil {
 			continue
 		}
-		validated, err := indexedCheckout(ctx, candidate, directory)
+		validated, err := ops.indexedCheckout(ctx, candidate, directory)
 		if err != nil {
 			continue
 		}
@@ -49,7 +53,7 @@ func ObserveKnowledgePaths(ctx context.Context, gateway IndexGateway, project, d
 	if index == nil {
 		return
 	}
-	public, err := graphPublicNamespace(ctx, checkout.Directory, index.Repository == "")
+	public, err := ops.graphPublicNamespace(ctx, checkout.Directory, index.Repository == "")
 	if err != nil {
 		return
 	}

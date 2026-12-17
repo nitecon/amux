@@ -133,6 +133,10 @@ func readMigrationMapping(path string, options any) error {
 }
 
 func migrateKnowledge(ctx context.Context, cmd *cli.Command) error {
+	return runKnowledgeMigration(ctx, cmd, tools.ImportKnowledgeWithAccess)
+}
+
+func runKnowledgeMigration(ctx context.Context, cmd *cli.Command, importKnowledge func(context.Context, tools.KnowledgeImportGateway, tools.KnowledgeSource, tools.KnowledgeGitImport) (tools.KnowledgeImportReceipt, error)) error {
 	var options tools.KnowledgeGitImport
 	if err := readMigrationMapping(cmd.String("mapping"), &options); err != nil {
 		return err
@@ -158,7 +162,7 @@ func migrateKnowledge(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	receipt, applyErr := tools.ImportKnowledgeWithAccess(ctx, gateway, source, options)
+	receipt, applyErr := importKnowledge(ctx, gateway, source, options)
 	if err := json.NewEncoder(cmd.Writer).Encode(struct {
 		SourceSHA256       string `json:"source_sha256"`
 		Backup             string `json:"backup"`

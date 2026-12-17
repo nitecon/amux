@@ -78,29 +78,14 @@ func readRepositoryCI(ctx context.Context, root, repository, sha string) ([]CIRu
 		return nil, fmt.Errorf("start GitHub Actions read: %w", err)
 	}
 
-	var runs []CIRun
-	decoder := json.NewDecoder(stdout)
-	for {
-		var raw json.RawMessage
-		err := decoder.Decode(&raw)
-		if errors.Is(err, io.EOF) {
-			break
+	runs, err := decodeCIRuns(stdout, sha)
+	if err != nil {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		if err != nil {
-			_ = command.Process.Kill()
-			_ = command.Wait()
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, fmt.Errorf("invalid GitHub Actions page: %w", err)
-		}
-		pageRuns, err := parseCIRuns(raw, sha)
-		if err != nil {
-			_ = command.Process.Kill()
-			_ = command.Wait()
-			return nil, err
-		}
-		runs = append(runs, pageRuns...)
+		return nil, err
 	}
 	if err := command.Wait(); err != nil {
 		if ctx.Err() != nil {
@@ -112,6 +97,26 @@ func readRepositoryCI(ctx context.Context, root, repository, sha string) ([]CIRu
 		return nil, errNoCIRuns
 	}
 	return runs, nil
+}
+
+func decodeCIRuns(stdout io.Reader, sha string) ([]CIRun, error) {
+	var runs []CIRun
+	decoder := json.NewDecoder(stdout)
+	for {
+		var raw json.RawMessage
+		err := decoder.Decode(&raw)
+		if errors.Is(err, io.EOF) {
+			return runs, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("invalid GitHub Actions page: %w", err)
+		}
+		pageRuns, err := parseCIRuns(raw, sha)
+		if err != nil {
+			return nil, err
+		}
+		runs = append(runs, pageRuns...)
+	}
 }
 
 func parseCIRuns(raw json.RawMessage, sha string) ([]CIRun, error) {

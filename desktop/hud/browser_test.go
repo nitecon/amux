@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -36,6 +35,7 @@ import (
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worker/identity/agent"
+	"github.com/nitecon/amux/worktrees"
 )
 
 type browserHTTPFixture struct {
@@ -869,14 +869,19 @@ func TestBrowserFilesFollowAttachedWorkspace(t *testing.T) {
 	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler { return next })
 	b := fixture.browser
 	checkout := t.TempDir()
-	if output, err := exec.Command("git", "-C", checkout, "init", "--quiet").CombinedOutput(); err != nil {
-		t.Fatalf("initialize fixture checkout: %v: %s", err, output)
+	b.worktreeStatus.readStatus = func(_ context.Context, path string) (worktrees.WorktreeStatus, error) {
+		status := worktrees.WorktreeStatus{Branch: "fixture"}
+		_, err := os.Stat(filepath.Join(path, "pending.txt"))
+		if err == nil {
+			status.Changes = "?? pending.txt"
+		} else if !os.IsNotExist(err) {
+			return status, err
+		}
+		return status, nil
 	}
 	if err := os.WriteFile(filepath.Join(checkout, "notes.md"), []byte("workspace fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	// FromParts canonicalizes the fixture path without spawning Git, whose
-	// bounded two-second observer can time out under a loaded full test run.
 	identity, err := projectid.FromParts(checkout, "")
 	if err != nil {
 		t.Fatal(err)
@@ -918,18 +923,10 @@ func TestBrowserFilesFollowAttachedWorkspace(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(checkout, "pending.txt"), []byte("new change"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Each refresh runs several bounded Git observations; retry a refresh that
-	// reports a transient Git failure instead of failing on machine load.
 	fynetest.Tap(b.worktreeStatus.refresh)
-	for deadline := time.Now().Add(30 * time.Second); !strings.Contains(b.worktreeStatus.changes.Text, "?? pending.txt"); time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for Git status: %q", b.worktreeStatus.status.Text)
-		}
-		fixture.callbacks.pump()
-		if strings.HasPrefix(b.worktreeStatus.status.Text, "Git status unavailable") {
-			fynetest.Tap(b.worktreeStatus.refresh)
-		}
-	}
+	waitBrowser(t, fixture.callbacks, func() bool {
+		return b.worktreeStatus.changes.Text == "?? pending.txt"
+	})
 	if pane.selected != "notes.md" || pane.preview.Text != "Loading preview…" {
 		t.Fatalf("refreshing Git replaced the pending Files preview: %q", pane.preview.Text)
 	}
@@ -1539,6 +1536,7 @@ func TestBrowserNavigationStreamRefreshesReconnectsAndCancels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	browser.navigationRefreshWindow = 25 * time.Millisecond
 	browser.Start(context.Background())
 	t.Cleanup(func() { browser.Close(); browser.Wait(); callbacks.pump() })
 
@@ -1613,6 +1611,7 @@ func TestBrowserPollsProjectsWhenGatewayHasNoNavigationStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	browser.navigationRefreshWindow = 25 * time.Millisecond
 	browser.Start(context.Background())
 	t.Cleanup(func() { browser.Close(); browser.Wait(); callbacks.pump() })
 	waitBrowser(t, callbacks, func() bool {

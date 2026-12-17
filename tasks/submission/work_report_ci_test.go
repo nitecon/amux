@@ -22,6 +22,7 @@ func installReportCIGH(t *testing.T, pages string) string {
 }
 
 func TestReadReportCIPaginatesExactSHAAndPreservesAttemptsAndConclusions(t *testing.T) {
+	requireIntegration(t)
 	first := `{"workflow_runs":[{"id":21,"run_attempt":3,"head_sha":"` + reportCITestSHA + `","name":"CI","event":"push","status":"completed","conclusion":"failure","html_url":"https://example.invalid/run/21"}]}`
 	second := `{"workflow_runs":[{"id":22,"run_attempt":1,"head_sha":"` + reportCITestSHA + `","name":"CI","event":"push","status":"in_progress","conclusion":null,"html_url":"https://example.invalid/run/22"}]}`
 	logPath := installReportCIGH(t, first+"\n"+second+"\n")
@@ -41,39 +42,49 @@ func TestReadReportCIPaginatesExactSHAAndPreservesAttemptsAndConclusions(t *test
 	}
 }
 
-func TestReadReportCIRejectsInvalidAndEmptyReceipts(t *testing.T) {
+func TestDecodeCIRunPages(t *testing.T) {
 	valid := `{"id":1,"run_attempt":1,"head_sha":"` + reportCITestSHA + `","status":"completed","conclusion":"success"}`
+	inProgress := `{"id":2,"run_attempt":3,"head_sha":"` + reportCITestSHA + `","status":"in_progress","conclusion":null}`
 	for _, tc := range []struct {
 		name, pages string
+		wantRuns    int
+		wantError   bool
 	}{
+		{name: "multiple pages", pages: `{"workflow_runs":[` + valid + `]}` + "\n" + `{"workflow_runs":[` + inProgress + `]}`, wantRuns: 2},
 		{name: "empty receipt", pages: `{"workflow_runs":[]}`},
-		{name: "missing workflow_runs", pages: `{}`},
-		{name: "unrelated SHA", pages: `{"workflow_runs":[{"id":1,"run_attempt":1,"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"}]}`},
-		{name: "missing attempt", pages: `{"workflow_runs":[{"id":1,"head_sha":"` + reportCITestSHA + `","status":"completed","conclusion":"success"}]}`},
-		{name: "missing completed conclusion", pages: `{"workflow_runs":[{"id":1,"run_attempt":1,"head_sha":"` + reportCITestSHA + `","status":"completed"}]}`},
-		{name: "invalid JSON", pages: `not json`},
-		{name: "malformed later page", pages: `{"workflow_runs":[` + valid + `]}
-{broken`},
+		{name: "missing workflow_runs", pages: `{}`, wantError: true},
+		{name: "unrelated SHA", pages: `{"workflow_runs":[{"id":1,"run_attempt":1,"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"success"}]}`, wantError: true},
+		{name: "missing attempt", pages: `{"workflow_runs":[{"id":1,"head_sha":"` + reportCITestSHA + `","status":"completed","conclusion":"success"}]}`, wantError: true},
+		{name: "missing completed conclusion", pages: `{"workflow_runs":[{"id":1,"run_attempt":1,"head_sha":"` + reportCITestSHA + `","status":"completed"}]}`, wantError: true},
+		{name: "invalid JSON", pages: `not json`, wantError: true},
+		{name: "malformed later page", pages: `{"workflow_runs":[` + valid + `]}` + "\n{broken", wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			installReportCIGH(t, tc.pages)
-			if _, err := ReadReportCI(context.Background(), t.TempDir(), reportCITestSHA); err == nil {
-				t.Fatal("invalid CI receipt accepted")
+			runs, err := decodeCIRuns(strings.NewReader(tc.pages), reportCITestSHA)
+			if (err != nil) != tc.wantError || len(runs) != tc.wantRuns {
+				t.Fatalf("decodeCIRuns\n Recv: %+v, %v\n Want: %d runs, error=%t", runs, err, tc.wantRuns, tc.wantError)
+			}
+			if len(runs) == 2 && (runs[0].ID != 1 || string(runs[0].Conclusion) != `"success"` || runs[1].Attempt != 3 || string(runs[1].Conclusion) != "null") {
+				t.Errorf("CI receipts did not retain the attempts and conclusions: %+v", runs)
 			}
 		})
 	}
 }
 
 func TestReadReportCIRejectsInvalidInputsBeforeGitHubReads(t *testing.T) {
-	logPath := installReportCIGH(t, `{"workflow_runs":[]}`)
-	for _, tc := range []struct{ root, sha string }{{t.TempDir(), ""}, {"", reportCITestSHA}, {t.TempDir(), "HEAD"}, {t.TempDir(), strings.Repeat("g", 40)}} {
-		if _, err := ReadReportCI(context.Background(), tc.root, tc.sha); err == nil {
-			t.Fatalf("invalid input accepted: %+v", tc)
-		}
-	}
-	if calls, err := os.ReadFile(logPath); err == nil && len(calls) != 0 {
-		t.Fatalf("invalid input invoked gh: calls=%q", calls)
-	} else if err != nil && !os.IsNotExist(err) {
-		t.Fatalf("read gh invocation log: %v", err)
+	t.Setenv("PATH", t.TempDir())
+	root := t.TempDir()
+	for _, tc := range []struct{ name, root, sha, wantError string }{
+		{name: "empty SHA", root: root, wantError: "full 40- or 64-digit commit SHA"},
+		{name: "empty root", sha: reportCITestSHA, wantError: "checkout root"},
+		{name: "symbolic ref", root: root, sha: "HEAD", wantError: "full 40- or 64-digit commit SHA"},
+		{name: "nonhex SHA", root: root, sha: strings.Repeat("g", 40), wantError: "full 40- or 64-digit commit SHA"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ReadReportCI(t.Context(), tc.root, tc.sha)
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Errorf("ReadReportCI\n Recv: %v\n Want: error containing %q", err, tc.wantError)
+			}
+		})
 	}
 }

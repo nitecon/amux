@@ -37,7 +37,7 @@ func TestWorktreeReconciliationBroadcastsToIdleClients(t *testing.T) {
 			t.Fatal(err)
 		}
 		calls := make(chan struct{}, 16)
-		stop := watchWorktreeReconciliation(ctx, client, func(context.Context) error {
+		stop := watchWorktreeReconciliation(ctx, client, time.Second, func(context.Context) error {
 			calls <- struct{}{}
 			return nil
 		})
@@ -84,7 +84,7 @@ func TestWorktreeReconciliationResynchronizesAfterReconnect(t *testing.T) {
 	defer host.Close()
 	client, _ := gatewayclient.New(host.URL, "key", nil)
 	calls := make(chan struct{}, 8)
-	stop := watchWorktreeReconciliation(ctx, client, func(context.Context) error {
+	stop := watchWorktreeReconciliation(ctx, client, time.Millisecond, func(context.Context) error {
 		calls <- struct{}{}
 		return nil
 	})
@@ -110,7 +110,7 @@ func TestStoppingWorktreeReconciliationCancelsActivePass(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := make(chan struct{})
-	stop := watchWorktreeReconciliation(context.Background(), client, func(ctx context.Context) error {
+	stop := watchWorktreeReconciliation(context.Background(), client, time.Second, func(ctx context.Context) error {
 		close(started)
 		<-ctx.Done()
 		return ctx.Err()

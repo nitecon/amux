@@ -58,7 +58,7 @@ func TestKnowledgeGitPreviewIsReadOnlyAndDoesNotExposeSourceContent(t *testing.T
 }
 
 func TestKnowledgeGitPreviewRejectsUnsupportedSourceAndOptions(t *testing.T) {
-	source, repo := importGitFixture(t)
+	source, repo := importSourceFixture(t), t.TempDir()
 	options := KnowledgeGitImport{SourceNamespace: "fixture", SourceProject: "project", DestinationProject: "target", Checkout: repo, Directory: "knowledge"}
 	for _, dir := range []string{"", "../escape", ".git/import"} {
 		bad := options
@@ -81,7 +81,8 @@ func TestKnowledgeGitPreviewRejectsUnsupportedSourceAndOptions(t *testing.T) {
 }
 
 func TestKnowledgeGitOptionsSharedBetweenPreviewAndApply(t *testing.T) {
-	source, repo := importGitFixture(t)
+	source := importSourceFixture(t)
+	repo, git := newFixtureImportCheckout(t)
 	options := KnowledgeGitImport{SourceNamespace: "fixture", SourceProject: "project", DestinationProject: "target", Checkout: repo, Directory: "knowledge"}
 	for _, tc := range []struct {
 		name   string
@@ -96,7 +97,7 @@ func TestKnowledgeGitOptionsSharedBetweenPreviewAndApply(t *testing.T) {
 			if _, err := PreviewKnowledgeGit(s, o); err == nil {
 				t.Fatal("preview accepted invalid options")
 			}
-			if err := ImportKnowledgeGit(t.Context(), s, o); err == nil {
+			if err := importKnowledgeGit(t.Context(), s, o, git); err == nil {
 				t.Fatal("apply accepted invalid options")
 			}
 		})
@@ -113,7 +114,7 @@ func TestKnowledgeGitOptionsSharedBetweenPreviewAndApply(t *testing.T) {
 	if err != nil || preview.SourceProject != "" || preview.SelectedResourceCount != 2 {
 		t.Fatalf("empty source preview=%+v %v", preview, err)
 	}
-	if err := ImportKnowledgeGit(t.Context(), source, options); err != nil {
+	if err := importKnowledgeGit(t.Context(), source, options, git); err != nil {
 		t.Fatalf("empty source apply: %v", err)
 	}
 }

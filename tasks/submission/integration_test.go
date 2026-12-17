@@ -1,6 +1,7 @@
 package submission
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,82 @@ import (
 	"github.com/nitecon/amux/testfixture"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
+
+func TestVerifySubmissionBase(t *testing.T) {
+	published := strings.Repeat("a", 40)
+	advanced := strings.Repeat("b", 40)
+	divergent := strings.Repeat("c", 40)
+	gitErr := errors.New("Git ref unavailable")
+	tests := []struct {
+		name, head, upstream, advertisedTask, advertisedTarget, wantError string
+		deferPublication, ancestral, create                               bool
+	}{
+		{name: "published task tip", head: published, upstream: published, advertisedTask: published},
+		{name: "approved advance to target", head: advanced, upstream: published, advertisedTask: published, advertisedTarget: advanced, ancestral: true},
+		{name: "unpublished advance", head: divergent, upstream: published, advertisedTask: published, advertisedTarget: advanced, wantError: "HEAD must match"},
+		{name: "divergent target", head: advanced, upstream: published, advertisedTask: published, advertisedTarget: advanced, wantError: "HEAD must match"},
+		{name: "task tip moved", head: published, upstream: published, advertisedTask: advanced, wantError: "no longer matches"},
+		{name: "deferred checkout starts at published ancestor", head: published, advertisedTarget: advanced, deferPublication: true, ancestral: true, create: true},
+		{name: "deferred checkout finds existing branch", head: published, advertisedTask: advanced, deferPublication: true, create: true, wantError: "base branch has published"},
+		{name: "no upstream without deferral", head: published, wantError: "Git ref unavailable"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			binding := storage.TaskCheckoutBinding{Remote: "origin", Branch: "amux/task", IntegrationTarget: "main"}
+			var fetched string
+			r := &repo{runGit: func(_ context.Context, args ...string) ([]byte, error) {
+				switch strings.Join(args, " ") {
+				case "rev-parse --verify HEAD^{commit}":
+					return []byte(tt.head + "\n"), nil
+				case "rev-parse --verify @{upstream}^{commit}":
+					if tt.upstream == "" {
+						return nil, gitErr
+					}
+					return []byte(tt.upstream + "\n"), nil
+				case "check-ref-format refs/heads/amux/task", "check-ref-format refs/heads/main":
+					return nil, nil
+				case "fetch --no-tags -- origin refs/heads/amux/task":
+					fetched = tt.advertisedTask
+					return nil, nil
+				case "fetch --no-tags -- origin refs/heads/main":
+					fetched = tt.advertisedTarget
+					return nil, nil
+				case "rev-parse --verify FETCH_HEAD^{commit}":
+					return []byte(fetched + "\n"), nil
+				case "ls-remote --exit-code --refs -- origin refs/heads/amux/task", "ls-remote --refs -- origin refs/heads/amux/task":
+					if tt.advertisedTask == "" {
+						return nil, nil
+					}
+					return []byte(tt.advertisedTask + "\trefs/heads/amux/task\n"), nil
+				case "ls-remote --exit-code --refs -- origin refs/heads/main":
+					return []byte(tt.advertisedTarget + "\trefs/heads/main\n"), nil
+				case "merge-base --is-ancestor " + published + " " + advanced:
+					if !tt.ancestral {
+						return nil, gitErr
+					}
+					return nil, nil
+				default:
+					t.Fatalf("unexpected Git command: %q", args)
+					return nil, nil
+				}
+			}}
+			var starts []string
+			if tt.deferPublication {
+				starts = []string{"main"}
+			}
+			got, create, err := r.verifySubmissionBase(t.Context(), &binding, starts)
+			if tt.wantError != "" {
+				if got != "" || create != tt.create || err == nil || !strings.Contains(err.Error(), tt.wantError) {
+					t.Errorf("verifySubmissionBase\n Recv: %q, %t, %v\n Want: empty commit, create=%t, error containing %q", got, create, err, tt.create, tt.wantError)
+				}
+				return
+			}
+			if got != tt.upstream || create != tt.create || err != nil {
+				t.Errorf("verifySubmissionBase\n Recv: %q, %t, %v\n Want: %q, %t, nil", got, create, err, tt.upstream, tt.create)
+			}
+		})
+	}
+}
 
 func isolateIntegrationGit(t *testing.T) {
 	t.Helper()

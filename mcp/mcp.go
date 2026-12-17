@@ -38,6 +38,10 @@ type Binding struct {
 
 // Start serves the bound session over the official MCP transport.
 func Start(ctx context.Context, transport sdk.Transport, binding Binding) error {
+	return startWithCheckout(ctx, transport, binding, checkouttools.CheckoutTools{})
+}
+
+func startWithCheckout(ctx context.Context, transport sdk.Transport, binding Binding, checkout checkouttools.CheckoutTools) error {
 	workingDirectory := ""
 	if binding.Directory != nil {
 		if *binding.Directory == "" {
@@ -99,7 +103,11 @@ func Start(ctx context.Context, transport sdk.Transport, binding Binding) error 
 	// and the gateway validates ownership when those calls are made.
 	workerBinding := worker.HandoffBinding{Project: binding.Project, ConversationID: id.String(), Directory: workingDirectory,
 		Owner: origin, JournalPath: binding.JournalPath, RunID: binding.RunID}
-	catalog := mcpTools(ctx, client, workerBinding, directory, settings.WorkPreferences, selectedGoal, binding.Standalone)
+	catalog := mcpToolsWithCheckout(ctx, client, workerBinding, directory, settings.WorkPreferences, selectedGoal, binding.Standalone, checkout)
+	return serveCatalog(ctx, transport, catalog)
+}
+
+func serveCatalog(ctx context.Context, transport sdk.Transport, catalog toolCatalog) error {
 	server := sdk.NewServer(&sdk.Implementation{Name: "amux", Version: "1.0.0"}, &sdk.ServerOptions{Instructions: catalog.instructions})
 	for _, tool := range catalog.tools {
 		sdk.AddTool(server, &sdk.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema}, func(ctx context.Context, req *sdk.CallToolRequest, _ map[string]json.RawMessage) (*sdk.CallToolResult, any, error) {
@@ -134,11 +142,19 @@ type toolCatalog struct {
 }
 
 func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.HandoffBinding, directory, workPreferences string, selectedGoal *string, standalone bool) toolCatalog {
+	return mcpToolsWithCheckout(ctx, client, binding, directory, workPreferences, selectedGoal, standalone, checkouttools.CheckoutTools{})
+}
+
+func mcpToolsWithCheckout(ctx context.Context, client *gatewayclient.Client, binding worker.HandoffBinding, directory, workPreferences string, selectedGoal *string, standalone bool, checkout checkouttools.CheckoutTools) toolCatalog {
 	project, conversationID, origin := binding.Project, binding.ConversationID, binding.Owner
 	nativeRequested := client != nil
 	var indexGateway checkouttools.IndexGateway
 	if client != nil {
 		indexGateway = client.WithCaller(&origin, conversationID)
+	}
+	resolveCheckout := projectid.ResolveCheckout
+	if checkout.Git != nil {
+		resolveCheckout = checkout.Git.Resolve
 	}
 	checkoutDirectory := toolWorkingDirectory(binding.Directory)
 	configuredWorkPreferences := os.Getenv("AMUX_WORK_SUBMISSION_PREFERENCES")
@@ -221,7 +237,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 						memoryProject = memory.GlobalScopeIdent
 					}
 				} else {
-					memoryClient, memoryProject, err = unboundMemoryGateway(callCtx, checkoutDirectory)
+					memoryClient, memoryProject, err = unboundMemoryGateway(callCtx, checkoutDirectory, resolveCheckout)
 				}
 				if err != nil {
 					return bundledToolError(err.Error()), nil
@@ -240,13 +256,13 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 			return callNativeMemory(callCtx, memoryClient, memoryProject, provider, name, args), nil
 		}
 		if name == "knowledge_refs" {
-			return callCodeRefs(callCtx, indexGateway, project, checkoutDirectory, args), nil
+			return callCodeRefs(callCtx, checkout, indexGateway, project, checkoutDirectory, args), nil
 		}
 		if name == memoryOKFValidateTool.Name {
 			return callMemoryOKFValidate(callCtx, args), nil
 		}
 		if name == "find_files" || name == "build_index" || name == "search_symbols" {
-			return callIndexQuery(callCtx, indexGateway, project, checkoutDirectory, name, args), nil
+			return callIndexQuery(callCtx, checkout, indexGateway, project, checkoutDirectory, name, args), nil
 		}
 		if name == "grep" || name == "sed" {
 			return callTextTool(callCtx, indexGateway, project, checkoutDirectory, name, args), nil
@@ -257,14 +273,14 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		if name == "knowledge_get" || name == "knowledge_graph" {
 			for _, spec := range bundledToolCatalog {
 				if spec.Name == name {
-					return callNativeKnowledge(callCtx, indexGateway, project, checkoutDirectory, spec, args), nil
+					return callNativeKnowledge(callCtx, checkout, indexGateway, project, checkoutDirectory, spec, args), nil
 				}
 			}
 		}
 		if name == "code_search" {
 			for _, spec := range bundledToolCatalog {
 				if spec.Name == name {
-					return callCodeSearch(callCtx, indexGateway, project, checkoutDirectory, spec, args)
+					return callCodeSearch(callCtx, checkout, indexGateway, project, checkoutDirectory, spec, args)
 				}
 			}
 		}
@@ -277,10 +293,10 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 							return bundledToolError(err.Error()), nil
 						}
 						if !checkouttools.CheckoutTargetExists(checkoutDirectory, values["file"]) {
-							return callNativeKnowledgeDocument(callCtx, indexGateway, project, checkoutDirectory, spec, args), nil
+							return callNativeKnowledgeDocument(callCtx, checkout, indexGateway, project, checkoutDirectory, spec, args), nil
 						}
 					}
-					return callCheckoutTool(callCtx, indexGateway, project, checkoutDirectory, spec, args), nil
+					return callCheckoutTool(callCtx, checkout, indexGateway, project, checkoutDirectory, spec, args), nil
 				}
 			}
 		}

@@ -68,6 +68,7 @@ type stagedHandoffFixture struct {
 	target    agent.Origin
 	checkout  string
 	request   gatewayclient.TaskHandoffRequest
+	reader    *handoffCheckoutReader
 }
 
 type idleHandoffSession struct {
@@ -86,9 +87,13 @@ func (s *idleHandoffSession) Close() error {
 	return nil
 }
 
-func newStagedHandoffFixture(t *testing.T, loseResponse bool) *stagedHandoffFixture {
+func newStagedHandoffFixture(t *testing.T, loseResponse, realCheckout bool) *stagedHandoffFixture {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	timeout := 30 * time.Second
+	if realCheckout {
+		timeout = 90 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	t.Cleanup(cancel)
 	repository := "github.com/example/staged-handoff"
 	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
@@ -134,44 +139,34 @@ func newStagedHandoffFixture(t *testing.T, loseResponse bool) *stagedHandoffFixt
 	if err != nil || thread.ID != task.ID {
 		t.Fatalf("create task thread: %+v %v", thread, err)
 	}
-	origin, checkout := t.TempDir(), t.TempDir()
-	git := func(directory string, args ...string) string {
-		t.Helper()
-		command := exec.CommandContext(ctx, "git", append([]string{"-C", directory}, args...)...)
-		data, err := command.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, data)
-		}
-		return strings.TrimSpace(string(data))
-	}
-	git(origin, "init", "--bare", "--initial-branch=main")
-	git(checkout, "init", "--initial-branch=main")
-	git(checkout, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "https://"+repository)
-	git(checkout, "remote", "add", "origin", "https://"+repository)
-	git(checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "base")
-	git(checkout, "push", "origin", "main")
+	checkout := t.TempDir()
 	branch := "amux/" + task.ID
-	git(checkout, "checkout", "-b", branch)
-	git(checkout, "push", "--set-upstream", "origin", branch)
 	binding := storage.TaskCheckoutBinding{Repository: repository, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true}
 	if _, err := client.BindTaskCheckout(ctx, "staged", task.ID, binding, source); err != nil {
 		t.Fatal(err)
 	}
-	git(checkout, "checkout", "main")
-	managed := filepath.Join(t.TempDir(), "task-worktree")
-	checkoutLease, err := worktrees.New(checkout).EnsureTaskCheckout(ctx, worktrees.TaskCheckoutRequest{Path: managed,
-		Branch: branch, BaseBranch: "main", Published: true})
-	if err != nil {
-		t.Fatal(err)
+	var managed string
+	var reader *handoffCheckoutReader
+	if realCheckout {
+		managed = realStagedHandoffCheckout(t, ctx, checkout, binding)
+	} else {
+		managed = t.TempDir()
+		reader = &handoffCheckoutReader{
+			resolve: func(_ context.Context, directory string) (projectid.Identity, error) {
+				if directory != checkout && directory != managed {
+					return projectid.Identity{}, errors.New("unexpected checkout path")
+				}
+				return projectid.Identity{Directory: directory, Upstream: repository}, nil
+			},
+			managed: func(_ context.Context, directory string) bool { return directory == managed },
+		}
+		client = client.WithPublishedCheckoutVerifier(func(_ context.Context, directory, repo, remote, ref string) (string, error) {
+			if directory != managed || repo != binding.Repository || remote != binding.Remote || ref != binding.Branch {
+				return "", errors.New("handoff verified the wrong checkout or branch")
+			}
+			return strings.Repeat("a", 40), nil
+		})
 	}
-	if err := checkoutLease.Close(); err != nil {
-		t.Fatal(err)
-	}
-	resolved, err := projectid.ResolveCheckout(ctx, managed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	managed = resolved.Directory
 	preview, err := client.PreviewTaskHandoff(ctx, "staged", task.ID, target.SessionID, managed, "Finish this work on Windows.", source)
 	if err != nil {
 		t.Fatal(err)
@@ -202,18 +197,77 @@ func newStagedHandoffFixture(t *testing.T, loseResponse bool) *stagedHandoffFixt
 		t.Fatal(err)
 	}
 	return &stagedHandoffFixture{ctx: ctx, remote: remote, local: local, client: client, transport: transport,
-		task: task, run: saved, source: source, target: target, checkout: managed, request: *preview}
+		task: task, run: saved, source: source, target: target, checkout: managed, request: *preview, reader: reader}
+}
+
+func realStagedHandoffCheckout(t *testing.T, ctx context.Context, checkout string, binding storage.TaskCheckoutBinding) string {
+	t.Helper()
+	origin := t.TempDir()
+	git := func(directory string, args ...string) {
+		t.Helper()
+		command := exec.CommandContext(ctx, "git", append([]string{"-C", directory}, args...)...)
+		data, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, data)
+		}
+	}
+	git(origin, "init", "--bare", "--initial-branch=main")
+	git(checkout, "init", "--initial-branch=main")
+	git(checkout, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "https://"+binding.Repository)
+	git(checkout, "remote", "add", "origin", "https://"+binding.Repository)
+	git(checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "base")
+	git(checkout, "push", "origin", "main")
+	git(checkout, "checkout", "-b", binding.Branch)
+	git(checkout, "push", "--set-upstream", "origin", binding.Branch)
+	git(checkout, "checkout", "main")
+	managed := filepath.Join(t.TempDir(), "task-worktree")
+	checkoutLease, err := worktrees.New(checkout).EnsureTaskCheckout(ctx, worktrees.TaskCheckoutRequest{Path: managed,
+		Branch: binding.Branch, BaseBranch: "main", Published: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkoutLease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := projectid.ResolveCheckout(ctx, managed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved.Directory
 }
 
 func TestStagedWorkerHandoffDrainsConcurrentOutputBeforeConfirmAndReplaysLostResponse(t *testing.T) {
-	f := newStagedHandoffFixture(t, true)
+	tests := []struct {
+		name         string
+		realCheckout bool
+	}{{name: "fake checkout"}, {name: "real published worktree", realCheckout: true}}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.realCheckout && os.Getenv("AMUX_INTEGRATION") != "1" {
+				t.Skip("set AMUX_INTEGRATION=1 to exercise real Git")
+			}
+			testStagedHandoffDrain(t, tt.realCheckout)
+		})
+	}
+}
+
+func testStagedHandoffDrain(t *testing.T, realCheckout bool) {
+	t.Helper()
+	f := newStagedHandoffFixture(t, true, realCheckout)
 	staged, err := f.local.WorkerHandoff(f.ctx, f.run.ID)
 	if err != nil || staged == nil {
 		t.Fatalf("staged handoff: %+v %v", staged, err)
 	}
 	done := make(chan error, 1)
+	stopped := make(chan struct{})
+	release := sync.OnceFunc(func() { close(f.transport.release) })
+	t.Cleanup(func() {
+		release()
+		<-stopped
+	})
 	go func() {
-		finished, err := finishStagedHandoff(f.ctx, Config{Store: f.local, Client: f.client}, f.run, staged, false)
+		defer close(stopped)
+		finished, err := finishStagedHandoff(f.ctx, Config{Store: f.local, Client: f.client, handoffCheckout: f.reader}, f.run, staged, false)
 		if err == nil && !finished {
 			err = errors.New("handoff was not finalized")
 		}
@@ -229,7 +283,7 @@ func TestStagedWorkerHandoffDrainsConcurrentOutputBeforeConfirmAndReplaysLostRes
 	if _, err := f.local.QueueWorkerEvent(f.ctx, f.run.ID, conversation.Event{Kind: "text_delta", SessionID: "native-source", Text: "arrived after drain fence"}); !errors.Is(err, storage.ErrWorkerHandoffFrozen) {
 		t.Fatalf("concurrent post-fence event was accepted: %v", err)
 	}
-	close(f.transport.release)
+	release()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -262,7 +316,7 @@ func TestStagedWorkerHandoffDrainsConcurrentOutputBeforeConfirmAndReplaysLostRes
 }
 
 func TestStagedHandoffYieldsToIndependentOwnershipTransfer(t *testing.T) {
-	f := newStagedHandoffFixture(t, false)
+	f := newStagedHandoffFixture(t, false, false)
 	if err := f.remote.SetPluginEnabled(f.ctx, "reclaim", true); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +343,7 @@ func TestStagedHandoffYieldsToIndependentOwnershipTransfer(t *testing.T) {
 	if err != nil || staged == nil {
 		t.Fatalf("staged handoff: %+v %v", staged, err)
 	}
-	done, err := finishStagedHandoff(f.ctx, Config{Store: f.local, Client: f.client}, f.run, staged, false)
+	done, err := finishStagedHandoff(f.ctx, Config{Store: f.local, Client: f.client, handoffCheckout: f.reader}, f.run, staged, false)
 	if err != nil || !done {
 		t.Fatalf("stale source was not settled after independent transfer: done=%v err=%v", done, err)
 	}
@@ -299,7 +353,7 @@ func TestStagedHandoffYieldsToIndependentOwnershipTransfer(t *testing.T) {
 }
 
 func TestRunRecoversConfirmedStagedHandoffBeforeProviderResume(t *testing.T) {
-	f := newStagedHandoffFixture(t, false)
+	f := newStagedHandoffFixture(t, false, false)
 	if _, err := f.local.BeginWorkerHandoffDrain(f.ctx, f.run.ID, f.source, f.run.ThreadGeneration, f.request.Proof.OperationID); err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +366,7 @@ func TestRunRecoversConfirmedStagedHandoffBeforeProviderResume(t *testing.T) {
 	// Simulate a crash after the gateway committed but before the local terminal
 	// fence was written. Run must replay the same receipt without opening a
 	// provider or requiring a checkout already adopted by the recipient.
-	if err := Run(f.ctx, Config{Store: f.local, Client: f.client, RunID: f.run.ID,
+	if err := Run(f.ctx, Config{Store: f.local, Client: f.client, RunID: f.run.ID, handoffCheckout: f.reader,
 		Open: func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
 			return nil, errors.New("provider must not reopen after handoff")
 		}}); err != nil {
@@ -325,8 +379,8 @@ func TestRunRecoversConfirmedStagedHandoffBeforeProviderResume(t *testing.T) {
 }
 
 func TestRunFinalizesStagedHandoffBeforeOpeningProvider(t *testing.T) {
-	f := newStagedHandoffFixture(t, false)
-	if err := Run(f.ctx, Config{Store: f.local, Client: f.client, RunID: f.run.ID,
+	f := newStagedHandoffFixture(t, false, false)
+	if err := Run(f.ctx, Config{Store: f.local, Client: f.client, RunID: f.run.ID, handoffCheckout: f.reader,
 		Open: func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
 			return nil, errors.New("provider must not reopen while a staged handoff is pending")
 		}}); err != nil {

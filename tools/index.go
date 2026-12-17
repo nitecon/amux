@@ -32,6 +32,10 @@ type IndexWriter interface {
 // Index publishes this checkout's current snapshot to its gateway.
 // The caller supplies the gateway project binding, independently of directory.
 func Index(ctx context.Context, gateway IndexWriter, project, directory string) (*storage.CodeIndex, error) {
+	return (CheckoutTools{}).Index(ctx, gateway, project, directory)
+}
+
+func (ops CheckoutTools) Index(ctx context.Context, gateway IndexWriter, project, directory string) (*storage.CodeIndex, error) {
 	selected, err := selectedIndexProject(ctx, gateway, project)
 	if err != nil {
 		return nil, err
@@ -44,7 +48,7 @@ func Index(ctx context.Context, gateway IndexWriter, project, directory string) 
 		}
 		index, err = buildIndex(ctx, project, local, "", true)
 	} else {
-		index, err = BuildIndex(ctx, project, directory)
+		index, err = ops.BuildIndex(ctx, project, directory)
 	}
 	if err != nil {
 		return nil, err
@@ -78,14 +82,18 @@ func selectedIndexProject(ctx context.Context, gateway IndexWriter, project stri
 // BuildIndex reads one checkout's current files, including uncommitted changes.
 // Hashes and positions come from the same bytes; persistence is separate CRUD.
 func BuildIndex(ctx context.Context, project, directory string) (*storage.CodeIndex, error) {
-	checkout, err := projectid.ResolveCheckout(ctx, directory)
+	return (CheckoutTools{}).BuildIndex(ctx, project, directory)
+}
+
+func (ops CheckoutTools) BuildIndex(ctx context.Context, project, directory string) (*storage.CodeIndex, error) {
+	checkout, err := ops.git().Resolve(ctx, directory)
 	if err != nil {
 		return nil, err
 	}
 	if checkout.Upstream == "" {
 		return nil, fmt.Errorf("code indexing requires a repository origin")
 	}
-	revision, err := projectid.ObserveGit(ctx, checkout.Directory, "rev-parse", "HEAD")
+	revision, err := ops.git().Observe(ctx, checkout.Directory, "rev-parse", "HEAD")
 	if err != nil {
 		return nil, err
 	}

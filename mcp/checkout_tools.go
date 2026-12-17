@@ -19,7 +19,7 @@ var knowledgeRefsTool = storage.TaskTool{
 	InputSchema: json.RawMessage(`{"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"resource":{"description":"Canonical URI, exact title, or external identifier","type":"string"}},"required":["resource"],"title":"KnowledgeResourceParams","type":"object"}`),
 }
 
-func callCodeRefs(ctx context.Context, client tools.IndexGateway, project, directory string, raw json.RawMessage) storage.ToolResult {
+func callCodeRefs(ctx context.Context, checkout tools.CheckoutTools, client tools.IndexGateway, project, directory string, raw json.RawMessage) storage.ToolResult {
 	var args struct {
 		Resource *string `json:"resource"`
 	}
@@ -27,14 +27,14 @@ func callCodeRefs(ctx context.Context, client tools.IndexGateway, project, direc
 		return bundledToolError("resource is required")
 	}
 	resource := *args.Resource
-	output, err := tools.Graph(ctx, client, project, directory, resource, tools.GraphOptions{Relation: "calls", Direction: "both", Depth: 1, Limit: 100})
+	output, err := checkout.Graph(ctx, client, project, directory, resource, tools.GraphOptions{Relation: "calls", Direction: "both", Depth: 1, Limit: 100})
 	if err != nil {
 		return bundledToolError(err.Error())
 	}
 	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}
 }
 
-func callCodeSearch(ctx context.Context, client tools.IndexGateway, project string, directory string, spec bundledToolSpec, raw json.RawMessage) (storage.ToolResult, error) {
+func callCodeSearch(ctx context.Context, checkout tools.CheckoutTools, client tools.IndexGateway, project string, directory string, spec bundledToolSpec, raw json.RawMessage) (storage.ToolResult, error) {
 	args, err := toolArguments(spec, raw)
 	if err != nil {
 		return bundledToolError(err.Error()), nil
@@ -50,14 +50,14 @@ func callCodeSearch(ctx context.Context, client tools.IndexGateway, project stri
 			return bundledToolError("search limit must be a nonnegative integer"), nil
 		}
 	}
-	output, err := tools.Search(ctx, client, project, directory, args["query"], tools.SearchOptions{Type: kind, Limit: limit})
+	output, err := checkout.Search(ctx, client, project, directory, args["query"], tools.SearchOptions{Type: kind, Limit: limit})
 	if err != nil {
 		return bundledToolError(err.Error()), nil
 	}
 	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}, nil
 }
 
-func callCheckoutTool(ctx context.Context, client tools.IndexGateway, project, directory string, spec bundledToolSpec, raw json.RawMessage) storage.ToolResult {
+func callCheckoutTool(ctx context.Context, checkout tools.CheckoutTools, client tools.IndexGateway, project, directory string, spec bundledToolSpec, raw json.RawMessage) storage.ToolResult {
 	args, err := toolArguments(spec, raw)
 	if err != nil {
 		return bundledToolError(err.Error())
@@ -72,7 +72,7 @@ func callCheckoutTool(ctx context.Context, client tools.IndexGateway, project, d
 		if file := args["file"]; file != "" {
 			output, err = tools.Symbol(ctx, directory, args["name"], file, "")
 		} else {
-			output, err = tools.SymbolLookup(ctx, client, project, directory, args["name"], "")
+			output, err = checkout.SymbolLookup(ctx, client, project, directory, args["name"], "")
 		}
 	case "doc_outline":
 		output, err = tools.Outline(ctx, directory, args["file"])
@@ -83,7 +83,7 @@ func callCheckoutTool(ctx context.Context, client tools.IndexGateway, project, d
 		return bundledToolError(err.Error())
 	}
 	if spec.Name == "code_read" || spec.Name == "code_symbols" || (spec.Name == "code_symbol" && args["file"] != "") {
-		tools.ObserveKnowledgePaths(ctx, client, project, directory, []string{args["file"]})
+		checkout.ObserveKnowledgePaths(ctx, client, project, directory, []string{args["file"]})
 	}
 	return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: output}}}
 }
