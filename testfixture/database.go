@@ -18,6 +18,7 @@ func CloneDatabase[T io.Closer](open func(context.Context, string) (T, error)) f
 
 // CloneSeededDatabase populates the template before taking the snapshot.
 // Each caller gets the same initial data in its own database.
+// Closing the template must flush all database contents to the main file.
 func CloneSeededDatabase[T io.Closer](open func(context.Context, string) (T, error), seed func(context.Context, T) error) func(context.Context, string) (T, error) {
 	snapshot := sync.OnceValues(func() ([]byte, error) {
 		dir, err := os.MkdirTemp("", "amux-test-db-")

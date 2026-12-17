@@ -238,8 +238,12 @@ func TestKnowledgeBundleImportSymlinkOrigin(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(other, ".agents", "knowledge")); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if _, err := ops.ImportKnowledgeBundle(t.Context(), g, "project", other, source, true); err == nil {
-		t.Fatal("escaping destination accepted")
+	ops.CheckIgnored = func(context.Context, string, []string) error {
+		t.Fatal("escaping destination reached the Git ignore check")
+		return nil
+	}
+	if _, err := ops.ImportKnowledgeBundle(t.Context(), g, "project", other, source, true); err == nil || !strings.Contains(err.Error(), "outside the selected checkout") {
+		t.Fatalf("escaping destination error = %v, want checkout containment error", err)
 	}
 	entries, err := os.ReadDir(outside)
 	if err != nil || len(entries) != 0 {
@@ -279,6 +283,10 @@ func TestKnowledgeBundleImportPreflightsAllPaths(t *testing.T) {
 func TestKnowledgeBundleImportRejectsEscapingSourceSymlink(t *testing.T) {
 	root := t.TempDir()
 	ops := bundleImportCheckoutTools(t, false)
+	ops.CheckIgnored = func(context.Context, string, []string) error {
+		t.Fatal("escaping source reached the Git ignore check")
+		return nil
+	}
 	source := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "outside.md")
 	if err := os.WriteFile(outside, []byte("---\ntype: Guide\ntitle: Outside\n---\nbody\n"), 0600); err != nil {

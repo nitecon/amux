@@ -299,7 +299,11 @@ func testNativeWorkerOpensPublishedTaskWorktree(t *testing.T, realGit bool) {
 	}
 	opened := errors.New("provider fixture has opened")
 	var taskDirectory string
-	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	timeout := 15 * time.Second
+	if realGit {
+		timeout = time.Minute
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	err = Run(runCtx, Config{Store: local, Client: client, RunID: run.ID, taskCheckouts: checkouts, Open: func(ctx context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
 		taskDirectory = run.Directory
@@ -321,7 +325,7 @@ func testNativeWorkerOpensPublishedTaskWorktree(t *testing.T, realGit bool) {
 		return nil, opened
 	}})
 	if !errors.Is(err, opened) {
-		t.Fatalf("provider did not open: %v", err)
+		t.Fatalf("provider did not open: run error = %v, context error = %v", err, runCtx.Err())
 	}
 	saved, err := local.WorkerRun(ctx, run.ID)
 	if err != nil {
@@ -345,7 +349,7 @@ func testNativeWorkerOpensPublishedTaskWorktree(t *testing.T, realGit bool) {
 			case "different generation":
 				attempt.ThreadGeneration++
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
 			finished := make(chan error, 1)
 			go func() {

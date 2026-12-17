@@ -643,7 +643,7 @@ func (git checkoutTestGit) Observe(ctx context.Context, directory string, args .
 func (git checkoutTestGit) ReadIndex(ctx context.Context, directory string, args ...string) ([]byte, error) {
 	repo, err := git.repository(ctx, directory)
 	if err != nil {
-		if ctx.Err() == nil && len(git) == 0 {
+		if ctx.Err() == nil && len(git) == 0 && slices.Equal(args, []string{"ls-files", "-z", "--cached", "--", "."}) {
 			return nil, &exec.ExitError{Stderr: []byte("fatal: not a git repository")}
 		}
 		return nil, err
