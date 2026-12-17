@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/fism"
 	server "github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func TestProjectInboxSharedTickKeepsNudgesOutOfTaskWorker(t *testing.T) {

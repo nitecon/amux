@@ -13,9 +13,9 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nitecon/amux/config"
 	client "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/worker"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestNativeMemorySearchWithoutHelperUsesBoundGateway(t *testing.T) {

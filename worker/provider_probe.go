@@ -6,11 +6,11 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/desktop/hidewindow"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // ProviderExecutable checks the user-local binary directory used by desktop

@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/url"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func (c *Client) AdoptWorkerAssignment(ctx context.Context, project string, origin agent.Origin) (*storage.WorkerAssignment, error) {

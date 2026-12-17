@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func TestReviewPoolFixtureNotificationsRespectCancellation(t *testing.T) {

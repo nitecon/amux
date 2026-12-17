@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestCreateAgentProjectMessageStoresInternalReceiptAndSenderAtomically(t *testing.T) {

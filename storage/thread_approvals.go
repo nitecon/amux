@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 type ConversationApproval struct {

@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func oppositeReviewProvider(provider string) *string {

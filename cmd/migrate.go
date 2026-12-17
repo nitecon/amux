@@ -8,10 +8,10 @@ import (
 	"io"
 	"os"
 
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
+	"github.com/nitecon/amux/worker/conversation"
 	"github.com/urfave/cli/v3"
 )
 

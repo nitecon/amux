@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 var ErrProjectMessageUnsupportedChannel = errors.New("agent project messages require an internal project or provider receipt")

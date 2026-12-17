@@ -9,9 +9,9 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 var ErrConversationReset = errors.New("server restarted the standalone conversation")

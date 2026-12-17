@@ -8,7 +8,7 @@ import (
 
 	"github.com/nitecon/amux/eventbus"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 var switchablePluginIDs = [...]string{"assignment", "notifier", "reminder", "review", "reclaim"}

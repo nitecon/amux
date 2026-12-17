@@ -12,8 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // Receiving a heartbeat through the authenticated generic stream does not turn

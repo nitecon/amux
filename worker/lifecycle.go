@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 // recordLifecycle uses the same ordered journal as provider output. A native

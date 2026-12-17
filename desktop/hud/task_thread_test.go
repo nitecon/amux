@@ -12,9 +12,9 @@ import (
 	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func taskThreadButtons(root fyne.CanvasObject) []*widget.Button {

@@ -11,7 +11,7 @@ import (
 	"unicode"
 
 	"github.com/nitecon/amux/eventbus"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 type TaskEvent struct {

@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tasks/submission"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 type approvalRecorder struct {

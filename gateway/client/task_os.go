@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tasks/platform"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // SetTaskOS changes the OS requirement only for the exact owner of an active

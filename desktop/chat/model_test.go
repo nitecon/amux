@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func loadFixture(t *testing.T, name string) []storage.ConversationEvent {
@@ -250,6 +250,13 @@ func TestSnapshotAndDraftSurviveReplayAndNewEvents(t *testing.T) {
 	}
 	m.SetDraft("unsent")
 	applyAll(t, m, events[7:])
+	last := events[len(events)-1]
+	const notice = "[amux notification] Post a progress update."
+	notification := storage.ConversationEvent{
+		ID: "notification", ConversationID: last.ConversationID, Sequence: last.Sequence + 1,
+		Event: conversation.Event{Kind: "user_message", SessionID: last.Event.SessionID, MessageID: "notice", Text: notice},
+	}
+	events = append(events, notification)
 	for _, event := range events {
 		if err := m.Apply(event); err != nil {
 			t.Fatal(err)
@@ -258,6 +265,15 @@ func TestSnapshotAndDraftSurviveReplayAndNewEvents(t *testing.T) {
 	snapshot := m.Snapshot()
 	if !snapshot.Items[3].Expanded || snapshot.Draft != "unsent" {
 		t.Fatalf("replay reset local UI state: %+v", snapshot)
+	}
+	notices := 0
+	for _, item := range snapshot.Items {
+		if item.Text == notice {
+			notices++
+		}
+	}
+	if notices != 1 {
+		t.Errorf("notification count\n Recv: %d\n Want: 1", notices)
 	}
 	options := snapshot.Permissions[0].Options
 	options[0] = conversation.PermissionOption{ID: "changed"}

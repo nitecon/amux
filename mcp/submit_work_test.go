@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	server "github.com/nitecon/amux/gateway"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/tasks/submission"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestSubmitWorkToolIsLocalMCPOnlyAndNeedsPinnedDirectory(t *testing.T) {

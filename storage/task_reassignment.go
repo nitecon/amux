@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/auth"
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/tasks/platform"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func ensureTaskNotManagedDispatch(ctx context.Context, q queryer, taskID string) error {

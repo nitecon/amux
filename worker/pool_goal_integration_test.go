@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func TestRunPoolCarriesSelectedGoalThroughAllocationAndSavedNativeRun(t *testing.T) {

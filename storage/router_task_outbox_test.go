@@ -12,7 +12,7 @@ import (
 
 	"github.com/nitecon/amux/eventbus"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 var routerTaskKinds = []string{"created", "updated", "commented", "assigned", "started", "user_review", "completed", "cancelled", "unclaimed"}

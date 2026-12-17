@@ -11,7 +11,7 @@ import (
 
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestAssignmentReconcileReleasesIneligibleTodoReviewOwner(t *testing.T) {

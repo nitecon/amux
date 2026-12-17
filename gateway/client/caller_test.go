@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/memory"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestWithCallerAttachesTheBoundOriginToUnattributedCalls(t *testing.T) {

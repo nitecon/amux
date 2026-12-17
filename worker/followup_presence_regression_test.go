@@ -18,12 +18,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/auth"
-	"github.com/nitecon/amux/conversation"
 	server "github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // The fixture injects an enrolled machine context and slot ordinal while using

@@ -16,10 +16,10 @@ import (
 
 	server "github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/testfixture"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func isolateIntegrationGit(t *testing.T) {

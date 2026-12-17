@@ -9,8 +9,8 @@ import (
 
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // migrateRouterAssignmentFeedback is migration 30. Nullable additions preserve

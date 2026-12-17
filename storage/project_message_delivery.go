@@ -13,8 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/fism"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 const (

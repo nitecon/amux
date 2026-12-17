@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers/rpc"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func (s *Session) handle(ctx context.Context, p *rpc.Peer, message rpc.Message) error {

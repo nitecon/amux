@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	server "github.com/nitecon/amux/gateway"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 const workflowAgentID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"

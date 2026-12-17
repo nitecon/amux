@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestRestartMissingTaskThreadFencesAndPreservesEvents(t *testing.T) {

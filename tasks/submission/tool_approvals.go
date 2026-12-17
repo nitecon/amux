@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 // toolApprovalsKey stores user-granted tool approval rules in the shared

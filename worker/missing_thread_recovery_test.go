@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/providers/claude"
 	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func TestMissingThreadRecoveryRetainsTaskHistoryAfterLostAcknowledgement(t *testing.T) {

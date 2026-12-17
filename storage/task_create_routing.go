@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/tasks/platform"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // TaskRouting selects how newly created work is exposed to agents. A session

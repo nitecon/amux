@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func TestProjectInboxAcknowledgementSurvivesReopenResumeAndCancel(t *testing.T) {

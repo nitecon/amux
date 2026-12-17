@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worktrees"
 )
 

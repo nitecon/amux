@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/auth"
-	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func commandConversation(t *testing.T) (*Store, *Conversation, *agent.Origin) {

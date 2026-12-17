@@ -341,7 +341,7 @@ Amux already has useful native ownership to reuse:
 
 The release helper formerly under `tools/` lives in `cmd/amux-release/`. The
 v0.12 transcript importer is the `amux migrate conversations` command, with its
-logic in `conversation/`. Neither is a tool-domain implementation. This inventory does not
+logic in `worker/conversation/`. Neither is a tool-domain implementation. This inventory does not
 propose moving or porting the self-updater in either original helper.
 
 ## Capability map

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/tasks/platform"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // ErrTaskMetadataInput identifies malformed metadata at the request boundary.

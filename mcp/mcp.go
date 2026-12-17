@@ -13,7 +13,6 @@ import (
 	"github.com/nitecon/amux/desktop/wizards/startup"
 	"github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers/process"
@@ -21,6 +20,7 @@ import (
 	"github.com/nitecon/amux/tasks/submission"
 	checkouttools "github.com/nitecon/amux/tools"
 	"github.com/nitecon/amux/worker"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // Binding identifies the worker session served by this MCP process.

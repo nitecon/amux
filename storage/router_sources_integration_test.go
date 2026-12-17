@@ -13,7 +13,7 @@ import (
 
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func sourceRegistry(t *testing.T) *fism.Registry {

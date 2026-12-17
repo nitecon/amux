@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	server "github.com/nitecon/amux/gateway"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestPresenceRoundTripAndReplayFence(t *testing.T) {

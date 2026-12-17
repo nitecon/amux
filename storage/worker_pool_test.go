@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func workerPoolFixture(t *testing.T, slots int) (*Store, WorkerPool, string) {

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/url"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // OwnedActiveTask checks the current task snapshot before a client launches

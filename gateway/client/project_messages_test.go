@@ -12,8 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/fism"
 	server "github.com/nitecon/amux/gateway"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func projectMessageActor() agent.Origin {

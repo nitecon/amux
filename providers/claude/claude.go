@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers/process"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 type Config struct {

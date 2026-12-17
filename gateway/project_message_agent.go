@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/social"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func (a *Gateway) createProjectMessageRoom(w http.ResponseWriter, r *http.Request) {

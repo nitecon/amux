@@ -6,10 +6,10 @@ import (
 	"fmt"
 
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 var taskRoutingMCPTools = []storage.TaskTool{

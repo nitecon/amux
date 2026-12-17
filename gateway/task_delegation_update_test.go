@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func delegationUpdateAPIForTest(t *testing.T) (*storage.Store, http.Handler, *agent.Origin, *storage.Task, *storage.TaskDelegationResult) {

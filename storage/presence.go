@@ -11,8 +11,8 @@ import (
 
 	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/eventbus"
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 const (

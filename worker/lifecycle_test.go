@@ -17,12 +17,12 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
 	server "github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func lifecycleGatewayFixture(t *testing.T, intercept func(http.Handler) http.Handler) (*storage.Store, *storage.Store, *gatewayclient.Client, storage.WorkerRun, *storage.Conversation) {

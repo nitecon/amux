@@ -8,11 +8,11 @@ import (
 	"testing"
 
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 type startupRecallFixture func(context.Context, string, memory.RetrievalRequest) (*memory.RetrievalResponse, error)

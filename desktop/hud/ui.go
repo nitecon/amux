@@ -15,11 +15,11 @@ import (
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/widget"
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/chat"
-	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/desktop/chat"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tasks/submission"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 // Config identifies a remote conversation. Dispatch is mainly useful to make

@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/controllers"
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/eventbus"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/tasks/platform"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 const nativeDeliveryMaxAgeMS int64 = 5 * 60_000

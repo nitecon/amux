@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // TaskSubmission identifies the exact published work presented for review.

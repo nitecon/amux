@@ -6,8 +6,8 @@ import (
 	"time"
 
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // WatchAssignments owns the client's gateway subscription. It

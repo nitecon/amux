@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 type conversationFenceKey struct{}

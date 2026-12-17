@@ -453,7 +453,7 @@
       "line": 705,
       "test": "repeated_notifications_never_interrupt_the_provider_to_clear_a_draft",
       "status": "partial",
-      "go_test": "worker/native_delivery_integration_test.go;storage/native_delivery_authority_test.go;storage/router_native_delivery_test.go;chat/model_test.go",
+      "go_test": "worker/native_delivery_integration_test.go;storage/native_delivery_authority_test.go;storage/router_native_delivery_test.go;desktop/chat/model_test.go",
       "disposition": "Native queue/receipt replacement preserves a human composer draft, defers busy/draft idle-only notices, freezes exact instance/generation/principal and rechecks authority before effect. Known replacement is skipped and old receipts cannot retarget. Full source client subscription/settings matrix, distinct repeated-notice draft submission and remaining remote transport/UI cards are not yet verified as adapted cases."
     },
     {
@@ -525,7 +525,7 @@
       "line": 1070,
       "test": "verification_from_a_previous_subscription_cannot_settle_replay_of_the_same_event",
       "status": "partial",
-      "go_test": "worker/native_delivery_integration_test.go;storage/native_delivery_authority_test.go;storage/router_native_delivery_test.go;chat/model_test.go",
+      "go_test": "worker/native_delivery_integration_test.go;storage/native_delivery_authority_test.go;storage/router_native_delivery_test.go;desktop/chat/model_test.go",
       "disposition": "Native queue/receipt replacement preserves a human composer draft, defers busy/draft idle-only notices, freezes exact instance/generation/principal and rechecks authority before effect. Known replacement is skipped and old receipts cannot retarget. Full source client subscription/settings matrix, distinct repeated-notice draft submission and remaining remote transport/UI cards are not yet verified as adapted cases."
     },
     {
@@ -533,7 +533,7 @@
       "line": 1102,
       "test": "notification_conditions_are_rechecked_after_process_verification",
       "status": "partial",
-      "go_test": "worker/native_delivery_integration_test.go;storage/native_delivery_authority_test.go;storage/router_native_delivery_test.go;chat/model_test.go",
+      "go_test": "worker/native_delivery_integration_test.go;storage/native_delivery_authority_test.go;storage/router_native_delivery_test.go;desktop/chat/model_test.go",
       "disposition": "Native queue/receipt replacement preserves a human composer draft, defers busy/draft idle-only notices, freezes exact instance/generation/principal and rechecks authority before effect. Known replacement is skipped and old receipts cannot retarget. Full source client subscription/settings matrix, distinct repeated-notice draft submission and remaining remote transport/UI cards are not yet verified as adapted cases."
     },
     {

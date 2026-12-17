@@ -22,17 +22,12 @@
 !config/*.go
 !internal
 !internal/**
-!conversation
-!conversation/*.go
 !eventbus
 !eventbus/*.go
 !mcp
 !mcp/*.go
 !identity
 !identity/*.go
-!identity/agent
-!identity/agent/*.go
-!identity/agent/agent_names.txt
 !identity/project
 !identity/project/*.go
 !identity/user
@@ -57,6 +52,12 @@
 !storage/*.go
 !worker
 !worker/*.go
+!worker/conversation
+!worker/conversation/*.go
+!worker/identity
+!worker/identity/agent
+!worker/identity/agent/*.go
+!worker/identity/agent/agent_names.txt
 
 bin/
 !update
@@ -69,8 +70,6 @@ bin/
 !auth/authz/*.go
 !social
 !social/*.go
-!chat
-!chat/*.go
 !client
 !client/*.go
 !client/control

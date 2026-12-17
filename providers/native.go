@@ -7,13 +7,13 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers/acp"
 	"github.com/nitecon/amux/providers/claude"
 	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/providers/process"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func antigravityCommand(prefs Preferences) ([]string, error) {

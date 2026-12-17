@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestReorderTasksSelectedGoalAndResponseFiltering(t *testing.T) {

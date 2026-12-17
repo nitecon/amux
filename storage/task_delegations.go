@@ -11,9 +11,9 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/tasks/platform"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // TaskDelegation is the durable link between a source tracking task and its

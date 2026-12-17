@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func taskAPI(t *testing.T) (*storage.Store, http.Handler) {

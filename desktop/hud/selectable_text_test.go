@@ -3,7 +3,7 @@ package hud
 import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/widget"
-	"github.com/nitecon/amux/chat"
+	"github.com/nitecon/amux/desktop/chat"
 	"testing"
 
 	fynetest "fyne.io/fyne/v2/test"

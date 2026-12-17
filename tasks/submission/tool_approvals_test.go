@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func TestToolApprovalSubjectReadsEachProviderShape(t *testing.T) {

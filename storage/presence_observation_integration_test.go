@@ -14,7 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func emitObservationFixtureEvent(t *testing.T, s *Store, registry *fism.Registry, id, source, payload string, at int64) fism.Event {

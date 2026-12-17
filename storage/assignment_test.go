@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func assignmentOrigin(session, instance, provider, os string) agent.Origin {

@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func runFleetConversations(ctx context.Context, store *storage.Store, client *gatewayclient.Client, open worker.Open, observe worker.EventObserver,

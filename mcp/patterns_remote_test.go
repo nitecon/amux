@@ -14,9 +14,9 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestRemotePatternMCPRealGateway(t *testing.T) {

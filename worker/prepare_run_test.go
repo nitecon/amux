@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestPrepareRunSupportsTasklessProjectConversation(t *testing.T) {

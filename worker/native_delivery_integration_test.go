@@ -9,13 +9,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/chat"
 	"github.com/nitecon/amux/controllers"
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/fism"
 	server "github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func TestNativeDeliveryUsesOneAdoptionPromptAndDeliversReminderAfterTurn(t *testing.T) {
@@ -187,9 +186,6 @@ func TestNativeDeliveryUsesOneAdoptionPromptAndDeliversReminderAfterTurn(t *test
 		t.Fatal(err)
 	}
 	uid := uuid.NewString()
-	projection := chat.New()
-	const draft = "An unsent human message must survive the server notification."
-	projection.SetDraft(draft)
 	request := fism.EmitRequest{UID: uid, ID: controllers.NotifyEventID, Version: 1, Source: "plugin:reminder", Payload: payload}
 	reminder, err := remote.AcceptObservation(ctx, runtime.Registry(), request)
 	if err != nil || !reminder.Stored {
@@ -261,32 +257,25 @@ func TestNativeDeliveryUsesOneAdoptionPromptAndDeliversReminderAfterTurn(t *test
 		t.Fatalf("replay duplicated reminder intent: %+v %v", commands, err)
 	}
 
-	wait("notification appears in shared chat without changing the human draft", func() (bool, error) {
+	wait("notification appears once in the durable transcript", func() (bool, error) {
 		events, err := remote.ConversationEvents(ctx, pool.Project, run.ConversationID, 0, 100)
 		if err != nil {
 			return false, err
 		}
-		seen := false
+		notices := 0
 		for _, event := range events {
-			if err := projection.Apply(event); err != nil {
-				return false, err
+			if event.Event.Kind == "user_message" && event.Event.MessageID == uid {
+				notices++
+				if event.Event.Text != notificationText {
+					t.Fatalf("notification transcript content changed: %+v", event)
+				}
 			}
-			seen = seen || event.Event.Kind == "user_message" && event.Event.MessageID == uid
 		}
-		if projection.Snapshot().Draft != draft {
-			t.Fatal("notification changed the human's unsent draft")
+		if notices > 1 {
+			t.Fatalf("transcript has %d copies of the notification", notices)
 		}
-		return seen, nil
+		return notices == 1, nil
 	})
-	notices := 0
-	for _, item := range projection.Snapshot().Items {
-		if item.Text == notificationText {
-			notices++
-		}
-	}
-	if notices != 1 {
-		t.Fatalf("chat replay shows %d copies of the notification", notices)
-	}
 	current, err := remote.Task(ctx, pool.Project, task.ID)
 	if err != nil || current.Task.Status != "in_progress" || current.Task.OwnerOrigin == nil || *current.Task.OwnerOrigin != run.Owner {
 		t.Fatalf("notification changed task ownership: %+v %v", current, err)

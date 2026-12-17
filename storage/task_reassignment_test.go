@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func reassignmentFixture(t *testing.T, labels []string, now time.Time) (*Store, *Task, agent.Origin, RegisteredTargetIdentity) {

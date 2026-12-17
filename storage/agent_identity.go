@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/auth"
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func migrateAgentIdentity(ctx context.Context, tx *sql.Tx) error {

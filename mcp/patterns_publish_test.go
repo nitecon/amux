@@ -11,9 +11,9 @@ import (
 	"testing"
 
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/tools"
 	"github.com/nitecon/amux/worker"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestPatternPublishLookupErrorsDoNotWrite(t *testing.T) {

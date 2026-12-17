@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/auth"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestGatewayMemoryWritesRecordTheCaller(t *testing.T) {

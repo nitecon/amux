@@ -4,7 +4,7 @@ import (
 	"net/http"
 
 	"github.com/nitecon/amux/auth"
-	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func (a *Gateway) registerConversationCommandRoutes(mux *http.ServeMux) {

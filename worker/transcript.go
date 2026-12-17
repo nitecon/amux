@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func promptBinding(run *storage.WorkerRun) tools.PromptBinding {

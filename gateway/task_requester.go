@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 type taskRequesterRequest struct {

@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 const notifierOwnerSession = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"

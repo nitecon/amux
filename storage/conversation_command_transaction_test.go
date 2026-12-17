@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func TestCommandEnqueueSharesCallerEffectTransactionWithoutPrematureWake(t *testing.T) {

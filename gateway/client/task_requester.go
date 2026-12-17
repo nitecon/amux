@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func (c *Client) RequireRequesterSubscriptions(ctx context.Context) error {

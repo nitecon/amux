@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // ReconcileRouterReviews queues reviews for the completion represented by a

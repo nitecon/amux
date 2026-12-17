@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestAgentProjectMessageReceiptSurvivesReopenAndReceiptFailureRollsBack(t *testing.T) {

@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/providers/rpc"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 type EnvVar struct {

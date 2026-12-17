@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func invokeTaskToolAtGoal(t *testing.T, a *Gateway, actor *agent.Origin, conversationID, goal, body string, includeGoal bool) *httptest.ResponseRecorder {

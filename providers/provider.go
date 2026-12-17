@@ -7,8 +7,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers/process"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 // Session is the running conversation returned by a provider.

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func reviewTask(t *testing.T, s *Store, labels []string) *Task {
