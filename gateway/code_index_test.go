@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,58 @@ import (
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
 )
+
+// The route adapter stores snapshots by the exact key supplied by the caller.
+// Route tests can exercise scoping without opening a SQLite connection.
+type codeIndexFixture struct {
+	projects map[string]storage.Project
+	indexes  map[storage.CodeIndexKey]storage.CodeIndex
+}
+
+func (f *codeIndexFixture) Project(ctx context.Context, ident string) (*storage.Project, error) {
+	project, ok := f.projects[ident]
+	if !ok {
+		return nil, ctx.Err()
+	}
+	return &project, ctx.Err()
+}
+
+func (f *codeIndexFixture) CodeIndex(ctx context.Context, key storage.CodeIndexKey) (*storage.CodeIndex, error) {
+	index, ok := f.indexes[key]
+	if !ok {
+		return nil, ctx.Err()
+	}
+	return cloneIndexFixture(index), ctx.Err()
+}
+
+func (f *codeIndexFixture) SaveCodeIndex(ctx context.Context, index storage.CodeIndex) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if f.indexes == nil {
+		f.indexes = make(map[storage.CodeIndexKey]storage.CodeIndex)
+	}
+	key := storage.CodeIndexKey{ProjectIdent: index.ProjectIdent, OwnerScope: index.OwnerScope, CheckoutID: index.CheckoutID}
+	f.indexes[key] = *cloneIndexFixture(index)
+	return nil
+}
+
+func (f *codeIndexFixture) DeleteCodeIndex(ctx context.Context, key storage.CodeIndexKey) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	delete(f.indexes, key)
+	return nil
+}
+
+func cloneIndexFixture(index storage.CodeIndex) *storage.CodeIndex {
+	index.Files = slices.Clone(index.Files)
+	for i := range index.Files {
+		index.Files[i].Symbols = slices.Clone(index.Files[i].Symbols)
+		index.Files[i].Relationships = slices.Clone(index.Files[i].Relationships)
+	}
+	return &index
+}
 
 func TestCodeIndexSnapshotsAreScopedToAuthenticatedOwner(t *testing.T) {
 	ctx := context.Background()
@@ -43,17 +96,11 @@ func TestCodeIndexSnapshotsAreScopedToAuthenticatedOwner(t *testing.T) {
 		index.Revision = strings.Repeat("a", 40)
 	}
 
-	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	if err := store.InsertProject(ctx, storage.Project{Ident: "scoped", ChannelName: "scoped", Kind: "repo", CanonicalRemote: &repository}); err != nil {
-		t.Fatal(err)
-	}
-	api := &Gateway{store: store}
+	store := &codeIndexFixture{projects: map[string]storage.Project{
+		"scoped": {Ident: "scoped", Kind: "repo", CanonicalRemote: &repository},
+	}}
 	mux := http.NewServeMux()
-	api.registerCodeIndexRoutes(mux)
+	registerCodeIndexRoutes(mux, store)
 	path := "/v1/projects/scoped/tools/indexes/" + first.CheckoutID
 	request := func(method, machine string, body string, extraHeader string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -137,21 +184,16 @@ func TestLocalCodeIndexRequiresAdhocBindingAndOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
 	remote := "github.com/example/repo"
 	empty := ""
-	for _, project := range []storage.Project{{Ident: "local", ChannelName: "local", Kind: "adhoc"}, {Ident: "repo", ChannelName: "repo", Kind: "repo", CanonicalRemote: &remote}, {Ident: "other", ChannelName: "other", Kind: "adhoc"}, {Ident: "invalid-binding", ChannelName: "invalid-binding", Kind: "repo", CanonicalRemote: &empty}} {
-		if err := store.InsertProject(ctx, project); err != nil {
-			t.Fatal(err)
-		}
-	}
-	api := &Gateway{store: store}
+	store := &codeIndexFixture{projects: map[string]storage.Project{
+		"local":           {Ident: "local", Kind: "adhoc"},
+		"repo":            {Ident: "repo", Kind: "repo", CanonicalRemote: &remote},
+		"other":           {Ident: "other", Kind: "adhoc"},
+		"invalid-binding": {Ident: "invalid-binding", Kind: "repo", CanonicalRemote: &empty},
+	}}
 	mux := http.NewServeMux()
-	api.registerCodeIndexRoutes(mux)
+	registerCodeIndexRoutes(mux, store)
 	request := func(method, project, owner string, item *storage.CodeIndex) *httptest.ResponseRecorder {
 		t.Helper()
 		body := ""
@@ -175,21 +217,26 @@ func TestLocalCodeIndexRequiresAdhocBindingAndOwner(t *testing.T) {
 	if r := request(http.MethodGet, "local", "machine-b", nil); r.Code != http.StatusOK || strings.TrimSpace(r.Body.String()) != "null" {
 		t.Fatalf("owner isolation: %d %s", r.Code, r.Body.String())
 	}
-	forged := *index
-	forged.ProjectIdent = "repo"
-	if r := request(http.MethodPut, "repo", "machine-a", &forged); r.Code != http.StatusBadRequest {
-		t.Fatalf("empty repo accepted for bound project: %d %s", r.Code, r.Body.String())
+	tests := []struct {
+		name, routeProject, indexProject, owner, revision string
+		want                                              int
+	}{
+		{name: "repository-backed project requires repository", routeProject: "repo", indexProject: "repo", owner: "machine-a", want: http.StatusBadRequest},
+		{name: "empty canonical binding", routeProject: "invalid-binding", indexProject: "invalid-binding", owner: "machine-a", want: http.StatusNotFound},
+		{name: "cross-project write", routeProject: "other", indexProject: "local", owner: "machine-a", want: http.StatusBadRequest},
+		{name: "forged revision", routeProject: "local", indexProject: "local", owner: "machine-a", revision: strings.Repeat("0", 64), want: http.StatusBadRequest},
+		{name: "missing owner", routeProject: "local", indexProject: "local", want: http.StatusUnauthorized},
 	}
-	forged.ProjectIdent = "invalid-binding"
-	if r := request(http.MethodPut, "invalid-binding", "machine-a", &forged); r.Code != http.StatusNotFound {
-		t.Fatalf("empty canonical binding accepted for repository project: %d %s", r.Code, r.Body.String())
-	}
-	if r := request(http.MethodPut, "other", "machine-a", index); r.Code != http.StatusBadRequest {
-		t.Fatalf("cross-project accepted: %d %s", r.Code, r.Body.String())
-	}
-	forged = *index
-	forged.Revision = strings.Repeat("0", 64)
-	if r := request(http.MethodPut, "local", "machine-a", &forged); r.Code != http.StatusBadRequest {
-		t.Fatalf("forged local revision accepted: %d %s", r.Code, r.Body.String())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			item := *index
+			item.ProjectIdent = tt.indexProject
+			if tt.revision != "" {
+				item.Revision = tt.revision
+			}
+			if r := request(http.MethodPut, tt.routeProject, tt.owner, &item); r.Code != tt.want {
+				t.Errorf("PUT index for %q\n Recv: %d %s\n Want: %d", tt.routeProject, r.Code, r.Body.String(), tt.want)
+			}
+		})
 	}
 }

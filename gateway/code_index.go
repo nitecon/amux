@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -9,13 +10,25 @@ import (
 	"github.com/nitecon/amux/tools"
 )
 
-func (a *Gateway) registerCodeIndexRoutes(mux *http.ServeMux) {
+type codeIndexStore interface {
+	Project(context.Context, string) (*storage.Project, error)
+	CodeIndex(context.Context, storage.CodeIndexKey) (*storage.CodeIndex, error)
+	SaveCodeIndex(context.Context, storage.CodeIndex) error
+	DeleteCodeIndex(context.Context, storage.CodeIndexKey) error
+}
+
+type codeIndexRoutes struct {
+	store codeIndexStore
+}
+
+func registerCodeIndexRoutes(mux *http.ServeMux, store codeIndexStore) {
+	routes := codeIndexRoutes{store: store}
 	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
-		mux.HandleFunc(method+" /v1/projects/{ident}/tools/indexes/{checkout}", a.codeIndex)
+		mux.HandleFunc(method+" /v1/projects/{ident}/tools/indexes/{checkout}", routes.serve)
 	}
 }
 
-func (a *Gateway) codeIndex(w http.ResponseWriter, r *http.Request) {
+func (a codeIndexRoutes) serve(w http.ResponseWriter, r *http.Request) {
 	project, err := a.store.Project(r.Context(), r.PathValue("ident"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load code index project")
