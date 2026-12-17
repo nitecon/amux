@@ -30,7 +30,7 @@ type workflowRequest struct {
 func newWorkflowFixture(t *testing.T) (*storage.Store, *Client, *httptest.Server, *[]workflowRequest) {
 	t.Helper()
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "workflow.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "workflow.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestDesktopWorkflowDoesNotRetry503OrTransportErrors(t *testing.T) {
 
 func TestResumeTaskDoesNotReopenWorkClosedAfterItsReviewSnapshot(t *testing.T) {
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "resume-race.db"))
+	s, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "resume-race.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +407,7 @@ func TestResumeTaskDoesNotReopenWorkClosedAfterItsReviewSnapshot(t *testing.T) {
 
 func TestParkTaskDoesNotReopenWorkClosedBeforeItsWrite(t *testing.T) {
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "park-race.db"))
+	s, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "park-race.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

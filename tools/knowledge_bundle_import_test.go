@@ -200,7 +200,18 @@ func TestKnowledgeBundleImportPreviewApplyAndIsolation(t *testing.T) {
 	}
 }
 func TestKnowledgeBundleImportSymlinkOrigin(t *testing.T) {
-	root := searchFixture(t)
+	root := t.TempDir()
+	ops := CheckoutTools{
+		Git: &checkoutFixtureGit{origin: "https://github.com/example/search"},
+		CheckIgnored: func(ctx context.Context, _ string, paths []string) error {
+			for _, path := range paths {
+				if !strings.HasPrefix(filepath.ToSlash(path), "actual/") {
+					return fmt.Errorf("ignore check did not use the symlink's physical destination: %s", path)
+				}
+			}
+			return ctx.Err()
+		},
+	}
 	source := bundleImportSource(t)
 	g := &bundleImportGateway{searchIndexGateway: searchIndexGateway{indexes: map[string]storage.CodeIndex{}}, remote: "github.com/example/search"}
 	if err := os.MkdirAll(filepath.Join(root, ".agents"), 0700); err != nil {
@@ -212,14 +223,14 @@ func TestKnowledgeBundleImportSymlinkOrigin(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "actual"), filepath.Join(root, ".agents", "knowledge")); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	out, err := ImportKnowledgeBundle(t.Context(), g, "project", root, source, true)
+	out, err := ops.ImportKnowledgeBundle(t.Context(), g, "project", root, source, true)
 	if err != nil || !strings.Contains(out, "/actual/first.md") {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "actual", "first.md")); err != nil {
 		t.Fatal(err)
 	}
-	other := searchFixture(t)
+	other := t.TempDir()
 	outside := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(other, ".agents"), 0700); err != nil {
 		t.Fatal(err)
@@ -227,7 +238,7 @@ func TestKnowledgeBundleImportSymlinkOrigin(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(other, ".agents", "knowledge")); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if _, err := ImportKnowledgeBundle(t.Context(), g, "project", other, source, true); err == nil {
+	if _, err := ops.ImportKnowledgeBundle(t.Context(), g, "project", other, source, true); err == nil {
 		t.Fatal("escaping destination accepted")
 	}
 	entries, err := os.ReadDir(outside)
@@ -237,7 +248,8 @@ func TestKnowledgeBundleImportSymlinkOrigin(t *testing.T) {
 }
 
 func TestKnowledgeBundleImportPreflightsAllPaths(t *testing.T) {
-	root := searchFixture(t)
+	root := t.TempDir()
+	ops := bundleImportCheckoutTools(t, false)
 	source := bundleImportSource(t)
 	g := &bundleImportGateway{searchIndexGateway: searchIndexGateway{indexes: map[string]storage.CodeIndex{}}, remote: "github.com/example/search"}
 	if err := os.MkdirAll(filepath.Join(root, ".agents/knowledge/sub"), 0700); err != nil {
@@ -247,7 +259,7 @@ func TestKnowledgeBundleImportPreflightsAllPaths(t *testing.T) {
 	if err := os.WriteFile(collision, []byte("untouched"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ImportKnowledgeBundle(t.Context(), g, "project", root, source, true); err == nil {
+	if _, err := ops.ImportKnowledgeBundle(t.Context(), g, "project", root, source, true); err == nil {
 		t.Fatal("collision accepted")
 	}
 	if _, err := os.Stat(filepath.Join(root, ".agents/knowledge/first.md")); !os.IsNotExist(err) {
@@ -258,14 +270,15 @@ func TestKnowledgeBundleImportPreflightsAllPaths(t *testing.T) {
 	}
 	duplicate := bundleImportSource(t)
 	if err := os.Symlink(filepath.Join(duplicate, "first.md"), filepath.Join(duplicate, "alias.md")); err == nil {
-		if _, err := ImportKnowledgeBundle(t.Context(), g, "project", root, duplicate, false); err == nil || !strings.Contains(err.Error(), "duplicate source") {
+		if _, err := ops.ImportKnowledgeBundle(t.Context(), g, "project", root, duplicate, false); err == nil || !strings.Contains(err.Error(), "duplicate source") {
 			t.Fatalf("duplicate source error=%v", err)
 		}
 	}
 }
 
 func TestKnowledgeBundleImportRejectsEscapingSourceSymlink(t *testing.T) {
-	root := searchFixture(t)
+	root := t.TempDir()
+	ops := bundleImportCheckoutTools(t, false)
 	source := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "outside.md")
 	if err := os.WriteFile(outside, []byte("---\ntype: Guide\ntitle: Outside\n---\nbody\n"), 0600); err != nil {
@@ -275,7 +288,7 @@ func TestKnowledgeBundleImportRejectsEscapingSourceSymlink(t *testing.T) {
 		t.Skipf("symlink unavailable: %v", err)
 	}
 	gateway := &bundleImportGateway{searchIndexGateway: searchIndexGateway{indexes: map[string]storage.CodeIndex{}}, remote: "github.com/example/search"}
-	if _, err := ImportKnowledgeBundle(t.Context(), gateway, "project", root, source, true); err == nil {
+	if _, err := ops.ImportKnowledgeBundle(t.Context(), gateway, "project", root, source, true); err == nil {
 		t.Fatal("accepted source symlink escaping bundle")
 	}
 	if _, err := os.Stat(filepath.Join(root, ".agents")); !os.IsNotExist(err) {

@@ -233,7 +233,7 @@ func TestClaudeSessionErrorIncludesProcessStderr(t *testing.T) {
 	}
 }
 
-func startTestProcess(ctx context.Context, options process.Options) (*process.Process, error) {
+func startTestProcess(ctx context.Context, options process.Options) (nativeProcess, error) {
 	options.ShutdownTimeout = 200 * time.Millisecond
 	return process.Start(ctx, options)
 }
@@ -440,17 +440,29 @@ func TestUnsupportedControlReceivesExplicitError(t *testing.T) {
 	}
 }
 
+type startupResultProcess struct{ *strings.Reader }
+
+func (startupResultProcess) Close() error                   { return nil }
+func (startupResultProcess) Write(data []byte) (int, error) { return len(data), nil }
+func (startupResultProcess) Diagnostics(err error) error    { return err }
+
 func TestClaudeMissingResumeClassification(t *testing.T) {
 	for _, test := range []struct {
-		failure, resume string
-		missing         bool
+		name, session, reason, resume string
+		missing                       bool
 	}{
-		{"missing", "saved-session", true}, {"wrong-session", "saved-session", false}, {"auth", "saved-session", false}, {"missing", "", false},
+		{name: "exact missing session", session: "saved-session", reason: "resume_target_not_found", resume: "saved-session", missing: true},
+		{name: "missing different session", session: "different-session", reason: "resume_target_not_found", resume: "saved-session"},
+		{name: "authentication failed", session: "saved-session", reason: "authentication_failed", resume: "saved-session"},
+		{name: "no resume requested", session: "saved-session", reason: "resume_target_not_found"},
 	} {
-		t.Run(test.failure+test.resume, func(t *testing.T) {
-			s, err := Start(t.Context(), Config{Directory: t.TempDir(), ResumeID: test.resume, Command: []string{os.Args[0], "--"}, Env: append(os.Environ(), "AMUX_CLAUDE_FIXTURE=1", "AMUX_CLAUDE_MISSING="+test.failure)}, func(context.Context, conversation.Event) error {
+		t.Run(test.name, func(t *testing.T) {
+			result := fmt.Sprintf(`{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":%q,"startup_failure_reason":%q}`, test.session, test.reason) + "\n"
+			s, err := start(t.Context(), Config{Directory: t.TempDir(), ResumeID: test.resume}, func(context.Context, conversation.Event) error {
 				t.Error("failed resume published provider event")
 				return nil
+			}, func(context.Context, process.Options) (nativeProcess, error) {
+				return startupResultProcess{strings.NewReader(result)}, nil
 			})
 			if s != nil {
 				s.Close()
@@ -460,6 +472,26 @@ func TestClaudeMissingResumeClassification(t *testing.T) {
 				t.Fatalf("classification %v, want missing=%v", err, test.missing)
 			}
 		})
+	}
+}
+
+func TestClaudeMissingResumeFromProcess(t *testing.T) {
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		t.Skip("set AMUX_INTEGRATION=1 to exercise the native process")
+	}
+	session, err := Start(t.Context(), Config{
+		Directory: t.TempDir(), ResumeID: "saved-session", Command: []string{os.Args[0], "--"},
+		Env: append(os.Environ(), "AMUX_CLAUDE_FIXTURE=1", "AMUX_CLAUDE_MISSING=1", "GORACE=atexit_sleep_ms=0"),
+	}, func(context.Context, conversation.Event) error {
+		t.Error("missing resume published a provider event")
+		return nil
+	})
+	if session != nil {
+		session.Close()
+		t.Fatal("unexpected session")
+	}
+	if !errors.Is(err, ErrMissingSession) {
+		t.Fatalf("native missing-resume error = %v", err)
 	}
 }
 

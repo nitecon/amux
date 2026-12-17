@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -28,7 +27,8 @@ func TestUnboundGlobalMemoryDoesNotRequireGit(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
 	t.Setenv("AMUX_UNBOUND_GLOBAL_KEY", "fixture-key")
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
+	t.Setenv("AMUX_DESKTOP_GUIDANCE", "")
+	store, err := openMCPFixture(ctx, filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestUnboundMemoryBindsUniqueCanonicalOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	git[root].staged["knowledge/import/manifest.json"] = []byte(manifest)
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
+	store, err := openMCPFixture(ctx, filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,6 +374,7 @@ func TestUnboundNativeWorksOutsideGit(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
+	t.Setenv("AMUX_DESKTOP_GUIDANCE", "")
 	if err := os.WriteFile(filepath.Join(root, "standalone.go"), []byte("package local\nfunc StandaloneOnly() {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -383,7 +384,7 @@ func TestUnboundNativeWorksOutsideGit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".agents/knowledge/local.md"), []byte("---\ntype: Guide\ntitle: Local manual\n---\n# Local manual\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	session, ctx := startUnboundFixture(t, root)
+	session, ctx := startUnboundFixtureWithGit(t, root, checkoutTestGit{})
 	for _, tc := range []struct {
 		name string
 		args map[string]any

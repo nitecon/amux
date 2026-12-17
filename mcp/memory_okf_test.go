@@ -114,10 +114,9 @@ func mustMemoryOKFArgs(t *testing.T, doc string) json.RawMessage {
 }
 
 func TestOKFValidateMCPUsesSelectedCheckoutWithoutHelpers(t *testing.T) {
-	first, second, home, bundles := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
-	if err := config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: "http://127.0.0.1:1", APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
-		t.Fatal(err)
-	}
+	first, second := t.TempDir(), t.TempDir()
+	t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
+	t.Setenv("AMUX_DESKTOP_GUIDANCE", "")
 	for _, dir := range []string{first, second} {
 		if err := os.Mkdir(filepath.Join(dir, "bundle"), 0700); err != nil {
 			t.Fatal(err)
@@ -133,9 +132,9 @@ func TestOKFValidateMCPUsesSelectedCheckoutWithoutHelpers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a, ca := connectCodeSymbolMCP(t, home, bundles, first, false)
+	a, ca := connectCheckoutMCP(t, nil, first, checkoutTestGit{})
 	defer a.Close()
-	b, cb := connectCodeSymbolMCP(t, home, bundles, second, false)
+	b, cb := connectCheckoutMCP(t, nil, second, checkoutTestGit{})
 	defer b.Close()
 	listed, err := a.ListTools(ca, nil)
 	if err != nil {

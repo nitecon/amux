@@ -232,7 +232,7 @@ func newManifestTransportFixture(t *testing.T) *manifestTransportFixture {
 	if !roots.AppendCertsFromPEM(rootPEM) {
 		t.Fatal("invalid fixture root")
 	}
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "application.sqlite"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "application.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -32,7 +32,7 @@ func lifecycleGatewayFixture(t *testing.T, intercept func(http.Handler) http.Han
 func lifecycleGatewayProviderFixture(t *testing.T, intercept func(http.Handler) http.Handler, provider string) (*storage.Store, *storage.Store, *gatewayclient.Client, storage.WorkerRun, *storage.Conversation) {
 	t.Helper()
 	ctx := t.Context()
-	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
+	remote, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func lifecycleGatewayProviderFixture(t *testing.T, intercept func(http.Handler) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, err := storage.Open(ctx, filepath.Join(t.TempDir(), "worker.db"))
+	local, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "worker.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +374,7 @@ func TestWorkerLifecycleStartupFailuresReachGateway(t *testing.T) {
 	for _, stage := range []string{"checkout", "preload", "provider_start", "partial_provider_start", "native_codex", "native_claude"} {
 		t.Run(stage, func(t *testing.T) {
 			ctx := t.Context()
-			remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
+			remote, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "gateway.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -415,7 +415,7 @@ func TestWorkerLifecycleStartupFailuresReachGateway(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			local, err := storage.Open(ctx, filepath.Join(t.TempDir(), "worker.db"))
+			local, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "worker.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -504,7 +504,7 @@ func TestWorkerLifecycleStartupFailuresReachGateway(t *testing.T) {
 
 func TestWorkerLifecyclePendingTakeoverReplaysAfterLostAcknowledgement(t *testing.T) {
 	ctx := t.Context()
-	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
+	remote, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

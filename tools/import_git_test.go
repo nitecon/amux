@@ -67,8 +67,37 @@ func importSourceFixture(t *testing.T) KnowledgeSource {
 type fixtureImportRepository struct {
 	committed   []map[string]string
 	staged      string
+	index       map[string]string
 	ignored     string
 	afterCommit func(checkout string) error
+}
+
+func (repo *fixtureImportRepository) checkoutTools() CheckoutTools {
+	head := repo.committed[len(repo.committed)-1]
+	index := repo.index
+	if index == nil {
+		index = head
+	}
+	return CheckoutTools{Git: &checkoutFixtureGit{staged: index, head: head}}
+}
+
+func (repo *fixtureImportRepository) stageFiles(t *testing.T, checkout string, paths ...string) {
+	t.Helper()
+	if repo.index == nil {
+		repo.index = maps.Clone(repo.committed[len(repo.committed)-1])
+	}
+	for _, path := range paths {
+		contents, err := os.ReadFile(filepath.Join(checkout, filepath.FromSlash(path)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo.index[path] = string(contents)
+	}
+}
+
+func (repo *fixtureImportRepository) commitStaged() {
+	repo.committed = append(repo.committed, repo.index)
+	repo.index = nil
 }
 
 func importFixtureFiles(checkout string) (map[string]string, error) {
@@ -132,6 +161,7 @@ func (repo *fixtureImportRepository) run(ctx context.Context, checkout string, a
 		}
 		repo.committed = append(repo.committed, files)
 		repo.staged = ""
+		repo.index = nil
 		if repo.afterCommit != nil {
 			return nil, repo.afterCommit(checkout)
 		}

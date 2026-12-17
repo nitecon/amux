@@ -20,7 +20,7 @@ import (
 func newArtifactWriteHTTPFixture(t *testing.T, enforceScopes bool) (*storage.Store, http.Handler) {
 	t.Helper()
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "artifact-write.sqlite"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "artifact-write.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

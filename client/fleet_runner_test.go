@@ -26,9 +26,12 @@ import (
 	"github.com/nitecon/amux/identity/user"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
+
+var openClientFixture = testfixture.CloneDatabase(storage.Open)
 
 func TestFleetRetryBackoff(t *testing.T) {
 	var retry fleetRetry
@@ -101,7 +104,7 @@ func (f fleetFixture) report(t *testing.T, ctx context.Context, source, principa
 func newFleetFixture(t *testing.T, ctx context.Context) fleetFixture {
 	t.Helper()
 	openStore := func() *storage.Store {
-		s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "state.db"))
+		s, err := openClientFixture(ctx, filepath.Join(t.TempDir(), "state.db"))
 		if err != nil {
 			t.Fatal(err)
 		}

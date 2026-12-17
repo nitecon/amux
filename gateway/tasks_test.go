@@ -16,7 +16,7 @@ import (
 
 func taskAPI(t *testing.T) (*storage.Store, http.Handler) {
 	t.Helper()
-	s, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "tasks.db"))
+	s, err := openGatewayFixture(context.Background(), filepath.Join(t.TempDir(), "tasks.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestTaskDetailFlatShapeAndCommentLimits(t *testing.T) {
 }
 
 func TestFreshServerRegistersNativeProjectAndCreatesTask(t *testing.T) {
-	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "fresh.db"))
+	store, err := openGatewayFixture(context.Background(), filepath.Join(t.TempDir(), "fresh.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

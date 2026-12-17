@@ -14,7 +14,7 @@ import (
 
 func TestArtifactReadRoutesReturnRustEnvelopesAndPersistedChunkStatus(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "artifacts.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "artifacts.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestArtifactDiffPreservesStructuredBodyNumbersAndText(t *testing.T) {
 }
 
 func TestArtifactReadRoutesRequireExistingBearerAdmission(t *testing.T) {
-	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "artifacts-auth.db"))
+	store, err := openGatewayFixture(context.Background(), filepath.Join(t.TempDir(), "artifacts-auth.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

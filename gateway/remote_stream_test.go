@@ -21,7 +21,7 @@ import (
 func remoteStreamFixture(t *testing.T) (*storage.Store, http.Handler, string, *fism.Registry) {
 	t.Helper()
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestRemoteStreamBinaryAndOversizeFrames(t *testing.T) {
 func TestRemoteRuntimeDetachClosesAttachedStreams(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "remote-detach.db"))
+	store, err := openGatewayFixture(context.Background(), filepath.Join(t.TempDir(), "remote-detach.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +362,7 @@ func mustMarshal(t *testing.T, value any) []byte {
 func TestRemoteHeartbeatCannotAuthorizeNativeNotification(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote-authority.db"))
+	s, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "remote-authority.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

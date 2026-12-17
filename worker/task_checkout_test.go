@@ -9,12 +9,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/auth"
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/storage"
@@ -24,27 +27,258 @@ import (
 	"github.com/nitecon/amux/worktrees"
 )
 
+const poolFixtureUpstream = "github.com/example/native-pool"
+
+func fixturePresenceCheckout(upstream string) presenceCheckoutResolver {
+	return func(ctx context.Context, directory string) (projectid.Identity, error) {
+		if err := ctx.Err(); err != nil {
+			return projectid.Identity{}, err
+		}
+		return projectid.FromParts(directory, upstream)
+	}
+}
+
+// workerCheckoutFixture models the Git effects workers consume. It uses real
+// checkout directories and file leases so the provider observes their lifetimes.
+type workerCheckoutFixture struct {
+	mu      sync.Mutex
+	sources map[string]bool
+	managed map[string]worktrees.TaskCheckoutRequest
+	files   map[string]string
+}
+
+func newWorkerCheckoutFixture(t *testing.T, files map[string]string, sources map[string]bool) *workerCheckoutFixture {
+	t.Helper()
+	roots := make(map[string]bool, len(sources))
+	for directory, large := range sources {
+		root, err := projectid.CanonicalDirectory(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		roots[root] = large
+	}
+	return &workerCheckoutFixture{files: files, sources: roots, managed: make(map[string]worktrees.TaskCheckoutRequest)}
+}
+
+func (f *workerCheckoutFixture) ops() taskCheckoutOps {
+	return taskCheckoutOps{
+		resolve: func(ctx context.Context, directory string) (projectid.Identity, error) {
+			if err := ctx.Err(); err != nil {
+				return projectid.Identity{}, err
+			}
+			identity, err := projectid.FromParts(directory, poolFixtureUpstream)
+			if err != nil {
+				return projectid.Identity{}, err
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if _, exists := f.sources[identity.Directory]; !exists {
+				if _, managed := f.managed[identity.Directory]; !managed {
+					return projectid.Identity{}, fmt.Errorf("no fixture checkout at %s", directory)
+				}
+			}
+			return identity, nil
+		},
+		repository: func(directory string) taskCheckoutRepository {
+			return fixtureCheckoutRepository{f, directory}
+		},
+	}
+}
+
+func (f *workerCheckoutFixture) isManaged(_ context.Context, directory string) bool {
+	path, err := projectid.CanonicalDirectory(directory)
+	if err != nil {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.managed[path]
+	return ok
+}
+
+func (f *workerCheckoutFixture) Resolve(ctx context.Context, directory string) (projectid.Identity, error) {
+	return f.ops().resolve(ctx, directory)
+}
+
+func (f *workerCheckoutFixture) Observe(ctx context.Context, directory string, args ...string) (string, error) {
+	if _, err := f.Resolve(ctx, directory); err != nil {
+		return "", err
+	}
+	switch strings.Join(args, " ") {
+	case "rev-parse HEAD":
+		return strings.Repeat("a", 40), nil
+	case "remote get-url origin":
+		return "https://" + poolFixtureUpstream + ".git", nil
+	default:
+		return "", fmt.Errorf("unexpected fixture Git observation %q", args)
+	}
+}
+
+func (f *workerCheckoutFixture) ReadIndex(ctx context.Context, directory string, args ...string) ([]byte, error) {
+	if _, err := f.Resolve(ctx, directory); err != nil {
+		return nil, err
+	}
+	if slices.Equal(args, []string{"ls-files", "-z", "--cached", "--", "."}) {
+		names := make([]string, 0, len(f.files))
+		for name := range f.files {
+			names = append(names, name+"\x00")
+		}
+		slices.Sort(names)
+		return []byte(strings.Join(names, "")), nil
+	}
+	return nil, fmt.Errorf("unexpected fixture Git index read %q", args)
+}
+
+type fixtureCheckoutRepository struct {
+	fixture   *workerCheckoutFixture
+	directory string
+}
+
+func (r fixtureCheckoutRepository) RepositoryExceedsLimit(ctx context.Context, _ int64) (bool, error) {
+	return r.fixture.sources[r.directory], ctx.Err()
+}
+
+func (r fixtureCheckoutRepository) ReserveDefaultCheckout(ctx context.Context, branch string) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if branch != "main" {
+		return nil, fmt.Errorf("fixture default branch is main, got %q", branch)
+	}
+	return worktrees.New(r.directory).LockCheckout()
+}
+
+func (r fixtureCheckoutRepository) RemoteDefaultBranch(ctx context.Context) (string, error) {
+	return "main", ctx.Err()
+}
+
+func (r fixtureCheckoutRepository) ValidatePushRepository(ctx context.Context, remote string) error {
+	if remote != poolFixtureUpstream {
+		return fmt.Errorf("fixture push target does not match %q", remote)
+	}
+	return ctx.Err()
+}
+
+func (r fixtureCheckoutRepository) ValidateTaskBranch(ctx context.Context, branch string) error {
+	if branch != "main" && !strings.HasPrefix(branch, "amux/") {
+		return fmt.Errorf("unexpected fixture branch %q", branch)
+	}
+	return ctx.Err()
+}
+
+func (r fixtureCheckoutRepository) EnsureTaskCheckout(ctx context.Context, request worktrees.TaskCheckoutRequest) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if request.LargeRepository {
+		return r.ReserveDefaultCheckout(ctx, request.Branch)
+	}
+	lease, err := worktrees.New(request.Path).LockCheckout()
+	if err != nil {
+		return nil, err
+	}
+	if err := r.prepareManaged(request); err != nil {
+		return nil, errors.Join(err, lease.Close())
+	}
+	return lease, nil
+}
+
+func (r fixtureCheckoutRepository) prepareManaged(request worktrees.TaskCheckoutRequest) error {
+	f := r.fixture
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	parent, err := projectid.CanonicalDirectory(filepath.Dir(request.Path))
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(parent, filepath.Base(request.Path))
+	if previous, exists := f.managed[path]; exists {
+		if previous.Branch != request.Branch {
+			return fmt.Errorf("fixture checkout branch changed from %s to %s", previous.Branch, request.Branch)
+		}
+		if request.OwnedFollowUp && request.Published {
+			return nil
+		}
+		for name, original := range f.files {
+			body, err := os.ReadFile(filepath.Join(request.Path, name))
+			if err != nil {
+				return err
+			}
+			if string(body) != original {
+				return errors.New("fixture checkout has pending changes")
+			}
+		}
+		return nil
+	}
+	if err := os.Mkdir(request.Path, 0700); err != nil {
+		return err
+	}
+	for name, body := range f.files {
+		if err := os.WriteFile(filepath.Join(request.Path, name), []byte(body), 0600); err != nil {
+			return err
+		}
+	}
+	f.managed[path] = request
+	return nil
+}
+
+func (r fixtureCheckoutRepository) UpdateReservedDefaultCheckout(ctx context.Context, request worktrees.TaskCheckoutRequest, lease *os.File) error {
+	if request.Path != r.directory || request.Branch != "main" || !request.LargeRepository || lease == nil {
+		return fmt.Errorf("unexpected fixture default checkout reservation for %+v", request)
+	}
+	if _, err := lease.Stat(); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func realManagedCheckout(ctx context.Context, directory string) bool {
+	return worktrees.New(directory).IsManagedWorktree(ctx)
+}
+
 func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
+	for _, realGit := range []bool{false, true} {
+		name := "checkout fixture"
+		if realGit {
+			name = "real Git"
+		}
+		t.Run(name, func(t *testing.T) {
+			if realGit && os.Getenv("AMUX_INTEGRATION") != "1" {
+				t.Skip("set AMUX_INTEGRATION=1 to exercise real Git")
+			}
+			testNativeWorkerOpensPublishedTaskWorktree(t, realGit)
+		})
+	}
+}
+
+func testNativeWorkerOpensPublishedTaskWorktree(t *testing.T, realGit bool) {
 	ctx := t.Context()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", true, http.DefaultTransport)
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", realGit, http.DefaultTransport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
 	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
 
-	origin := t.TempDir()
-	runGit(t, origin, "init", "--bare", "--initial-branch=main")
-	runGit(t, pool.Directory, "symbolic-ref", "HEAD", "refs/heads/main")
-	runGit(t, pool.Directory, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
-	if err := os.WriteFile(filepath.Join(pool.Directory, "pending-work"), []byte("initial\n"), 0600); err != nil {
-		t.Fatal(err)
+	var checkouts taskCheckoutOps
+	isManaged := realManagedCheckout
+	if !realGit {
+		fixture := newWorkerCheckoutFixture(t, map[string]string{"pending-work": "initial\n"}, map[string]bool{pool.Directory: false})
+		checkouts, isManaged = fixture.ops(), fixture.isManaged
+	} else {
+		origin := t.TempDir()
+		runGit(t, origin, "init", "--bare", "--initial-branch=main")
+		runGit(t, pool.Directory, "symbolic-ref", "HEAD", "refs/heads/main")
+		runGit(t, pool.Directory, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
+		if err := os.WriteFile(filepath.Join(pool.Directory, "pending-work"), []byte("initial\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, pool.Directory, "add", "pending-work")
+		runGit(t, pool.Directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "initial commit")
+		runGit(t, pool.Directory, "push", "origin", "main")
 	}
-	runGit(t, pool.Directory, "add", "pending-work")
-	runGit(t, pool.Directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "initial commit")
-	runGit(t, pool.Directory, "push", "origin", "main")
 	task, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "use a worktree", Reporter: "test"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -67,9 +301,9 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 	var taskDirectory string
 	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	err = Run(runCtx, Config{Store: local, Client: client, RunID: run.ID, Open: func(ctx context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
+	err = Run(runCtx, Config{Store: local, Client: client, RunID: run.ID, taskCheckouts: checkouts, Open: func(ctx context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
 		taskDirectory = run.Directory
-		if filepath.Base(run.Directory) != task.ID || !worktrees.New(run.Directory).IsManagedWorktree(ctx) {
+		if filepath.Base(run.Directory) != task.ID || !isManaged(ctx, run.Directory) {
 			t.Fatalf("provider opened in the wrong directory: %s", run.Directory)
 		}
 		if lease, err := worktrees.New(run.Directory).LockCheckout(); err == nil {
@@ -115,7 +349,7 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 			defer cancel()
 			finished := make(chan error, 1)
 			go func() {
-				lease, err := taskCheckout(ctx, client, &attempt, nil, false)
+				lease, err := checkouts.taskCheckout(ctx, client, &attempt, nil, false)
 				if lease != nil {
 					lease.Close()
 				}
@@ -158,7 +392,7 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 	t.Run("new assignment with different owner", func(t *testing.T) {
 		attempt := *saved
 		attempt.Owner.SessionID = uuid.NewString()
-		lease, err := taskCheckout(t.Context(), client, &attempt, nil, false)
+		lease, err := checkouts.taskCheckout(t.Context(), client, &attempt, nil, false)
 		if lease != nil {
 			lease.Close()
 		}
@@ -170,7 +404,7 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
 		attempt := *saved
-		lease, err := taskCheckout(ctx, client, &attempt, nil, true)
+		lease, err := checkouts.taskCheckout(ctx, client, &attempt, nil, true)
 		if err != nil {
 			t.Fatalf("active follow-up: %v", err)
 		}
@@ -198,7 +432,7 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 			defer cancel()
 			stale := *saved
 			stale.ThreadGeneration++
-			if lease, err := taskCheckout(ctx, client, &stale, nil, true); !errors.Is(err, storage.ErrTaskOwnership) {
+			if lease, err := checkouts.taskCheckout(ctx, client, &stale, nil, true); !errors.Is(err, storage.ErrTaskOwnership) {
 				if lease != nil {
 					lease.Close()
 				}
@@ -206,14 +440,14 @@ func TestNativeWorkerOpensPublishedTaskWorktree(t *testing.T) {
 			}
 			stale = *saved
 			stale.NativeSessionID = "other-native-session"
-			if lease, err := taskCheckout(ctx, client, &stale, nil, true); !errors.Is(err, storage.ErrTaskOwnership) {
+			if lease, err := checkouts.taskCheckout(ctx, client, &stale, nil, true); !errors.Is(err, storage.ErrTaskOwnership) {
 				if lease != nil {
 					lease.Close()
 				}
 				t.Fatalf("follow-up accepted different native session: %v", err)
 			}
 			attempt := *saved
-			lease, err := taskCheckout(ctx, client, &attempt, nil, true)
+			lease, err := checkouts.taskCheckout(ctx, client, &attempt, nil, true)
 			if err != nil {
 				t.Fatalf("follow-up cannot reopen task checkout: %v", err)
 			}
@@ -285,11 +519,11 @@ func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lease, err := reserveLargeCheckout(ctx, client, pool.Project, pool.Directory, id, slot.Owner); err != nil || lease != nil {
+	if lease, err := (taskCheckoutOps{}).reserveLargeCheckout(ctx, client, pool.Project, pool.Directory, id, slot.Owner); err != nil || lease != nil {
 		t.Fatalf("inspection tried to reserve a checkout: lease=%v err=%v", lease, err)
 	}
 	run := storage.WorkerRun{Project: pool.Project, Owner: slot.Owner, Directory: pool.Directory}
-	if lease, err := waitForTaskCheckout(ctx, client, &run, id, nil, false); err != nil || lease != nil || run.Directory != pool.Directory {
+	if lease, err := (taskCheckoutOps{}).waitForTaskCheckout(ctx, client, &run, id, nil, false); err != nil || lease != nil || run.Directory != pool.Directory {
 		t.Fatalf("inspection tried to provision a checkout: dir=%s lease=%v err=%v", run.Directory, lease, err)
 	}
 	source, err := client.TaskDetail(ctx, pool.Project, id)
@@ -319,9 +553,10 @@ func TestDelegationInspectionDoesNotRequireSenderWorktree(t *testing.T) {
 }
 
 func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
+	realGit := os.Getenv("AMUX_INTEGRATION") == "1"
 	// This fixture starts many Git processes; Windows CI can spend most of a
 	// short deadline creating the two repositories under package-level load.
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", true, http.DefaultTransport)
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", realGit, http.DefaultTransport)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	defer remote.Close()
@@ -329,21 +564,31 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	defer host.Close()
 	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
 
-	origin := t.TempDir()
 	working := pool.Directory
-	runGit(t, origin, "init", "--bare", "--initial-branch=main")
-	runGit(t, working, "symbolic-ref", "HEAD", "refs/heads/main")
-	runGit(t, working, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
-	runGit(t, working, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "initial commit")
-	runGit(t, working, "push", "origin", "main")
-	small := filepath.Join(t.TempDir(), "second-host")
-	runGit(t, filepath.Dir(small), "clone", origin, small)
-	small, err := filepath.EvalSymlinks(small)
-	if err != nil {
-		t.Fatal(err)
+	var small string
+	var checkouts taskCheckoutOps
+	if !realGit {
+		small = t.TempDir()
+		fixture := newWorkerCheckoutFixture(t, nil, map[string]bool{working: true, small: false})
+		checkouts = fixture.ops()
+	} else {
+		origin := t.TempDir()
+
+		runGit(t, origin, "init", "--bare", "--initial-branch=main")
+		runGit(t, working, "symbolic-ref", "HEAD", "refs/heads/main")
+		runGit(t, working, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
+		runGit(t, working, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "initial commit")
+		runGit(t, working, "push", "origin", "main")
+		small = filepath.Join(t.TempDir(), "second-host")
+		runGit(t, filepath.Dir(small), "clone", origin, small)
+		canonical, err := filepath.EvalSymlinks(small)
+		if err != nil {
+			t.Fatal(err)
+		}
+		small = canonical
+		runGit(t, small, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
+		runGit(t, small, "remote", "set-url", "origin", "git@github.com:example/native-pool.git")
 	}
-	runGit(t, small, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
-	runGit(t, small, "remote", "set-url", "origin", "git@github.com:example/native-pool.git")
 	prior, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "preexisting worktree", Reporter: "test"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -358,24 +603,26 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	if _, err := remote.BindTaskCheckout(ctx, pool.Project, prior.ID, priorBinding, &slot.Owner); err != nil {
 		t.Fatal(err)
 	}
-	lfs := t.TempDir()
-	runGit(t, working, "config", "lfs.storage", lfs)
-	object, err := os.Create(filepath.Join(lfs, "git-lfs-data"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := object.Truncate(worktrees.DefaultMaxRepositoryBytes + 1); err != nil {
-		t.Fatal(err)
-	}
-	if err := object.Close(); err != nil {
-		t.Fatal(err)
-	}
+	if realGit {
+		lfs := t.TempDir()
+		runGit(t, working, "config", "lfs.storage", lfs)
+		object, err := os.Create(filepath.Join(lfs, "git-lfs-data"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := object.Truncate(worktrees.DefaultMaxRepositoryBytes + 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := object.Close(); err != nil {
+			t.Fatal(err)
+		}
 
+	}
 	first, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "first host", Reporter: "test"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstLease, err := reserveLargeCheckout(ctx, client, pool.Project, working, first.ID, slot.Owner)
+	firstLease, err := checkouts.reserveLargeCheckout(ctx, client, pool.Project, working, first.ID, slot.Owner)
 	if err != nil || firstLease == nil {
 		t.Fatalf("large host did not reserve its default checkout: %v, %v", firstLease, err)
 	}
@@ -384,13 +631,13 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if secondLease, err := reserveLargeCheckout(ctx, client, pool.Project, working, second.ID, slot.Owner); err == nil || secondLease != nil {
+	if secondLease, err := checkouts.reserveLargeCheckout(ctx, client, pool.Project, working, second.ID, slot.Owner); err == nil || secondLease != nil {
 		t.Fatalf("second task obtained the busy checkout: %v, %v", secondLease, err)
 	}
-	if above, err := worktrees.New(small).RepositoryExceedsLimit(ctx, worktrees.DefaultMaxRepositoryBytes); err != nil || above {
+	if above, err := checkouts.openRepository(small).RepositoryExceedsLimit(ctx, worktrees.DefaultMaxRepositoryBytes); err != nil || above {
 		t.Fatalf("second host fixture is not a small clone: %v, %v", above, err)
 	}
-	secondLease, err := reserveLargeCheckout(ctx, client, pool.Project, small, second.ID, slot.Owner)
+	secondLease, err := checkouts.reserveLargeCheckout(ctx, client, pool.Project, small, second.ID, slot.Owner)
 	if err != nil || secondLease == nil {
 		t.Fatalf("small host did not obey the project policy: %v, %v", secondLease, err)
 	}
@@ -407,7 +654,7 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease, err := provisionTaskCheckout(ctx, client, &run, project, task, secondLease, false)
+	lease, err := checkouts.provisionTaskCheckout(ctx, client, &run, project, task, secondLease, false)
 	if err != nil || lease != nil || !run.LargeRepository || run.Directory != small {
 		t.Fatalf("second host did not provision on default: run=%+v lease=%v err=%v", run, lease, err)
 	}
@@ -419,7 +666,7 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provisionTaskCheckout(ctx, client, &run, project, priorTask, nil, false); err == nil || !strings.Contains(err.Error(), priorBinding.Branch) {
+	if _, err := checkouts.provisionTaskCheckout(ctx, client, &run, project, priorTask, nil, false); err == nil || !strings.Contains(err.Error(), priorBinding.Branch) {
 		t.Fatalf("existing small binding did not report that its branch needs resolution: %v", err)
 	}
 	recorded, err := remote.TaskCheckoutBinding(ctx, pool.Project, prior.ID)
@@ -431,10 +678,11 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 
 func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	ctx := t.Context()
+	realGit := os.Getenv("AMUX_INTEGRATION") == "1"
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	store, local, client, gateway, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", true, http.DefaultTransport)
+	store, local, client, gateway, pool, slot := poolRegistrationFixture(t, ctx, "github.com/example/native-pool", realGit, http.DefaultTransport)
 	defer store.Close()
 	defer local.Close()
 	defer gateway.Close()
@@ -444,13 +692,20 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	}
 	origin := t.TempDir()
 	root := pool.Directory
-	runGit(t, origin, "init", "--bare", "--initial-branch=main")
-	runGit(t, root, "symbolic-ref", "HEAD", "refs/heads/main")
-	runGit(t, root, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
-	runGit(t, root, "config", "user.name", "Fixture")
-	runGit(t, root, "config", "user.email", "fixture@example.test")
-	runGit(t, root, "commit", "--allow-empty", "-m", "Initial")
-	runGit(t, root, "push", "-u", "origin", "main")
+	var checkouts taskCheckoutOps
+	var fixture *workerCheckoutFixture
+	if !realGit {
+		fixture = newWorkerCheckoutFixture(t, nil, map[string]bool{root: false})
+		checkouts = fixture.ops()
+	} else {
+		runGit(t, origin, "init", "--bare", "--initial-branch=main")
+		runGit(t, root, "symbolic-ref", "HEAD", "refs/heads/main")
+		runGit(t, root, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
+		runGit(t, root, "config", "user.name", "Fixture")
+		runGit(t, root, "config", "user.email", "fixture@example.test")
+		runGit(t, root, "commit", "--allow-empty", "-m", "Initial")
+		runGit(t, root, "push", "-u", "origin", "main")
+	}
 	parent, err := store.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "Landed parent", Reporter: "fixture"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -471,19 +726,21 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	if err != nil || project == nil {
 		t.Fatalf("read checkout project: %+v %v", project, err)
 	}
-	if lease, err := provisionTaskCheckout(ctx, client, &run, project, child, nil, false); !errors.Is(err, storage.ErrTaskCheckoutPrerequisite) {
+	if lease, err := checkouts.provisionTaskCheckout(ctx, client, &run, project, child, nil, false); !errors.Is(err, storage.ErrTaskCheckoutPrerequisite) {
 		if lease != nil {
 			_ = lease.Close()
 		}
 		t.Fatalf("unpublished parent must reach the worker as a checkout prerequisite: %v", err)
 	}
 	parentBranch := "amux/" + parent.ID
-	runGit(t, root, "checkout", "-b", parentBranch)
-	runGit(t, root, "commit", "--allow-empty", "-m", "Parent work")
-	runGit(t, root, "push", "origin", parentBranch)
-	runGit(t, root, "checkout", "main")
-	runGit(t, root, "merge", "--ff-only", parentBranch)
-	runGit(t, root, "push", "origin", "main")
+	if realGit {
+		runGit(t, root, "checkout", "-b", parentBranch)
+		runGit(t, root, "commit", "--allow-empty", "-m", "Parent work")
+		runGit(t, root, "push", "origin", parentBranch)
+		runGit(t, root, "checkout", "main")
+		runGit(t, root, "merge", "--ff-only", parentBranch)
+		runGit(t, root, "push", "origin", "main")
+	}
 	head := func(dir, ref string) string {
 		t.Helper()
 		output, err := exec.Command("git", "-C", dir, "rev-parse", "--verify", ref).Output()
@@ -492,18 +749,24 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 		}
 		return strings.TrimSpace(string(output))
 	}
-	landed := head(root, "HEAD")
+	landed := strings.Repeat("a", 40)
+	if realGit {
+		landed = head(root, "HEAD")
+	}
 	if _, err := store.AddTaskComment(ctx, pool.Project, parent.ID, "fixture", "agent", "Work submitted: "+landed+"\n\nFiles:\n- parent.txt", nil, &slot.Owner); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.UpdateTaskWorkflow(ctx, pool.Project, parent.ID, storage.TaskWorkflowUpdate{Status: "done", Policy: storage.TaskTransitionPolicy{HumanRequest: true}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, root, "push", "origin", "--delete", parentBranch)
-	runGit(t, root, "branch", "-d", parentBranch)
-	runGit(t, root, "commit", "--allow-empty", "-m", "Later upstream change")
-	runGit(t, root, "push", "origin", "main")
-	latest := head(root, "HEAD")
+	var latest string
+	if realGit {
+		runGit(t, root, "push", "origin", "--delete", parentBranch)
+		runGit(t, root, "branch", "-d", parentBranch)
+		runGit(t, root, "commit", "--allow-empty", "-m", "Later upstream change")
+		runGit(t, root, "push", "origin", "main")
+		latest = head(root, "HEAD")
+	}
 	dirty := filepath.Join(root, "other-owner.txt")
 	if err := os.WriteFile(dirty, []byte("unpublished"), 0600); err != nil {
 		t.Fatal(err)
@@ -517,7 +780,7 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer func() { cancel() }()
-	lease, err := waitForTaskCheckout(ctx, client, &run, child.ID, nil, false)
+	lease, err := checkouts.waitForTaskCheckout(ctx, client, &run, child.ID, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,7 +791,7 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	if err != nil || len(questions) != 0 {
 		t.Fatalf("recovered checkout still has open questions: %+v %v", questions, err)
 	}
-	if filepath.Base(run.Directory) != child.ID || head(run.Directory, "HEAD") != latest {
+	if filepath.Base(run.Directory) != child.ID || (realGit && head(run.Directory, "HEAD") != latest) {
 		t.Fatal("worker did not start the follow-up in its own checkout of the landed work")
 	}
 	t.Run("fresh host uses the recorded branch and target", func(t *testing.T) {
@@ -536,13 +799,19 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 		t.Setenv("HOME", otherHome)
 		t.Setenv("USERPROFILE", otherHome)
 		clone := filepath.Join(otherHome, "project")
-		runGit(t, otherHome, "clone", origin, clone)
-		runGit(t, clone, "remote", "set-url", "origin", "git@github.com:example/native-pool.git")
-		runGit(t, clone, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
+		otherCheckouts := checkouts
+		if !realGit {
+			clone = t.TempDir()
+			otherCheckouts = newWorkerCheckoutFixture(t, nil, map[string]bool{clone: false}).ops()
+		} else {
+			runGit(t, otherHome, "clone", origin, clone)
+			runGit(t, clone, "remote", "set-url", "origin", "git@github.com:example/native-pool.git")
+			runGit(t, clone, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
+		}
 		phaseCtx, phaseCancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer phaseCancel()
 		second := storage.WorkerRun{Project: pool.Project, Directory: clone, Owner: slot.Owner}
-		secondLease, err := waitForTaskCheckout(phaseCtx, client, &second, child.ID, nil, false)
+		secondLease, err := otherCheckouts.waitForTaskCheckout(phaseCtx, client, &second, child.ID, nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -552,35 +821,37 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 			binding.RequiredCommit != landed || binding.Branch != "amux/"+child.ID {
 			t.Fatalf("unexpected recovered binding: %+v, %v", binding, err)
 		}
-		if second.Directory == run.Directory || head(second.Directory, "HEAD") != latest {
+		if second.Directory == run.Directory || (realGit && head(second.Directory, "HEAD") != latest) {
 			t.Fatal("fresh checkout did not reopen the published task branch")
 		}
 	})
-	cancel()
-	ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	if err := os.WriteFile(filepath.Join(run.Directory, "followup.txt"), []byte("follow-up\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	input := submission.Input{Project: pool.Project, TaskID: child.ID, Root: run.Directory, Origin: &slot.Owner, Message: "Complete follow-up", Paths: []string{"followup.txt"}}
-	receipt, err := submission.SubmitTask(ctx, client, input, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cancel()
-	ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
-	if _, err := client.TaskUpdate(ctx, pool.Project, child.ID, storage.TaskWorkflowUpdate{Status: "done"}, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.TransitionTask(ctx, pool.Project, child.ID, "in_progress", &slot.Owner); err != nil {
-		t.Fatal(err)
-	}
-	input.Paths, input.Message, input.Integrate = nil, "", true
-	if _, err := submission.SubmitTask(ctx, client, input, ""); err != nil {
-		t.Fatal(err)
-	}
-	if head(origin, "refs/heads/main") != receipt.Reference || head(root, "HEAD") != latest {
-		t.Fatal("integration did not advance the remote independently of the shared checkout")
+	if realGit {
+		cancel()
+		ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		if err := os.WriteFile(filepath.Join(run.Directory, "followup.txt"), []byte("follow-up\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		input := submission.Input{Project: pool.Project, TaskID: child.ID, Root: run.Directory, Origin: &slot.Owner, Message: "Complete follow-up", Paths: []string{"followup.txt"}}
+		receipt, err := submission.SubmitTask(ctx, client, input, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
+		if _, err := client.TaskUpdate(ctx, pool.Project, child.ID, storage.TaskWorkflowUpdate{Status: "done"}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.TransitionTask(ctx, pool.Project, child.ID, "in_progress", &slot.Owner); err != nil {
+			t.Fatal(err)
+		}
+		input.Paths, input.Message, input.Integrate = nil, "", true
+		if _, err := submission.SubmitTask(ctx, client, input, ""); err != nil {
+			t.Fatal(err)
+		}
+		if head(origin, "refs/heads/main") != receipt.Reference || head(root, "HEAD") != latest {
+			t.Fatal("integration did not advance the remote independently of the shared checkout")
+		}
 	}
 	if data, err := os.ReadFile(dirty); err != nil || string(data) != "unpublished" {
 		t.Fatalf("shared checkout changes were disturbed: %q %v", data, err)
@@ -602,11 +873,23 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 		t.Fatal(err)
 	}
 	reviewRun := storage.WorkerRun{Project: pool.Project, Directory: root, Owner: reviewer}
-	reviewLease, err := waitForTaskCheckout(ctx, client, &reviewRun, review.ID, nil, false)
+	reviewLease, err := checkouts.waitForTaskCheckout(ctx, client, &reviewRun, review.ID, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reviewLease.Close()
+	if !realGit {
+		path, err := projectid.CanonicalDirectory(reviewRun.Directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := fixture.managed[path]
+		if request.Branch != "amux/"+review.ID || !request.ExactBase || !request.DeferPublication || request.BaseCommit != landed ||
+			request.RecoveryCommit != landed || request.BaseFallback != "main" {
+			t.Fatalf("review did not pin the landed parent commit: %+v", request)
+		}
+		return
+	}
 	if got := head(reviewRun.Directory, "HEAD"); got != landed {
 		t.Fatalf("review started at %s, want exact parent submission %s", got, landed)
 	}
@@ -645,32 +928,42 @@ func TestMissingThreadRecoveryUsesTaskWorktree(t *testing.T) {
 
 func testWorkerPromptContextUsesTaskWorktree(t *testing.T, recoverMissing bool) {
 	setup := t.Context()
+	realGit := os.Getenv("AMUX_INTEGRATION") == "1"
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, setup, "github.com/example/native-pool", true, http.DefaultTransport)
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, setup, "github.com/example/native-pool", realGit, http.DefaultTransport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
 	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
-	origin := t.TempDir()
-	runGit(t, origin, "init", "--bare", "--initial-branch=main")
-	runGit(t, pool.Directory, "symbolic-ref", "HEAD", "refs/heads/main")
-	ssh := filepath.Join(home, "fixture-ssh")
-	quote := func(path string) string {
-		return "'" + strings.ReplaceAll(filepath.ToSlash(path), "'", "'\"'\"'") + "'"
+	var checkouts taskCheckoutOps
+	var promptCheckout tools.CheckoutTools
+	isManaged := realManagedCheckout
+	if !realGit {
+		fixture := newWorkerCheckoutFixture(t, map[string]string{"fixture.txt": "fixture\n"}, map[string]bool{pool.Directory: false})
+		checkouts, isManaged = fixture.ops(), fixture.isManaged
+		promptCheckout.Git = fixture
+	} else {
+		origin := t.TempDir()
+		runGit(t, origin, "init", "--bare", "--initial-branch=main")
+		runGit(t, pool.Directory, "symbolic-ref", "HEAD", "refs/heads/main")
+		ssh := filepath.Join(home, "fixture-ssh")
+		quote := func(path string) string {
+			return "'" + strings.ReplaceAll(filepath.ToSlash(path), "'", "'\"'\"'") + "'"
+		}
+		script := fmt.Sprintf("#!/bin/sh\nfor arg do command=$arg; done\ncase \"$command\" in\n  git-upload-pack*) exec git-upload-pack %s ;;\n  git-receive-pack*) exec git-receive-pack %s ;;\n  *) exit 1 ;;\nesac\n", quote(origin), quote(origin))
+		if err := os.WriteFile(ssh, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, pool.Directory, "config", "core.sshCommand", quote(ssh))
+		if err := os.WriteFile(filepath.Join(pool.Directory, "fixture.txt"), []byte("fixture\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, pool.Directory, "add", "fixture.txt")
+		runGit(t, pool.Directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "initial commit")
+		runGit(t, pool.Directory, "push", "origin", "main")
 	}
-	script := fmt.Sprintf("#!/bin/sh\nfor arg do command=$arg; done\ncase \"$command\" in\n  git-upload-pack*) exec git-upload-pack %s ;;\n  git-receive-pack*) exec git-receive-pack %s ;;\n  *) exit 1 ;;\nesac\n", quote(origin), quote(origin))
-	if err := os.WriteFile(ssh, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, pool.Directory, "config", "core.sshCommand", quote(ssh))
-	if err := os.WriteFile(filepath.Join(pool.Directory, "fixture.txt"), []byte("fixture\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, pool.Directory, "add", "fixture.txt")
-	runGit(t, pool.Directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "initial commit")
-	runGit(t, pool.Directory, "push", "origin", "main")
 	task, err := remote.InsertTask(setup, storage.TaskInsert{Project: pool.Project, Title: "task context", Reporter: "test"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -702,8 +995,8 @@ func testWorkerPromptContextUsesTaskWorktree(t *testing.T, recoverMissing bool) 
 	done := make(chan error, 1)
 	const marker = "TASK_WORKTREE_CONTEXT_MARKER"
 	go func() {
-		done <- Run(workerCtx, Config{Store: local, Client: client, RunID: run.ID, Open: func(openCtx context.Context, actual storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
-			if actual.Directory == pool.Directory || !worktrees.New(actual.Directory).IsManagedWorktree(openCtx) {
+		done <- Run(workerCtx, Config{Store: local, Client: client, RunID: run.ID, taskCheckouts: checkouts, promptCheckout: promptCheckout, Open: func(openCtx context.Context, actual storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
+			if actual.Directory == pool.Directory || !isManaged(openCtx, actual.Directory) {
 				return nil, fmt.Errorf("provider did not open task worktree: %s", actual.Directory)
 			}
 			if recoverMissing && actual.NativeSessionID == "old-native" {
@@ -717,7 +1010,7 @@ func testWorkerPromptContextUsesTaskWorktree(t *testing.T, recoverMissing bool) 
 			if err := os.WriteFile(filepath.Join(dir, "guide.md"), []byte(doc), 0600); err != nil {
 				return nil, err
 			}
-			if _, err := tools.Index(openCtx, client, pool.Project, actual.Directory); err != nil {
+			if _, err := promptCheckout.Index(openCtx, client, pool.Project, actual.Directory); err != nil {
 				return nil, err
 			}
 			if err := sink(openCtx, conversation.Event{Kind: "session_ready", SessionID: "context-native"}); err != nil {

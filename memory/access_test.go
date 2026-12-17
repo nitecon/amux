@@ -10,7 +10,7 @@ import (
 
 func TestRecordAccessCountsUniqueScopedResults(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
+	store, err := openMemoryFixture(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestRecordAccessCountsUniqueScopedResults(t *testing.T) {
 
 func TestPushDoesNotInventHistoricalAccessBaseline(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
+	store, err := openMemoryFixture(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

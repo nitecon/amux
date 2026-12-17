@@ -69,6 +69,29 @@ func (q *uiCallbacks) pump() {
 	}
 }
 
+func (q *uiCallbacks) wait(timeout time.Duration, condition func() bool) bool {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	// Some conditions also check an HTTP fixture's state outside the UI queue.
+	poll := time.NewTicker(5 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		q.pump()
+		if condition() {
+			q.pump()
+			return true
+		}
+		select {
+		case fn := <-q.pending:
+			fn()
+		case <-poll.C:
+		case <-deadline.C:
+			q.pump()
+			return condition()
+		}
+	}
+}
+
 func newFakeGateway(t *testing.T) *fakeGateway {
 	t.Helper()
 	g := &fakeGateway{t: t}
@@ -157,6 +180,7 @@ func TestChatUIRendersAndSendsCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ui.commandRetryDelay = 10 * time.Millisecond
 	window := fynetest.NewWindow(ui.Content())
 	window.Resize(fyne.NewSize(1040, 760))
 	defer func() {
@@ -365,17 +389,7 @@ func captureHUDState(t *testing.T, name string, canvas fyne.Canvas) {
 
 func waitForUI(t *testing.T, callbacks *uiCallbacks, timeout time.Duration, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		callbacks.pump()
-		if condition() {
-			callbacks.pump()
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	callbacks.pump()
-	if !condition() {
+	if !callbacks.wait(timeout, condition) {
 		t.Fatal("timed out waiting for asynchronous UI action")
 	}
 }

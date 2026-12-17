@@ -122,6 +122,7 @@ func TestKnowledgeObserveOffSkipsAccessCounter(t *testing.T) {
 
 func TestKnowledgeSearchCountsOnlyReturnedUniqueResources(t *testing.T) {
 	root := t.TempDir()
+	ops := CheckoutTools{Git: &checkoutFixtureGit{}}
 	for name, body := range map[string]string{
 		".agents/knowledge/guide.md": "---\ntype: Guide\ntitle: Search guide\n---\n# Search guide\nneedletoken\n",
 		"main.go":                    "package fixture\nfunc Needletoken() {}\n",
@@ -135,7 +136,7 @@ func TestKnowledgeSearchCountsOnlyReturnedUniqueResources(t *testing.T) {
 		}
 	}
 	gateway := &knowledgeReadAccessGateway{localReferenceGateway: &localReferenceGateway{}}
-	out, err := Search(t.Context(), gateway, "local", root, "needletoken", SearchOptions{Type: "all", Limit: 20})
+	out, err := ops.Search(t.Context(), gateway, "local", root, "needletoken", SearchOptions{Type: "all", Limit: 20})
 	if err != nil || !strings.Contains(out, "okf://") || !strings.Contains(out, "symbol") {
 		t.Fatalf("all search=%q err=%v", out, err)
 	}

@@ -22,9 +22,12 @@ import (
 	"github.com/nitecon/amux/providers/claude"
 	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
+
+var openWorkerFixture = testfixture.CloneDatabase(storage.Open)
 
 type fixtureSession struct {
 	done      chan struct{}
@@ -99,7 +102,7 @@ func (f *flakyTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	setupStarted := time.Now()
 	ctx := t.Context()
-	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
+	remote, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +158,7 @@ func TestWorkerKeepsOfflineOutputAndDoesNotRepeatLostClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, err := storage.Open(ctx, filepath.Join(t.TempDir(), "worker.db"))
+	local, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "worker.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -798,7 +801,7 @@ func TestRunDoesNotOwnFailedProviderSession(t *testing.T) {
 	for _, provider := range []string{"antigravity", "codex", "claude"} {
 		t.Run(provider, func(t *testing.T) {
 			ctx := context.Background()
-			remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
+			remote, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "remote.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -825,7 +828,7 @@ func TestRunDoesNotOwnFailedProviderSession(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			local, err := storage.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+			local, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "local.db"))
 			if err != nil {
 				t.Fatal(err)
 			}

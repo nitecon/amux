@@ -33,6 +33,7 @@ import (
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worker/identity/agent"
 	"github.com/nitecon/amux/worktrees"
@@ -111,17 +112,7 @@ func newBrowserTestClient(t *testing.T, fixture *browserHTTPFixture) *gatewaycli
 
 func waitBrowser(t *testing.T, q *uiCallbacks, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		q.pump()
-		if condition() {
-			q.pump()
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	q.pump()
-	if !condition() {
+	if !q.wait(5*time.Second, condition) {
 		t.Fatal("timed out waiting for browser update")
 	}
 }
@@ -628,29 +619,58 @@ type editorBrowserFixture struct {
 	callbacks     *uiCallbacks
 }
 
+var openHUDDatabase = testfixture.CloneDatabase(storage.Open)
+
+var editorTasks [2]storage.Task
+
+var openEditorDatabase = testfixture.CloneSeededDatabase(storage.Open, func(ctx context.Context, store *storage.Store) error {
+	if err := store.InsertProject(ctx, storage.Project{Ident: "demo", ChannelName: "demo", Kind: "adhoc"}); err != nil {
+		return err
+	}
+	initialSpec := "Initial specification"
+	for i, input := range []storage.TaskInsert{
+		{Project: "demo", Title: "First", Reporter: "user", Details: &initialSpec},
+		{Project: "demo", Title: "Second", Reporter: "user"},
+	} {
+		task, err := store.InsertTask(ctx, input, nil)
+		if err != nil {
+			return err
+		}
+		editorTasks[i] = *task
+	}
+	return nil
+})
+
+func newLocalBrowser(t *testing.T) *Browser {
+	t.Helper()
+	app := fynetest.NewApp()
+	app.Settings().SetTheme(WorkspaceTheme())
+	t.Cleanup(app.Quit)
+	client, err := gatewayclient.New("https://fixture.example", "editor-key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callbacks := newUICallbacks()
+	browser, err := NewBrowser(BrowserConfig{Client: client, Dispatch: callbacks.dispatch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { browser.Close(); browser.Wait(); callbacks.pump() })
+	return browser
+}
+
 func startEditorBrowser(t *testing.T, wrap func(http.Handler) http.Handler) editorBrowserFixture {
 	t.Helper()
 	app := fynetest.NewApp()
 	app.Settings().SetTheme(WorkspaceTheme())
 	t.Cleanup(app.Quit)
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "editor.db"))
+	store, err := openEditorDatabase(ctx, filepath.Join(t.TempDir(), "editor.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	if err := store.InsertProject(ctx, storage.Project{Ident: "demo", ChannelName: "demo", Kind: "adhoc"}); err != nil {
-		t.Fatal(err)
-	}
-	initialSpec := "Initial specification"
-	first, err := store.InsertTask(ctx, storage.TaskInsert{Project: "demo", Title: "First", Reporter: "user", Details: &initialSpec}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := store.InsertTask(ctx, storage.TaskInsert{Project: "demo", Title: "Second", Reporter: "user"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	first, second := editorTasks[0], editorTasks[1]
 	handler, err := server.NewHandler(store, "editor-key")
 	if err != nil {
 		t.Fatal(err)
@@ -676,7 +696,7 @@ func startEditorBrowser(t *testing.T, wrap func(http.Handler) http.Handler) edit
 	waitBrowser(t, callbacks, func() bool {
 		return browser.selectedTaskDetail != nil && browser.selectedTaskDetail.Task.ID == first.ID
 	})
-	return editorBrowserFixture{store: store, first: first, second: second, browser: browser, callbacks: callbacks}
+	return editorBrowserFixture{store: store, first: &first, second: &second, browser: browser, callbacks: callbacks}
 }
 
 // Rust desktop_tasks.rs::posting_a_comment_keeps_metadata_drafts_until_explicit_save_or_cancel,
@@ -948,7 +968,7 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 	a.Settings().SetTheme(WorkspaceTheme())
 	t.Cleanup(a.Quit)
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "browser.db"))
+	s, err := openHUDDatabase(ctx, filepath.Join(t.TempDir(), "browser.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1537,6 +1557,7 @@ func TestBrowserNavigationStreamRefreshesReconnectsAndCancels(t *testing.T) {
 		t.Fatal(err)
 	}
 	browser.navigationRefreshWindow = 25 * time.Millisecond
+	browser.navigationRetryDelay = 10 * time.Millisecond
 	browser.Start(context.Background())
 	t.Cleanup(func() { browser.Close(); browser.Wait(); callbacks.pump() })
 
@@ -2395,7 +2416,7 @@ func newWorkSettingsBrowser(t *testing.T, workPath string, omitWorkPath bool) wo
 	t.Cleanup(app.Quit)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	t.Cleanup(cancel)
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "browser.db"))
+	store, err := openHUDDatabase(ctx, filepath.Join(t.TempDir(), "browser.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -278,17 +278,7 @@ func TestBrowserCloseCancelsAndDrainsBlockedEditorSave(t *testing.T) {
 
 func waitEditorUI(t *testing.T, callbacks *uiCallbacks, done func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		callbacks.pump()
-		if done() {
-			callbacks.pump()
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	callbacks.pump()
-	if !done() {
+	if !callbacks.wait(3*time.Second, done) {
 		t.Fatal("timed out waiting for editor callback")
 	}
 }

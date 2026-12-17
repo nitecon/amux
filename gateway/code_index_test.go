@@ -43,7 +43,7 @@ func TestCodeIndexSnapshotsAreScopedToAuthenticatedOwner(t *testing.T) {
 		index.Revision = strings.Repeat("a", 40)
 	}
 
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestLocalCodeIndexRequiresAdhocBindingAndOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

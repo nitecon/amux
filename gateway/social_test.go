@@ -35,7 +35,7 @@ func (f discordRegistrarFunc) RegisterRoom(id string, afterID *string) error {
 
 func TestRegisterSocialRoomsIncludesGlobalAndStoredCursor(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "rooms.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "rooms.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestRegisterSocialRoomsIncludesGlobalAndStoredCursor(t *testing.T) {
 
 func TestRegisterDiscordRoomsSkipsInvalidRoomAndContinues(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "invalid-room.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "invalid-room.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestDiscordProviderFailureDrainsIngressWithoutStoppingRuntime(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "provider-failure.db"))
+	store, err := openGatewayFixture(context.Background(), filepath.Join(t.TempDir(), "provider-failure.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +361,7 @@ func TestConfiguredDiscordProjectMessagesUseProviderRoomsAndReceipts(t *testing.
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "discord.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "discord.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

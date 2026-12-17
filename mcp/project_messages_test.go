@@ -26,7 +26,7 @@ func TestNativeProjectMessageMCPUsesBoundProjectAndSession(t *testing.T) {
 	t.Setenv("USERPROFILE", t.TempDir())
 	t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
 	t.Setenv("AMUX_DESKTOP_GUIDANCE", "1")
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "messages.sqlite"))
+	store, err := openMCPFixture(ctx, filepath.Join(t.TempDir(), "messages.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

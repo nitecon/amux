@@ -304,6 +304,18 @@ func TestGraphPublicOriginSanitizesSecrets(t *testing.T) {
 }
 
 func TestCodeGraphRewrittenOriginNeverLeaksSecrets(t *testing.T) {
+	dir := t.TempDir()
+	writeGraphFixture(t, dir)
+	ops := CheckoutTools{Git: &checkoutFixtureGit{
+		origin:          "https://github.com/example/demo",
+		rewrittenOrigin: "https://alice:password@github.com/Example/Mixed.git?token=secret#hidden",
+		revision:        strings.Repeat("a", 40),
+	}}
+	checkCodeGraphRewrittenOrigin(t, dir, ops)
+}
+
+func TestCodeGraphNativeRewrittenOrigin(t *testing.T) {
+	requireKnowledgeGitIntegration(t)
 	dir := graphFixture(t)
 	env := referenceAgentToolsEnv(t)
 	git := func(args ...string) {
@@ -316,8 +328,13 @@ func TestCodeGraphRewrittenOriginNeverLeaksSecrets(t *testing.T) {
 		}
 	}
 	git("config", "--local", "url.https://alice:password@github.com/Example/Mixed.git?token=secret#hidden.insteadOf", "https://github.com/example/demo")
+	checkCodeGraphRewrittenOrigin(t, dir, CheckoutTools{})
+}
+
+func checkCodeGraphRewrittenOrigin(t *testing.T, dir string, ops CheckoutTools) {
+	t.Helper()
 	query := "symbol://github.com/Example/Mixed.git/main.go#Foo:fn"
-	output, err := Refs(t.Context(), &graphTestGateway{}, "demo", dir, query, 20, true)
+	output, err := ops.Refs(t.Context(), &graphTestGateway{}, "demo", dir, query, 20, true)
 	if err != nil || !strings.Contains(output, "github.com/Example/Mixed.git") {
 		t.Fatalf("safe graph output=%q err=%v", output, err)
 	}
@@ -330,7 +347,7 @@ func TestCodeGraphRewrittenOriginNeverLeaksSecrets(t *testing.T) {
 
 type graphOriginChangeGateway struct {
 	graphTestGateway
-	directory string
+	git *checkoutFixtureGit
 }
 
 func (g *graphOriginChangeGateway) CodeIndex(ctx context.Context, project, checkout string) (*storage.CodeIndex, error) {
@@ -338,22 +355,62 @@ func (g *graphOriginChangeGateway) CodeIndex(ctx context.Context, project, check
 	if err != nil {
 		return nil, err
 	}
-	command := exec.CommandContext(ctx, "git", "-C", g.directory, "remote", "set-url", "origin", "https://github.com/Other/Repo.git")
-	if err := command.Run(); err != nil {
-		return nil, err
-	}
+	g.git.origin = "https://github.com/Other/Repo.git"
 	return saved, nil
 }
 func TestCodeGraphRejectsOriginChangeAfterIndexing(t *testing.T) {
-	dir := graphFixture(t)
-	gateway := &graphOriginChangeGateway{directory: dir}
-	_, err := Refs(t.Context(), gateway, "demo", dir, "symbol://github.com/example/demo/main.go#Foo:fn", 20, true)
+	dir := t.TempDir()
+	writeGraphFixture(t, dir)
+	git := &checkoutFixtureGit{origin: "https://github.com/example/demo", revision: strings.Repeat("a", 40)}
+	ops := CheckoutTools{Git: git}
+	gateway := &graphOriginChangeGateway{git: git}
+	_, err := ops.Refs(t.Context(), gateway, "demo", dir, "symbol://github.com/example/demo/main.go#Foo:fn", 20, true)
 	if err == nil || !strings.Contains(err.Error(), "checkout repository changed after indexing") {
 		t.Fatalf("origin change error=%v", err)
 	}
 }
 
 func TestLocalGraphPublicNamespaceFallbackAndErrors(t *testing.T) {
+	tests := []struct {
+		name, observation  string
+		gitErr, wantErr    error
+		canceled, fallback bool
+	}{
+		{name: "missing origin", gitErr: errors.New("origin missing"), fallback: true},
+		{name: "corrupt git", gitErr: errors.New("corrupt Git directory"), fallback: true},
+		{name: "successful empty origin", observation: "  ", fallback: true},
+		{name: "malformed origin", observation: "invalid-origin"},
+		{name: "output limit", gitErr: projectid.ErrGitOutputLimit, wantErr: projectid.ErrGitOutputLimit},
+		{name: "cancellation", canceled: true, wantErr: context.Canceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			if tt.canceled {
+				canceled, cancel := context.WithCancel(ctx)
+				cancel()
+				ctx = canceled
+			}
+			root := t.TempDir()
+			ops := CheckoutTools{Git: &checkoutFixtureGit{origin: tt.observation, originErr: tt.gitErr}}
+			got, err := ops.graphPublicNamespace(ctx, root, true)
+			if tt.fallback {
+				want, wantErr := localGraphNamespace(root)
+				if wantErr != nil || err != nil || got != want {
+					t.Errorf("local namespace\n Recv: %q, %v\n Want: %q, %v", got, err, want, wantErr)
+				}
+			} else if got != "" || err == nil || tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Errorf("local namespace = %q, %v, want empty namespace and error %v", got, err, tt.wantErr)
+			}
+			if got, err := ops.graphPublicNamespace(ctx, root, false); got != "" || err == nil {
+				t.Errorf("repository namespace = %q, %v, want empty namespace and error", got, err)
+			}
+		})
+	}
+}
+
+func TestLocalGraphNativePublicNamespaceFallbackAndErrors(t *testing.T) {
+	requireKnowledgeGitIntegration(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git unavailable")
 	}

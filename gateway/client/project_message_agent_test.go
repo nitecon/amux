@@ -151,7 +151,7 @@ func TestAgentProjectMessageRejectsInvalidInputsBeforeHTTP(t *testing.T) {
 
 func TestAgentProjectMessagesRoundTripThroughRealServer(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "agent-messages.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "agent-messages.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestAgentProjectMessagesRoundTripThroughRealServer(t *testing.T) {
 
 func TestExternalProjectRoomAndOpaqueMessageReceiptsRoundTripThroughServer(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "external-agent-messages.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "external-agent-messages.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestCreateProjectMessageRoomAcceptsConfiguredExternalProject(t *testing.T) 
 
 func TestAgentProjectMessageCommittedLostAckIsNotRetried(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "agent-message-lost-ack.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "agent-message-lost-ack.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

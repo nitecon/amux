@@ -47,6 +47,7 @@ func TestVirtualDocumentDriveStateRouting(t *testing.T) {
 		{"malformed state", "not-an-absolute-drive-path", "invalid current directory for drive"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMCPCodeSymbolProcess$")

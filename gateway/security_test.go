@@ -122,7 +122,7 @@ func secureFixtureFrom(t *testing.T, remote bool, remoteAddr string) (*storage.S
 	if _, err := storage.EnsureProfileServerTLS(profile, first.response.ClusterID, []string{"localhost"}); err != nil {
 		t.Fatal(err)
 	}
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "secure.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "secure.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +410,7 @@ func TestSecureTaskAndRemoteStreamsBindConsumersToTLSNode(t *testing.T) {
 }
 
 func TestSecureHandlerConfigRequiresEnrollmentAndLocalNodeTogether(t *testing.T) {
-	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "config.db"))
+	store, err := openGatewayFixture(context.Background(), filepath.Join(t.TempDir(), "config.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

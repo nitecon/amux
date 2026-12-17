@@ -16,7 +16,7 @@ import (
 
 func TestUpdateTaskMetadataUsesGuardedAPI(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "edit.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "edit.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

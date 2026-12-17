@@ -21,7 +21,7 @@ import (
 
 func TestRegisteredAgentCommentAcknowledgement(t *testing.T) {
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "registered.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "registered.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestRegisteredAgentCommentAcknowledgement(t *testing.T) {
 
 func TestNativeTaskOperationsPreserveGoalOriginAndGuidedConfirmation(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "tasks.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "tasks.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestNativeTaskOperationsPreserveGoalOriginAndGuidedConfirmation(t *testing.
 
 func TestTypedTaskCreateAndHumanCommentUseCurrentServerAPI(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "typed-tasks.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "typed-tasks.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestTaskCommentRejectsForgedReceipts(t *testing.T) {
 
 func TestHumanTaskMutationsDoNotReplayAfterCommittedConnectionLoss(t *testing.T) {
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "uncertain.db"))
+	s, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "uncertain.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -210,7 +210,7 @@ func TestInvalidRequesterMutationSendsNoRequests(t *testing.T) {
 func requesterClientFixture(t *testing.T) (*storage.Store, http.Handler, *storage.Task, agent.Origin) {
 	t.Helper()
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "requesters.db"))
+	s, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "requesters.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

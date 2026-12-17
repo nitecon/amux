@@ -7,15 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 )
 
 type searchFixtureModel struct {
@@ -62,45 +61,24 @@ func (m *searchFixtureModel) Rerank(ctx context.Context, query string, texts []s
 	return scores, nil
 }
 
-var searchFixtureDB struct {
-	once sync.Once
-	data []byte
-	err  error
-}
+var openMemoryFixture = testfixture.CloneDatabase(storage.Open)
+
+var openMemorySearchFixture = testfixture.CloneSeededDatabase(storage.Open, func(ctx context.Context, store *storage.Store) error {
+	for _, project := range []string{"alpha", "private", GlobalScopeIdent} {
+		if err := store.InsertProject(ctx, storage.Project{Ident: project, ChannelName: project, Kind: "adhoc"}); err != nil {
+			return err
+		}
+	}
+	return nil
+})
 
 func searchFixtureStore(t *testing.T) *storage.Store {
 	t.Helper()
-	searchFixtureDB.once.Do(func() {
-		path := filepath.Join(t.TempDir(), "search-template.sqlite")
-		store, err := storage.Open(t.Context(), path)
-		if err != nil {
-			searchFixtureDB.err = err
-			return
-		}
-		if err := store.Close(); err != nil {
-			searchFixtureDB.err = err
-			return
-		}
-		searchFixtureDB.data, searchFixtureDB.err = os.ReadFile(path)
-	})
-	if searchFixtureDB.err != nil {
-		t.Fatalf("initialize SQLite search fixture: %v", searchFixtureDB.err)
-	}
-	// Clone the closed database so every test has isolated SQLite state.
-	path := filepath.Join(t.TempDir(), "search.sqlite")
-	if err := os.WriteFile(path, searchFixtureDB.data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	store, err := storage.Open(t.Context(), path)
+	store, err := openMemorySearchFixture(t.Context(), filepath.Join(t.TempDir(), "search.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	for _, project := range []string{"alpha", "private", GlobalScopeIdent} {
-		if err := store.InsertProject(t.Context(), storage.Project{Ident: project, ChannelName: project, Kind: "adhoc"}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	return store
 }
 

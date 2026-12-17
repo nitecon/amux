@@ -17,7 +17,7 @@ import (
 
 func TestWorkerAssignmentHTTPRetryPreservesConversationAndPrompt(t *testing.T) {
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
+	s, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestWorkerAssignmentHTTPRetryPreservesConversationAndPrompt(t *testing.T) {
 
 func TestWorkerAssignmentGoalHTTPGuardsAdoptionAndRetry(t *testing.T) {
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "goal-adoption.db"))
+	s, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "goal-adoption.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

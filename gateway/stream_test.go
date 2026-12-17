@@ -21,7 +21,7 @@ import (
 
 func streamFixture(t *testing.T) (*storage.Store, string) {
 	t.Helper()
-	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "stream.db"))
+	store, err := openGatewayFixture(context.Background(), filepath.Join(t.TempDir(), "stream.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestBoundEventUnicodeAndSecrets(t *testing.T) {
 }
 
 func TestServerShutdownClosesWebSocket(t *testing.T) {
-	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "shutdown.db"))
+	store, err := openGatewayFixture(context.Background(), filepath.Join(t.TempDir(), "shutdown.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

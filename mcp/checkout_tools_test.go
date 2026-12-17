@@ -348,7 +348,7 @@ func TestAdhocCodeSearchMatchesPinnedWithoutHelperOrGit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "adhoc.go"), []byte("package fixture\nfunc AdhocNeedle() {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	store, err := storage.Open(t.Context(), filepath.Join(t.TempDir(), "gateway.sqlite"))
+	store, err := openMCPFixture(t.Context(), filepath.Join(t.TempDir(), "gateway.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +439,7 @@ func TestCodeSearchDoesNotFallbackOnAuthorizationOrRepositoryErrors(t *testing.T
 			break
 		}
 	}
-	store, err := storage.Open(t.Context(), filepath.Join(t.TempDir(), "gateway.sqlite"))
+	store, err := openMCPFixture(t.Context(), filepath.Join(t.TempDir(), "gateway.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -600,6 +600,8 @@ type checkoutTestRepository struct {
 
 type checkoutTestGit map[string]*checkoutTestRepository
 
+var openMCPFixture = testfixture.CloneDatabase(storage.Open)
+
 func (git checkoutTestGit) repository(ctx context.Context, directory string) (*checkoutTestRepository, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -641,6 +643,9 @@ func (git checkoutTestGit) Observe(ctx context.Context, directory string, args .
 func (git checkoutTestGit) ReadIndex(ctx context.Context, directory string, args ...string) ([]byte, error) {
 	repo, err := git.repository(ctx, directory)
 	if err != nil {
+		if ctx.Err() == nil && len(git) == 0 {
+			return nil, &exec.ExitError{Stderr: []byte("fatal: not a git repository")}
+		}
 		return nil, err
 	}
 	if slices.Equal(args, []string{"ls-files", "-z", "--cached", "--", "."}) {
@@ -683,7 +688,7 @@ func checkoutTestWorktrees(t *testing.T) (string, string, checkoutTestGit) {
 func checkoutTestGateway(t *testing.T) *gatewayclient.Client {
 	t.Helper()
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
+	store, err := openMCPFixture(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -710,6 +715,7 @@ func checkoutTestGateway(t *testing.T) *gatewayclient.Client {
 
 func connectCheckoutMCP(t *testing.T, api *gatewayclient.Client, directory string, git checkoutTestGit) (*sdk.ClientSession, context.Context) {
 	t.Helper()
+	t.Setenv("AMUX_DESKTOP_GUIDANCE", "")
 	ctx := t.Context()
 	binding := worker.HandoffBinding{
 		Project: "demo", ConversationID: "aaaaaaaa-0000-4000-8000-000000000001", Directory: directory,

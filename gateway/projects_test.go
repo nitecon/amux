@@ -14,7 +14,7 @@ import (
 
 func TestProjectDeleteRequiresConfirmationAndSuppressesAutomaticRecreation(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "application.sqlite"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "application.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

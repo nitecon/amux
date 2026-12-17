@@ -3,43 +3,19 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/testfixture"
 )
 
-var emptyStoreSnapshot = sync.OnceValues(func() ([]byte, error) {
-	dir, err := os.MkdirTemp("", "amux-empty-store-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "amux.db")
-	store, err := Open(context.Background(), path)
-	if err != nil {
-		return nil, err
-	}
-	if err := store.Close(); err != nil {
-		return nil, err
-	}
-	return os.ReadFile(path)
-})
+var openFreshStore = testfixture.CloneDatabase(Open)
 
 func testStore(t *testing.T) *Store {
 	t.Helper()
-	snapshot, err := emptyStoreSnapshot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "amux.db")
-	if err := os.WriteFile(path, snapshot, 0600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := Open(t.Context(), path)
+	s, err := openFreshStore(t.Context(), filepath.Join(t.TempDir(), "amux.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

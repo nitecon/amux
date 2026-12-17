@@ -12,12 +12,11 @@ import (
 
 	"github.com/nitecon/amux/auth"
 	account "github.com/nitecon/amux/identity/user"
-	"github.com/nitecon/amux/storage"
 )
 
 func TestUserAdminRoutesBearerAndAdministratorNodeContracts(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "users.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "users.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +149,7 @@ func TestUserAdminRoutesBearerAndAdministratorNodeContracts(t *testing.T) {
 }
 
 func TestUserAdminRoutesAreRegisteredBehindGatewayAuthentication(t *testing.T) {
-	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "registered-users.db"))
+	store, err := openGatewayFixture(context.Background(), filepath.Join(t.TempDir(), "registered-users.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

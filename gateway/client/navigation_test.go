@@ -21,7 +21,7 @@ import (
 
 func TestNavigationReadsProjectsTasksDetailsAndConversationPages(t *testing.T) {
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "navigation.db"))
+	s, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "navigation.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

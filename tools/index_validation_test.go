@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nitecon/amux/storage"
 )
 
 func TestCodeIndexRejectsMalformedRelationshipPayloads(t *testing.T) {
-	root := searchFixture(t)
+	root := t.TempDir()
+	writeSearchFixture(t, root)
+	ops := CheckoutTools{Git: &checkoutFixtureGit{origin: "https://github.com/example/search", revision: strings.Repeat("a", 40)}}
 	if err := os.WriteFile(filepath.Join(root, "code.go"), []byte("package fixture\nfunc Find() { Find() }\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +23,7 @@ func TestCodeIndexRejectsMalformedRelationshipPayloads(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "fixture.rs"), []byte(relationshipFixtures["fixture.rs"]), 0600); err != nil {
 		t.Fatal(err)
 	}
-	index, err := BuildIndex(context.Background(), "project", root)
+	index, err := ops.BuildIndex(context.Background(), "project", root)
 	if err != nil {
 		t.Fatal(err)
 	}

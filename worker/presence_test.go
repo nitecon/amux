@@ -235,7 +235,8 @@ func TestRunPresenceRetriesLostAckAndOmitsAfterProviderStops(t *testing.T) {
 }
 
 func TestRunPresenceRejectsWrongCheckoutBeforeProviderOpen(t *testing.T) {
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", true, http.DefaultTransport)
+	realGit := os.Getenv("AMUX_INTEGRATION") == "1"
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", realGit, http.DefaultTransport)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	defer remote.Close()
@@ -258,9 +259,14 @@ func TestRunPresenceRejectsWrongCheckoutBeforeProviderOpen(t *testing.T) {
 	if err = local.SaveWorkerRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, pool.Directory, "remote", "set-url", "origin", "git@github.com:example/replacement.git")
+	var resolve presenceCheckoutResolver
+	if realGit {
+		runGit(t, pool.Directory, "remote", "set-url", "origin", "git@github.com:example/replacement.git")
+	} else {
+		resolve = fixturePresenceCheckout("github.com/example/replacement")
+	}
 	var opened atomic.Int32
-	err = Run(ctx, Config{Store: local, Client: client, RunID: run.ID, AdvertisePresence: true, Open: func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
+	err = Run(ctx, Config{Store: local, Client: client, RunID: run.ID, AdvertisePresence: true, resolvePresenceCheckout: resolve, Open: func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
 		opened.Add(1)
 		return nil, errors.New("unexpected provider open")
 	}})
@@ -290,7 +296,7 @@ func mustPoolClient(t *testing.T, endpoint string, transport http.RoundTripper) 
 func TestPoolPresenceAdvertisesValidOSHostname(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
+	remote, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +316,7 @@ func TestPoolPresenceAdvertisesValidOSHostname(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	local, err := storage.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "local.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

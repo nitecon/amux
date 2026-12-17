@@ -12,7 +12,10 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 )
+
+var openGatewayFixture = testfixture.CloneDatabase(storage.Open)
 
 func TestProjectAPIBearerAuthAndDurability(t *testing.T) {
 	ctx := context.Background()
@@ -118,7 +121,7 @@ func TestHandlerRejectsMissingDependencies(t *testing.T) {
 	if _, err := NewHandler(nil, "key"); err == nil {
 		t.Fatal("nil store accepted")
 	}
-	s, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "db"))
+	s, err := openGatewayFixture(context.Background(), filepath.Join(t.TempDir(), "db"))
 	if err != nil {
 		t.Fatal(err)
 	}

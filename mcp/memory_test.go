@@ -25,7 +25,7 @@ import (
 
 func TestNativeMemoryCRUDUsesOneGatewayAcrossScopes(t *testing.T) {
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
+	store, err := openMCPFixture(ctx, filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestNativeMemoryCRUDUsesOneGatewayAcrossScopes(t *testing.T) {
 
 func TestNativeMemoryMCPHidesInternalReceipts(t *testing.T) {
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
+	store, err := openMCPFixture(ctx, filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

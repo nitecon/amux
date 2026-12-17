@@ -284,7 +284,7 @@ func TestMoveRejectsStaleRevisionAndUnsupportedGlobalType(t *testing.T) {
 }
 
 func TestMoveToGlobalCreatesScopeOnDemand(t *testing.T) {
-	store, err := storage.Open(t.Context(), filepath.Join(t.TempDir(), "move-global.sqlite"))
+	store, err := openMemoryFixture(t.Context(), filepath.Join(t.TempDir(), "move-global.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

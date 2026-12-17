@@ -14,7 +14,7 @@ import (
 
 func TestArtifactWorkflowRunReadRoutesMatchRustEnvelopeAndAuthorization(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "workflow-runs.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "workflow-runs.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestArtifactWorkflowRunReadRoutesMatchRustEnvelopeAndAuthorization(t *testi
 
 func TestArtifactWorkflowRunWriteRoutesReplayAndEnforceCoordinatorAndScope(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "workflow-run-writes.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "workflow-run-writes.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -33,7 +33,7 @@ func TestPrepareRunSupportsTasklessProjectConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "worker.db"))
+	store, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "worker.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

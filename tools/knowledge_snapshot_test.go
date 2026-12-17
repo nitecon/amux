@@ -2,6 +2,7 @@ package tools
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,8 +20,9 @@ func TestKnowledgeSnapshotAuthoredResourceIndexValidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
+			ops := CheckoutTools{Git: &checkoutFixtureGit{}}
 			writeFixture(t, root, ".agents/knowledge/invalid.md", "---\n"+tc.metadata+"---\n# Example\n")
-			if _, err := LoadKnowledgeSnapshot(t.Context(), &localReferenceGateway{}, "local", root, nil); err == nil {
+			if _, err := ops.LoadKnowledgeSnapshot(t.Context(), &localReferenceGateway{}, "local", root, nil); err == nil {
 				t.Fatal("invalid resource accepted by current index")
 			}
 			if binary := os.Getenv("AMUX_REFERENCE_AGENT_TOOLS"); binary != "" {
@@ -39,7 +41,7 @@ func TestKnowledgeSnapshotAuthoredResourceIndexValidation(t *testing.T) {
 }
 
 func TestKnowledgeSnapshotComposesFreshCheckout(t *testing.T) {
-	_, root := importGitFixture(t)
+	root, git := newFixtureImportCheckout(t)
 	dbpath := knowledgeSourceFixture(t, 2, false)
 	db, err := sql.Open("sqlite", dbpath)
 	if err != nil {
@@ -73,7 +75,7 @@ func TestKnowledgeSnapshotComposesFreshCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := KnowledgeGitImport{SourceNamespace: "legacy", SourceProject: "project", DestinationProject: "local", Checkout: root, Directory: ".hidden/import"}
-	if err = ImportKnowledgeGit(t.Context(), source, opts); err != nil {
+	if err = importKnowledgeGit(t.Context(), source, opts, git); err != nil {
 		t.Fatal(err)
 	}
 	writeFixture(t, root, ".agents/knowledge/service.md", "---\ntype: Service\ntitle: Authored service\nx-large: 9007199254740993\nverified:\n  human: reviewer\n---\n# Authored service\n")
@@ -82,14 +84,14 @@ func TestKnowledgeSnapshotComposesFreshCheckout(t *testing.T) {
 	writeFixture(t, root, "service.go", "package service\nfunc PublicThing() {}\n")
 	writeFixture(t, root, "decoy/manifest.json", `{"source_namespace":1,"source_project":"x","destination_project":"x","source_sha256":"x","excluded":{},"step":1,"total":1,"complete":true}`)
 	writeFixture(t, root, "decoy/resources/7/current.json", `{"tables":{"resources":[{"canonical_uri":"not a typed row"}]}}`)
-	importGitCommand(t, root, "add", "decoy")
+	git.stageFiles(t, root, "decoy/manifest.json", "decoy/resources/7/current.json")
 	gateway := &localReferenceGateway{}
 	actorFile := filepath.Join(root, ".hidden/import/resources/3/current.json")
 	beforeActor, err := os.ReadFile(actorFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil)
+	snapshot, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,26 +173,6 @@ func TestKnowledgeSnapshotComposesFreshCheckout(t *testing.T) {
 	if _, err := snapshot.Graph(t.Context(), inactive.URI, GraphOptions{Direction: "both", Depth: 1, Limit: 20}); err != nil {
 		t.Fatalf("inactive graph: %v", err)
 	}
-	t.Run("foreign inherited Git environment", func(t *testing.T) {
-		other := t.TempDir()
-		importGitCommand(t, other, "init", "-q")
-		importGitCommand(t, other, "config", "user.name", "Fixture")
-		importGitCommand(t, other, "config", "user.email", "fixture@example.invalid")
-		writeFixture(t, other, "foreign.txt", "foreign checkout")
-		importGitCommand(t, other, "add", "foreign.txt")
-		importGitCommand(t, other, "commit", "-qm", "foreign fixture")
-		t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
-		t.Setenv("GIT_WORK_TREE", other)
-		t.Setenv("GIT_INDEX_FILE", filepath.Join(other, ".git", "index"))
-		selected, err := LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := selected.Resolve("okf://project/path")
-		if err != nil || got == nil {
-			t.Fatalf("selected import lost: %+v %v", got, err)
-		}
-	})
 	graph, err := snapshot.Graph(t.Context(), observed.URI, GraphOptions{Direction: "out", Depth: 1, Limit: 10})
 	if err != nil || !strings.Contains(graph, "?external:unresolved") {
 		t.Fatalf("graph=%q %v", graph, err)
@@ -212,7 +194,7 @@ func TestKnowledgeSnapshotComposesFreshCheckout(t *testing.T) {
 	}
 	second := t.TempDir()
 	writeFixture(t, second, "manual.md", "# Decoy manual\n")
-	decoy, err := LoadKnowledgeSnapshot(t.Context(), gateway, "local", second, nil)
+	decoy, err := (CheckoutTools{Git: &checkoutFixtureGit{}}).LoadKnowledgeSnapshot(t.Context(), gateway, "local", second, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +205,7 @@ func TestKnowledgeSnapshotComposesFreshCheckout(t *testing.T) {
 	if err = os.Remove(filepath.Join(root, "service.go")); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil)
+	updated, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +217,7 @@ func TestKnowledgeSnapshotComposesFreshCheckout(t *testing.T) {
 	if found, err := updated.Resolve("Edited manual"); err != nil || found == nil {
 		t.Fatalf("edited=%+v %v", found, err)
 	}
-	if _, err := LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, []string{".hidden/import", ".hidden/import"}); err == nil {
+	if _, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, []string{".hidden/import", ".hidden/import"}); err == nil {
 		t.Fatal("duplicate import root accepted")
 	}
 	manifest := filepath.Join(root, ".hidden/import/manifest.json")
@@ -246,7 +228,7 @@ func TestKnowledgeSnapshotComposesFreshCheckout(t *testing.T) {
 	if err := os.WriteFile(manifest, []byte(`{"source_namespace":"legacy","source_sha256":"bad","complete":false}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil); err == nil {
+	if _, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil); err == nil {
 		t.Fatal("malformed tracked import was silently skipped")
 	}
 	if err := os.WriteFile(manifest, valid, 0600); err != nil {
@@ -255,40 +237,58 @@ func TestKnowledgeSnapshotComposesFreshCheckout(t *testing.T) {
 	if err := os.WriteFile(manifest, []byte(`{"invalid":true}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	importGitCommand(t, root, "add", ".hidden/import/manifest.json")
-	if _, err := LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil); err == nil {
+	git.stageFiles(t, root, ".hidden/import/manifest.json")
+	if _, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil); err == nil {
 		t.Fatal("staged corrupt manifest was silently skipped")
 	}
-	importGitCommand(t, root, "commit", "-qm", "fixture corrupt marker")
-	if _, err := LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil); err == nil {
+	git.commitStaged()
+	if _, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil); err == nil {
 		t.Fatal("HEAD-corrupt import with typed resources was silently skipped")
 	}
 	if err := os.WriteFile(manifest, valid, 0600); err != nil {
 		t.Fatal(err)
 	}
-	importGitCommand(t, root, "add", ".hidden/import/manifest.json")
-	importGitCommand(t, root, "commit", "-qm", "restore fixture marker")
-	importGitCommand(t, root, "add", ".")
-	importGitCommand(t, root, "commit", "-qm", "fixture changes")
-	opts.Directory = ".hidden/second"
-	if err := ImportKnowledgeGit(t.Context(), source, opts); err != nil {
+	git.index, err = importFixtureFiles(root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil); err == nil || !strings.Contains(err.Error(), "duplicate") {
+	git.commitStaged()
+	opts.Directory = ".hidden/second"
+	if err := importKnowledgeGit(t.Context(), source, opts, git); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil); err == nil || !strings.Contains(err.Error(), "duplicate") {
 		t.Fatalf("duplicate URI import: %v", err)
 	}
 }
 
 func TestKnowledgeSnapshotRecognizesCommittedMarkerAfterStagedCorruption(t *testing.T) {
-	_, root := importGitFixture(t)
+	root, git := newFixtureImportCheckout(t)
 	marker := `{"source_namespace":"s","source_project":"p","destination_project":"local","source_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","excluded":{},"step":1,"total":1,"complete":true}`
 	writeFixture(t, root, "empty/manifest.json", marker)
-	importGitCommand(t, root, "add", "empty/manifest.json")
-	importGitCommand(t, root, "commit", "-qm", "empty completed fixture")
+	git.stageFiles(t, root, "empty/manifest.json")
+	git.commitStaged()
 	writeFixture(t, root, "empty/manifest.json", `{}`)
-	importGitCommand(t, root, "add", "empty/manifest.json")
-	if _, err := LoadKnowledgeSnapshot(t.Context(), &localReferenceGateway{}, "local", root, nil); err == nil || !strings.Contains(err.Error(), "invalid staged manifest") {
+	git.stageFiles(t, root, "empty/manifest.json")
+	if _, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), &localReferenceGateway{}, "local", root, nil); err == nil || !strings.Contains(err.Error(), "invalid staged manifest") {
 		t.Fatalf("known empty import disappeared after staging: %v", err)
+	}
+}
+
+func TestKnowledgeSnapshotIgnoresForeignGitEnvironment(t *testing.T) {
+	requireKnowledgeGitIntegration(t)
+	root, other := t.TempDir(), t.TempDir()
+	importGitCommand(t, root, "init", "-q")
+	importGitCommand(t, other, "init", "-q")
+	marker := `{"source_namespace":"s","source_project":"p","destination_project":"%s","source_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","excluded":{},"step":1,"total":1,"complete":true}`
+	writeFixture(t, root, "one/manifest.json", fmt.Sprintf(marker, "one"))
+	writeFixture(t, root, "two/manifest.json", fmt.Sprintf(marker, "two"))
+	importGitCommand(t, root, "add", "--", "one/manifest.json", "two/manifest.json")
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(other, ".git", "index"))
+	if _, err := LoadKnowledgeSnapshot(t.Context(), nil, "", root, nil); err == nil || !strings.Contains(err.Error(), "inconsistent destination projects") {
+		t.Fatalf("selected checkout's tracked import scopes were not read: %v", err)
 	}
 }
 
@@ -341,10 +341,11 @@ func TestKnowledgeImportMarkerRequiresTopLevelTypes(t *testing.T) {
 
 func TestKnowledgeSnapshotAmbiguityAndImportFailures(t *testing.T) {
 	root := t.TempDir()
+	ops := CheckoutTools{Git: &checkoutFixtureGit{}}
 	writeFixture(t, root, "one.md", "# Shared\n")
 	writeFixture(t, root, "two.md", "# Shared\n")
 	gateway := &localReferenceGateway{}
-	snapshot, err := LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil)
+	snapshot, err := ops.LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +353,7 @@ func TestKnowledgeSnapshotAmbiguityAndImportFailures(t *testing.T) {
 		t.Fatal("ambiguous title accepted")
 	}
 	writeFixture(t, root, "bad/manifest.json", `{"source_namespace":"source","source_sha256":"abc","complete":false}`)
-	if _, err = LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, []string{"bad"}); err == nil {
+	if _, err = ops.LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, []string{"bad"}); err == nil {
 		t.Fatal("incomplete import accepted")
 	}
 }

@@ -120,9 +120,8 @@ func TestPluginSettingsQueuedRefreshCannotMutateAfterBrowserClose(t *testing.T) 
 }
 
 func TestBrowserPluginSettingsWrappedStatusFitsProjectColumn(t *testing.T) {
-	fixture := startEditorBrowser(t, func(handler http.Handler) http.Handler { return handler })
-	b, p := fixture.browser, fixture.browser.pluginSettings
-	waitBrowser(t, fixture.callbacks, func() bool { return p.loaded })
+	b := newLocalBrowser(t)
+	p := b.pluginSettings
 	window := fynetest.NewWindow(b.Content())
 	defer window.Close()
 	window.Resize(fyne.NewSize(1280, 820))

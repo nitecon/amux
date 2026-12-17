@@ -480,10 +480,11 @@ func renderPromptKnowledge(snippets []promptSnippet) (string, []string) {
 }
 
 func BuildPromptContext(parent context.Context, g PromptGateway, b PromptBinding, prompt string, seen *PromptState) PromptContext {
-	return (CheckoutTools{}).buildPromptContext(parent, g, b, prompt, seen)
+	return (CheckoutTools{}).BuildPromptContext(parent, g, b, prompt, seen)
 }
 
-func (ops CheckoutTools) buildPromptContext(parent context.Context, g PromptGateway, b PromptBinding, prompt string, seen *PromptState) PromptContext {
+// BuildPromptContext selects fresh prompt context from this checkout.
+func (ops CheckoutTools) BuildPromptContext(parent context.Context, g PromptGateway, b PromptBinding, prompt string, seen *PromptState) PromptContext {
 	if parent == nil || parent.Err() != nil || g == nil || strings.TrimSpace(prompt) == "" || skipPrompt(prompt) || b.Project == "" || b.Directory == "" || b.ConversationID == "" || b.NativeSessionID == "" {
 		return PromptContext{}
 	}

@@ -13,7 +13,7 @@ import (
 )
 
 func TestPresenceRejectsMalformedSnapshots(t *testing.T) {
-	s, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "presence.db"))
+	s, err := openGatewayFixture(context.Background(), filepath.Join(t.TempDir(), "presence.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestPresenceRejectsMalformedSnapshots(t *testing.T) {
 }
 
 func TestWorkerPresencePrincipalComesFromServerAuthentication(t *testing.T) {
-	s, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "presence-principal.db"))
+	s, err := openGatewayFixture(context.Background(), filepath.Join(t.TempDir(), "presence-principal.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestWorkerPresencePrincipalComesFromServerAuthentication(t *testing.T) {
 
 func TestPresenceSummaryRoute(t *testing.T) {
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "presence-summary.db"))
+	s, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "presence-summary.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

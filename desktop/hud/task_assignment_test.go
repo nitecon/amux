@@ -141,7 +141,7 @@ func prepareAssignmentFixture(t *testing.T, wrap func(http.Handler) http.Handler
 	app := fynetest.NewApp()
 	t.Cleanup(app.Quit)
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "assignment.db"))
+	store, err := openHUDDatabase(ctx, filepath.Join(t.TempDir(), "assignment.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -68,22 +68,23 @@ func (g *countingKnowledgeGateway) SaveCodeIndex(ctx context.Context, index stor
 
 func TestKnowledgeAllSearchIndexesCheckoutOnce(t *testing.T) {
 	root := t.TempDir()
+	ops := CheckoutTools{Git: &checkoutFixtureGit{}}
 	writeFixture(t, root, "main.go", "package fixture\nfunc Needle() {}\n")
 	writeFixture(t, root, ".agents/knowledge/guide.md", "---\ntype: Guide\ntitle: Needle guide\n---\n# Needle\nneedle\n")
 	gateway := &countingKnowledgeGateway{localReferenceGateway: &localReferenceGateway{}}
-	out, err := Search(t.Context(), gateway, "local", root, "needle", SearchOptions{Type: "all", Limit: 20})
+	out, err := ops.Search(t.Context(), gateway, "local", root, "needle", SearchOptions{Type: "all", Limit: 20})
 	if err != nil || gateway.writes != 1 || !strings.Contains(out, "okf") || !strings.Contains(out, "symbol") {
 		t.Fatalf("all=%q writes=%d %v", out, gateway.writes, err)
 	}
 	empty := ""
-	out, err = Search(t.Context(), gateway, "local", root, "needle", SearchOptions{Type: "knowledge", File: &empty, Limit: 20})
+	out, err = ops.Search(t.Context(), gateway, "local", root, "needle", SearchOptions{Type: "knowledge", File: &empty, Limit: 20})
 	if err != nil || out != "" {
 		t.Fatalf("explicit empty path filter=%q %v", out, err)
 	}
 }
 
 func TestKnowledgeSearchUsesImportedCurrentSegmentsForAnyNamespace(t *testing.T) {
-	_, root := importGitFixture(t)
+	root, git := newFixtureImportCheckout(t)
 	path := knowledgeSourceFixture(t, 2, false)
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -101,10 +102,10 @@ func TestKnowledgeSearchUsesImportedCurrentSegmentsForAnyNamespace(t *testing.T)
 		t.Fatal(err)
 	}
 	opts := KnowledgeGitImport{SourceNamespace: "fixture", SourceProject: "project", DestinationProject: "local", Checkout: root, Directory: ".hidden/import"}
-	if err = ImportKnowledgeGit(t.Context(), source, opts); err != nil {
+	if err = importKnowledgeGit(t.Context(), source, opts, git); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := LoadKnowledgeSnapshot(t.Context(), &localReferenceGateway{}, "local", root, nil)
+	snapshot, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), &localReferenceGateway{}, "local", root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

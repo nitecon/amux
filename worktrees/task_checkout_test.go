@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -617,8 +618,15 @@ func TestRecoverInterruptedTaskCheckout(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			directory := t.TempDir()
-			path := filepath.Join(t.TempDir(), "task")
+			directory, err := projectid.CanonicalDirectory(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			parent, err := projectid.CanonicalDirectory(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(parent, "task")
 			common := filepath.Join(directory, ".git")
 			gitDir := filepath.Join(common, "worktrees", "task")
 			if err := os.MkdirAll(gitDir, 0700); err != nil {

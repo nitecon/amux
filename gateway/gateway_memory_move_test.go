@@ -16,7 +16,7 @@ import (
 
 func TestGatewayMemoryMoveRouteCASAndScopeMembership(t *testing.T) {
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "move.sqlite"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "move.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func readMovedGatewayMemory(t *testing.T, store *storage.Store, project, id stri
 
 func TestGatewayMemoryMoveScopeAuthenticationAndValidation(t *testing.T) {
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "move.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "move.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

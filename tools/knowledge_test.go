@@ -227,7 +227,7 @@ func TestKnowledgeReferenceDocumentParity(t *testing.T) {
 }
 
 func TestLocalKnowledgeUsesTrackedManifestScopeWithoutGateway(t *testing.T) {
-	_, root := importGitFixture(t)
+	root, git := newFixtureImportCheckout(t)
 	dbpath := knowledgeSourceFixture(t, 2, false)
 	db, err := sql.Open("sqlite", dbpath)
 	if err != nil {
@@ -244,10 +244,10 @@ func TestLocalKnowledgeUsesTrackedManifestScopeWithoutGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	options := KnowledgeGitImport{SourceNamespace: "local-fixture", SourceProject: "project", DestinationProject: "gateway-one", Checkout: root, Directory: "knowledge/one"}
-	if err := ImportKnowledgeGit(t.Context(), source, options); err != nil {
+	if err := importKnowledgeGit(t.Context(), source, options, git); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := LoadKnowledgeSnapshot(t.Context(), nil, "", root, nil)
+	snapshot, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), nil, "", root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,10 +258,10 @@ func TestLocalKnowledgeUsesTrackedManifestScopeWithoutGateway(t *testing.T) {
 	options.SourceNamespace = "second-fixture"
 	options.DestinationProject = "gateway-two"
 	options.Directory = "knowledge/two"
-	if err := ImportKnowledgeGit(t.Context(), source, options); err != nil {
+	if err := importKnowledgeGit(t.Context(), source, options, git); err != nil {
 		t.Fatal(err)
 	}
-	_, err = LoadKnowledgeSnapshot(t.Context(), nil, "", root, nil)
+	_, err = git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), nil, "", root, nil)
 	if err == nil || !strings.Contains(err.Error(), "inconsistent destination projects") {
 		t.Fatalf("scope mismatch=%v", err)
 	}

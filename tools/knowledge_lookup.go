@@ -20,11 +20,15 @@ type CheckoutAuthoredKnowledge struct {
 // LoadCheckoutAuthoredKnowledge validates the gateway checkout binding and
 // loads .agents/knowledge as a fresh, read-only source snapshot.
 func LoadCheckoutAuthoredKnowledge(ctx context.Context, gateway IndexGateway, project, directory string) (*CheckoutAuthoredKnowledge, error) {
-	index, err := currentIndex(ctx, gateway, project, directory)
+	return (CheckoutTools{}).loadAuthoredKnowledge(ctx, gateway, project, directory)
+}
+
+func (ops CheckoutTools) loadAuthoredKnowledge(ctx context.Context, gateway IndexGateway, project, directory string) (*CheckoutAuthoredKnowledge, error) {
+	index, err := ops.currentIndex(ctx, gateway, project, directory)
 	if err != nil {
 		return nil, err
 	}
-	return (CheckoutTools{}).loadCheckoutAuthoredKnowledge(ctx, index, directory)
+	return ops.loadCheckoutAuthoredKnowledge(ctx, index, directory)
 }
 
 func (ops CheckoutTools) loadCheckoutAuthoredKnowledge(ctx context.Context, index *storage.CodeIndex, directory string) (*CheckoutAuthoredKnowledge, error) {

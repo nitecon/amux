@@ -32,6 +32,7 @@ type PoolConfig struct {
 	// ClientRun identifies this worker engine lifetime across transport retries.
 	ClientRun               string
 	resolvePresenceCheckout presenceCheckoutResolver
+	taskCheckouts           taskCheckoutOps
 	followUpDeadline        <-chan time.Time
 }
 
@@ -285,7 +286,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		followUpDone = make(chan error, 1)
 		done := followUpDone
 		go func() {
-			done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true, followUpDeadline: config.followUpDeadline, takeover: takeover(true)})
+			done <- Run(runCtx, Config{Store: config.Store, Client: config.Client, RunID: id, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, followUp: true, followUpDeadline: config.followUpDeadline, takeover: takeover(true), taskCheckouts: config.taskCheckouts})
 		}()
 		return nil
 	}
@@ -455,7 +456,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				activeDone = make(chan error, 1)
 				done := activeDone
 				go func() {
-					done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, takeover: takeover(false)})
+					done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, takeover: takeover(false), taskCheckouts: config.taskCheckouts})
 				}()
 				continue
 			}
@@ -485,7 +486,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 					continue
 				}
 			}
-			reserved, err := reserveLargeCheckout(ctx, config.Client, pool.Project, pool.Directory, pending.TaskID, slot.Owner)
+			reserved, err := config.taskCheckouts.reserveLargeCheckout(ctx, config.Client, pool.Project, pool.Directory, pending.TaskID, slot.Owner)
 			if err != nil {
 				log.Debug().Str("project", pool.Project).Err(err).Msg("worker assignment is waiting for an available checkout")
 				continue
@@ -552,7 +553,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			activeDone = make(chan error, 1)
 			done := activeDone
 			go func() {
-				done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, checkoutReserved: reserved, takeover: takeover(false)})
+				done <- Run(activeCtx, Config{Store: config.Store, Client: config.Client, RunID: run.ID, Open: config.Open, Observe: config.Observe, Maintenance: config.Maintenance, checkoutReserved: reserved, takeover: takeover(false), taskCheckouts: config.taskCheckouts})
 			}()
 		}
 	}

@@ -159,7 +159,7 @@ func TestGatewayMemoryPushRetainsRecordsLinksAndRevisionOrder(t *testing.T) {
 
 func TestGatewayMemoryPushGlobalAndMissingProjectResults(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway-memory-global.sqlite"))
+	store, err := openMemoryFixture(ctx, filepath.Join(t.TempDir(), "gateway-memory-global.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestGatewayMemoryPushGlobalAndMissingProjectResults(t *testing.T) {
 
 func TestGatewayMemoryPushPreservesLegacyTypesInGlobalScope(t *testing.T) {
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway-memory-global-types.sqlite"))
+	store, err := openMemoryFixture(ctx, filepath.Join(t.TempDir(), "gateway-memory-global-types.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestGatewayMemoryPushAcceptsBooleanAndObjectTombstones(t *testing.T) {
 
 func TestGatewayMemoryPushRejectsMalformedOKFBatchWithoutWrites(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway-memory-invalid-okf.sqlite"))
+	store, err := openMemoryFixture(ctx, filepath.Join(t.TempDir(), "gateway-memory-invalid-okf.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func strPtr(value string) *string { return &value }
 func int64Ptr(value int64) *int64 { return &value }
 func TestGatewayMemoryPushTreatsBlankItemProjectAsOmitted(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "memory-push-project.sqlite"))
+	store, err := openMemoryFixture(ctx, filepath.Join(t.TempDir(), "memory-push-project.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func TestGatewayMemoryOKFRequiresExactUnsignedIntegers(t *testing.T) {
 
 func TestPushConcurrentBatchesKeepDistinctRevisions(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "concurrent.sqlite"))
+	store, err := openMemoryFixture(ctx, filepath.Join(t.TempDir(), "concurrent.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -146,7 +146,7 @@ func projectMessageThreadFixtureWithOverrides(id int64, activity int64, original
 
 func TestHumanMessageThreadListRoundTripWithUnavailableChannel(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "human-message-list.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "human-message-list.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

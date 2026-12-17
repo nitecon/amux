@@ -26,7 +26,7 @@ func TestSpecMCPLifecycleRealGateway(t *testing.T) {
 			t.Setenv("USERPROFILE", home)
 			t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
 			t.Setenv("AMUX_SPEC_TEST_KEY", "fixture-key")
-			store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "db.sqlite"))
+			store, err := openMCPFixture(ctx, filepath.Join(t.TempDir(), "db.sqlite"))
 			if err != nil {
 				t.Fatal(err)
 			}

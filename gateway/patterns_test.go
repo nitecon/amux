@@ -16,7 +16,7 @@ import (
 
 func TestPatternRoutesUseRegisteredProductionHandlerAndAuthenticatedAttribution(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "patterns-http.sqlite"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "patterns-http.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

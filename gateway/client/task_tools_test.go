@@ -19,7 +19,7 @@ import (
 
 func TestReviewTaskToolsPreferAvailablePeerAndPermitFallback(t *testing.T) {
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "reviews.db"))
+	s, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "reviews.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

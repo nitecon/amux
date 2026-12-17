@@ -30,7 +30,7 @@ func TestSkillSyncMCPRealGateway(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("AMUX_SYNC_TEST_KEY", "fixture-key")
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
+	store, err := openMCPFixture(ctx, filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestPinnedSkillSyncInteroperability(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
+	store, err := openMCPFixture(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

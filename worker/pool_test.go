@@ -162,7 +162,7 @@ func (t *loseFirstPresenceAck) RoundTrip(r *http.Request) (*http.Response, error
 func TestPoolPresenceRetriesOnePersistedSequenceAndUsesCurrentRunOwner(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
+	remote, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestPoolPresenceRetriesOnePersistedSequenceAndUsesCurrentRunOwner(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, err := storage.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "local.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func testRunPoolFollowUps(t *testing.T, streamed bool) {
 	t.Helper()
 
 	setupCtx := t.Context()
-	remote, err := storage.Open(setupCtx, filepath.Join(t.TempDir(), "remote.db"))
+	remote, err := openWorkerFixture(setupCtx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +310,7 @@ func testRunPoolFollowUps(t *testing.T, streamed bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, err := storage.Open(setupCtx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := openWorkerFixture(setupCtx, filepath.Join(t.TempDir(), "local.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -631,7 +631,7 @@ func (s *rejectingSession) Close() error {
 
 func TestPoolParksRunWhenProviderRejectsSavedConversation(t *testing.T) {
 	setup := t.Context()
-	remote, err := storage.Open(setup, filepath.Join(t.TempDir(), "remote.db"))
+	remote, err := openWorkerFixture(setup, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -654,7 +654,7 @@ func TestPoolParksRunWhenProviderRejectsSavedConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, err := storage.Open(setup, filepath.Join(t.TempDir(), "local.db"))
+	local, err := openWorkerFixture(setup, filepath.Join(t.TempDir(), "local.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -812,7 +812,7 @@ func TestPoolResumesAnsweredQuestionBeforeNewWork(t *testing.T) {
 func testPoolFollowUpPresence(t *testing.T, interruption string) {
 	questionMode := interruption == "question" || interruption == "question_priority"
 	setup := t.Context()
-	remote, err := storage.Open(setup, filepath.Join(t.TempDir(), "remote.db"))
+	remote, err := openWorkerFixture(setup, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -869,7 +869,7 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, err := storage.Open(setup, filepath.Join(t.TempDir(), "local.db"))
+	local, err := openWorkerFixture(setup, filepath.Join(t.TempDir(), "local.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1185,7 +1185,7 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 
 func TestEnrolledStaleRegistrationAfterConversationResumeReturnsConflict(t *testing.T) {
 	ctx := t.Context()
-	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
+	remote, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2335,16 +2335,23 @@ func TestPoolReassignedTaskResumesExistingNativeSession(t *testing.T) {
 	tests := []struct {
 		name       string
 		repository bool
+		realGit    bool
 	}{
 		{name: "adhoc", repository: false},
 		{name: "repository pending work", repository: true},
+		{name: "real Git pending work", repository: true, realGit: true},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) { testPoolReassignedTaskResumesExistingNativeSession(t, tt.repository) })
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.realGit && os.Getenv("AMUX_INTEGRATION") != "1" {
+				t.Skip("set AMUX_INTEGRATION=1 to exercise real Git")
+			}
+			testPoolReassignedTaskResumesExistingNativeSession(t, tt.repository, tt.realGit)
+		})
 	}
 }
 
-func testPoolReassignedTaskResumesExistingNativeSession(t *testing.T, repository bool) {
+func testPoolReassignedTaskResumesExistingNativeSession(t *testing.T, repository, realGit bool) {
 	t.Helper()
 	setupCtx := t.Context()
 	remoteName := ""
@@ -2354,12 +2361,12 @@ func testPoolReassignedTaskResumesExistingNativeSession(t *testing.T, repository
 		t.Setenv("HOME", home)
 		t.Setenv("USERPROFILE", home)
 	}
-	remote, local, client, host, pool, _ := poolRegistrationFixture(t, setupCtx, remoteName, repository, http.DefaultTransport)
+	remote, local, client, host, pool, _ := poolRegistrationFixture(t, setupCtx, remoteName, realGit, http.DefaultTransport)
 	defer remote.Close()
 	defer local.Close()
 	defer host.Close()
 	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
-	if repository {
+	if realGit {
 		origin := t.TempDir()
 		runGit(t, origin, "init", "--bare", "--initial-branch=main")
 		runGit(t, pool.Directory, "symbolic-ref", "HEAD", "refs/heads/main")
@@ -2370,6 +2377,16 @@ func testPoolReassignedTaskResumesExistingNativeSession(t *testing.T, repository
 		runGit(t, pool.Directory, "add", "marker")
 		runGit(t, pool.Directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "base")
 		runGit(t, pool.Directory, "push", "origin", "main")
+	}
+	var checkouts taskCheckoutOps
+	var resolve presenceCheckoutResolver
+	isManaged := realManagedCheckout
+	if !realGit {
+		resolve = fixturePresenceCheckout(remoteName)
+		if repository {
+			fixture := newWorkerCheckoutFixture(t, map[string]string{"marker": "initial\n"}, map[string]bool{pool.Directory: false})
+			checkouts, isManaged = fixture.ops(), fixture.isManaged
+		}
 	}
 	task, err := remote.InsertTask(setupCtx, storage.TaskInsert{Project: pool.Project, Title: "Reassigned task", Reporter: "fixture"}, nil)
 	if err != nil {
@@ -2394,7 +2411,7 @@ func testPoolReassignedTaskResumesExistingNativeSession(t *testing.T, repository
 	done := make(chan error, 1)
 	go func() {
 		defer close(done)
-		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, PoolID: pool.ID, taskCheckouts: checkouts, resolvePresenceCheckout: resolve, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
 	}()
 	defer func() {
 		stop()
@@ -2458,7 +2475,7 @@ func testPoolReassignedTaskResumesExistingNativeSession(t *testing.T, repository
 		t.Fatal(err)
 	}
 	if repository {
-		if filepath.Base(first.Directory) != task.ID || !worktrees.New(first.Directory).IsManagedWorktree(ctx) {
+		if filepath.Base(first.Directory) != task.ID || !isManaged(ctx, first.Directory) {
 			t.Fatalf("first provider checkout: %s", first.Directory)
 		}
 		if err := os.WriteFile(filepath.Join(first.Directory, "marker"), []byte("pending same-session work\n"), 0600); err != nil {
@@ -2536,7 +2553,8 @@ func testPoolReassignedTaskResumesExistingNativeSession(t *testing.T, repository
 }
 
 func TestRunPoolRejectsChangedCheckoutWithoutLosingActiveWork(t *testing.T) {
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", true, http.DefaultTransport)
+	realGit := os.Getenv("AMUX_INTEGRATION") == "1"
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", realGit, http.DefaultTransport)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	defer remote.Close()
@@ -2562,6 +2580,9 @@ func TestRunPoolRejectsChangedCheckoutWithoutLosingActiveWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := PoolConfig{Store: local, Client: client, PoolID: pool.ID, ClientRun: uuid.NewString()}
+	if !realGit {
+		config.resolvePresenceCheckout = fixturePresenceCheckout(poolFixtureUpstream)
+	}
 	if err := poolPresence(ctx, config, *pool, slot, true); err != nil {
 		t.Fatal(err)
 	}
@@ -2571,7 +2592,11 @@ func TestRunPoolRejectsChangedCheckoutWithoutLosingActiveWork(t *testing.T) {
 	}
 	// A checkout can change while the worker is offline. Resuming its journal
 	// must validate local identity before starting a provider on that checkout.
-	runGit(t, pool.Directory, "remote", "set-url", "origin", "git@github.com:example/replacement.git")
+	if realGit {
+		runGit(t, pool.Directory, "remote", "set-url", "origin", "git@github.com:example/replacement.git")
+	} else {
+		config.resolvePresenceCheckout = fixturePresenceCheckout("github.com/example/replacement")
+	}
 	var opened atomic.Int32
 	config.Open = func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
 		opened.Add(1)
@@ -2697,7 +2722,7 @@ func TestPoolPresenceRegistersAdHocAndMatchingRepositoryTargets(t *testing.T) {
 		{name: "matching repository", withGit: true, canonical: "github.com/example/native-pool"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), test.canonical, test.withGit, nil)
+			remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), test.canonical, test.withGit && os.Getenv("AMUX_INTEGRATION") == "1", nil)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			defer remote.Close()
@@ -2705,7 +2730,11 @@ func TestPoolPresenceRegistersAdHocAndMatchingRepositoryTargets(t *testing.T) {
 			defer host.Close()
 			defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
 
-			if err := poolPresence(ctx, PoolConfig{Store: local, Client: client, PoolID: pool.ID}, *pool, slot, false); err != nil {
+			config := PoolConfig{Store: local, Client: client, PoolID: pool.ID}
+			if os.Getenv("AMUX_INTEGRATION") != "1" {
+				config.resolvePresenceCheckout = fixturePresenceCheckout(test.canonical)
+			}
+			if err := poolPresence(ctx, config, *pool, slot, false); err != nil {
 				t.Fatal(err)
 			}
 			targets, err := remote.Targets(ctx, pool.Project, time.Now().UTC())
@@ -2734,7 +2763,7 @@ func TestPoolPresenceRegistersAdHocAndMatchingRepositoryTargets(t *testing.T) {
 
 func TestPoolPresenceRejectsWrongLocalRepositoryBeforeAdvertising(t *testing.T) {
 	const serverRemote = "github.com/example/server-repository"
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), serverRemote, true, nil)
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), serverRemote, os.Getenv("AMUX_INTEGRATION") == "1", nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	defer remote.Close()
@@ -2742,7 +2771,11 @@ func TestPoolPresenceRejectsWrongLocalRepositoryBeforeAdvertising(t *testing.T) 
 	defer host.Close()
 	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
 
-	if err := poolPresence(ctx, PoolConfig{Store: local, Client: client, PoolID: pool.ID}, *pool, slot, false); err == nil {
+	config := PoolConfig{Store: local, Client: client, PoolID: pool.ID}
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		config.resolvePresenceCheckout = fixturePresenceCheckout(poolFixtureUpstream)
+	}
+	if err := poolPresence(ctx, config, *pool, slot, false); err == nil {
 		t.Fatal("wrong local repository was accepted")
 	}
 	presence, err := remote.Presence(ctx, pool.Project)
@@ -2886,7 +2919,7 @@ func TestPoolRegistrationFixtureClosesResourcesAtSubtestEnd(t *testing.T) {
 
 func poolRegistrationFixture(t *testing.T, ctx context.Context, boundRemote string, localRepo bool, transport http.RoundTripper) (*storage.Store, *storage.Store, *gatewayclient.Client, *httptest.Server, *storage.WorkerPool, storage.WorkerPoolSlot) {
 	t.Helper()
-	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
+	remote, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2912,7 +2945,7 @@ func poolRegistrationFixture(t *testing.T, ctx context.Context, boundRemote stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, err := storage.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "local.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3204,7 +3237,7 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 	setupStarted := time.Now()
 	ctx := t.Context()
 
-	remote, err := storage.Open(ctx, filepath.Join(t.TempDir(), "remote.db"))
+	remote, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3227,7 +3260,7 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, err := storage.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "local.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

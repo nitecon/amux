@@ -21,8 +21,12 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/nitecon/amux/memory"
+	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/testfixture"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
+
+var openGatewayClientFixture = testfixture.CloneDatabase(storage.Open)
 
 func TestGatewayClientRejectsUnsafeOriginsAndRedirects(t *testing.T) {
 	for _, endpoint := range []string{"http://example.com", "https://user:password@example.com", "https://example.com/path", "https://example.com/?token=secret", "https://example.com/#fragment", "file:///tmp/state"} {

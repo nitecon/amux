@@ -51,15 +51,21 @@ func searchFixture(t *testing.T) string {
 	root := t.TempDir()
 	searchGit(t, root, "init", "--initial-branch=main")
 	searchGit(t, root, "remote", "add", "origin", "git@github.com:example/search.git")
-	files := map[string]string{"code.go": "package fixture\nfunc Find() {}\nfunc Finding() {}\nfunc AlphaFind() {}\nfunc find() {}\n", "notes.txt": "notes\n"}
-	for path, contents := range files {
-		if err := os.WriteFile(filepath.Join(root, path), []byte(contents), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeSearchFixture(t, root)
 	searchGit(t, root, "add", ".")
 	searchGit(t, root, "commit", "-m", "fixture")
 	return root
+}
+
+func writeSearchFixture(t *testing.T, root string) {
+	t.Helper()
+	files := map[string]string{
+		"code.go":   "package fixture\nfunc Find() {}\nfunc Finding() {}\nfunc AlphaFind() {}\nfunc find() {}\n",
+		"notes.txt": "notes\n",
+	}
+	for path, contents := range files {
+		writeFixture(t, root, path, contents)
+	}
 }
 
 func TestSQLiteLike(t *testing.T) {
@@ -77,33 +83,34 @@ func TestSQLiteLike(t *testing.T) {
 
 func TestSearchAndLookupFollowCurrentCheckout(t *testing.T) {
 	ctx := context.Background()
-	root := searchFixture(t)
-	worktree := filepath.Join(t.TempDir(), "task")
-	searchGit(t, root, "worktree", "add", "-b", "task", worktree)
+	root, worktree := t.TempDir(), t.TempDir()
+	writeSearchFixture(t, root)
+	mainOps := CheckoutTools{Git: &checkoutFixtureGit{root: root, origin: "https://github.com/example/search", revision: strings.Repeat("a", 40)}}
+	taskOps := CheckoutTools{Git: &checkoutFixtureGit{root: worktree, origin: "https://github.com/example/search", revision: strings.Repeat("b", 40)}}
 	if err := os.WriteFile(filepath.Join(worktree, "code.go"), []byte("package fixture\n\nfunc TaskOnly() {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	gateway := &searchIndexGateway{indexes: map[string]storage.CodeIndex{}}
 	options := SearchOptions{Type: "symbol", Limit: 20}
-	mainResult, err := Search(ctx, gateway, "project", root, "Find", options)
+	mainResult, err := mainOps.Search(ctx, gateway, "project", root, "Find", options)
 	if err != nil || !strings.Contains(mainResult, "AlphaFind") || !strings.Contains(mainResult, "Finding") {
 		t.Fatalf("main search = %q %v", mainResult, err)
 	}
-	taskResult, err := Search(ctx, gateway, "project", worktree, "TaskOnly", options)
+	taskResult, err := taskOps.Search(ctx, gateway, "project", worktree, "TaskOnly", options)
 	if err != nil || !strings.Contains(taskResult, "code.go:3-3") {
 		t.Fatalf("task search = %q %v", taskResult, err)
 	}
-	if result, err := Search(ctx, gateway, "project", root, "TaskOnly", options); err != nil || result != "" {
+	if result, err := mainOps.Search(ctx, gateway, "project", root, "TaskOnly", options); err != nil || result != "" {
 		t.Fatalf("cross-worktree result = %q %v", result, err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "code.go"), []byte("package fixture\n\nfunc Edited() {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	result, err := Search(ctx, gateway, "project", root, "Edited", options)
+	result, err := mainOps.Search(ctx, gateway, "project", root, "Edited", options)
 	if err != nil || !strings.Contains(result, "code.go:3-3") {
 		t.Fatalf("edited result = %q %v", result, err)
 	}
-	source, err := SymbolLookup(ctx, gateway, "project", root, "Edited", "")
+	source, err := mainOps.SymbolLookup(ctx, gateway, "project", root, "Edited", "")
 	if err != nil || !strings.Contains(source, "3 | func Edited()") {
 		t.Fatalf("lookup = %q %v", source, err)
 	}
@@ -111,14 +118,14 @@ func TestSearchAndLookupFollowCurrentCheckout(t *testing.T) {
 	if err := os.Mkdir(nested, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if source, err := SymbolLookup(ctx, gateway, "project", nested, "Edited", ""); err != nil || !strings.Contains(source, "3 | func Edited()") {
+	if source, err := mainOps.SymbolLookup(ctx, gateway, "project", nested, "Edited", ""); err != nil || !strings.Contains(source, "3 | func Edited()") {
 		t.Fatalf("lookup from nested checkout directory = %q %v", source, err)
 	}
 	if _, err := Search(ctx, nil, "", "", "x", SearchOptions{Type: "invalid", Limit: 20}); err == nil || !strings.Contains(err.Error(), "search type") {
 		t.Fatalf("unsupported search type validation: %v", err)
 	}
 	gateway.alter = true
-	if _, err := Search(ctx, gateway, "project", root, "Edited", options); err == nil {
+	if _, err := mainOps.Search(ctx, gateway, "project", root, "Edited", options); err == nil {
 		t.Fatal("accepted a gateway snapshot with a different fingerprint")
 	}
 }

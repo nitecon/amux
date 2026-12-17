@@ -363,7 +363,7 @@ func TestPinnedVerifierAndExternalProducerOrdering(t *testing.T) {
 }
 
 func TestExternalProducerRetainsImportedCurrentVersion(t *testing.T) {
-	_, root := importGitFixture(t)
+	root, git := newFixtureImportCheckout(t)
 	path := knowledgeSourceFixture(t, 2, false)
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -380,7 +380,7 @@ func TestExternalProducerRetainsImportedCurrentVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = ImportKnowledgeGit(t.Context(), source, KnowledgeGitImport{SourceNamespace: "fixture", SourceProject: "project", DestinationProject: "local", Checkout: root, Directory: "knowledge/import"}); err != nil {
+	if err = importKnowledgeGit(t.Context(), source, KnowledgeGitImport{SourceNamespace: "fixture", SourceProject: "project", DestinationProject: "local", Checkout: root, Directory: "knowledge/import"}, git); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(root, "knowledge/import/resources/1/current.json")
@@ -389,7 +389,7 @@ func TestExternalProducerRetainsImportedCurrentVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFixture(t, root, ".agents/knowledge/link.md", "---\ntype: Service\ntitle: Linker\n---\n# Linker\n[observation](okf://project/path)\n")
-	snapshot, err := LoadKnowledgeSnapshot(t.Context(), &localReferenceGateway{}, "local", root, nil)
+	snapshot, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), &localReferenceGateway{}, "local", root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

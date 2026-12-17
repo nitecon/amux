@@ -18,7 +18,7 @@ import (
 
 func TestExportConversationIncludesOnlyCapturedWatermark(t *testing.T) {
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "export.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "export.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

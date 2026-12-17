@@ -274,17 +274,7 @@ func TestWorkspaceFilesNavigationHistoryAndFailedPath(t *testing.T) {
 
 func waitApplied(t *testing.T, callbacks *uiCallbacks, applied *atomic.Int32, want int32) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		callbacks.pump()
-		if applied.Load() >= want {
-			callbacks.pump()
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	callbacks.pump()
-	if applied.Load() < want {
+	if !callbacks.wait(5*time.Second, func() bool { return applied.Load() >= want }) {
 		t.Fatalf("processed callbacks=%d, want at least %d", applied.Load(), want)
 	}
 }

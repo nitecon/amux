@@ -17,7 +17,6 @@ import (
 	"github.com/nitecon/amux/fism"
 	server "github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/storage"
 )
 
 func TestGlobalNotificationConsumerPersistsPerGateway(t *testing.T) {
@@ -52,7 +51,7 @@ func TestBrowserHandsGlobalNoticesToFyneInOrder(t *testing.T) {
 	defer app.Quit()
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "notifications.db"))
+	store, err := openHUDDatabase(ctx, filepath.Join(t.TempDir(), "notifications.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

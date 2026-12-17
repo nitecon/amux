@@ -16,7 +16,7 @@ import (
 
 func TestPresenceRoundTripAndReplayFence(t *testing.T) {
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "presence.db"))
+	s, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "presence.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

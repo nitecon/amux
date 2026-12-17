@@ -26,7 +26,7 @@ func TestNativeArtifactMCPRealGateway(t *testing.T) {
 			t.Setenv("USERPROFILE", t.TempDir())
 			t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
 			t.Setenv("AMUX_ARTIFACT_FIXTURE_KEY", "fixture-key")
-			store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "artifact.db"))
+			store, err := openMCPFixture(ctx, filepath.Join(t.TempDir(), "artifact.db"))
 			if err != nil {
 				t.Fatal(err)
 			}

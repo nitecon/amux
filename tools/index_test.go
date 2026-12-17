@@ -3,23 +3,72 @@ package tools_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nitecon/amux/gateway"
 	"github.com/nitecon/amux/gateway/client"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
 )
 
+type indexTestGit map[string]string
+
+func (git indexTestGit) Resolve(ctx context.Context, directory string) (projectid.Identity, error) {
+	if err := ctx.Err(); err != nil {
+		return projectid.Identity{}, err
+	}
+	checkout, err := projectid.FromParts(directory, "github.com/example/index")
+	if err != nil {
+		return projectid.Identity{}, err
+	}
+	if _, ok := git[checkout.Directory]; !ok {
+		return projectid.Identity{}, fmt.Errorf("missing fixture checkout %q", checkout.Directory)
+	}
+	return checkout, nil
+}
+
+func (git indexTestGit) Observe(ctx context.Context, directory string, args ...string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	switch {
+	case slices.Equal(args, []string{"rev-parse", "HEAD"}):
+		return git[directory] + "\n", nil
+	case slices.Equal(args, []string{"remote", "get-url", "origin"}):
+		return "git@github.com:example/index.git\n", nil
+	default:
+		return "", fmt.Errorf("unexpected Git observation %q", args)
+	}
+}
+
+func (indexTestGit) ReadIndex(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+	return nil, ctx.Err()
+}
+
 func TestCodeIndexTracksWorktreeContentThroughGateway(t *testing.T) {
+	checkCodeIndexTracksWorktreeContentThroughGateway(t, false)
+}
+
+func TestCodeIndexNativeWorktreeThroughGateway(t *testing.T) {
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		t.Skip("requires native Git worktrees and a large gateway HTTP roundtrip")
+	}
+	checkCodeIndexTracksWorktreeContentThroughGateway(t, true)
+}
+
+func checkCodeIndexTracksWorktreeContentThroughGateway(t *testing.T, native bool) {
+	t.Helper()
 	ctx := t.Context()
 	root := t.TempDir()
 	git := func(dir string, args ...string) {
@@ -40,17 +89,36 @@ func TestCodeIndexTracksWorktreeContentThroughGateway(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	git(root, "init", "--initial-branch=main")
-	git(root, "remote", "add", "origin", "git@github.com:example/index.git")
+	if native {
+		git(root, "init", "--initial-branch=main")
+		git(root, "remote", "add", "origin", "git@github.com:example/index.git")
+	} else if err := os.Mkdir(filepath.Join(root, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	write(root, "nested/code.go", "package example\nfunc FromMain() {}\n")
 	write(root, ".gitignore", "ignored.go\n")
-	git(root, "add", ".")
-	git(root, "commit", "-m", "initial")
 	worktree := filepath.Join(t.TempDir(), "task")
-	git(root, "worktree", "add", "-b", "task", worktree)
+	if native {
+		git(root, "add", ".")
+		git(root, "commit", "-m", "initial")
+		git(root, "worktree", "add", "-b", "task", worktree)
+	}
 	write(worktree, "nested/code.go", "package example\n\nfunc FromTask() {}\n")
-	git(worktree, "add", ".")
-	git(worktree, "commit", "-m", "task change")
+	var ops tools.CheckoutTools
+	if native {
+		git(worktree, "add", ".")
+		git(worktree, "commit", "-m", "task change")
+	} else {
+		rootID, err := projectid.FromParts(root, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		taskID, err := projectid.FromParts(worktree, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ops.Git = indexTestGit{rootID.Directory: strings.Repeat("a", 40), taskID.Directory: strings.Repeat("b", 40)}
+	}
 	write(root, "ignored.go", "package example\nfunc Ignored() {}\n")
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	if err != nil {
@@ -74,7 +142,7 @@ func TestCodeIndexTracksWorktreeContentThroughGateway(t *testing.T) {
 	}
 	build := func(directory string) *storage.CodeIndex {
 		t.Helper()
-		index, err := tools.Index(ctx, remote, "index", directory)
+		index, err := ops.Index(ctx, remote, "index", directory)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,7 +193,7 @@ func TestCodeIndexTracksWorktreeContentThroughGateway(t *testing.T) {
 		if _, err := os.ReadDir(blocked); err == nil {
 			t.Skip("filesystem permits reading directories with no permission bits")
 		}
-		if _, err := tools.Index(ctx, remote, "index", root); err == nil {
+		if _, err := ops.Index(ctx, remote, "index", root); err == nil {
 			t.Fatal("published an incomplete snapshot after a directory read failure")
 		}
 		got, err := remote.CodeIndex(ctx, "index", renamed.CheckoutID)
@@ -133,7 +201,19 @@ func TestCodeIndexTracksWorktreeContentThroughGateway(t *testing.T) {
 			t.Fatalf("failed traversal replaced the published snapshot: %+v, %v", got, err)
 		}
 	})
-	git(root, "worktree", "remove", worktree)
+	if native {
+		git(root, "worktree", "remove", worktree)
+	} else {
+		if err := os.Remove(filepath.Join(worktree, "nested", "code.go")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(worktree, "nested")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(worktree); err != nil {
+			t.Fatal(err)
+		}
+	}
 	retained, err := remote.CodeIndex(ctx, "index", taskIndex.CheckoutID)
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +248,7 @@ func TestCodeIndexTracksWorktreeContentThroughGateway(t *testing.T) {
 	if err := store.InsertProject(ctx, storage.Project{Ident: "wrong-binding", ChannelName: "wrong-binding", Kind: "repo", CanonicalRemote: &wrongRepository}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tools.Graph(ctx, remote, "wrong-binding", root, "repo://github.com/example/index/nested/code.go", tools.GraphOptions{Depth: 1, Limit: 20}); err == nil {
+	if _, err := ops.Graph(ctx, remote, "wrong-binding", root, "repo://github.com/example/index/nested/code.go", tools.GraphOptions{Depth: 1, Limit: 20}); err == nil {
 		t.Fatal("graph accepted checkout with a different authenticated repository binding")
 	}
 	if err := remote.DeleteCodeIndex(ctx, "index", mainIndex.CheckoutID); err != nil {
@@ -184,6 +264,9 @@ func TestCodeIndexTracksWorktreeContentThroughGateway(t *testing.T) {
 	}
 	assertSymbol(retained, "nested/code.go", "FromTask")
 	t.Run("relationship snapshot exceeds old request bound", func(t *testing.T) {
+		if !native {
+			t.Skip("large gateway payload exercises integration limits")
+		}
 		write(root, "large.go", "package example\nfunc Many() {\n"+strings.Repeat("FromMain()\n", 40000)+"}\n")
 		index, err := tools.BuildIndex(ctx, "index", root)
 		if err != nil {
@@ -278,11 +361,23 @@ func TestAdhocLocalIndexSearchAndIsolation(t *testing.T) {
 }
 
 func TestAdhocIndexesExactSelectedRootForGitWithoutOrigin(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git unavailable")
+	checkAdhocIndexesExactSelectedRoot(t, false)
+}
+
+func TestAdhocIndexesNativeSelectedRootForGitWithoutOrigin(t *testing.T) {
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		t.Skip("requires native Git repository setup")
 	}
-	for _, committed := range []bool{false, true} {
-		t.Run(map[bool]string{false: "unborn", true: "committed"}[committed], func(t *testing.T) {
+	checkAdhocIndexesExactSelectedRoot(t, true)
+}
+
+func checkAdhocIndexesExactSelectedRoot(t *testing.T, native bool) {
+	t.Helper()
+	for _, tt := range []struct {
+		name      string
+		committed bool
+	}{{name: "unborn"}, {name: "committed", committed: true}} {
+		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			git := func(args ...string) {
 				t.Helper()
@@ -292,7 +387,11 @@ func TestAdhocIndexesExactSelectedRootForGitWithoutOrigin(t *testing.T) {
 					t.Fatalf("git %v: %s %v", args, out, err)
 				}
 			}
-			git("init", "-q")
+			if native {
+				git("init", "-q")
+			} else if err := os.Mkdir(filepath.Join(root, ".git"), 0700); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.WriteFile(filepath.Join(root, "outer.go"), []byte("package fixture\nfunc OuterOnly() {}\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -303,12 +402,20 @@ func TestAdhocIndexesExactSelectedRootForGitWithoutOrigin(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(nested, "inner.go"), []byte("package fixture\nfunc InnerOnly() {}\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if committed {
+			if native && tt.committed {
 				git("add", ".")
 				git("commit", "-qm", "fixture")
+			} else if tt.committed {
+				if err := os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte(strings.Repeat("a", 40)+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			gateway := &localGatewayFixture{indexes: map[string]storage.CodeIndex{}}
-			out, err := tools.Search(t.Context(), gateway, "local", nested, "Only", tools.SearchOptions{Limit: 20})
+			var ops tools.CheckoutTools
+			if !native {
+				ops.Git = indexTestGit{}
+			}
+			out, err := ops.Search(t.Context(), gateway, "local", nested, "Only", tools.SearchOptions{Limit: 20})
 			if err != nil || !strings.Contains(out, "InnerOnly") || strings.Contains(out, "OuterOnly") {
 				t.Fatalf("nested search=%q err=%v", out, err)
 			}

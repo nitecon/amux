@@ -362,7 +362,7 @@ func TestNotificationSweepContinuesPastPendingRecipient(t *testing.T) {
 func TestReconciliationRetriesOnlySettlement(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "settlement.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "settlement.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

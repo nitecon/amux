@@ -89,8 +89,8 @@ func TestProjectsDirectoryDiscoveryMatchesGatewayByOrigin(t *testing.T) {
 }
 
 func TestProjectContextMenuOpensCheckoutPanel(t *testing.T) {
-	fixture := startEditorBrowser(t, func(handler http.Handler) http.Handler { return handler })
-	b := fixture.browser
+	b := newLocalBrowser(t)
+	b.applyProjects([]storage.ProjectOverview{{Project: storage.Project{Ident: "demo"}}}, nil)
 	row := b.projects.CreateItem().(*projectMenuRow)
 	b.projects.UpdateItem(0, row)
 	window := fynetest.NewWindow(row)
@@ -116,8 +116,7 @@ func TestProjectContextMenuOpensCheckoutPanel(t *testing.T) {
 }
 
 func TestProjectRailGroupsAndFiltersLocalAndGatewayProjects(t *testing.T) {
-	fixture := startEditorBrowser(t, func(handler http.Handler) http.Handler { return handler })
-	b := fixture.browser
+	b := newLocalBrowser(t)
 	local := filepath.Join(t.TempDir(), "amux-local")
 	b.localCheckouts = []projectid.LocalCheckout{{Directory: local}}
 	b.projectItems = []storage.ProjectOverview{

@@ -1,7 +1,6 @@
 package hud
 
 import (
-	"net/http"
 	"reflect"
 	"testing"
 
@@ -9,8 +8,7 @@ import (
 )
 
 func TestBrowserTasksSortByUpdateSecondAndTitleWithoutReorderingQueue(t *testing.T) {
-	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler { return next })
-	b := fixture.browser
+	b := newLocalBrowser(t)
 	b.taskItems = []storage.TaskSummary{
 		{ID: "0", Title: "Alpha", UpdatedAt: 1999, Status: "in_progress"},
 		{ID: "1", Title: "Zulu", UpdatedAt: 3000, Status: "done"},
@@ -30,8 +28,7 @@ func TestBrowserTasksSortByUpdateSecondAndTitleWithoutReorderingQueue(t *testing
 }
 
 func TestTaskBoardKeepsGatewayRankAfterAReorder(t *testing.T) {
-	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler { return next })
-	board := fixture.browser.taskBoard
+	board := newLocalBrowser(t).taskBoard
 	board.setItems([]storage.TaskSummary{
 		{ID: "later-title", Title: "Zulu", Status: "done", Rank: 0, UpdatedAt: 2000},
 		{ID: "earlier-title", Title: "Alpha", Status: "done", Rank: 1, UpdatedAt: 2000},

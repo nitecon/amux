@@ -53,10 +53,15 @@ type turnResult struct {
 	err    error
 }
 
+type nativeProcess interface {
+	io.ReadWriteCloser
+	Diagnostics(error) error
+}
+
 type Session struct {
 	ctx           context.Context
 	cancel        context.CancelFunc
-	process       *process.Process
+	process       nativeProcess
 	sink          conversation.Sink
 	mu            sync.Mutex
 	eventMu       sync.Mutex
@@ -85,10 +90,12 @@ const (
 )
 
 func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session, error) {
-	return start(ctx, config, sink, process.Start)
+	return start(ctx, config, sink, func(ctx context.Context, options process.Options) (nativeProcess, error) {
+		return process.Start(ctx, options)
+	})
 }
 
-func start(ctx context.Context, config Config, sink conversation.Sink, launch func(context.Context, process.Options) (*process.Process, error)) (*Session, error) {
+func start(ctx context.Context, config Config, sink conversation.Sink, launch func(context.Context, process.Options) (nativeProcess, error)) (*Session, error) {
 	if sink == nil {
 		return nil, fmt.Errorf("Claude session requires an event sink")
 	}

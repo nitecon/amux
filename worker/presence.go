@@ -85,8 +85,8 @@ func nextRunPresence(ctx context.Context, store *storage.Store, runID, clientRun
 	return *current, report, hostname, nil
 }
 
-func sendRunPresence(ctx context.Context, client *gatewayclient.Client, run storage.WorkerRun, report storage.PresenceReport, hostname *string) error {
-	return registerAndReportPresence(ctx, client, run.Project, run.Directory, run.Owner, hostname, 0, report, nil)
+func sendRunPresence(ctx context.Context, client *gatewayclient.Client, run storage.WorkerRun, report storage.PresenceReport, hostname *string, resolve presenceCheckoutResolver) error {
+	return registerAndReportPresence(ctx, client, run.Project, run.Directory, run.Owner, hostname, 0, report, resolve)
 }
 
 func omitRunPresence(client *gatewayclient.Client, store *storage.Store, runID, clientRun string) {

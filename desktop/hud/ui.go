@@ -50,11 +50,12 @@ type approvalRuleDraft struct {
 }
 
 type UI struct {
-	client         conversationClient
-	project        string
-	conversationID string
-	model          *chat.Model
-	dispatch       func(func())
+	client            conversationClient
+	project           string
+	conversationID    string
+	model             *chat.Model
+	dispatch          func(func())
+	commandRetryDelay time.Duration
 
 	root                    *fyne.Container
 	transcript              *fyne.Container
@@ -100,7 +101,7 @@ func New(config Config) (*UI, error) {
 	}
 	u := &UI{
 		client: config.Client, project: config.Project, conversationID: config.ConversationID,
-		model: config.Model, dispatch: dispatch, transcriptEnd: -1, toolButtons: map[string]*widget.Button{}, permissionButtons: map[string]*widget.Button{}, permissionDetailButtons: map[string]*widget.Button{}, expandedPermissions: map[string]bool{},
+		model: config.Model, dispatch: dispatch, commandRetryDelay: 200 * time.Millisecond, transcriptEnd: -1, toolButtons: map[string]*widget.Button{}, permissionButtons: map[string]*widget.Button{}, permissionDetailButtons: map[string]*widget.Button{}, expandedPermissions: map[string]bool{},
 		toolApprovalsPath: config.ToolApprovalsPath, toolApprovalDirectory: config.ToolApprovalDirectory, approvalRuleDrafts: map[string]approvalRuleDraft{},
 		heading: selectableLabel(config.TaskTitle), connection: widget.NewLabel("Ready to connect"),
 		transcript: container.NewVBox(), status: wrappedLabel(""),
@@ -415,7 +416,7 @@ func (u *UI) choosePermission(permission chat.Permission, optionID string) {
 }
 
 func (u *UI) enqueue(ctx context.Context, id string, command conversation.Command, prompt bool) {
-	delay := 200 * time.Millisecond
+	delay := u.commandRetryDelay
 	for ctx.Err() == nil {
 		err := u.client.Enqueue(ctx, u.project, u.conversationID, id, command)
 		if err == nil {

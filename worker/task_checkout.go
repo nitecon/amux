@@ -20,12 +20,41 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// taskCheckout opens the checkout shared by all native worker entry points.
-func taskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, reserved *os.File, followUp bool) (*os.File, error) {
-	return taskCheckoutRecovered(ctx, client, run, reserved, followUp, false)
+type taskCheckoutRepository interface {
+	RepositoryExceedsLimit(context.Context, int64) (bool, error)
+	ReserveDefaultCheckout(context.Context, string) (*os.File, error)
+	RemoteDefaultBranch(context.Context) (string, error)
+	ValidatePushRepository(context.Context, string) error
+	ValidateTaskBranch(context.Context, string) error
+	EnsureTaskCheckout(context.Context, worktrees.TaskCheckoutRequest) (*os.File, error)
+	UpdateReservedDefaultCheckout(context.Context, worktrees.TaskCheckoutRequest, *os.File) error
 }
 
-func taskCheckoutRecovered(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, reserved *os.File, followUp, recovered bool) (*os.File, error) {
+type taskCheckoutOps struct {
+	resolve    presenceCheckoutResolver
+	repository func(string) taskCheckoutRepository
+}
+
+func (ops taskCheckoutOps) resolveCheckout(ctx context.Context, directory string) (projectid.Identity, error) {
+	if ops.resolve != nil {
+		return ops.resolve(ctx, directory)
+	}
+	return projectid.ResolveCheckout(ctx, directory)
+}
+
+func (ops taskCheckoutOps) openRepository(directory string) taskCheckoutRepository {
+	if ops.repository != nil {
+		return ops.repository(directory)
+	}
+	return worktrees.New(directory)
+}
+
+// taskCheckout opens the checkout shared by all native worker entry points.
+func (ops taskCheckoutOps) taskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, reserved *os.File, followUp bool) (*os.File, error) {
+	return ops.taskCheckoutRecovered(ctx, client, run, reserved, followUp, false)
+}
+
+func (ops taskCheckoutOps) taskCheckoutRecovered(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, reserved *os.File, followUp, recovered bool) (*os.File, error) {
 	conversation, err := retryValue(ctx, func() (*storage.Conversation, error) {
 		return client.Conversation(ctx, run.Project, run.ConversationID)
 	})
@@ -48,10 +77,10 @@ func taskCheckoutRecovered(ctx context.Context, client *gatewayclient.Client, ru
 			if err != nil || project == nil {
 				return nil, err
 			}
-			return provisionTaskCheckout(ctx, client, run, project, task, reserved, true)
+			return ops.provisionTaskCheckout(ctx, client, run, project, task, reserved, true)
 		}
 	}
-	return waitForRecoveredTaskCheckout(ctx, client, run, conversation.TaskID, reserved, ownedFollowUp, recovered)
+	return ops.waitForRecoveredTaskCheckout(ctx, client, run, conversation.TaskID, reserved, ownedFollowUp, recovered)
 }
 
 func matchesSavedFollowUp(run *storage.WorkerRun, conversation *storage.Conversation) bool {
@@ -77,7 +106,7 @@ func checkoutProject(ctx context.Context, client *gatewayclient.Client, projectI
 	return nil, nil
 }
 
-func reserveLargeCheckout(ctx context.Context, client *gatewayclient.Client, projectID, directory, taskID string, actor agent.Origin) (*os.File, error) {
+func (ops taskCheckoutOps) reserveLargeCheckout(ctx context.Context, client *gatewayclient.Client, projectID, directory, taskID string, actor agent.Origin) (*os.File, error) {
 	if taskID != "" {
 		task, err := client.Task(ctx, projectID, taskID)
 		if err != nil {
@@ -91,7 +120,7 @@ func reserveLargeCheckout(ctx context.Context, client *gatewayclient.Client, pro
 	if err != nil || project == nil {
 		return nil, err
 	}
-	checkout, err := projectid.ResolveCheckout(ctx, directory)
+	checkout, err := ops.resolveCheckout(ctx, directory)
 	if err != nil {
 		return nil, err
 	}
@@ -105,11 +134,11 @@ func reserveLargeCheckout(ctx context.Context, client *gatewayclient.Client, pro
 			return nil, err
 		}
 	}
-	large, err := observeCheckoutSize(ctx, client, project, checkout, actor)
+	large, err := ops.observeCheckoutSize(ctx, client, project, checkout, actor)
 	if err != nil {
 		return nil, err
 	}
-	repository := worktrees.New(checkout.Directory)
+	repository := ops.openRepository(checkout.Directory)
 	if binding != nil {
 		if !binding.LargeRepository {
 			// An existing branch requires a checkout question if the project
@@ -128,22 +157,22 @@ func reserveLargeCheckout(ctx context.Context, client *gatewayclient.Client, pro
 	return repository.ReserveDefaultCheckout(ctx, branch)
 }
 
-func observeCheckoutSize(ctx context.Context, client *gatewayclient.Client, project *storage.ProjectOverview, checkout projectid.Identity, actor agent.Origin) (bool, error) {
+func (ops taskCheckoutOps) observeCheckoutSize(ctx context.Context, client *gatewayclient.Client, project *storage.ProjectOverview, checkout projectid.Identity, actor agent.Origin) (bool, error) {
 	if project.LargeRepository {
 		return true, nil
 	}
-	large, err := worktrees.New(checkout.Directory).RepositoryExceedsLimit(ctx, config.Get().MaxRepositoryBytes)
+	large, err := ops.openRepository(checkout.Directory).RepositoryExceedsLimit(ctx, config.Get().MaxRepositoryBytes)
 	if err != nil || !large {
 		return large, err
 	}
 	return true, client.ObserveLargeRepository(ctx, project.Ident, checkout.Upstream, actor)
 }
 
-func waitForTaskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, taskID string, reserved *os.File, ownedFollowUp bool) (*os.File, error) {
-	return waitForRecoveredTaskCheckout(ctx, client, run, taskID, reserved, ownedFollowUp, false)
+func (ops taskCheckoutOps) waitForTaskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, taskID string, reserved *os.File, ownedFollowUp bool) (*os.File, error) {
+	return ops.waitForRecoveredTaskCheckout(ctx, client, run, taskID, reserved, ownedFollowUp, false)
 }
 
-func waitForRecoveredTaskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, taskID string, reserved *os.File, ownedFollowUp, recovered bool) (*os.File, error) {
+func (ops taskCheckoutOps) waitForRecoveredTaskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, taskID string, reserved *os.File, ownedFollowUp, recovered bool) (*os.File, error) {
 	lastQuestion := ""
 	lastBlock := ""
 	for {
@@ -215,7 +244,7 @@ func waitForRecoveredTaskCheckout(ctx context.Context, client *gatewayclient.Cli
 				reserved = nil
 			}
 		} else {
-			lease, err = provisionTaskCheckout(ctx, client, &attempt, project, task, reserved, ownedFollowUp)
+			lease, err = ops.provisionTaskCheckout(ctx, client, &attempt, project, task, reserved, ownedFollowUp)
 		}
 		if err == nil {
 			if task.CheckoutBlock != nil || checkoutQuestion {
@@ -268,15 +297,15 @@ func waitForRecoveredTaskCheckout(ctx context.Context, client *gatewayclient.Cli
 	}
 }
 
-func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, project *storage.ProjectOverview, task *storage.Task, reserved *os.File, ownedFollowUp bool) (*os.File, error) {
-	checkout, err := projectid.ResolveCheckout(ctx, run.Directory)
+func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, run *storage.WorkerRun, project *storage.ProjectOverview, task *storage.Task, reserved *os.File, ownedFollowUp bool) (*os.File, error) {
+	checkout, err := ops.resolveCheckout(ctx, run.Directory)
 	if err != nil {
 		return nil, err
 	}
 	if err := projectid.ValidateBinding(project.Kind, project.CanonicalRemote, checkout); err != nil {
 		return nil, err
 	}
-	repository := worktrees.New(checkout.Directory)
+	repository := ops.openRepository(checkout.Directory)
 	// Explicit push URLs must point at the same repository as fetch URLs.
 	if err := repository.ValidatePushRepository(ctx, checkout.Upstream); err != nil {
 		return nil, err
@@ -290,7 +319,7 @@ func provisionTaskCheckout(ctx context.Context, client *gatewayclient.Client, ru
 		return nil, err
 	}
 	settings := config.Get()
-	large, err := observeCheckoutSize(ctx, client, project, checkout, run.Owner)
+	large, err := ops.observeCheckoutSize(ctx, client, project, checkout, run.Owner)
 	if err != nil {
 		return nil, err
 	}

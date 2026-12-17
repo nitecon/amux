@@ -38,18 +38,21 @@ type EventObserver func(storage.WorkerRun, string, conversation.Event)
 type Maintenance func(context.Context, storage.WorkerRun) error
 
 type Config struct {
-	Observe           EventObserver
-	Maintenance       Maintenance
-	Store             *storage.Store
-	Client            *gatewayclient.Client
-	RunID             string
-	Open              Open
-	followUp          bool
-	followUpDeadline  <-chan time.Time
-	takeover          func(context.Context, *storage.WorkerRun, agent.Origin) (*storage.WorkerRun, error)
-	checkoutReserved  *os.File
-	handoffCheckout   *handoffCheckoutReader
-	AdvertisePresence bool
+	Observe                 EventObserver
+	Maintenance             Maintenance
+	Store                   *storage.Store
+	Client                  *gatewayclient.Client
+	RunID                   string
+	Open                    Open
+	followUp                bool
+	followUpDeadline        <-chan time.Time
+	takeover                func(context.Context, *storage.WorkerRun, agent.Origin) (*storage.WorkerRun, error)
+	checkoutReserved        *os.File
+	taskCheckouts           taskCheckoutOps
+	promptCheckout          tools.CheckoutTools
+	resolvePresenceCheckout presenceCheckoutResolver
+	handoffCheckout         *handoffCheckoutReader
+	AdvertisePresence       bool
 }
 
 // OpenNative selects the provider persisted with the worker run. Keeping this
@@ -300,7 +303,9 @@ func Run(parent context.Context, config Config) (runErr error) {
 		if reportErr != nil {
 			return reportErr
 		}
-		if reportErr = retry(parent, func() error { return sendRunPresence(parent, config.Client, current, report, hostname) }); reportErr != nil {
+		if reportErr = retry(parent, func() error {
+			return sendRunPresence(parent, config.Client, current, report, hostname, config.resolvePresenceCheckout)
+		}); reportErr != nil {
 			return reportErr
 		}
 	}
@@ -349,7 +354,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 	if err := recordLifecycle(ctx, config, phase, "worker_starting", nil); err != nil {
 		return err
 	}
-	checkoutLease, err = taskCheckoutRecovered(ctx, config.Client, r, config.checkoutReserved, config.followUp, recoveredRestart)
+	checkoutLease, err = config.taskCheckouts.taskCheckoutRecovered(ctx, config.Client, r, config.checkoutReserved, config.followUp, recoveredRestart)
 	if err != nil {
 		if parent.Err() != nil {
 			return nil
@@ -524,7 +529,9 @@ func Run(parent context.Context, config Config) (runErr error) {
 				if err != nil {
 					return err
 				}
-				err = retry(ctx, func() error { return sendRunPresence(ctx, config.Client, current, report, hostname) })
+				err = retry(ctx, func() error {
+					return sendRunPresence(ctx, config.Client, current, report, hostname, config.resolvePresenceCheckout)
+				})
 				if err != nil {
 					if ctx.Err() != nil {
 						return nil
@@ -648,7 +655,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 					if err == nil {
 						binding := promptBinding(current)
 						binding.Directory = r.Directory
-						promptContext = tools.BuildPromptContext(turnCtx, config.Client, binding, text, promptState)
+						promptContext = config.promptCheckout.BuildPromptContext(turnCtx, config.Client, binding, text, promptState)
 						err = sink(turnCtx, conversation.Event{Kind: "user_message", SessionID: current.NativeSessionID, MessageID: id, Text: text, Data: promptContext.Receipt})
 						if err == nil {
 							promptState.Accept(promptContext.Receipt)

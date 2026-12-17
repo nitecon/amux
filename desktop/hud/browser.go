@@ -128,6 +128,7 @@ type Browser struct {
 	localCheckouts                                      []projectid.LocalCheckout
 	discoverLocalCheckouts                              func(context.Context, string) []projectid.LocalCheckout
 	navigationRefreshWindow                             time.Duration
+	navigationRetryDelay                                time.Duration
 	checkoutScan                                        uint64
 	projectsDirectoryEntry                              *widget.Entry
 	localCheckoutSummary                                *widget.Label
@@ -298,6 +299,7 @@ func NewBrowser(config BrowserConfig) (*Browser, error) {
 	b.worktreeStatus = newWorktreeStatusView(func() { b.refreshWorktreeStatus() })
 	b.discoverLocalCheckouts = projectid.DiscoverLocalCheckouts
 	b.navigationRefreshWindow = time.Second
+	b.navigationRetryDelay = 250 * time.Millisecond
 	if b.dispatch == nil {
 		b.dispatch = fyne.Do
 	}
@@ -976,7 +978,7 @@ func (b *Browser) Start(parent context.Context) {
 	go func() {
 		defer b.wg.Done()
 		defer close(b.navigationInvalidations)
-		backoff := 250 * time.Millisecond
+		backoff := b.navigationRetryDelay
 		polling := false
 		invalidate := func() {
 			select {
@@ -989,7 +991,7 @@ func (b *Browser) Start(parent context.Context) {
 			err := b.client.WatchNavigation(ctx, func() error {
 				if !ready {
 					ready = true
-					backoff = 250 * time.Millisecond
+					backoff = b.navigationRetryDelay
 					b.dispatch(func() { b.setGatewayReconnecting(false) })
 				}
 				invalidate()
