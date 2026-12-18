@@ -117,7 +117,7 @@ Use this procedure when retaining legacy history or restoring Release A.
    terminal result, verify it without replay. If a row is missing, fenced, or
    has a different terminal outcome, retain the pending journal and stop.
 4. If Release B already has newer history, use a copy of its latest stopped
-   database as the import candidate. Do not restore the Release A database
+   database as the recovery copy. Do not restore the Release A database
    over it. In one transaction, reconcile only the exact legacy command row
    from the verified receipt, conditional on the original project,
    conversation, command, owner, target instance, and observed `claimed`
@@ -125,13 +125,10 @@ Use this procedure when retaining legacy history or restoring Release A.
    timestamp. Keep the legacy command-change trigger enabled.
    Require exactly one updated row, or an already verified identical terminal
    row. Stop on conflicts and verify Release B tables are unchanged.
-5. Acknowledge the matching result in the copied journal only after the import
-   candidate holds the verified terminal state. Acknowledge in outbox order,
+5. Acknowledge the matching result in the copied journal only after the recovery
+   copy holds the verified terminal state. Acknowledge in outbox order,
    advance that run’s outbox cursor to the result sequence, and leave its event
    cursor unchanged. Keep the original journal and gateway receipt separately.
-   Run the published importer in dry-run mode with the recovered journal and
-   the full inventory. The importer preserves queued or claimed legacy
-   commands as transcript events; it does not import terminal command rows.
 
 ### Release A task worktrees
 
