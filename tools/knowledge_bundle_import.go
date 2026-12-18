@@ -1,9 +1,12 @@
 package tools
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -181,4 +184,33 @@ func conventionalImportOrigin(checkout string) (string, error) {
 		return "", err
 	}
 	return origin, nil
+}
+
+// checkKnowledgeGitIgnore checks literal checkout-relative paths using the
+// caller's read-only git command and its intended environment.
+func checkKnowledgeGitIgnore(ctx context.Context, command *exec.Cmd, paths []string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	var input bytes.Buffer
+	for _, path := range paths {
+		input.WriteString(path)
+		input.WriteByte(0)
+	}
+	command.Stdin = &input
+	if err := command.Run(); err == nil {
+		return errors.New("a knowledge import file is Git-ignored")
+	} else {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return fmt.Errorf("check knowledge file ignore: %w", err)
+		}
+	}
+	return nil
 }

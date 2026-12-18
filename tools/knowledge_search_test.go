@@ -85,7 +85,7 @@ func TestKnowledgeAllSearchIndexesCheckoutOnce(t *testing.T) {
 
 func TestKnowledgeSearchUsesImportedCurrentSegmentsForAnyNamespace(t *testing.T) {
 	root, git := newFixtureImportCheckout(t)
-	path := knowledgeSourceFixture(t, 2, false)
+	path := knowledgeSourceFixture(t)
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -97,14 +97,12 @@ func TestKnowledgeSearchUsesImportedCurrentSegmentsForAnyNamespace(t *testing.T)
 	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	source, err := ReadKnowledgeSource(t.Context(), path)
+	source, err := readImportedKnowledgeFixture(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := KnowledgeGitImport{SourceNamespace: "fixture", SourceProject: "project", DestinationProject: "local", Checkout: root, Directory: ".hidden/import"}
-	if err = importKnowledgeGit(t.Context(), source, opts, git); err != nil {
-		t.Fatal(err)
-	}
+	opts := importedKnowledgeFixtureOptions{SourceNamespace: "fixture", SourceProject: "project", DestinationProject: "local", Checkout: root, Directory: ".hidden/import"}
+	writeImportedKnowledgeFixture(t, source, opts, git)
 	snapshot, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), &localReferenceGateway{}, "local", root, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -173,17 +171,15 @@ func TestKnowledgeSearchImportedActorReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := run("search", "archiveneedle", "--type", "knowledge", "--namespace", "actor")
-	source, err := ReadKnowledgeSource(t.Context(), dbpath)
+	source, err := readImportedKnowledgeFixture(t.Context(), dbpath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Importer requires a clean fixture checkout and uses only fixture-local Git identity.
 	importGitCommand(t, root, "config", "user.name", "Fixture")
 	importGitCommand(t, root, "config", "user.email", "fixture@example.invalid")
-	opts := KnowledgeGitImport{SourceNamespace: "fixture", SourceProject: "github.com/example/demo", DestinationProject: "demo", Checkout: root, Directory: ".hidden/import"}
-	if err = ImportKnowledgeGit(t.Context(), source, opts); err != nil {
-		t.Fatal(err)
-	}
+	opts := importedKnowledgeFixtureOptions{SourceNamespace: "fixture", SourceProject: "github.com/example/demo", DestinationProject: "demo", Checkout: root, Directory: ".hidden/import"}
+	writeImportedKnowledgeFixture(t, source, opts, nil)
 	snapshot, err := LoadKnowledgeSnapshot(t.Context(), &graphTestGateway{}, "demo", root, nil)
 	if err != nil {
 		t.Fatal(err)

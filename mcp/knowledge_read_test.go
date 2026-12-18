@@ -2,16 +2,15 @@ package mcp
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/tools"
 )
 
 func TestNativeKnowledgeReadSelectedCheckouts(t *testing.T) {
@@ -28,49 +27,17 @@ func TestNativeKnowledgeReadSelectedCheckouts(t *testing.T) {
 
 func TestNativeKnowledgeReadSelectedGitWorktrees(t *testing.T) {
 	if os.Getenv("AMUX_INTEGRATION") != "1" {
-		t.Skip("requires a real Git import and stdio sessions")
+		t.Skip("requires Git and stdio sessions")
 	}
-	ctx := t.Context()
 	main, _ := symbolMCPWorktrees(t)
-	sourcePath := filepath.Join(t.TempDir(), "source.sqlite")
-	db, err := sql.Open("sqlite", sourcePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`CREATE TABLE schema_migrations(version INTEGER,applied_at INTEGER);
-CREATE TABLE resources(id INTEGER,project_id TEXT,namespace TEXT,external_id TEXT,canonical_uri TEXT,kind TEXT,title TEXT,description TEXT,origin_kind TEXT,origin_id TEXT,authority TEXT,status TEXT,stale_after TEXT,current_version_id INTEGER,created_at INTEGER,updated_at INTEGER,metadata_json TEXT);
-CREATE TABLE resource_versions(id INTEGER,resource_id INTEGER,revision TEXT,source_format TEXT,media_type TEXT,body,raw_metadata TEXT,content_hash TEXT,generated_by TEXT,generated_at TEXT,indexed_at INTEGER);
-CREATE TABLE content_segments(id INTEGER,resource_version_id INTEGER,ordinal INTEGER,title TEXT,heading_path TEXT,text TEXT,start_line INTEGER,end_line INTEGER,start_byte INTEGER,end_byte INTEGER,token_count INTEGER,content_hash TEXT,metadata_json TEXT);
-CREATE TABLE edges(id INTEGER,src_resource_id INTEGER,dst_resource_id INTEGER,dst_ref TEXT,relation TEXT,confidence TEXT,extractor TEXT,source_resource_id INTEGER,source_version_id INTEGER,start_line INTEGER,end_line INTEGER,start_byte INTEGER,end_byte INTEGER,content_hash TEXT,metadata_json TEXT);
-CREATE TABLE tags(resource_id INTEGER,tag TEXT); CREATE TABLE provenance(id INTEGER,resource_version_id INTEGER,source_resource_id INTEGER,source_ref TEXT,author TEXT,usage_count INTEGER,last_modified TEXT,metadata_json TEXT);
-CREATE TABLE verifications(id INTEGER,resource_version_id INTEGER,actor_resource_id INTEGER,verified_at TEXT,verification_kind TEXT,metadata_json TEXT);
-CREATE TABLE resource_aliases(id INTEGER,project_id INTEGER,resource_id INTEGER,alias_uri TEXT,reason TEXT); CREATE TABLE resource_access(resource_id INTEGER,tool TEXT,access_count INTEGER,first_access INTEGER,last_access INTEGER);
-INSERT INTO schema_migrations VALUES(1,1),(2,2); PRAGMA user_version=2;
-INSERT INTO resources(id,project_id,namespace,external_id,canonical_uri,kind,title,origin_kind,origin_id,authority,status,current_version_id) VALUES(1,'source','okf','observed','okf://source/observed','Service','Observed fixture','local-derived','okf-observe','derived','stable',11);
-INSERT INTO resource_versions(id,resource_id,revision,source_format,body,raw_metadata,content_hash,indexed_at) VALUES(11,1,'1','markdown','# Observed fixture
-
-## Details
-Imported content.
-','type: Service
-title: Observed fixture
-','hash',1);
-INSERT INTO edges(id,src_resource_id,dst_ref,relation,confidence,source_resource_id,source_version_id) VALUES(2,1,'external:fixture','uses','extracted',1,11);`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	source, err := tools.ReadKnowledgeSource(ctx, sourcePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = tools.ImportKnowledgeGit(ctx, source, tools.KnowledgeGitImport{SourceNamespace: "fixture", SourceProject: "source", DestinationProject: "demo", Checkout: main, Directory: "knowledge/import"}); err != nil {
-		t.Fatal(err)
+	stageImportedKnowledge(t, main, nil)
+	cmd := exec.Command("git", "-C", main, "add", "--", "knowledge/import")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("stage knowledge: %s (%v)", output, err)
 	}
 	api := checkoutTestGateway(t)
 	home, bundles := t.TempDir(), t.TempDir()
-	if err = config.SaveClient(filepath.Join(home, ".amux/config.yaml"), config.Client{GatewayEndpoint: api.Endpoint(), APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
+	if err := config.SaveClient(filepath.Join(home, ".amux/config.yaml"), config.Client{GatewayEndpoint: api.Endpoint(), APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
 		t.Fatal(err)
 	}
 	session, sessionCtx := connectCodeSymbolMCP(t, home, bundles, main, true)
@@ -80,7 +47,7 @@ INSERT INTO edges(id,src_resource_id,dst_ref,relation,confidence,source_resource
 		t.Fatal(err)
 	}
 	if got := codeSymbolText(t, result); result.IsError || !strings.Contains(got, "Imported content.") {
-		t.Fatalf("read committed knowledge: error=%v, content=%q", result.IsError, got)
+		t.Fatalf("read staged knowledge: error=%v, content=%q", result.IsError, got)
 	}
 }
 
@@ -156,7 +123,9 @@ func stageImportedKnowledge(t *testing.T, checkout string, repository *checkoutT
 		if err := os.WriteFile(name, data, 0600); err != nil {
 			t.Fatal(err)
 		}
-		repository.staged[path] = data
+		if repository != nil {
+			repository.staged[path] = data
+		}
 	}
 }
 

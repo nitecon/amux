@@ -10,75 +10,67 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
-type bundledArgKind uint8
-
-const (
-	bundledPositional bundledArgKind = iota
-	bundledWords
-	bundledOption
-)
-
 type bundledArg struct {
-	Name, Description, Flag string
-	Required                bool
-	Kind                    bundledArgKind
-	JSONTypes               []string
+	Name, Description string
+	Required          bool
+
+	JSONTypes []string
 }
 
 type bundledToolSpec struct {
-	Name, Description, Binary string
-	Command                   []string
-	Args                      []bundledArg
+	Name, Description string
+
+	Args []bundledArg
 }
 
 var bundledToolCatalog = []bundledToolSpec{
 	{
-		Name: "memory_search", Description: "Search stored memories (project and global) by meaning and keywords.", Binary: "memory", Command: []string{"search"},
-		Args: append(memoryRetrievalArgs("query", "Search query", 10), bundledArg{Name: "scope", Description: "project (default) or global", Flag: "--scope", Kind: bundledOption}),
+		Name: "memory_search", Description: "Search stored memories (project and global) by meaning and keywords.",
+		Args: append(memoryRetrievalArgs("query", "Search query", 10), bundledArg{Name: "scope", Description: "project (default) or global"}),
 	},
 	{
-		Name: "memory_store", Description: "Store a fresh durable memory for this project, or globally with scope global. The complete structured document is limited to 1 MiB.", Binary: "memory", Command: []string{"store"},
-		Args: []bundledArg{{Name: "content", Description: "Memory content", Required: true}, {Name: "memory_type", Description: "user, feedback, project or reference (default user)", Flag: "--memory-type", Kind: bundledOption}, {Name: "tags", Description: "Comma-separated tags", Flag: "--tags", Kind: bundledOption}, {Name: "scope", Description: "project (default) or global", Flag: "--scope", Kind: bundledOption}, {Name: "agent", Description: "Descriptive source agent", Flag: "--agent", Kind: bundledOption, JSONTypes: []string{"string", "null"}}, {Name: "source_file", Description: "Descriptive source file path", Flag: "--source-file", Kind: bundledOption, JSONTypes: []string{"string", "null"}}},
+		Name: "memory_store", Description: "Store a fresh durable memory for this project, or globally with scope global. The complete structured document is limited to 1 MiB.",
+		Args: []bundledArg{{Name: "content", Description: "Memory content", Required: true}, {Name: "memory_type", Description: "user, feedback, project or reference (default user)"}, {Name: "tags", Description: "Comma-separated tags"}, {Name: "scope", Description: "project (default) or global"}, {Name: "agent", Description: "Descriptive source agent", JSONTypes: []string{"string", "null"}}, {Name: "source_file", Description: "Descriptive source file path", JSONTypes: []string{"string", "null"}}},
 	},
 	{
-		Name: "memory_get", Description: "Fetch the full content of memories by ID.", Binary: "memory", Command: []string{"get"},
-		Args: []bundledArg{{Name: "ids", Description: "Space-separated memory IDs or ID prefixes", Required: true, Kind: bundledWords}, {Name: "scope", Description: "Optional project or global scope", Flag: "--scope", Kind: bundledOption}},
+		Name: "memory_get", Description: "Fetch the full content of memories by ID.",
+		Args: []bundledArg{{Name: "ids", Description: "Space-separated memory IDs or ID prefixes", Required: true}, {Name: "scope", Description: "Optional project or global scope"}},
 	},
 	{
-		Name: "memory_update", Description: "Update an existing durable memory by ID after inspecting it; give at least one of content, memory_type or tags, and omitted fields stay unchanged.", Binary: "memory", Command: []string{"update"},
-		Args: []bundledArg{{Name: "id", Description: "Existing memory ID or ID prefix", Required: true}, {Name: "content", Description: "Optional replacement memory content", Flag: "--content", Kind: bundledOption}, {Name: "memory_type", Description: "Optional replacement memory type", Flag: "--memory-type", Kind: bundledOption}, {Name: "tags", Description: "Optional replacement comma-separated tags; an empty string clears them", Flag: "--tags", Kind: bundledOption}, {Name: "scope", Description: "Optional project or global scope", Flag: "--scope", Kind: bundledOption}},
+		Name: "memory_update", Description: "Update an existing durable memory by ID after inspecting it; give at least one of content, memory_type or tags, and omitted fields stay unchanged.",
+		Args: []bundledArg{{Name: "id", Description: "Existing memory ID or ID prefix", Required: true}, {Name: "content", Description: "Optional replacement memory content"}, {Name: "memory_type", Description: "Optional replacement memory type"}, {Name: "tags", Description: "Optional replacement comma-separated tags; an empty string clears them"}, {Name: "scope", Description: "Optional project or global scope"}},
 	},
 	{
-		Name: "code_read", Description: "Read a file, optionally limited to a line range.", Binary: "agent-tools", Command: []string{"read"},
-		Args: []bundledArg{{Name: "file", Description: "File path", Required: true}, {Name: "lines", Description: "Line or range: N, START:END, START:, :END", Flag: "--lines", Kind: bundledOption}},
+		Name: "code_read", Description: "Read a file, optionally limited to a line range.",
+		Args: []bundledArg{{Name: "file", Description: "File path", Required: true}, {Name: "lines", Description: "Line or range: N, START:END, START:, :END"}},
 	},
 	{
-		Name: "code_symbols", Description: "List the symbols in a file.", Binary: "agent-tools", Command: []string{"symbols"},
+		Name: "code_symbols", Description: "List the symbols in a file.",
 		Args: []bundledArg{{Name: "file", Description: "File path", Required: true}},
 	},
 	{
-		Name: "code_symbol", Description: "Extract a symbol's source by name. In a gateway-bound session, omit file to search the selected checkout; in local MCP, provide file.", Binary: "agent-tools", Command: []string{"symbol"},
-		Args: []bundledArg{{Name: "name", Description: "Symbol name", Required: true}, {Name: "file", Description: "Optional file to search directly; required in local MCP without a gateway-bound checkout", Flag: "--file", Kind: bundledOption}},
+		Name: "code_symbol", Description: "Extract a symbol's source by name. In a gateway-bound session, omit file to search the selected checkout; in local MCP, provide file.",
+		Args: []bundledArg{{Name: "name", Description: "Symbol name", Required: true}, {Name: "file", Description: "Optional file to search directly; required in local MCP without a gateway-bound checkout"}},
 	},
 	{
-		Name: "code_search", Description: "Search the project index for symbols, files or knowledge concepts.", Binary: "agent-tools", Command: []string{"search"},
-		Args: []bundledArg{{Name: "query", Description: "Search query", Required: true}, {Name: "type", Description: "symbol (default), file, knowledge or all", Flag: "--type", Kind: bundledOption}, {Name: "limit", Description: "Maximum results (default 20)", Flag: "--limit", Kind: bundledOption}},
+		Name: "code_search", Description: "Search the project index for symbols, files or knowledge concepts.",
+		Args: []bundledArg{{Name: "query", Description: "Search query", Required: true}, {Name: "type", Description: "symbol (default), file, knowledge or all"}, {Name: "limit", Description: "Maximum results (default 20)"}},
 	},
 	{
-		Name: "doc_outline", Description: "Show a Markdown file's heading outline.", Binary: "agent-tools", Command: []string{"doc", "outline"},
+		Name: "doc_outline", Description: "Show a Markdown file's heading outline.",
 		Args: []bundledArg{{Name: "file", Description: "Markdown file", Required: true}},
 	},
 	{
-		Name: "doc_section", Description: "Return one section of a Markdown file by heading text.", Binary: "agent-tools", Command: []string{"doc", "section"},
+		Name: "doc_section", Description: "Return one section of a Markdown file by heading text.",
 		Args: []bundledArg{{Name: "file", Description: "Markdown file", Required: true}, {Name: "section", Description: "Heading text", Required: true}},
 	},
 	{
-		Name: "knowledge_get", Description: "Show a knowledge-graph concept as a compact card.", Binary: "agent-tools", Command: []string{"get"},
+		Name: "knowledge_get", Description: "Show a knowledge-graph concept as a compact card.",
 		Args: []bundledArg{{Name: "resource", Description: "Resource URI, title or identifier", Required: true}},
 	},
 	{
-		Name: "knowledge_graph", Description: "Traverse the project knowledge graph from a resource.", Binary: "agent-tools", Command: []string{"graph"},
-		Args: []bundledArg{{Name: "resource", Description: "Resource URI, title or symbol", Required: true}, {Name: "relation", Description: "Relationship to follow: calls, imports, inherits, implements, ...", Flag: "--relation", Kind: bundledOption, JSONTypes: []string{"string", "null"}}, {Name: "depth", Description: "Maximum depth (default 1)", Flag: "--depth", Kind: bundledOption, JSONTypes: []string{"string", "integer", "null"}}, {Name: "direction", Description: "in, out or both (default both)", Flag: "--direction", Kind: bundledOption, JSONTypes: []string{"string", "null"}}, {Name: "limit", Description: "Maximum edges (default 20)", Flag: "--limit", Kind: bundledOption, JSONTypes: []string{"string", "integer", "null"}}},
+		Name: "knowledge_graph", Description: "Traverse the project knowledge graph from a resource.",
+		Args: []bundledArg{{Name: "resource", Description: "Resource URI, title or symbol", Required: true}, {Name: "relation", Description: "Relationship to follow: calls, imports, inherits, implements, ...", JSONTypes: []string{"string", "null"}}, {Name: "depth", Description: "Maximum depth (default 1)", JSONTypes: []string{"string", "integer", "null"}}, {Name: "direction", Description: "in, out or both (default both)", JSONTypes: []string{"string", "null"}}, {Name: "limit", Description: "Maximum edges (default 20)", JSONTypes: []string{"string", "integer", "null"}}},
 	},
 }
 

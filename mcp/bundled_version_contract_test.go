@@ -19,91 +19,53 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// This opt-in check uses the checksum-verified release artifacts fetched by
-// amux-release tools. Ordinary test runs do not execute installed tools.
+type pinnedToolCommand struct {
+	binary  string
+	command []string
+	flags   []string
+}
+
+var pinnedToolCommands = map[string]pinnedToolCommand{
+	"memory_search":   {"memory", []string{"search"}, []string{"--limit", "--only", "--no-project-boost", "--graph-depth", "--concept-type", "--tag"}},
+	"memory_store":    {"memory", []string{"store"}, []string{"--memory-type", "--tags", "--scope", "--agent", "--source-file"}},
+	"memory_get":      {"memory", []string{"get"}, nil},
+	"memory_update":   {"memory", []string{"update"}, []string{"--content", "--memory-type", "--tags"}},
+	"memory_context":  {"memory", []string{"context"}, []string{"--limit", "--only", "--no-project-boost"}},
+	"code_read":       {"agent-tools", []string{"read"}, []string{"--lines"}},
+	"code_symbols":    {"agent-tools", []string{"symbols"}, nil},
+	"code_symbol":     {"agent-tools", []string{"symbol"}, []string{"--file"}},
+	"code_search":     {"agent-tools", []string{"search"}, []string{"--type", "--limit"}},
+	"doc_outline":     {"agent-tools", []string{"doc", "outline"}, nil},
+	"doc_section":     {"agent-tools", []string{"doc", "section"}, nil},
+	"knowledge_get":   {"agent-tools", []string{"get"}, nil},
+	"knowledge_graph": {"agent-tools", []string{"graph"}, []string{"--relation", "--depth", "--direction", "--limit"}},
+}
+
+// This opt-in check uses the checksum-verified release artifacts fetched by amux-release tools.
 func TestPinnedBundledToolCommandsAndOptionsExist(t *testing.T) {
 	directory := pinnedBundleContractDirectory(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	home := t.TempDir()
-	for _, tool := range bundledToolCatalog {
-		t.Run(tool.Name, func(t *testing.T) {
-			binary := bundledToolFileName(tool.Binary)
-			command := exec.CommandContext(ctx, filepath.Join(directory, binary), append(append([]string(nil), tool.Command...), "--help")...)
+	for name, tool := range pinnedToolCommands {
+		t.Run(name, func(t *testing.T) {
+			binary := bundledToolFileName(tool.binary)
+			command := exec.CommandContext(ctx, filepath.Join(directory, binary), append(append([]string(nil), tool.command...), "--help")...)
 			command.Dir = home
 			command.Env = pinnedBundleContractEnvironment(home)
 			output, err := command.CombinedOutput()
 			if err != nil {
-				t.Fatalf("pinned %s %v --help failed: %v: %s", binary, tool.Command, err, output)
+				t.Fatalf("pinned %s %v --help failed: %v: %s", binary, tool.command, err, output)
 			}
 			words := strings.FieldsFunc(string(output), func(r rune) bool {
 				return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t'
 			})
-			for _, argument := range tool.Args {
-				if argument.Kind != bundledOption {
-					continue
-				}
-				// Explicit scope on these native adapters is an Amux extension;
-				// the pinned helper's search/get/update CLI has no --scope.
-				if argument.Name == "scope" && (tool.Name == "memory_search" || tool.Name == "memory_get" || tool.Name == "memory_update") {
-					continue
-				}
-				found := false
-				for _, word := range words {
-					if word == argument.Flag {
-						found = true
-						break
-					}
-				}
-				if !found {
-					t.Errorf("pinned %s %v help omits %s", binary, tool.Command, argument.Flag)
+			for _, flag := range tool.flags {
+				if !slices.Contains(words, flag) {
+					t.Errorf("pinned %s %v help omits %s", binary, tool.command, flag)
 				}
 			}
 		})
-	}
-}
-
-func TestPinnedMemoryContextOptionsExist(t *testing.T) {
-	directory := pinnedBundleContractDirectory(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	home := t.TempDir()
-	var spec bundledToolSpec
-	for _, candidate := range memoryExtraSpecs {
-		if candidate.Name == "memory_context" {
-			spec = candidate
-			break
-		}
-	}
-	if spec.Binary == "" || len(spec.Command) == 0 {
-		t.Fatal("memory_context has no pinned command contract")
-	}
-	command := exec.CommandContext(ctx, filepath.Join(directory, bundledToolFileName(spec.Binary)), append(append([]string(nil), spec.Command...), "--help")...)
-	command.Dir = home
-	command.Env = pinnedBundleContractEnvironment(home)
-	output, err := command.CombinedOutput()
-	if err != nil {
-		t.Fatalf("pinned memory context help: %v: %s", err, output)
-	}
-	words := strings.FieldsFunc(string(output), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t' })
-	for _, name := range []string{"limit", "only", "no_project_boost"} {
-		var flag string
-		for _, arg := range spec.Args {
-			if arg.Name == name {
-				flag = arg.Flag
-				break
-			}
-		}
-		if flag == "" {
-			t.Fatalf("memory_context missing source option mapping for %s", name)
-		}
-		found := false
-		for _, word := range words {
-			found = found || word == flag
-		}
-		if !found {
-			t.Errorf("pinned memory context help omits %s", flag)
-		}
 	}
 }
 

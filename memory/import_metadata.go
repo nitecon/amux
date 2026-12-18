@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
+	"time"
 )
 
 // validateImportMetadata checks source columns when supplied. Unknown fields
@@ -86,4 +88,40 @@ func validateImportMetadata(item ImportCurrentItem, snapshot *LegacySnapshot, no
 		}
 	}
 	return nil
+}
+
+func equalImportTags(a, b []string) bool {
+	a = cleanGatewayMemoryTags(a)
+	b = cleanGatewayMemoryTags(b)
+	sort.Strings(a)
+	sort.Strings(b)
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func legacyImportTime(fields map[string]any, key string) (*int64, error) {
+	value, exists := fields[key]
+	if !exists {
+		return nil, fmt.Errorf("missing %s", key)
+	}
+	if value == nil {
+		return nil, nil
+	}
+	text, ok := value.(string)
+	if !ok {
+		return nil, fmt.Errorf("invalid %s", key)
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, text)
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s", key)
+	}
+	valueMs := parsed.UnixMilli()
+	return &valueMs, nil
 }

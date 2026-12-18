@@ -42,7 +42,7 @@ func TestKnowledgeSnapshotAuthoredResourceIndexValidation(t *testing.T) {
 
 func TestKnowledgeSnapshotComposesFreshCheckout(t *testing.T) {
 	root, git := newFixtureImportCheckout(t)
-	dbpath := knowledgeSourceFixture(t, 2, false)
+	dbpath := knowledgeSourceFixture(t)
 	db, err := sql.Open("sqlite", dbpath)
 	if err != nil {
 		t.Fatal(err)
@@ -70,14 +70,12 @@ func TestKnowledgeSnapshotComposesFreshCheckout(t *testing.T) {
 	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	source, err := ReadKnowledgeSource(t.Context(), dbpath)
+	source, err := readImportedKnowledgeFixture(t.Context(), dbpath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := KnowledgeGitImport{SourceNamespace: "legacy", SourceProject: "project", DestinationProject: "local", Checkout: root, Directory: ".hidden/import"}
-	if err = importKnowledgeGit(t.Context(), source, opts, git); err != nil {
-		t.Fatal(err)
-	}
+	opts := importedKnowledgeFixtureOptions{SourceNamespace: "legacy", SourceProject: "project", DestinationProject: "local", Checkout: root, Directory: ".hidden/import"}
+	writeImportedKnowledgeFixture(t, source, opts, git)
 	writeFixture(t, root, ".agents/knowledge/service.md", "---\ntype: Service\ntitle: Authored service\nx-large: 9007199254740993\nverified:\n  human: reviewer\n---\n# Authored service\n")
 	writeFixture(t, root, "manual.md", "# Original manual\n[other](other.md) [section](#part) [email](mailto:a@example.test) [web](https://example.test) [strange](httpx:value) [empty]()\n")
 	writeFixture(t, root, "other.md", "# Other manual\n")
@@ -254,9 +252,7 @@ func TestKnowledgeSnapshotComposesFreshCheckout(t *testing.T) {
 	}
 	git.commitStaged()
 	opts.Directory = ".hidden/second"
-	if err := importKnowledgeGit(t.Context(), source, opts, git); err != nil {
-		t.Fatal(err)
-	}
+	writeImportedKnowledgeFixture(t, source, opts, git)
 	if _, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), gateway, "local", root, nil); err == nil || !strings.Contains(err.Error(), "duplicate") {
 		t.Fatalf("duplicate URI import: %v", err)
 	}

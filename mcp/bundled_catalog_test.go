@@ -19,12 +19,12 @@ func TestBundledCatalogHasExactUniqueSourceTools(t *testing.T) {
 			t.Fatalf("duplicate tool %q", spec.Name)
 		}
 		seen[spec.Name] = true
-		if spec.Binary == "memory" {
+		if pinnedToolCommands[spec.Name].binary == "memory" {
 			delete(wantMemory, spec.Name)
-		} else if spec.Binary == "agent-tools" {
+		} else if pinnedToolCommands[spec.Name].binary == "agent-tools" {
 			delete(wantAgentTools, spec.Name)
 		} else {
-			t.Errorf("%s has unexpected binary %q", spec.Name, spec.Binary)
+			t.Errorf("%s has unexpected binary %q", spec.Name, pinnedToolCommands[spec.Name].binary)
 		}
 		tool := bundledToolDefinition(spec)
 		var schema struct {

@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -757,25 +757,9 @@ func TestToolsKnowledgeImportedAndAuthoredCLI(t *testing.T) {
 	}
 	uri := "okf://source-project/guide"
 	if integration {
-		path := toolsLegacyExportFixture(t, filepath.Join(root, "source.sqlite"))
-		db, err := sql.Open("sqlite", path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = db.Exec(`UPDATE resources SET external_id='source-id',title='Imported service',kind='Service',origin_id='bundle' WHERE id=1; INSERT INTO edges(id,src_resource_id,dst_ref,relation,confidence,extractor,source_resource_id,source_version_id,content_hash) VALUES(21,1,'https://example.invalid/opaque','cites','extracted','okf/0.2',1,102,'edge-hash')`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = db.Close(); err != nil {
-			t.Fatal(err)
-		}
-		source, err := tools.ReadKnowledgeSource(t.Context(), path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = tools.ImportKnowledgeGit(t.Context(), source, tools.KnowledgeGitImport{SourceNamespace: "agent-tools", SourceProject: "source-project", DestinationProject: "target", Checkout: repo, Directory: "knowledge/import"}); err != nil {
-			t.Fatal(err)
-		}
+		writeToolsKnowledgeImportFixture(t, repo)
+		toolsFixtureGit(t, repo, "add", "--", "knowledge/import")
+		toolsFixtureGit(t, repo, "commit", "-qm", "Imported knowledge fixture")
 
 		out, err := run("--project", "target", "--import-directory", "knowledge/import", "get", uri)
 		if err != nil || !strings.Contains(out, "uri: "+uri) || !strings.Contains(out, "current private body") {
@@ -2496,42 +2480,40 @@ func TestReferenceTextUsageNormalizationIsLimitedToUsageLine(t *testing.T) {
 	}
 }
 
-func toolsLegacyExportFixture(t *testing.T, path string) string {
+func writeToolsKnowledgeImportFixture(t *testing.T, checkout string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
+	root := filepath.Join(checkout, "knowledge", "import")
+	if err := os.MkdirAll(filepath.Join(root, "resources", "1"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	schema := `
-CREATE TABLE schema_migrations(version INTEGER,applied_at INTEGER);
-CREATE TABLE resources(id INTEGER,project_id TEXT,namespace TEXT,external_id TEXT,canonical_uri TEXT,kind TEXT,title TEXT,description TEXT,origin_kind TEXT,origin_id TEXT,authority TEXT,status TEXT,stale_after TEXT,current_version_id INTEGER,created_at INTEGER,updated_at INTEGER,metadata_json TEXT);
-CREATE TABLE resource_versions(id INTEGER,resource_id INTEGER,revision TEXT,source_format TEXT,media_type TEXT,body,raw_metadata TEXT,content_hash TEXT,generated_by TEXT,generated_at TEXT,indexed_at INTEGER);
-CREATE TABLE content_segments(id INTEGER,resource_version_id INTEGER,ordinal INTEGER,title TEXT,heading_path TEXT,text TEXT,start_line INTEGER,end_line INTEGER,start_byte INTEGER,end_byte INTEGER,token_count INTEGER,content_hash TEXT,metadata_json TEXT);
-CREATE TABLE edges(id INTEGER,src_resource_id INTEGER,dst_resource_id INTEGER,dst_ref TEXT,relation TEXT,confidence TEXT,extractor TEXT,source_resource_id INTEGER,source_version_id INTEGER,start_line INTEGER,end_line INTEGER,start_byte INTEGER,end_byte INTEGER,content_hash TEXT,metadata_json TEXT);
-CREATE TABLE tags(resource_id INTEGER,tag TEXT);
-CREATE TABLE provenance(id INTEGER,resource_version_id INTEGER,source_resource_id INTEGER,source_ref TEXT,author TEXT,usage_count INTEGER,last_modified TEXT,metadata_json TEXT);
-CREATE TABLE verifications(id INTEGER,resource_version_id INTEGER,actor_resource_id INTEGER,verified_at TEXT,verification_kind TEXT,metadata_json TEXT);
-CREATE TABLE resource_aliases(id INTEGER,project_id INTEGER,resource_id INTEGER,alias_uri TEXT,reason TEXT);
-CREATE TABLE resource_access(resource_id INTEGER,tool TEXT,access_count INTEGER,first_access INTEGER,last_access INTEGER);
-INSERT INTO schema_migrations VALUES(1,1),(2,2);
-PRAGMA user_version=2;
-INSERT INTO resources(id,project_id,namespace,canonical_uri,origin_kind,authority,status,current_version_id) VALUES
- (1,'source-project','okf','okf://source-project/guide','repository','repository','stable',102),
- (2,'source-project','symbol','symbol://source-project/Guide','local-derived','derived','stable',NULL);
-UPDATE resources SET external_id='fixture',kind='document',title='Fixture',origin_id='fixture';
-INSERT INTO resource_versions(id,resource_id,revision,source_format,body,content_hash,indexed_at) VALUES
- (101,1,'1','markdown','historical private body','source-hash-1',1),
- (102,1,'2','markdown','current private body','source-hash-2',2);
-INSERT INTO content_segments(id,resource_version_id,ordinal,text) VALUES(501,101,0,'historical segment'),(502,102,0,'current segment');
-INSERT INTO tags(resource_id,tag) VALUES(1,'authored');`
-	if _, err := db.Exec(schema); err != nil {
-		_ = db.Close()
-		t.Fatal(err)
+	manifest := `{"source_namespace":"agent-tools","source_project":"source-project","destination_project":"target","source_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","excluded":{},"step":1,"total":1,"complete":true}`
+	current := `{
+		"active_version_id":102,
+		"references":{},
+		"tables":{
+			"resources":{
+				"columns":["id","project_id","namespace","canonical_uri","external_id","title","kind","status","authority","origin_kind","origin_id","current_version_id"],
+				"rows":[[{"type":"integer","value":1},{"type":"text","value":"source-project"},{"type":"text","value":"okf"},{"type":"text","value":"okf://source-project/guide"},{"type":"text","value":"source-id"},{"type":"text","value":"Imported service"},{"type":"text","value":"Service"},{"type":"text","value":"stable"},{"type":"text","value":"repository"},{"type":"text","value":"repository"},{"type":"text","value":"bundle"},{"type":"integer","value":102}]]
+			},
+			"resource_versions":{
+				"columns":["id","resource_id","body"],
+				"rows":[[{"type":"integer","value":102},{"type":"integer","value":1},{"type":"text","value":"current private body"}]]
+			},
+			"edges":{
+				"columns":["id","src_resource_id","dst_resource_id","dst_ref","relation","confidence","source_resource_id","source_version_id"],
+				"rows":[[{"type":"integer","value":21},{"type":"integer","value":1},{"type":"null","value":null},{"type":"text","value":"https://example.invalid/opaque"},{"type":"text","value":"cites"},{"type":"text","value":"extracted"},{"type":"integer","value":1},{"type":"integer","value":102}]]
+			}
+		}
+	}`
+	for name, body := range map[string]string{
+		"manifest.json":            manifest,
+		"resources/1/current.json": current,
+		"resources/1/body.md":      "current private body",
+	} {
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(name)), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return path
 }
 
 func toolsFixtureGit(t *testing.T, directory string, args ...string) string {

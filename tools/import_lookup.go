@@ -17,6 +17,30 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
+type knowledgeGitMarker struct {
+	SourceNamespace    string         `json:"source_namespace"`
+	SourceProject      string         `json:"source_project"`
+	DestinationProject string         `json:"destination_project"`
+	SourceSHA256       string         `json:"source_sha256"`
+	Excluded           map[string]int `json:"excluded"`
+	Step               int            `json:"step"`
+	Total              int            `json:"total"`
+	Complete           bool           `json:"complete"`
+}
+type knowledgeGitCell struct {
+	Type  string `json:"type"`
+	Value any    `json:"value"`
+}
+type knowledgeGitTable struct {
+	Columns []string             `json:"columns"`
+	Rows    [][]knowledgeGitCell `json:"rows"`
+}
+type knowledgeGitResource struct {
+	ActiveVersion *int64                       `json:"active_version_id"`
+	Tables        map[string]knowledgeGitTable `json:"tables"`
+	References    map[string]string            `json:"references"`
+}
+
 // ImportedKnowledgeResource retains the source identity, current version and
 // original typed metadata. A nil CurrentVersion is a retained inactive row.
 type ImportedKnowledgeResource struct {

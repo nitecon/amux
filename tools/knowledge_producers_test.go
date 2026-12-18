@@ -364,7 +364,7 @@ func TestPinnedVerifierAndExternalProducerOrdering(t *testing.T) {
 
 func TestExternalProducerRetainsImportedCurrentVersion(t *testing.T) {
 	root, git := newFixtureImportCheckout(t)
-	path := knowledgeSourceFixture(t, 2, false)
+	path := knowledgeSourceFixture(t)
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -376,13 +376,11 @@ func TestExternalProducerRetainsImportedCurrentVersion(t *testing.T) {
 	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	source, err := ReadKnowledgeSource(t.Context(), path)
+	source, err := readImportedKnowledgeFixture(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = importKnowledgeGit(t.Context(), source, KnowledgeGitImport{SourceNamespace: "fixture", SourceProject: "project", DestinationProject: "local", Checkout: root, Directory: "knowledge/import"}, git); err != nil {
-		t.Fatal(err)
-	}
+	writeImportedKnowledgeFixture(t, source, importedKnowledgeFixtureOptions{SourceNamespace: "fixture", SourceProject: "project", DestinationProject: "local", Checkout: root, Directory: "knowledge/import"}, git)
 	file := filepath.Join(root, "knowledge/import/resources/1/current.json")
 	before, err := os.ReadFile(file)
 	if err != nil {
