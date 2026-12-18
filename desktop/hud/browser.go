@@ -1716,10 +1716,16 @@ func (b *Browser) refreshWorkspaceTasks(workspaceID, project string) {
 	started := b.launch(func(ctx context.Context) {
 		items, err := b.client.Tasks(ctx, project, statuses)
 		if err == nil {
-			items = loadTaskParents(ctx, project, items, b.client.TaskDetail)
+			preview := loadTaskParents(ctx, project, items, nil)
+			if len(preview) != len(items) {
+				b.dispatch(func() {
+					b.applyWorkspaceTasks(workspaceID, project, bindingGeneration, queryGeneration, status, allStates, preview, nil, false)
+				})
+				items = loadTaskParents(ctx, project, items, b.client.TaskDetail)
+			}
 		}
 		b.dispatch(func() {
-			b.applyWorkspaceTasks(workspaceID, project, bindingGeneration, queryGeneration, status, allStates, items, err)
+			b.applyWorkspaceTasks(workspaceID, project, bindingGeneration, queryGeneration, status, allStates, items, err, true)
 		})
 	})
 	if !started {
@@ -1727,7 +1733,7 @@ func (b *Browser) refreshWorkspaceTasks(workspaceID, project string) {
 	}
 }
 
-func (b *Browser) applyWorkspaceTasks(workspaceID, project string, bindingGeneration, queryGeneration uint64, status string, allStates bool, items []storage.TaskSummary, err error) {
+func (b *Browser) applyWorkspaceTasks(workspaceID, project string, bindingGeneration, queryGeneration uint64, status string, allStates bool, items []storage.TaskSummary, err error, complete bool) {
 	if b.closing || !b.hasWorkspace(workspaceID) {
 		return
 	}
@@ -1735,15 +1741,15 @@ func (b *Browser) applyWorkspaceTasks(workspaceID, project string, bindingGenera
 	if state == nil || state.project != project || state.bindingGeneration != bindingGeneration || state.queryGeneration != queryGeneration || state.status != status || state.allStates != allStates || b.workspaceBindingGeneration[workspaceID] != bindingGeneration {
 		return
 	}
-	state.loading = false
-	pendingRefresh := state.refreshPending
-	state.refreshPending = false
+	if complete {
+		state.loading = false
+		if state.refreshPending {
+			defer b.refreshWorkspaceTasks(workspaceID, project)
+		}
+		state.refreshPending = false
+	}
 	if err == nil {
 		state.items = append([]storage.TaskSummary(nil), items...)
-	}
-	if pendingRefresh {
-		b.refreshWorkspaceTasks(workspaceID, project)
-		return
 	}
 	if workspaceID != b.activeWorkspaceID || project != b.selectedProject || status != b.selection.Status || allStates != taskSearchIncludesAllStates(b.selection.Status, b.selection.TaskFilter) {
 		return

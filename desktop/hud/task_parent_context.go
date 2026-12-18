@@ -26,8 +26,9 @@ func (b *Browser) showTaskParent(project, task string, parent *storage.TaskParen
 }
 
 // loadTaskParents fetches same-project ancestors omitted by the status filter.
-// A child still supplies the parent title if its detail is unavailable.
+// A child supplies the parent title while its detail is loading or unavailable.
 func loadTaskParents(ctx context.Context, project string, rows []storage.TaskSummary, lookup func(context.Context, string, string) (*storage.TaskDetail, error)) []storage.TaskSummary {
+	rows = rows[:len(rows):len(rows)]
 	seen := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		seen[row.ID] = true
@@ -40,7 +41,7 @@ func loadTaskParents(ctx context.Context, project string, rows []storage.TaskSum
 		}
 		seen[parent.ID] = true
 		row := storage.TaskSummary{ID: parent.ID, Title: parent.Title}
-		if ctx.Err() == nil {
+		if lookup != nil && ctx.Err() == nil {
 			if detail, err := lookup(ctx, project, parent.ID); err == nil && detail != nil {
 				task := detail.Task
 				row.Title, row.Status, row.Parent = task.Title, task.Status, task.Parent

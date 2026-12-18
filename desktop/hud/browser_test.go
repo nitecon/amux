@@ -46,6 +46,8 @@ type browserHTTPFixture struct {
 	releaseTodo   chan struct{}
 	blockStatus   string
 	projects      []storage.ProjectOverview
+	taskParent    *storage.TaskParent
+	releaseParent chan struct{}
 }
 
 func (f *browserHTTPFixture) handler(w http.ResponseWriter, r *http.Request) {
@@ -76,11 +78,20 @@ func (f *browserHTTPFixture) handler(w http.ResponseWriter, r *http.Request) {
 		if project != "demo" {
 			title, id = "Other project task", project+"-task"
 		}
-		writeBrowserJSON(w, []storage.TaskSummary{{ID: id, Title: title, Status: statusOrTodo(status), UpdatedAt: 1}})
+		writeBrowserJSON(w, []storage.TaskSummary{{ID: id, Title: title, Status: statusOrTodo(status), UpdatedAt: 1, Parent: f.taskParent}})
 	case strings.HasSuffix(r.URL.Path, "/conversations"):
 		writeBrowserJSON(w, []storage.Conversation{})
 	case strings.Contains(r.URL.Path, "/tasks/"):
 		id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+		if f.taskParent != nil && id == f.taskParent.ID && f.releaseParent != nil {
+			select {
+			case <-f.releaseParent:
+			case <-r.Context().Done():
+				return
+			}
+			writeBrowserJSON(w, map[string]any{"id": id, "project_ident": "demo", "title": "Completed parent", "status": "done"})
+			return
+		}
 		writeBrowserJSON(w, map[string]any{"id": id, "project_ident": "demo", "title": "Browser task", "status": "todo", "specification": "Inspect this task", "comments": []storage.TaskComment{}})
 	default:
 		http.NotFound(w, r)
@@ -114,6 +125,57 @@ func waitBrowser(t *testing.T, q *uiCallbacks, condition func() bool) {
 	t.Helper()
 	if !q.wait(5*time.Second, condition) {
 		t.Fatal("timed out waiting for browser update")
+	}
+}
+
+func TestBrowserShowsTasksWhileParentDetailsLoad(t *testing.T) {
+	app := fynetest.NewApp()
+	t.Cleanup(app.Quit)
+	fixture := &browserHTTPFixture{
+		projects:      []storage.ProjectOverview{{Project: storage.Project{Ident: "demo"}}},
+		taskParent:    &storage.TaskParent{ID: "parent-id", Title: "Parent summary"},
+		releaseParent: make(chan struct{}),
+	}
+	client := newBrowserTestClient(t, fixture)
+	callbacks := newUICallbacks()
+	browser, err := NewBrowser(BrowserConfig{Client: client, Project: "demo", Dispatch: callbacks.dispatch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { browser.Close(); browser.Wait(); callbacks.pump() })
+	browser.Start(t.Context())
+
+	waitBrowser(t, callbacks, func() bool { return len(browser.visibleTasks) == 2 })
+	if !taskExists(browser.visibleTasks, "done-id") || !taskExists(browser.visibleTasks, "parent-id") || !activeTaskListLoading(browser) {
+		t.Fatalf("rows while parent detail is blocked: %+v", browser.visibleTasks)
+	}
+	close(fixture.releaseParent)
+	waitBrowser(t, callbacks, func() bool {
+		if activeTaskListLoading(browser) {
+			return false
+		}
+		for _, item := range browser.visibleTasks {
+			if item.ID == "parent-id" && item.Title == "Completed parent" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestBrowserShowsTaskSnapshotBeforeQueuedRefresh(t *testing.T) {
+	fixture := startEditorBrowser(t, withoutComposerNavigationStream)
+	browser := fixture.browser
+	state := browser.currentTaskListState("demo")
+	if state == nil {
+		t.Fatal("missing demo task list state")
+	}
+	state.loading, state.refreshPending = true, true
+	items := append([]storage.TaskSummary(nil), state.items...)
+	items = append(items, storage.TaskSummary{ID: "new-task", Title: "New task", Status: "todo"})
+	browser.applyWorkspaceTasks(browser.activeWorkspaceID, "demo", state.bindingGeneration, state.queryGeneration, state.status, state.allStates, items, nil, true)
+	if !taskExists(browser.visibleTasks, "new-task") || !state.loading {
+		t.Fatalf("snapshot should be visible while the queued refresh runs: %+v", browser.visibleTasks)
 	}
 }
 
@@ -536,7 +598,7 @@ func TestBrowserCreateAckSurvivesAnOlderTaskListCallback(t *testing.T) {
 	fynetest.Tap(c.createSubmit)
 	waitBrowser(t, fixture.callbacks, func() bool { return c.createDraft("demo").state == taskCreateAccepted && len(b.taskItems) == 3 })
 	created := c.createDraft("demo").createdTaskID
-	b.applyWorkspaceTasks(oldWorkspace, "demo", oldBinding, oldQuery, oldStatus, oldAllStates, oldItems, nil)
+	b.applyWorkspaceTasks(oldWorkspace, "demo", oldBinding, oldQuery, oldStatus, oldAllStates, oldItems, nil, true)
 	if !taskExists(b.taskItems, created) || b.selectedTask != fixture.first.ID {
 		t.Fatal("old task-list callback erased the new task or changed selection")
 	}
