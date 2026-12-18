@@ -385,11 +385,16 @@ func (a *Gateway) transitionTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "task update must be an object")
 		return
 	}
+	abandon := false
 	if req.Status != nil && !bytes.Equal(bytes.TrimSpace(req.Status), []byte("null")) {
 		var status string
-		if json.Unmarshal(req.Status, &status) != nil || (status != "todo" && status != "in_progress" && status != "user_review" && status != "done") {
+		if json.Unmarshal(req.Status, &status) != nil || (status != "todo" && status != "in_progress" && status != "user_review" && status != "done" && status != "closed") {
 			writeError(w, http.StatusBadRequest, "invalid task status")
 			return
+		}
+		abandon = status == "closed"
+		if abandon {
+			status = "done"
 		}
 		req.TaskWorkflowUpdate.Status = status
 	}
@@ -397,7 +402,7 @@ func (a *Gateway) transitionTask(w http.ResponseWriter, r *http.Request) {
 		taskError(w, err)
 		return
 	}
-	req.Policy = storage.TaskTransitionPolicy{HumanRequest: origin == nil, CheckGoal: origin != nil, SelectedGoal: r.Header.Get("X-Task-Goal")}
+	req.Policy = storage.TaskTransitionPolicy{HumanRequest: origin == nil, Abandon: abandon, CheckGoal: origin != nil, SelectedGoal: r.Header.Get("X-Task-Goal")}
 	task, err := a.store.UpdateTaskWorkflow(r.Context(), r.PathValue("ident"), r.PathValue("id"), req.TaskWorkflowUpdate, origin)
 	if err != nil {
 		taskError(w, err)

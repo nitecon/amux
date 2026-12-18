@@ -2,21 +2,28 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/nitecon/amux/storage"
 )
 
-// CloseTask closes a task as the authenticated human caller. It deliberately
-// sends no changeset; agent completion remains subject to guided confirmation.
+// CloseTask closes a task as the authenticated human caller without integrating a submission.
 func (c *Client) CloseTask(ctx context.Context, project, id string) (*storage.Task, error) {
-	return c.updateDesktopTask(ctx, project, id, storage.TaskWorkflowUpdate{Status: "done"}, func(task *storage.Task) error {
-		if task.DoneAt == nil {
-			return fmt.Errorf("gateway did not acknowledge task closure")
-		}
-		return nil
-	})
+	var raw json.RawMessage
+	if err := c.do(ctx, "PATCH", taskPath(project)+"/"+url.PathEscape(id), storage.TaskWorkflowUpdate{Status: "closed"}, nil, &raw); err != nil {
+		return nil, err
+	}
+	task, err := taskAcknowledgement(raw, project, id)
+	if err != nil {
+		return nil, err
+	}
+	if task.Status != "done" || task.DoneAt == nil || task.MergePending {
+		return nil, fmt.Errorf("gateway did not acknowledge task closure")
+	}
+	return task, nil
 }
 
 // ParkTask asks the user to make the supplied decision and clears task

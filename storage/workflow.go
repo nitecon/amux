@@ -127,6 +127,12 @@ func ordinaryWorkflowTask(ctx context.Context, q queryer, t *Task) error {
 }
 
 func (s *Store) UpdateTaskWorkflow(ctx context.Context, project, id string, update TaskWorkflowUpdate, origin *agent.Origin) (*Task, error) {
+	if update.Policy.Abandon && (origin != nil || !update.Policy.HumanRequest || update.Status != "done" ||
+		update.MergeResult != nil || update.Submission != nil || update.SubmissionCommentID != "" ||
+		update.ConfirmationToken != nil || update.Changeset != nil || update.ReleaseReason != nil ||
+		update.ReviewAction != nil || metadataPresent(update.TaskMetadataUpdate)) {
+		return nil, fmt.Errorf("%w: closing without integration requires a separate human request", ErrTaskConflict)
+	}
 	if update.Status != "" && update.Status != "todo" && update.Status != "in_progress" && update.Status != "user_review" && update.Status != "done" {
 		return nil, fmt.Errorf("%w: invalid task status", ErrTaskConflict)
 	}
@@ -430,7 +436,7 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 		if actor != nil && t.Kind == "delegated" && t.Status != "done" && !t.DelegationReady {
 			return nil, fmt.Errorf("%w: delegated target must be complete before source inspection", ErrTaskConflict)
 		}
-		if t.Status != "done" && !update.Policy.integrationEvaluated && !update.Policy.submissionReviewVerdict {
+		if t.Status != "done" && !update.Policy.Abandon && !update.Policy.integrationEvaluated && !update.Policy.submissionReviewVerdict {
 			if t.Submission != nil {
 				if actor != nil && IsActiveTaskStatus(t.Status) && (t.OwnerOrigin == nil || *t.OwnerOrigin != *actor) {
 					return nil, ErrTaskOwnership
@@ -462,19 +468,21 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 			}
 		}
 		if hasLabel(t.Labels, "task-review") && !update.Policy.submissionReviewVerdict {
-			evaluation, err := integrationEvaluationSource(ctx, tx, t.ProjectIdent, t.ID)
-			if err != nil {
-				return nil, err
-			}
-			if evaluation != nil {
-				return nil, fmt.Errorf("%w: finish the independent evaluation using task_finish_review, or decline using task_release", ErrTaskConflict)
-			}
-			source, err := currentSubmissionReviewSource(ctx, tx, t.ProjectIdent, t.ID)
-			if err != nil {
-				return nil, err
-			}
-			if source != nil && source.Status == "user_review" && source.CompletionOwner != nil {
-				return nil, fmt.Errorf("%w: finish this code review using task_finish_review, or release it with task_release if you cannot review it", ErrTaskConflict)
+			if !update.Policy.Abandon {
+				evaluation, err := integrationEvaluationSource(ctx, tx, t.ProjectIdent, t.ID)
+				if err != nil {
+					return nil, err
+				}
+				if evaluation != nil {
+					return nil, fmt.Errorf("%w: finish the independent evaluation using task_finish_review, or decline using task_release", ErrTaskConflict)
+				}
+				source, err := currentSubmissionReviewSource(ctx, tx, t.ProjectIdent, t.ID)
+				if err != nil {
+					return nil, err
+				}
+				if source != nil && source.Status == "user_review" && source.CompletionOwner != nil {
+					return nil, fmt.Errorf("%w: finish this code review using task_finish_review, or release it with task_release if you cannot review it", ErrTaskConflict)
+				}
 			}
 			// Preserve the obsolete review without letting a later source completion
 			// reuse its ordinary closure as a code-review verdict.
@@ -490,8 +498,10 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 		owner := t.OwnerOrigin
 		ownerID := t.OwnerAgentID
 		if t.Status == "user_review" {
-			if err := finalizeSubmissionReview(ctx, tx, t.ID, now); err != nil {
-				return nil, err
+			if !update.Policy.Abandon {
+				if err := finalizeSubmissionReview(ctx, tx, t.ID, now); err != nil {
+					return nil, err
+				}
 			}
 			prior := t.CompletionOwner
 			if prior == nil || (actor != nil && prior.SessionID == actor.SessionID) {
@@ -517,8 +527,22 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 		}
 	}
 	if requestedStatus == "done" && t.Status != "done" {
-		if err := retireSubmissionReviews(ctx, tx, t); err != nil {
+		retire := retireSubmissionReviews
+		if update.Policy.Abandon && t.Submission != nil && t.MergedCommit == "" {
+			retire = discardTaskSubmission
+		}
+		if err := retire(ctx, tx, t); err != nil {
 			return nil, err
+		}
+		if update.Policy.Abandon {
+			// Keep the durable completion event for other subscribers.
+			if _, err := tx.ExecContext(ctx, `UPDATE router_task_outbox
+				SET task_json=json_set(task_json,'$.closed_without_review',json('true'))
+				WHERE id=(SELECT MAX(id) FROM router_task_outbox WHERE kind='completed'
+				AND project=? AND json_extract(task_json,'$.id')=? AND json_extract(task_json,'$.done_at')=?)`,
+				t.ProjectIdent, t.ID, now); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if nextType != t.TaskType {
@@ -552,7 +576,7 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 			}
 		}
 	}
-	if result != nil && requestedStatus != "" {
+	if result != nil && requestedStatus != "" && !update.Policy.Abandon {
 		if err := completeTaskDelegation(ctx, tx, t, result, actor); err != nil {
 			return nil, err
 		}
@@ -561,7 +585,7 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 			return nil, err
 		}
 	}
-	if requestedStatus == "done" && t.Status != "done" && !routerReviews {
+	if requestedStatus == "done" && t.Status != "done" && !routerReviews && !update.Policy.Abandon {
 		enabled, err := automaticReviewsEnabled(ctx, tx)
 		if err != nil {
 			return nil, err

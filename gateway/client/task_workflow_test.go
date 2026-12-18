@@ -135,7 +135,7 @@ func assertHumanCloseRequest(t *testing.T, requests []workflowRequest, taskID st
 		t.Fatalf("human close request carried wrong route or agent headers: %+v", request)
 	}
 	var body map[string]json.RawMessage
-	if json.Unmarshal([]byte(request.body), &body) != nil || string(body["status"]) != `"done"` {
+	if json.Unmarshal([]byte(request.body), &body) != nil || string(body["status"]) != `"closed"` {
 		t.Fatalf("human close sent unexpected request: %s", request.body)
 	}
 	if _, exists := body["changeset"]; exists {

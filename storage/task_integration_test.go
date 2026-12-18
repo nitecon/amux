@@ -5,7 +5,89 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/nitecon/amux/fism"
 )
+
+func TestHumanCloseWithdrawsSubmissionWithoutNewReviews(t *testing.T) {
+	tests := []struct {
+		name    string
+		pending bool
+		router  bool
+	}{
+		{name: "submission in review"},
+		{name: "queued integration with router reviews", pending: true, router: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			s := taskStore(t)
+			if tt.router {
+				s.UseRouterReviews()
+			}
+			if err := s.SetPluginEnabled(ctx, "review", !tt.pending); err != nil {
+				t.Fatal(err)
+			}
+			actor := taskActor()
+			task := makeTask(t, s, actor)
+			if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", actor); err != nil {
+				t.Fatal(err)
+			}
+			binding := TaskCheckoutBinding{Repository: "example.com/project", Remote: "origin", Branch: "amux/" + task.ID, Prefix: "amux/", DefaultBranch: "main", Published: true}
+			if _, err := s.db.ExecContext(ctx, "UPDATE projects SET canonical_remote=? WHERE ident='tasks'", binding.Repository); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.BindTaskCheckout(ctx, "tasks", task.ID, binding, actor); err != nil {
+				t.Fatal(err)
+			}
+			sha := strings.Repeat("a", 40)
+			comment, err := s.AddTaskComment(ctx, "tasks", task.ID, actor.SessionID, "agent", "Work submitted: "+sha+"\n\nFiles:\n- main.go", nil, actor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{
+				Status: "user_review", ReviewAction: ptr("Review the work"), Changeset: json.RawMessage(`["main.go"]`), SubmissionCommentID: comment.ID,
+				Submission: &TaskSubmission{Commit: sha, Remote: "origin", Branch: binding.Branch, Target: "main"},
+			}, actor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.pending {
+				pending, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{Status: "done", Policy: TaskTransitionPolicy{HumanRequest: true}}, nil)
+				if err != nil || !pending.MergePending {
+					t.Fatalf("queue integration\n Recv: %#v, %v\n Want: merge pending", pending, err)
+				}
+				if err := s.SetPluginEnabled(ctx, "review", true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			closed, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{Status: "done", Policy: TaskTransitionPolicy{HumanRequest: true, Abandon: true}}, nil)
+			if err != nil || closed.Status != "done" || closed.MergePending || closed.Submission != nil || closed.TaskType != "software" {
+				t.Fatalf("close task\n Recv: %#v, %v\n Want: done with submission withdrawn and software type retained", closed, err)
+			}
+			var snapshot string
+			err = s.db.QueryRowContext(ctx, `SELECT task_json FROM router_task_outbox WHERE kind='completed' AND json_extract(task_json,'$.id')=?`, task.ID).Scan(&snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload, err := marshalRouterTaskPayload(routerTaskOutboxRow{project: "tasks", task: []byte(snapshot)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if processed, err := s.ReconcileRouterReviews(ctx, fism.Event{ID: "task.completed", Version: 1, Payload: payload}); processed || err != nil {
+				t.Fatalf("reconcile closed task\n Recv: %v, %v\n Want: false, nil", processed, err)
+			}
+			reviews, err := s.TaskReviewChildren(ctx, "tasks", task.ID)
+			want := 1
+			if tt.pending {
+				want = 0
+			}
+			if err != nil || len(reviews) != want || (want != 0 && reviews[0].Status != "done") {
+				t.Fatalf("reviews after close\n Recv: %#v, %v\n Want: %d retired reviews", reviews, err, want)
+			}
+		})
+	}
+}
 
 func TestManagedCompletionWaitsForRemoteResultAndIndependentEvaluation(t *testing.T) {
 	for _, reviewEnabled := range []bool{true, false} {

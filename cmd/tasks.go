@@ -141,7 +141,7 @@ func tasksCommand() *cli.Command {
 				return client.ResumeTask(ctx, project, cmd.Args().First())
 			}),
 		}, {
-			Name: "close", Usage: "Close a task", ArgsUsage: "ID",
+			Name: "close", Usage: "Close a task without integrating submitted work", ArgsUsage: "ID",
 			Flags: []cli.Flag{project()},
 			Action: action(1, true, func(ctx context.Context, cmd *cli.Command, client *gatewayclient.Client, project string) (any, error) {
 				return client.CloseTask(ctx, project, cmd.Args().First())

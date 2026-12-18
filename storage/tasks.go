@@ -373,6 +373,7 @@ type TaskTransitionPolicy struct {
 	submissionReviewVerdict bool
 	integrationEvaluated    bool
 	HumanRequest            bool
+	Abandon                 bool
 	RequireChangeset        bool
 	ConfirmedNoChanges      bool
 	CheckGoal               bool
