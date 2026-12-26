@@ -764,6 +764,8 @@ func TestSourceRebaseConflictKeepsTaskCommitAndRestoresForeignDrafts(t *testing.
 func TestSourceLargeExactMovesPreserveArtistEditsInBothModes(t *testing.T) {
 	for _, mode := range []Mode{CommitAndPush, PullRequestMode} {
 		t.Run(string(mode), func(t *testing.T) {
+			// Each mode moves 8,174 files in its own fixture; together they halve the wait.
+			t.Parallel()
 			f := newSourceFixture(t)
 			paths := make([]string, 0, 16350)
 			for i := 0; i < 8174; i++ {

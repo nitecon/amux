@@ -71,21 +71,38 @@ jobs:
       - name: Install Linux desktop build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev libwayland-dev libxkbcommon-dev xorg-dev
+      # A tag packages a commit that the push run on its branch already tested.
       - name: Fetch pinned tools for parity tests
+        if: github.ref_type != 'tag'
         run: go run ./cmd/amux-release tools --target ${{ matrix.target }} --output target/bundled
       - name: Test Go packages
+        if: github.ref_type != 'tag' && runner.os != 'Windows'
         env:
           AMUX_INTEGRATION: '1'
-        # Windows Git subprocess fixtures can exceed the default package timeout.
-        run: go test ${{ runner.os == 'Windows' && '-p=1' || '' }} -count=1 -timeout 20m ./...
+        run: go test -count=1 -timeout 20m ./...
+      - name: Test Go packages on Windows
+        if: github.ref_type != 'tag' && runner.os == 'Windows'
+        shell: bash
+        env:
+          AMUX_INTEGRATION: '1'
+        # Windows Git subprocess fixtures can exceed the package timeout when
+        # packages share the runner, so the packages that run Git go one at a time.
+        run: |
+          set -euo pipefail
+          git_packages='cmd desktop/hud identity/project mcp tasks/submission tools worker worktrees'
+          module="$(go list -m)"
+          serial=()
+          for package in $git_packages; do serial+=("$module/$package"); done
+          go test -count=1 -timeout 20m $(go list ./... | grep -vxF "$(printf '%s\n' "${serial[@]}")")
+          go test -p=1 -count=1 -timeout 20m "${serial[@]}"
       - name: Check concurrent checkout and workflow operations
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && github.ref_type != 'tag'
         env:
           AMUX_INTEGRATION: '1'
         # The serial SQLite storage suite can exceed 30 minutes under race instrumentation.
         run: go test -race -timeout 45m ./identity/project ./worktrees ./tasks/schedule ./tasks/submission ./worker ./storage
       - name: Verify static server image and native parser
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && github.ref_type != 'tag'
         shell: bash
         run: |
           set -euo pipefail

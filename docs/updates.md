@@ -97,3 +97,5 @@ To release, push a new `vMAJOR.MINOR.PATCH` tag on a validated commit on
 `main`. The [packaging workflow](../.github/workflows/go-packaging.yml) uses
 the tag as the package version and generates GitHub release notes from the
 commits since the previous published version tag reachable from that commit.
+A tag run builds, packages and smoke tests the bundles without running the
+test suite, so tag only a commit whose run on `main` is green.
