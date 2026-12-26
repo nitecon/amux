@@ -61,6 +61,13 @@ Use `amux update` from a portable installation after closing the desktop and
 any local client process. The update subprocess installs the verified bundle
 after the command exits.
 
+A running `amux server` notices within a few seconds that its binary was
+replaced, shuts down, and exits with an error. The `amux-server` systemd unit
+then restarts it on the installed version, so every update path leaves the
+gateway on the new release. A server started by hand needs to be started
+again. This starts with the release after v0.15.1; restart an older server
+once after updating it.
+
 Source builds with the CLI and desktop together in a writable directory can
 also update to the stable release. A loose macOS source build installs and opens
 the signed `amux.app` beside the source binaries.

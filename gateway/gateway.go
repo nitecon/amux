@@ -26,6 +26,7 @@ import (
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/social"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/update"
 )
 
 // Gateway serves the configured HTTP API and owns its WebSocket sessions.
@@ -309,8 +310,29 @@ const (
 	defaultArtifactBodySchemaEnabled = true
 )
 
-// Start runs the configured server until shutdown.
-func Start(ctx context.Context, stdout, _ io.Writer) error {
+// Start runs the configured server until shutdown. It also stops, with an
+// error, once an update has replaced the running binary, so that the service
+// manager restarts the server on the installed version.
+func Start(ctx context.Context, stdout, stderr io.Writer) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	var replaced atomic.Bool
+	if executable, err := os.Executable(); err == nil {
+		go func() {
+			if update.WaitReplaced(ctx, executable, 5*time.Second) {
+				replaced.Store(true)
+				stop()
+			}
+		}()
+	}
+	err := runServer(ctx, stdout, stderr)
+	if replaced.Load() {
+		return errors.Join(errors.New("the installed amux binary was replaced; restart the server to run the new version"), err)
+	}
+	return err
+}
+
+func runServer(ctx context.Context, stdout, _ io.Writer) error {
 	options := config.GetServer()
 	database := options.Database
 	profile := options.Profile
