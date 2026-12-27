@@ -161,6 +161,21 @@ func TestBrowserShowsTasksWhileParentDetailsLoad(t *testing.T) {
 		}
 		return false
 	})
+
+	// A refresh keeps the loaded parent on screen; repainting with the unloaded
+	// one would reorder the list on every refresh.
+	browser.refreshTasks()
+	if !activeTaskListLoading(browser) {
+		t.Fatal("refresh did not start")
+	}
+	waitBrowser(t, callbacks, func() bool {
+		for _, item := range browser.visibleTasks {
+			if item.ID == "parent-id" && item.Title != "Completed parent" {
+				t.Fatalf("refresh repainted the list with an unloaded parent: %+v", item)
+			}
+		}
+		return !activeTaskListLoading(browser)
+	})
 }
 
 func TestBrowserShowsTaskSnapshotBeforeQueuedRefresh(t *testing.T) {

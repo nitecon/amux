@@ -1718,14 +1718,20 @@ func (b *Browser) refreshWorkspaceTasks(workspaceID, project string) {
 	if allStates {
 		statuses = browserTaskStatuses(browserStatusAll)
 	}
+	// Parents outside the filter are fetched one by one. Only the first load
+	// shows the list before they arrive; a refresh that did would reorder the
+	// list on every refresh, because unloaded parents sort last.
+	firstLoad := len(state.items) == 0
 	started := b.launch(func(ctx context.Context) {
 		items, err := b.client.Tasks(ctx, project, statuses)
 		if err == nil {
 			preview := loadTaskParents(ctx, project, items, nil)
 			if len(preview) != len(items) {
-				b.dispatch(func() {
-					b.applyWorkspaceTasks(workspaceID, project, bindingGeneration, queryGeneration, status, allStates, preview, nil, false)
-				})
+				if firstLoad {
+					b.dispatch(func() {
+						b.applyWorkspaceTasks(workspaceID, project, bindingGeneration, queryGeneration, status, allStates, preview, nil, false)
+					})
+				}
 				items = loadTaskParents(ctx, project, items, b.client.TaskDetail)
 			}
 		}
@@ -2311,9 +2317,15 @@ func (b *Browser) applyProjectFilter() {
 	b.syncProjectSelection()
 }
 func (b *Browser) applyTaskFilter() {
+	wasEmpty := len(b.visibleTasks) == 0
 	b.visibleTasks = includeTaskParents(FilterTasks(b.taskItems, b.selection.TaskFilter), b.taskItems)
 	sortVisibleTasks(b.visibleTasks)
 	b.visibleTasks = groupTaskRows(b.visibleTasks)
+	if wasEmpty || len(b.visibleTasks) == 0 {
+		// An emptied list keeps its old scroll position, so its next rows would be
+		// laid out off screen until the user scrolls. Start it from the top.
+		b.tasks.ScrollToTop()
+	}
 	b.tasks.Refresh()
 	b.syncTaskSelection()
 }

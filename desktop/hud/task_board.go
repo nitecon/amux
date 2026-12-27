@@ -338,6 +338,7 @@ func (board *taskBoard) setItems(items []storage.TaskSummary) {
 		byStatus[task.Status] = append(byStatus[task.Status], task)
 	}
 	for _, lane := range board.lanes {
+		wasEmpty := len(lane.items) == 0
 		lane.items = nil
 		for _, status := range lane.statuses {
 			rows := byStatus[status]
@@ -351,6 +352,10 @@ func (board *taskBoard) setItems(items []storage.TaskSummary) {
 		}
 		lane.heading.Text = fmt.Sprintf("%s · %d", lane.title, len(lane.items))
 		lane.heading.Refresh()
+		if wasEmpty || len(lane.items) == 0 {
+			// An emptied list keeps its old scroll position; start it from the top.
+			lane.list.ScrollToTop()
+		}
 		lane.list.Refresh()
 	}
 }
