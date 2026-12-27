@@ -16,7 +16,7 @@ func workerPoolFixture(t *testing.T, slots int) (*Store, WorkerPool, string) {
 	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "worker-pool.db")
-	s, err := Open(ctx, path)
+	s, err := openTestStore(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}

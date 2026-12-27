@@ -24,7 +24,7 @@ func presenceAgent(session, instance string) PresenceAgent {
 
 func presenceStore(t *testing.T, path string) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), path)
+	s, err := openTestStore(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,31 +14,45 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CGO_ENABLED: '1'
+
+# Each job restores the newest Go cache for its kind and, on main, saves a fresh
+# one, so compiled packages carry over from commit to commit. A tag only
+# packages: the push run on its branch already tested the commit.
 jobs:
-  package:
+  test:
+    if: github.ref_type != 'tag'
+    name: test (${{ matrix.os }}, ${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            platform: linux-x86_64
-            archive: tar.gz
             ext: ''
-          - os: windows-2025
-            target: x86_64-pc-windows-msvc
-            platform: windows-x86_64
-            archive: zip
-            ext: .exe
+            shard: all
           - os: macos-15
             target: aarch64-apple-darwin
-            platform: macos-aarch64
-            archive: zip
             ext: ''
+            shard: all
+          # Windows Git and file fixtures are slow, so its suite runs on three runners.
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            ext: .exe
+            shard: submission
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            ext: .exe
+            shard: git
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            ext: .exe
+            shard: rest
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 30
     env:
-      CGO_ENABLED: '1'
+      AMUX_INTEGRATION: '1'
       AMUX_BUNDLED_CONTRACT_DIR: ${{ github.workspace }}/target/bundled
       AMUX_REFERENCE_AGENT_TOOLS: ${{ github.workspace }}/target/bundled/agent-tools${{ matrix.ext }}
       AMUX_REFERENCE_MEMORY: ${{ github.workspace }}/target/bundled/memory${{ matrix.ext }}
@@ -49,7 +63,20 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+      - name: Locate Go caches
+        id: go
+        shell: bash
+        run: |
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.go.outputs.build }}
+            ${{ steps.go.outputs.modules }}
+          key: go-test-${{ matrix.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: go-test-${{ matrix.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-
       - name: Install Windows C compiler
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
@@ -71,44 +98,150 @@ jobs:
       - name: Install Linux desktop build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev libwayland-dev libxkbcommon-dev xorg-dev
-      # A tag packages a commit that the push run on its branch already tested.
       - name: Fetch pinned tools for parity tests
-        if: github.ref_type != 'tag'
         run: go run ./cmd/amux-release tools --target ${{ matrix.target }} --output target/bundled
       - name: Test Go packages
-        if: github.ref_type != 'tag' && runner.os != 'Windows'
-        env:
-          AMUX_INTEGRATION: '1'
-        run: go test -count=1 -timeout 20m ./...
-      - name: Test Go packages on Windows
-        if: github.ref_type != 'tag' && runner.os == 'Windows'
         shell: bash
-        env:
-          AMUX_INTEGRATION: '1'
-        # Windows Git subprocess fixtures can exceed the package timeout when
-        # packages share the runner, so the packages that run Git go one at a time.
         run: |
           set -euo pipefail
-          git_packages='cmd desktop/hud identity/project mcp tasks/submission tools worker worktrees'
-          module="$(go list -m)"
-          serial=()
-          for package in $git_packages; do serial+=("$module/$package"); done
-          go test -count=1 -timeout 20m $(go list ./... | grep -vxF "$(printf '%s\n' "${serial[@]}")")
-          go test -p=1 -count=1 -timeout 20m "${serial[@]}"
+          # Windows Git subprocess fixtures can exceed the package timeout when
+          # packages share the runner, so the packages that run Git go one at a time.
+          git_packages='./cmd ./desktop/hud ./identity/project ./mcp ./tools ./worker ./worktrees'
+          case '${{ matrix.shard }}' in
+            submission) go test -count=1 -timeout 20m ./tasks/submission ;;
+            git) go test -p=1 -count=1 -timeout 20m $git_packages ;;
+            rest)
+              module="$(go list -m)"
+              skip="$(for package in ./tasks/submission $git_packages; do echo "$module/${package#./}"; done)"
+              go test -count=1 -timeout 20m $(go list ./... | grep -vxF "$skip")
+              ;;
+            *) go test -count=1 -timeout 20m ./... ;;
+          esac
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: |
+            ${{ steps.go.outputs.build }}
+            ${{ steps.go.outputs.modules }}
+          key: go-test-${{ matrix.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+
+  race:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      AMUX_INTEGRATION: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Locate Go caches
+        id: go
+        run: |
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.go.outputs.build }}
+            ${{ steps.go.outputs.modules }}
+          key: go-race-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: go-race-${{ hashFiles('go.sum') }}-
+      - name: Install Linux desktop build dependencies
+        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev libwayland-dev libxkbcommon-dev xorg-dev
       - name: Check concurrent checkout and workflow operations
-        if: runner.os == 'Linux' && github.ref_type != 'tag'
-        env:
-          AMUX_INTEGRATION: '1'
-        # The serial SQLite storage suite can exceed 30 minutes under race instrumentation.
-        run: go test -race -timeout 45m ./identity/project ./worktrees ./tasks/schedule ./tasks/submission ./worker ./storage
+        # The race detector also turns on pointer checks, which more than double
+        # the time spent inside the transpiled SQLite library and find nothing there.
+        run: go test -race '-gcflags=modernc.org/...=-d=checkptr=0' -timeout 20m ./identity/project ./worktrees ./tasks/schedule ./tasks/submission ./worker ./storage
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: |
+            ${{ steps.go.outputs.build }}
+            ${{ steps.go.outputs.modules }}
+          key: go-race-${{ hashFiles('go.sum') }}-${{ github.sha }}
+
+  image:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
       - name: Verify static server image and native parser
-        if: runner.os == 'Linux' && github.ref_type != 'tag'
-        shell: bash
         run: |
           set -euo pipefail
           docker build -t amux-native-ci .
           docker run --rm amux-native-ci --help
           docker run --rm -v "$PWD/tools/tools.go:/sample.go:ro" amux-native-ci tools symbols /sample.go
+
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x86_64
+            archive: tar.gz
+            ext: ''
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            platform: windows-x86_64
+            archive: zip
+            ext: .exe
+          - os: macos-15
+            target: aarch64-apple-darwin
+            platform: macos-aarch64
+            archive: zip
+            ext: ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Locate Go caches
+        id: go
+        shell: bash
+        run: |
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.go.outputs.build }}
+            ${{ steps.go.outputs.modules }}
+          key: go-package-${{ matrix.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: go-package-${{ matrix.os }}-${{ hashFiles('go.sum') }}-
+      - name: Install Windows C compiler
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+          update: false
+      - name: Add Windows C compiler to PATH
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $mingw = Join-Path $env:MSYS2_LOCATION 'ucrt64\bin'
+          if (-not (Test-Path "$mingw\gcc.exe")) { throw "UCRT64 GCC is missing from $mingw" }
+          Add-Content -Path $env:GITHUB_PATH -Value $mingw
+          & "$mingw\gcc.exe" --version
+      - name: Install Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev libwayland-dev libxkbcommon-dev xorg-dev
       - name: Resolve package version
         shell: bash
         run: |
@@ -175,6 +308,13 @@ jobs:
             dist/amux-skill-*.tar.gz
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: |
+            ${{ steps.go.outputs.build }}
+            ${{ steps.go.outputs.modules }}
+          key: go-package-${{ matrix.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
