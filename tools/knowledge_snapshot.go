@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nitecon/amux/desktop/hidewindow"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -538,6 +539,7 @@ func (ops CheckoutTools) trackedKnowledgeImports(ctx context.Context, root strin
 func knowledgeGitRead(ctx context.Context, root string, args ...string) *exec.Cmd {
 	command := append([]string{"-c", "core.hooksPath=" + os.DevNull, "-C", root}, args...)
 	cmd := exec.CommandContext(ctx, "git", command...)
+	hidewindow.Apply(cmd)
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		if !strings.HasPrefix(strings.ToUpper(name), "GIT_") && !strings.EqualFold(name, "LC_ALL") {

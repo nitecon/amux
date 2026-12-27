@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/nitecon/amux/desktop/hidewindow"
 )
 
 // ProfileServerTLSNames adds local names to the configured server SANs.
@@ -29,7 +31,9 @@ func ProfileServerTLSNames(ctx context.Context, configured []string) []string {
 
 	lookupCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	resolved, _ := exec.CommandContext(lookupCtx, "hostname", "-f").Output()
+	lookup := exec.CommandContext(lookupCtx, "hostname", "-f")
+	hidewindow.Apply(lookup)
+	resolved, _ := lookup.Output()
 	hostname, _ := os.Hostname()
 	for _, candidate := range []string{string(resolved), hostname} {
 		name := strings.TrimSuffix(strings.TrimSpace(candidate), ".")

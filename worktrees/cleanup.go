@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/desktop/hidewindow"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker/identity/agent"
@@ -531,7 +532,9 @@ func (w *Worktrees) recoverableAfterMerge(ctx context.Context, path, branch stri
 
 func cleanupGit(ctx context.Context, directory string, args ...string) (string, error) {
 	gitArgs := append([]string{"-C", directory, "-c", "core.fsmonitor=false"}, args...)
-	output, err := exec.CommandContext(ctx, "git", gitArgs...).CombinedOutput()
+	command := exec.CommandContext(ctx, "git", gitArgs...)
+	hidewindow.Apply(command)
+	output, err := command.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
 	}
