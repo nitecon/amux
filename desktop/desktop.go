@@ -26,8 +26,9 @@ import (
 
 var errRestartDesktop = errors.New("restart desktop")
 
-func Run(ctx context.Context, args []string) error {
-	err := run(ctx, args)
+// Run opens the desktop. version is the running build shown in the header.
+func Run(ctx context.Context, version string, args []string) error {
+	err := run(ctx, version, args)
 	if errors.Is(err, errRestartDesktop) {
 		return relaunchDesktop(args)
 	}
@@ -47,7 +48,7 @@ func relaunchDesktop(args []string) error {
 	return nil
 }
 
-func run(parent context.Context, args []string) error {
+func run(parent context.Context, version string, args []string) error {
 	serverURL, enrolledProfile := "", ""
 	keyEnv := "GATEWAY_API_KEY"
 	configDirectory, err := os.UserConfigDir()
@@ -235,7 +236,7 @@ func run(parent context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	view, err = hud.NewBrowser(hud.BrowserConfig{ClientConfigPath: clientConfigPath, Client: client, PreferencesPath: preferences, WorkPreferencesPath: workPreferencesPath, GatewaySetup: setupConfig, NewWindow: windowApp.NewWindow, NotifyGlobal: func(message string) {
+	view, err = hud.NewBrowser(hud.BrowserConfig{Version: version, ClientConfigPath: clientConfigPath, Client: client, PreferencesPath: preferences, WorkPreferencesPath: workPreferencesPath, GatewaySetup: setupConfig, NewWindow: windowApp.NewWindow, NotifyGlobal: func(message string) {
 		windowApp.SendNotification(fyne.NewNotification("Amux notification", message))
 	}, AppControls: hud.NewAppControlsPanel(cliExecutable, func(archive string) error {
 		if err := scheduleDesktopUpdate(ctx, cliExecutable, clientConfigPath, client.Endpoint(), archive, args); err != nil {

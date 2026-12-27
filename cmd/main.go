@@ -98,7 +98,7 @@ func startDesktop(ctx context.Context, cmd *cli.Command) error {
 	if err := noArguments(cmd); err != nil {
 		return err
 	}
-	return desktop.Run(ctx, os.Args[1:])
+	return desktop.Run(ctx, version, os.Args[1:])
 }
 
 func requiredOperand(cmd *cli.Command, label string) error {

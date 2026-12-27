@@ -32,6 +32,7 @@ const (
 
 // BrowserConfig configures the existing-project/task/conversation browser.
 type BrowserConfig struct {
+	Version             string
 	ClientConfigPath    string
 	Client              *gatewayclient.Client
 	Project             string
@@ -48,6 +49,7 @@ type Browser struct {
 	clientConfigPath                                         string
 	excludedProjects                                         map[string]bool
 	client                                                   *gatewayclient.Client
+	version                                                  string
 	appControls                                              fyne.CanvasObject
 	notifyGlobal                                             func(string)
 	notificationConsumer                                     string
@@ -294,7 +296,7 @@ func NewBrowser(config BrowserConfig) (*Browser, error) {
 			return nil, err
 		}
 	}
-	b := &Browser{clientConfigPath: config.ClientConfigPath, client: config.Client, appControls: config.AppControls, projectOverride: strings.TrimSpace(config.Project), prefsPath: config.PreferencesPath, endpoint: config.Client.Endpoint(), dispatch: config.Dispatch, taskWindowFactory: config.NewWindow, prefs: prefs, chats: map[string]*UI{}, chatStarted: map[string]bool{}, browserStatus: widget.NewLabel("Loading projects…")}
+	b := &Browser{version: config.Version, clientConfigPath: config.ClientConfigPath, client: config.Client, appControls: config.AppControls, projectOverride: strings.TrimSpace(config.Project), prefsPath: config.PreferencesPath, endpoint: config.Client.Endpoint(), dispatch: config.Dispatch, taskWindowFactory: config.NewWindow, prefs: prefs, chats: map[string]*UI{}, chatStarted: map[string]bool{}, browserStatus: widget.NewLabel("Loading projects…")}
 	b.configureGlobalNotifications(config.NotifyGlobal)
 	b.taskComposer = newTaskComposer(b)
 	b.worktreeStatus = newWorktreeStatusView(func() { b.refreshWorktreeStatus() })
@@ -924,7 +926,7 @@ func (b *Browser) buildUI() {
 			mainNav.Add(button)
 		}
 	}
-	brand := widget.NewLabelWithStyle("amux", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	brand := widget.NewLabelWithStyle(strings.TrimSpace("amux "+b.version), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	b.headerGateway.SizeName = theme.SizeNameCaptionText
 	connection := container.NewStack(browserCardSurface(), b.headerGateway)
 	header := container.NewBorder(nil, nil, container.NewHBox(brand, b.headerProject), connection)
