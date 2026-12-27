@@ -194,18 +194,19 @@ func run(parent context.Context, args []string) error {
 	hostedOnThisMachine := false
 	if activeGatewayMode == hud.GatewayModeClient && endpointIsThisHost(ctx, serverEndpoint) {
 		// This desktop is a client of a gateway on this machine, so treat it as the host
-		// when the default server profile holds the loopback administrator credentials.
-		if _, err := storage.LoadLocalClientCredentials(gatewayStateDirectory); err == nil {
-			hostedOnThisMachine = true
+		// when the profile it is enrolled with holds the loopback administrator credentials.
+		hostProfile := filepath.Dir(enrolledProfile)
+		if _, err := storage.LoadLocalClientCredentials(hostProfile); err == nil {
+			hostedOnThisMachine, serverProfile = true, hostProfile
 			generatePeeringKey = func(keyCtx context.Context, copyCurrent bool) (string, error) {
-				return requestServerPeeringKey(keyCtx, gatewayStateDirectory, copyCurrent)
+				return requestServerPeeringKey(keyCtx, hostProfile, copyCurrent)
 			}
 		}
 	}
 	setupConfig := &hud.GatewaySetupConfig{
 		Preferences: gatewayPrefs, ActiveMode: activeGatewayMode, PreferencesPath: gatewayPreferencesPath,
 		StateDirectory: gatewayStateDirectory, ServerEndpoint: serverEndpoint,
-		GeneratePeeringKey: generatePeeringKey, HostedOnThisMachine: hostedOnThisMachine,
+		GeneratePeeringKey: generatePeeringKey, HostedOnThisMachine: hostedOnThisMachine, ServerProfile: serverProfile,
 		Restart: func() {
 			restartRequested = true
 			view.Close()

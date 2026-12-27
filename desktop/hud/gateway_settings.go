@@ -26,8 +26,10 @@ type GatewaySetupConfig struct {
 	// HostedOnThisMachine marks a client whose gateway runs on this machine,
 	// so the client view offers host-only actions such as peering keys.
 	HostedOnThisMachine bool
-	Apply               func(context.Context, GatewayPreferences) (GatewayPreferences, error)
-	Restart             func()
+	// ServerProfile is the profile directory of the gateway hosted on this machine.
+	ServerProfile string
+	Apply         func(context.Context, GatewayPreferences) (GatewayPreferences, error)
+	Restart       func()
 }
 
 type gatewaySettingsPanel struct {
@@ -124,7 +126,7 @@ func (p *gatewaySettingsPanel) content() fyne.CanvasObject {
 	if p.config.HostedOnThisMachine && p.config.ActiveMode == GatewayModeClient && p.config.GeneratePeeringKey != nil {
 		hostGenerate := widget.NewButton("Generate peering key", func() { p.copyPeeringKey(false) })
 		hostCopy := widget.NewButton("Copy current key", func() { p.copyPeeringKey(true) })
-		hostHelp := widget.NewLabel("This machine hosts the gateway. Generate a peering key here to enroll other machines. Server profile: " + p.config.StateDirectory)
+		hostHelp := widget.NewLabel("This machine hosts the gateway. Generate a peering key here to enroll other machines. Server profile: " + p.config.ServerProfile)
 		hostHelp.Wrapping = fyne.TextWrapWord
 		p.hostActions = container.NewVBox(browserSectionHeading("THIS MACHINE IS THE SERVER"), hostHelp, container.NewHBox(hostGenerate, hostCopy, layout.NewSpacer()), widget.NewLabel("Peering key"), p.hostKey)
 		clientContent.Add(p.hostActions)
