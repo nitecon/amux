@@ -36,24 +36,39 @@ try {
     }
 
     # Stage and verify the whole bundle before touching the existing install.
+    # Its update.json lists every file the release installs.
     Expand-Archive $zip -DestinationPath $bundle
-    foreach ($entry in Get-Content (Join-Path $bundle 'SHA256SUMS')) {
-        $hash, $name = $entry -split '\s+', 2
-        if ($hash -ne (Get-FileHash (Join-Path $bundle $name) -Algorithm SHA256).Hash) {
-            throw "Bundle file $name failed checksum verification"
+    $manifest = Get-Content (Join-Path $bundle 'update.json') -Raw | ConvertFrom-Json
+    foreach ($file in $manifest.files) {
+        if ($file.sha256 -ne (Get-FileHash (Join-Path $bundle $file.path) -Algorithm SHA256).Hash) {
+            throw "Bundle file $($file.path) failed checksum verification"
         }
     }
+    $files = @($manifest.files.path) + 'update.json'
 
-    # Move each bundle file into place, moving any existing copy aside first.
+    # The installed update.json lists what the previous release put here. An
+    # install without one predates manifests and holds the legacy files.
+    $previous = 'amux-desktop.exe', 'agent-tools.exe', 'agent-memory.exe', 'BUILD.json', 'SHA256SUMS'
+    $installedManifest = Join-Path $dir 'update.json'
+    if (Test-Path $installedManifest) {
+        $previous = @((Get-Content $installedManifest -Raw | ConvertFrom-Json).files.path)
+    }
+
+    # Move each manifest file into place, moving any existing copy aside first,
+    # then move aside what the previous release installed and this one does not.
     # Other files in the install directory are untouched.
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     $installed = @()
     try {
-        foreach ($file in Get-ChildItem $bundle) {
-            $target = Join-Path $dir $file.Name
+        foreach ($name in $files) {
+            $target = Join-Path $dir $name
             if (Test-Path $target) { Move-Item $target $old }
-            Move-Item $file.FullName $dir
+            Move-Item (Join-Path $bundle $name) $dir
             $installed += $target
+        }
+        foreach ($name in $previous) {
+            $target = Join-Path $dir $name
+            if (($files -notcontains $name) -and (Test-Path $target)) { Move-Item $target $old }
         }
     } catch {
         try {

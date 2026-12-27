@@ -1,7 +1,6 @@
 package update
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -113,13 +112,13 @@ func verifyArchiveAt(data []byte, root, expectedTag, expectedTarget string) (Bui
 	}
 	build, err = readInstalled(binaries)
 	if err != nil {
-		return build, fmt.Errorf("invalid BUILD.json: %w", err)
+		return build, fmt.Errorf("invalid %s: %w", ManifestName, err)
 	}
 	if build.Tag != expectedTag || build.CandidateOnly {
-		return build, errors.New("BUILD.json does not match stable release metadata")
+		return build, errors.New(ManifestName + " does not match stable release metadata")
 	}
 	if (build.GoOS + "/" + build.GoArch) != runtime.GOOS+"/"+runtime.GOARCH {
-		return build, errors.New("BUILD.json runtime differs from this computer")
+		return build, errors.New(ManifestName + " runtime differs from this computer")
 	}
 	if err := verifyInstalled(binaries, build, cli); err != nil {
 		return build, err
@@ -127,42 +126,20 @@ func verifyArchiveAt(data []byte, root, expectedTag, expectedTarget string) (Bui
 	if hasBundle {
 		return build, nil
 	}
-	if _, err := os.Stat(filepath.Join(root, "LICENSE")); err != nil {
-		return build, err
-	}
-	checksums, err := readChecksums(filepath.Join(root, "SHA256SUMS"))
+	// Every listed file is present and verified, so an equal count means the
+	// archive carries nothing the manifest does not name.
+	names, err := installedNames(build, cli)
 	if err != nil {
 		return build, err
 	}
-	if checksums[cli] != build.BinarySHA256 {
-		return build, errors.New("executable hash in SHA256SUMS differs from BUILD.json")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return build, err
+	}
+	if len(entries) != len(names) {
+		return build, errors.New("archive holds files that " + ManifestName + " does not list")
 	}
 	return build, nil
-}
-
-func readChecksums(file string) (map[string]string, error) {
-	content, err := os.ReadFile(file)
-	if err != nil {
-		return nil, err
-	}
-	checksums := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(bytes.TrimPrefix(content, []byte("\xef\xbb\xbf")))), "\n") {
-		parts := strings.Fields(line)
-		if len(parts) != 2 || len(parts[0]) != sha256.Size*2 {
-			return nil, errors.New("invalid SHA256SUMS entry")
-		}
-		if _, err := hex.DecodeString(parts[0]); err != nil || filepath.Base(parts[1]) != parts[1] {
-			return nil, errors.New("invalid SHA256SUMS path or digest")
-		}
-		if _, exists := checksums[parts[1]]; exists {
-			return nil, errors.New("duplicate SHA256SUMS entry")
-		}
-		checksums[parts[1]] = strings.ToLower(parts[0])
-	}
-	if len(checksums) != 1 {
-		return nil, errors.New("SHA256SUMS must cover only the amux executable")
-	}
-	return checksums, nil
 }
 
 func listedDigest(content, name string) (string, error) {

@@ -29,7 +29,7 @@ func (Updater) AppBundle(binaryDir string) string {
 	return app
 }
 
-func (Updater) VerifyApp(app, cli string) error {
+func (Updater) VerifyApp(app string) error {
 	info, err := os.Lstat(app)
 	if err != nil || !info.IsDir() {
 		return errors.New("installed app must be a real directory")
@@ -37,18 +37,6 @@ func (Updater) VerifyApp(app, cli string) error {
 	args := []string{"--verify", "--strict", app}
 	if output, err := exec.Command("/usr/bin/codesign", args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("app code signature verification failed: %w: %s", err, output)
-	}
-	contents := filepath.Join(app, "Contents")
-	for _, relative := range []string{
-		filepath.Join("MacOS", cli),
-		filepath.Join("Resources", "models.json"),
-		filepath.Join("Resources", "BUILD.json"),
-		filepath.Join("Resources", "LICENSE"),
-	} {
-		info, err := os.Lstat(filepath.Join(contents, relative))
-		if err != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("app is missing regular file %s", relative)
-		}
 	}
 	return nil
 }

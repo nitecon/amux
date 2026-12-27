@@ -33,10 +33,24 @@ curl -fsSL -o "$tmp/$archive" "$base/$archive"
 curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"
 (cd "$tmp" && grep " $archive\$" SHA256SUMS | sha256sum -c -)
 
+# The bundle's update.json lists every file the release installs. Print the
+# paths, or with "sums" the hash and path of each file for sha256sum.
+manifest() {
+  sed -n -e 's/^ *"path": "\(.*\)",*$/\1/p' -e 's/^ *"sha256": "\(.*\)",*$/\1/p' "$1" |
+    if [ "${2-}" = sums ]; then paste - - | awk '{print $2 "  " $1}'; else awk 'NR % 2' | tr '\n' ' '; fi
+}
+
 # Stage and verify the whole bundle before touching the existing install.
 mkdir "$tmp/bundle" "$tmp/old"
 tar -xzf "$tmp/$archive" -C "$tmp/bundle"
-(cd "$tmp/bundle" && sha256sum -c --quiet SHA256SUMS)
+[ -f "$tmp/bundle/update.json" ] || { echo "release archive has no update.json" >&2; exit 1; }
+(cd "$tmp/bundle" && manifest update.json sums | sha256sum -c --quiet -)
+files="$(manifest "$tmp/bundle/update.json")update.json"
+
+# The installed update.json lists what the previous release put here. An install
+# without one predates manifests and holds the legacy files.
+previous="amux-desktop agent-tools agent-memory BUILD.json SHA256SUMS"
+[ ! -f "$dir/update.json" ] || previous=$(manifest "$dir/update.json")
 
 # Stop the services that run amux so they restart on the new binary.
 active=""
@@ -47,15 +61,19 @@ for unit in $units; do
   fi
 done
 
-# Rename each bundle file into place, moving any existing copy aside first.
+# Rename each manifest file into place, moving any existing copy aside first,
+# then move aside what the previous release installed and this one does not.
 # Other files in $dir are untouched.
 installed=""
 replace() {
-  for file in "$tmp/bundle"/*; do
-    name=${file##*/}
+  for name in $files; do
     if [ -e "$dir/$name" ]; then mv -f "$dir/$name" "$tmp/old/" || return 1; fi
-    mv -f "$file" "$dir/" || return 1
+    mv -f "$tmp/bundle/$name" "$dir/" || return 1
     installed="$installed $name"
+  done
+  for name in $previous; do
+    case " $files " in *" $name "*) continue ;; esac
+    if [ -e "$dir/$name" ]; then mv -f "$dir/$name" "$tmp/old/" || return 1; fi
   done
 }
 rollback() {
@@ -78,6 +96,8 @@ if ! replace; then
 fi
 
 $sudo ln -sfn "$dir/amux" "$bin/amux"
+# Drop a link an earlier release made to an executable that is gone.
+if [ -L "$bin/amux-desktop" ] && [ ! -e "$bin/amux-desktop" ]; then $sudo rm -f "$bin/amux-desktop"; fi
 
 # Remove the earlier per-user layout so nothing launches a stale copy.
 rm -f "$HOME/.local/bin/amux"

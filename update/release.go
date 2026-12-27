@@ -1,7 +1,6 @@
 package update
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -24,16 +24,30 @@ const maxReleaseBody = int64(512 << 20)
 
 var versionPattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
+// ManifestName is the release manifest shipped in every package and kept in the
+// installation directory. It names every file the release installs, so an
+// update, upgrade, or uninstall knows exactly which files belong to amux.
+const ManifestName = "update.json"
+
+// Build is the release manifest.
 type Build struct {
-	Revision           string `json:"revision"`
-	Version            string `json:"version"`
-	Tag                string `json:"tag"`
-	Target             string `json:"target"`
-	GoOS               string `json:"goos"`
-	GoArch             string `json:"goarch"`
-	BinarySHA256       string `json:"binary_sha256"`
-	ModelCatalogSHA256 string `json:"model_catalog_sha256"`
-	CandidateOnly      bool   `json:"candidate_only"`
+	Revision      string `json:"revision"`
+	Version       string `json:"version"`
+	Tag           string `json:"tag"`
+	Target        string `json:"target"`
+	GoOS          string `json:"goos"`
+	GoArch        string `json:"goarch"`
+	CandidateOnly bool   `json:"candidate_only"`
+	Files         []File `json:"files"`
+}
+
+// File is one installed file, relative to the installation directory. On macOS
+// it is relative to the app's Contents directory, and the executable carries no
+// hash because the app signature covers it.
+type File struct {
+	Path       string `json:"path"`
+	SHA256     string `json:"sha256,omitempty"`
+	Executable bool   `json:"executable,omitempty"`
 }
 
 type UpdateInfo struct {
@@ -136,33 +150,30 @@ func readInstalled(dir string) (Build, error) {
 
 func readBuild(dir string) (Build, error) {
 	var build Build
-	data, err := os.ReadFile(filepath.Join(dir, "BUILD.json"))
+	data, err := os.ReadFile(filepath.Join(dir, ManifestName))
 	if err != nil {
 		return build, err
 	}
-	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &build); err != nil {
+	if err := json.Unmarshal(data, &build); err != nil {
 		return build, err
 	}
-	// Earlier releases omit the explicit tag and runtime fields.
-	if build.Tag == "" && versionPattern.MatchString("v"+build.Version) {
-		build.Tag = "v" + build.Version
-	}
-	if build.GoOS == "" || build.GoArch == "" {
-		switch build.Target {
-		case "x86_64-unknown-linux-gnu":
-			build.GoOS, build.GoArch = "linux", "amd64"
-		case "x86_64-pc-windows-msvc":
-			build.GoOS, build.GoArch = "windows", "amd64"
-		case "aarch64-apple-darwin":
-			build.GoOS, build.GoArch = "darwin", "arm64"
-		}
-	}
 	if !versionPattern.MatchString(build.Tag) || build.Version != strings.TrimPrefix(build.Tag, "v") {
-		return build, errors.New("invalid BUILD.json version")
+		return build, errors.New("invalid " + ManifestName + " version")
+	}
+	seen := make(map[string]bool, len(build.Files))
+	for _, file := range build.Files {
+		key := strings.ToLower(file.Path)
+		if file.Path == "" || file.Path != path.Clean(file.Path) || !filepath.IsLocal(filepath.FromSlash(file.Path)) ||
+			strings.ContainsAny(file.Path, "\\:") || key == ManifestName || seen[key] {
+			return build, fmt.Errorf("%s lists invalid file %q", ManifestName, file.Path)
+		}
+		seen[key] = true
 	}
 	return build, nil
 }
 
+// verifyInstalled checks that dir holds exactly what the manifest describes:
+// every listed file is a regular file with the listed hash.
 func verifyInstalled(dir string, build Build, cli string) error {
 	triple, canonicalCLI, _, err := target()
 	if err != nil {
@@ -171,20 +182,63 @@ func verifyInstalled(dir string, build Build, cli string) error {
 	if cli != native.LocalName(cli, canonicalCLI) || build.Target != triple || !revisionPattern.MatchString(build.Revision) {
 		return errors.New("installed build platform or revision metadata differs")
 	}
-	if bundle, ok := native.(bundleUpdater); ok {
-		if app := bundle.AppBundle(dir); app != "" {
-			return bundle.VerifyApp(app, cli)
+	root := dir
+	bundle, hasBundle := native.(bundleUpdater)
+	if hasBundle {
+		app := bundle.AppBundle(dir)
+		if app == "" {
+			return errors.New("macOS updates require an amux app bundle")
 		}
-		return errors.New("macOS updates require an amux app bundle")
+		if err := bundle.VerifyApp(app); err != nil {
+			return err
+		}
+		root = filepath.Dir(dir)
 	}
-	files := map[string]string{cli: build.BinarySHA256, "models.json": build.ModelCatalogSHA256}
-	for name, digest := range files {
-		actual, err := fileSHA256(filepath.Join(dir, name))
-		if err != nil || actual != digest {
-			return fmt.Errorf("%s does not match BUILD.json", name)
+	executable := false
+	for _, file := range build.Files {
+		name := filepath.Join(root, filepath.FromSlash(file.Path))
+		if !hasBundle && file.Path == canonicalCLI {
+			name = filepath.Join(root, cli)
 		}
+		if name == filepath.Join(dir, cli) {
+			executable = true
+		}
+		info, err := os.Lstat(name)
+		if err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is missing regular file %s", ManifestName, file.Path)
+		}
+		if file.SHA256 == "" && hasBundle && name == filepath.Join(dir, cli) {
+			continue // The app signature covers the executable.
+		}
+		if actual, err := fileSHA256(name); err != nil || actual != file.SHA256 {
+			return fmt.Errorf("%s does not match %s", file.Path, ManifestName)
+		}
+	}
+	if !executable {
+		return fmt.Errorf("%s does not list the amux executable", ManifestName)
 	}
 	return nil
+}
+
+// installedNames returns the manifest's files as they are named in a flat
+// installation directory, followed by the manifest itself.
+func installedNames(build Build, localCLI string) ([]string, error) {
+	_, cli, _, err := target()
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(build.Files)+1)
+	for _, file := range build.Files {
+		if strings.Contains(file.Path, "/") {
+			return nil, fmt.Errorf("%s lists %q outside the installation directory", ManifestName, file.Path)
+		}
+		if file.Path == cli {
+			names = append(names, localCLI)
+			continue
+		}
+		names = append(names, file.Path)
+	}
+	return append(names, ManifestName), nil
 }
 
 func getJSON(ctx context.Context, target string, output any) error {

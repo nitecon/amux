@@ -3,7 +3,7 @@
 This is the M1 implementation candidate, not the completed MVP or a release.
 Rust/Iced with the Alacritty-backed iced_term widget is provisional. Automatic
 gateway reminders are disabled; there is no claim of Ghostty or complete CMUX
-parity. The review bundle's BUILD.json pins source, compiler, target and binary
+parity. The review bundle's update.json pins source, target and file
 SHA-256. GitHub Actions builds each platform natively, not by cross-compilation.
 Passing CI is not desktop, provider or graphics acceptance.
 
@@ -15,8 +15,8 @@ ARM64, hardware graphics and provider runtime compatibility are not yet verified
 Extract the complete artifact to a writable directory. It contains one
 executable, `amux.exe`, which runs the desktop, server, and client
 without a console window. Verify it with `Get-FileHash .\amux.exe
--Algorithm SHA256` against SHA256SUMS. BUILD.json records
-it as `binary_sha256`. A missing Microsoft C/C++ runtime is a packaging finding; do not
+-Algorithm SHA256` against `update.json`, which records
+the hash of every installed file. A missing Microsoft C/C++ runtime is a packaging finding; do not
 report a successful native run if only compilation passed.
 
 From PowerShell in the extracted directory:

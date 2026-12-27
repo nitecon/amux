@@ -22,7 +22,7 @@ type bundleUpdater interface {
 	MetadataDir(app string) string
 	CheckInstall(dir string) error
 	CheckDestination(dir, app string) error
-	VerifyApp(app, cli string) error
+	VerifyApp(app string) error
 	InstallBundle(dir, app, stage string) error
 }
 

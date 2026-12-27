@@ -58,36 +58,37 @@ func seal(dir, target string, p platform, tag, revision string, candidate bool, 
 	if p.os == "darwin" {
 		return sealMacApp(files, target, p, tag, revision, candidate, output)
 	}
-	if err := addBuildMetadata(files, target, p, tag, revision, candidate); err != nil {
-		return err
-	}
-	return saveArchive(output, files, p.binary(), p.archiveExtension() == ".zip")
-}
-
-func addBuildMetadata(files map[string][]byte, target string, p platform, tag, revision string, candidate bool) error {
 	binary := p.binary()
-	build := update.Build{Revision: revision, Version: strings.TrimPrefix(tag, "v"), Tag: tag, Target: target, GoOS: p.os, GoArch: p.arch,
-		BinarySHA256: digest(files[binary]), ModelCatalogSHA256: digest(files["models.json"]), CandidateOnly: candidate}
-	if p.os == "darwin" {
-		// Signing the app rewrites the executable's signature, so the app
-		// signature protects the executable and its bundle metadata.
-		build.BinarySHA256 = ""
-	}
-	data, err := json.MarshalIndent(build, "", "  ")
+	files[update.ManifestName], err = manifest(files, binary, true, target, p, tag, revision, candidate)
 	if err != nil {
 		return err
 	}
-	files["BUILD.json"] = append(data, '\n')
-	if p.os == "darwin" {
-		return nil
+	return saveArchive(output, files, binary, p.archiveExtension() == ".zip")
+}
+
+// manifest lists every file of a release with its hash. The executable comes
+// first. A signed macOS executable carries no hash, because signing the app
+// rewrites it after the manifest is sealed inside.
+func manifest(files map[string][]byte, executable string, hashExecutable bool, target string, p platform, tag, revision string, candidate bool) ([]byte, error) {
+	build := update.Build{Revision: revision, Version: strings.TrimPrefix(tag, "v"), Tag: tag, Target: target, GoOS: p.os, GoArch: p.arch, CandidateOnly: candidate}
+	entry := update.File{Path: executable, Executable: true}
+	if hashExecutable {
+		entry.SHA256 = digest(files[executable])
 	}
-	files["SHA256SUMS"] = []byte(fmt.Sprintf("%s  %s\n", digest(files[binary]), binary))
-	return nil
+	build.Files = append(build.Files, entry)
+	for _, name := range sortedNames(files) {
+		if name != executable {
+			build.Files = append(build.Files, update.File{Path: name, SHA256: digest(files[name])})
+		}
+	}
+	data, err := json.MarshalIndent(build, "", "  ")
+	return append(data, '\n'), err
 }
 
 const macApp = "amux.app"
-const macExecutables = macApp + "/Contents/MacOS"
-const macResources = macApp + "/Contents/Resources"
+const macContents = macApp + "/Contents"
+const macExecutables = macContents + "/MacOS"
+const macResources = macContents + "/Resources"
 
 func sealMacApp(files map[string][]byte, target string, p platform, tag, revision string, candidate bool, output string) error {
 	root, err := os.MkdirTemp("", "amux-release-*")
@@ -110,15 +111,26 @@ func sealMacApp(files map[string][]byte, target string, p platform, tag, revisio
 	if err := os.WriteFile(filepath.Join(root, macApp, "Contents", "Info.plist"), info, 0644); err != nil {
 		return err
 	}
-	if err := addBuildMetadata(files, target, p, tag, revision, candidate); err != nil {
-		return err
-	}
-	if err := writeFiles(resDir, map[string][]byte{
-		"BUILD.json": files["BUILD.json"], "models.json": files["models.json"], "LICENSE": files["LICENSE"],
-	}); err != nil {
+	if err := writeFiles(resDir, map[string][]byte{"models.json": files["models.json"], "LICENSE": files["LICENSE"]}); err != nil {
 		return err
 	}
 	if err := makeMacIcon(root, resDir); err != nil {
+		return err
+	}
+	icon, err := os.ReadFile(filepath.Join(resDir, "amux.icns"))
+	if err != nil {
+		return err
+	}
+	// The manifest names files relative to Contents and is sealed with them.
+	executable := "MacOS/" + binary
+	listed, err := manifest(map[string][]byte{
+		executable: nil, "Info.plist": info, "Resources/amux.icns": icon,
+		"Resources/models.json": files["models.json"], "Resources/LICENSE": files["LICENSE"],
+	}, executable, false, target, p, tag, revision, candidate)
+	if err != nil {
+		return err
+	}
+	if err := writeFiles(resDir, map[string][]byte{update.ManifestName: listed}); err != nil {
 		return err
 	}
 	app := filepath.Join(root, macApp)

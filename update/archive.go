@@ -35,8 +35,8 @@ func extractArchive(data []byte, destination, triple string) error {
 			if mode.IsDir() {
 				return os.MkdirAll(member, 0o755)
 			}
-		} else if !flatMember(name, triple) {
-			return fmt.Errorf("archive contains unexpected member %q", name)
+		} else if strings.Contains(name, "/") {
+			return fmt.Errorf("archive member %q is outside the installation directory", name)
 		}
 		if !mode.IsRegular() {
 			return fmt.Errorf("archive member %q is not a regular file", name)
@@ -101,18 +101,4 @@ func extractArchive(data []byte, destination, triple string) error {
 			return err
 		}
 	}
-}
-
-func flatMember(name, triple string) bool {
-	switch name {
-	case "LICENSE", "ICED_TERM_LICENSE", "REVIEW.md", "notification-validation.md", "models.json", "BUILD.json", "SHA256SUMS":
-		return true
-	}
-	switch triple {
-	case "x86_64-unknown-linux-gnu":
-		return name == "amux"
-	case "x86_64-pc-windows-msvc":
-		return name == "amux.exe"
-	}
-	return false
 }

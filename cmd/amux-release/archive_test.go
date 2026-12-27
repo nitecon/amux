@@ -36,8 +36,8 @@ func TestCandidateBundleRoundTripAndTamper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(staged) != 5 {
-		t.Fatalf("release has %d files, want the executable, model catalog, license, and two metadata files", len(staged))
+	if len(staged) != 4 {
+		t.Fatalf("release has %d files, want the executable, model catalog, license, and manifest", len(staged))
 	}
 	build, err := verifyBundle(staged, target, p)
 	if err != nil || !build.CandidateOnly || build.Revision != revision {

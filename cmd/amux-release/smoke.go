@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -18,57 +17,69 @@ import (
 	"github.com/nitecon/amux/update"
 )
 
+// verifyBundle checks a package against its manifest: every listed file is
+// present with the listed hash, and the package holds nothing else. Paths are
+// relative to the installation directory, or to Contents in a macOS app.
 func verifyBundle(files map[string][]byte, target string, p platform) (update.Build, error) {
 	var b update.Build
-	if err := json.Unmarshal(files["BUILD.json"], &b); err != nil {
+	manifestPath, executable := update.ManifestName, p.binary()
+	if p.os == "darwin" {
+		manifestPath, executable = "Resources/"+update.ManifestName, "MacOS/"+p.binary()
+	}
+	if err := json.Unmarshal(files[manifestPath], &b); err != nil {
 		return b, err
 	}
 	if b.Target != target || b.GoOS != p.os || b.GoArch != p.arch || !tagPattern.MatchString(b.Tag) || b.Version != strings.TrimPrefix(b.Tag, "v") || !revisionPattern.MatchString(b.Revision) {
 		return b, fmt.Errorf("invalid bundle metadata")
 	}
-	name := p.binary()
-	data, ok := files[name]
-	if !ok {
-		return b, fmt.Errorf("missing bundle executable %s", name)
+	listed := map[string]bool{manifestPath: true}
+	for _, file := range b.Files {
+		data, ok := files[file.Path]
+		if !ok || listed[file.Path] {
+			return b, fmt.Errorf("manifest file %s is missing or listed twice", file.Path)
+		}
+		listed[file.Path] = true
+		// The macOS app signature covers the executable.
+		if p.os == "darwin" && file.Path == executable && file.SHA256 == "" {
+			continue
+		}
+		if digest(data) != file.SHA256 {
+			return b, fmt.Errorf("%s failed checksum verification", file.Path)
+		}
 	}
-	// The macOS app signature covers the executable.
-	if p.os != "darwin" && (digest(data) != b.BinarySHA256 || digest(data) != checksum(files["SHA256SUMS"], name)) {
-		return b, fmt.Errorf("%s failed checksum verification", name)
+	if !listed[executable] {
+		return b, fmt.Errorf("manifest does not list the executable %s", executable)
 	}
-	if _, ok := files["LICENSE"]; !ok {
-		return b, fmt.Errorf("missing bundle license")
-	}
-	if data, ok := files["models.json"]; !ok || digest(data) != b.ModelCatalogSHA256 {
-		return b, fmt.Errorf("model catalog failed checksum verification")
+	for name := range files {
+		if !listed[name] && !(p.os == "darwin" && strings.HasPrefix(name, "_CodeSignature/")) {
+			return b, fmt.Errorf("bundle file %s is not in the manifest", name)
+		}
 	}
 	return b, nil
 }
 
 func macMemberName(name string) string {
-	if !strings.HasPrefix(name, macApp+"/Contents/") || path.Clean(name) != name || strings.ContainsAny(name, "\\:") {
+	if !strings.HasPrefix(name, macContents+"/") || path.Clean(name) != name || strings.ContainsAny(name, "\\:") {
 		return ""
 	}
 	return name
 }
 
+// bundlePayload names a package's files the way its manifest does.
 func bundlePayload(files map[string][]byte, p platform) map[string][]byte {
 	if p.os != "darwin" {
 		return files
 	}
-	payload := make(map[string][]byte)
-	for _, dir := range []string{macExecutables, macResources} {
-		for name, content := range files {
-			if path.Dir(name) == dir {
-				payload[path.Base(name)] = content
-			}
-		}
+	payload := make(map[string][]byte, len(files))
+	for name, content := range files {
+		payload[strings.TrimPrefix(name, macContents+"/")] = content
 	}
 	return payload
 }
 
 func smoke(target string, p platform, directory, archivePath, revision, sourceBin string) error {
 	if sourceBin == "" {
-		previous, baseline, err := previousBundle(target, p)
+		previous, err := previousBundle(target, p)
 		if err != nil {
 			return err
 		}
@@ -76,7 +87,7 @@ func smoke(target string, p platform, directory, archivePath, revision, sourceBi
 		if err := writeFiles(baselineDir, previous); err != nil {
 			return err
 		}
-		if err := smokeExecutables(baselineDir, p, baseline.GoOS == "", true, ""); err != nil {
+		if err := smokeExecutables(baselineDir, p, true, ""); err != nil {
 			return err
 		}
 	}
@@ -107,19 +118,14 @@ func smoke(target string, p platform, directory, archivePath, revision, sourceBi
 	if sourceBin != "" {
 		return smokeUpdate(p, sourceBin, b.Tag, data, files)
 	}
-	for _, name := range []string{"agent-tools" + p.suffix, "memory" + p.suffix} {
-		if _, exists := bundlePayload(files, p)[name]; exists {
-			return fmt.Errorf("unexpected legacy executable %s in release", name)
-		}
-	}
 	if err = writeFiles(directory, files); err != nil {
 		return err
 	}
 	fmt.Printf("Verified package %s (%s)\n", b.Version, b.Revision)
-	return smokeExecutables(directory, p, false, false, b.Version)
+	return smokeExecutables(directory, p, false, b.Version)
 }
 
-func smokeExecutables(dir string, p platform, rust, baseline bool, version string) error {
+func smokeExecutables(dir string, p platform, baseline bool, version string) error {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return err
@@ -133,27 +139,18 @@ func smokeExecutables(dir string, p platform, rust, baseline bool, version strin
 		dir = filepath.Join(dir, macExecutables)
 	}
 	cli := exec.Command(filepath.Join(dir, p.binary()), "--help")
-	if rust {
-		cli.Args = []string{cli.Path, "--version"}
-	}
 	output, err := cli.CombinedOutput()
-	if rust {
-		if err != nil || !regexp.MustCompile(`amux [0-9]+\.[0-9]+\.[0-9]+`).Match(output) {
-			return fmt.Errorf("Rust CLI smoke failed: %s (%v)", output, err)
-		}
-	} else {
-		if baseline && err != nil {
-			output, err = exec.Command(cli.Path, "server", "run", "--help").CombinedOutput()
-		}
-		if err != nil || !bytes.Contains(bytes.ToLower(output), []byte("amux")) {
-			return fmt.Errorf("Go CLI smoke failed: %s (%v)", output, err)
-		}
+	if baseline && err != nil {
+		output, err = exec.Command(cli.Path, "server", "run", "--help").CombinedOutput()
+	}
+	if err != nil || !bytes.Contains(bytes.ToLower(output), []byte("amux")) {
+		return fmt.Errorf("CLI smoke failed: %s (%v)", output, err)
 	}
 	if version != "" {
 		want := "amux version " + version
 		output, err := exec.Command(cli.Path, "--version").CombinedOutput()
 		if err != nil || strings.TrimSpace(string(output)) != want {
-			return fmt.Errorf("--version did not match BUILD.json version %s: %q (%v)", version, output, err)
+			return fmt.Errorf("--version did not match manifest version %s: %q (%v)", version, output, err)
 		}
 		return smokeNativeMCP(cli.Path)
 	}
@@ -220,6 +217,9 @@ func smokeUpdate(p platform, sourceBin, tag string, archive []byte, expected map
 		}
 	}
 	files["user-file.txt"] = []byte("preserve me")
+	// An installation without a manifest predates them; its legacy executables go.
+	legacy := "amux-desktop" + p.suffix
+	files[legacy] = []byte("legacy")
 	if err := writeFiles(installed, files); err != nil {
 		return err
 	}
@@ -265,6 +265,9 @@ func smokeUpdate(p platform, sourceBin, tag string, archive []byte, expected map
 		if err != nil || !bytes.Equal(got, want) {
 			return fmt.Errorf("installed %s differs from expected contents (%v)", name, err)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(installed, legacy)); p.os != "darwin" && !os.IsNotExist(err) {
+		return fmt.Errorf("update left the legacy executable %s installed (%v)", legacy, err)
 	}
 	fmt.Printf("Verified helper-free update and restart for %s\n", tag)
 	return nil

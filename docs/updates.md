@@ -34,6 +34,17 @@ without changing anything. If your user cannot write to the directory, give your
 user write access on Windows or make your user its owner with `chown` on Linux
 and macOS. You can also move amux to a directory you own, then update again.
 
+Every package ships a manifest, `update.json`, that lists each file the release
+installs with its SHA-256 hash. The updater and the install scripts verify the
+package against it, install exactly those files, and keep the manifest in the
+installation directory. On the next update, files the installed manifest lists
+and the new one does not are removed, so nothing from an earlier release is left
+behind. An installation without a manifest predates them: the update removes
+its `amux-desktop`, `agent-tools`, and `agent-memory` executables, `BUILD.json`,
+and `SHA256SUMS`. Files amux never listed are left alone. To uninstall, delete
+the files `update.json` lists and the manifest itself. On macOS the manifest is
+sealed inside `amux.app`, and the app is replaced or removed as a whole.
+
 If the installation fails after the desktop has closed, amux reopens the
 previous version and shows the reason. If amux cannot reopen, the reason is
 shown the next time you open the desktop. The helper writes the report to

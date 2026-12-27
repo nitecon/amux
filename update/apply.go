@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -364,16 +365,19 @@ func CheckInstallable(executable string) error {
 	if _, ok := native.(bundleUpdater); ok {
 		return nil
 	}
-	for _, name := range installFileNames(localCLI) {
+	// The installed manifest names the files the helper will replace or remove.
+	names := []string{localCLI}
+	if installed, err := readInstalled(dir); err == nil {
+		if names, err = installedNames(installed, localCLI); err != nil {
+			return err
+		}
+	}
+	for _, name := range names {
 		if info, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
 			return fmt.Errorf("installed file %s in %s is not a regular file", name, dir)
 		}
 	}
 	return nil
-}
-
-func installFileNames(localCLI string) []string {
-	return []string{localCLI, "models.json", "LICENSE", "BUILD.json", "SHA256SUMS"}
 }
 
 func applyStaged(executable, archivePath string) (Build, error) {
@@ -434,7 +438,26 @@ func applyStagedAt(executable, archivePath, cacheRoot string) (Build, error) {
 			return empty, err
 		}
 	}
-	if err := installFiles(dir, stageDir, installFileNames(localCLI), func() error { return verifyInstalled(dir, build, localCLI) }, os.Rename); err != nil {
+	names, err := installedNames(build, localCLI)
+	if err != nil {
+		return empty, err
+	}
+	// Files the installed manifest lists and the new one does not are removed, so
+	// an update leaves nothing behind. An installation without a manifest predates
+	// manifests, so its legacy files are removed instead.
+	var stale []string
+	previous := legacyNames(cli)
+	if installed, err := readInstalled(dir); err == nil {
+		if previous, err = installedNames(installed, localCLI); err != nil {
+			return empty, err
+		}
+	}
+	for _, name := range previous {
+		if !slices.Contains(names, name) {
+			stale = append(stale, name)
+		}
+	}
+	if err := installFiles(dir, stageDir, names, stale, func() error { return verifyInstalled(dir, build, localCLI) }, os.Rename); err != nil {
 		return empty, err
 	}
 	return build, nil
@@ -461,7 +484,10 @@ func acquireUpdateLock(dir string) (*os.File, error) {
 	return file, nil
 }
 
-func installFiles(dir, stageDir string, files []string, verify func() error, rename func(string, string) error) error {
+// installFiles moves files from stageDir into dir and takes the remove files out
+// of dir. Replaced and removed files wait in a backup directory until the new
+// installation verifies, so a failure restores the previous one.
+func installFiles(dir, stageDir string, files, remove []string, verify func() error, rename func(string, string) error) error {
 	backupDir, err := os.MkdirTemp(dir, ".amux-update-backup-")
 	if err != nil {
 		return err
@@ -499,6 +525,20 @@ func installFiles(dir, stageDir string, files []string, verify func() error, ren
 			return platform.RollbackFailure(backupDir, rollback(), fmt.Errorf("cannot install %s: %w", name, err))
 		}
 		installedNew = append(installedNew, name)
+	}
+	for _, name := range remove {
+		destination := filepath.Join(dir, name)
+		info, err := os.Lstat(destination)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return platform.RollbackFailure(backupDir, rollback(), fmt.Errorf("installed file %s is not regular", name))
+		}
+		if err := rename(destination, filepath.Join(backupDir, name)); err != nil {
+			return platform.RollbackFailure(backupDir, rollback(), fmt.Errorf("cannot remove old %s: %w", name, err))
+		}
+		backedUp = append(backedUp, name)
 	}
 	if err := verify(); err != nil {
 		return platform.RollbackFailure(backupDir, rollback(), fmt.Errorf("new bundle failed verification: %w", err))
@@ -575,4 +615,10 @@ func launchDesktop(executable string, args []string) error {
 // RelaunchDesktop starts the desktop as a new application instance.
 func RelaunchDesktop(executable string, args []string) error {
 	return native.Relaunch(executable, args)
+}
+
+// legacyNames lists what releases installed before they shipped a manifest.
+func legacyNames(cli string) []string {
+	suffix := strings.TrimPrefix(cli, "amux")
+	return []string{"amux-desktop" + suffix, "agent-tools" + suffix, "agent-memory" + suffix, "BUILD.json", "SHA256SUMS"}
 }

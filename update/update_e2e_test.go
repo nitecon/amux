@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,14 +47,20 @@ func TestStagedFlatUpdateRunsHelperAndRestartsDesktop(t *testing.T) {
 	license := []byte("license\n")
 	writeFile(t, filepath.Join(installDir, "models.json"), models, 0o600)
 	writeFile(t, filepath.Join(installDir, "LICENSE"), license, 0o600)
-	oldCLIHash := mustHash(t, cli)
-	oldBuild := map[string]any{
-		"revision": strings.Repeat("a", 40), "version": "1.0.0", "target": targetTriple(),
-		"binary_sha256":        oldCLIHash,
-		"model_catalog_sha256": hashBytes(models), "candidate_only": false,
-	}
-	writeJSON(t, filepath.Join(installDir, "BUILD.json"), oldBuild)
-	writeFile(t, filepath.Join(installDir, "SHA256SUMS"), []byte(fmt.Sprintf("%s  %s\n", oldCLIHash, cliName)), 0o600)
+	// The installed release also shipped a helper that the new release drops.
+	stale := filepath.Join(installDir, "legacy-helper")
+	writeFile(t, stale, []byte("helper\n"), 0o755)
+	kept := filepath.Join(installDir, "user-file.txt")
+	writeFile(t, kept, []byte("keep\n"), 0o600)
+	writeJSON(t, filepath.Join(installDir, ManifestName), Build{
+		Revision: strings.Repeat("a", 40), Version: "1.0.0", Tag: "v1.0.0", Target: targetTriple(),
+		GoOS: runtime.GOOS, GoArch: runtime.GOARCH,
+		Files: []File{
+			{Path: cliName, SHA256: mustHash(t, cli), Executable: true},
+			{Path: "models.json", SHA256: hashBytes(models)}, {Path: "LICENSE", SHA256: hashBytes(license)},
+			{Path: "legacy-helper", SHA256: mustHash(t, stale), Executable: true},
+		},
+	})
 
 	marker := filepath.Join(root, "restarted")
 	newFiles := map[string][]byte{
@@ -65,18 +70,13 @@ func TestStagedFlatUpdateRunsHelperAndRestartsDesktop(t *testing.T) {
 	build := Build{
 		Revision: strings.Repeat("b", 40), Version: "1.0.1", Tag: "v1.0.1", Target: targetTriple(),
 		GoOS: runtime.GOOS, GoArch: runtime.GOARCH,
-		CandidateOnly: false,
+		Files: []File{
+			{Path: cliName, SHA256: hashBytes(newFiles[cliName]), Executable: true},
+			{Path: "models.json", SHA256: hashBytes(models)}, {Path: "LICENSE", SHA256: hashBytes(license)},
+		},
 	}
-	build.BinarySHA256 = hashBytes(newFiles[cliName])
-
-	build.ModelCatalogSHA256 = hashBytes(models)
 	buildData, _ := json.Marshal(build)
-	newFiles["BUILD.json"] = append(buildData, '\n')
-	var sums strings.Builder
-	for _, name := range []string{cliName} {
-		sums.WriteString(hashBytes(newFiles[name]) + "  " + name + "\n")
-	}
-	newFiles["SHA256SUMS"] = []byte(sums.String())
+	newFiles[ManifestName] = append(buildData, '\n')
 	archive := makeBundleArchive(t, newFiles)
 	stageDir := filepath.Join(cacheRoot, "amux", "updates", build.Tag)
 	if err := os.MkdirAll(stageDir, 0o700); err != nil {
@@ -118,6 +118,12 @@ func TestStagedFlatUpdateRunsHelperAndRestartsDesktop(t *testing.T) {
 	}
 	if err := verifyInstalled(installDir, build, cliName); err != nil {
 		t.Fatalf("updated bundle failed verification: %v", err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("file dropped from the manifest was left installed: %v", err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatalf("file the manifest never listed was removed: %v", err)
 	}
 }
 
