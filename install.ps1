@@ -4,7 +4,8 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $repo = 'nitecon/amux'
-$dir  = Join-Path $env:LOCALAPPDATA 'amux'
+$dir  = Join-Path $env:LOCALAPPDATA 'Programs\amux'
+$earlier = Join-Path $env:LOCALAPPDATA 'amux'
 $guide = "https://github.com/$repo/blob/main/deploy/README.md#upgrade-an-existing-deployment"
 
 Write-Warning "Upgrading? Stop the desktop, gateway, and headless clients and back up server state first. See $guide"
@@ -48,7 +49,8 @@ try {
 
     # The installed update.json lists what the previous release put here. An
     # install without one predates manifests and holds the legacy files.
-    $previous = 'amux-desktop.exe', 'agent-tools.exe', 'agent-memory.exe', 'BUILD.json', 'SHA256SUMS'
+    $legacy = 'amux-desktop.exe', 'agent-tools.exe', 'agent-memory.exe', 'BUILD.json', 'SHA256SUMS'
+    $previous = $legacy
     $installedManifest = Join-Path $dir 'update.json'
     if (Test-Path $installedManifest) {
         $previous = @((Get-Content $installedManifest -Raw | ConvertFrom-Json).files.path)
@@ -80,9 +82,28 @@ try {
         }
         throw "Install failed; the previous amux install was restored. $_"
     }
+
+    # Remove the earlier install from the directory that also holds the update
+    # cache, so nothing launches a stale copy.
+    $stale = $files + $legacy
+    $earlierManifest = Join-Path $earlier 'update.json'
+    if (Test-Path $earlierManifest) {
+        $stale += @((Get-Content $earlierManifest -Raw | ConvertFrom-Json).files.path)
+    }
+    foreach ($name in $stale) {
+        Remove-Item (Join-Path $earlier $name) -Force -ErrorAction SilentlyContinue
+    }
 } finally {
     if (-not $keepTmp) { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-Write-Host "amux $tag installed. Start it with: & `"$dir\amux.exe`""
+# Put the install directory on the user's PATH, and on this session's.
+$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+$entries = @($userPath -split ';' | Where-Object { $_ })
+if ($entries -notcontains $dir) {
+    [Environment]::SetEnvironmentVariable('Path', (($entries + $dir) -join ';'), 'User')
+}
+if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$env:Path;$dir" }
+
+Write-Host "amux $tag installed. Start it with: amux"
 Write-Host "For a standalone server, update the service binary and start it with amux server --config PATH. See $guide"
