@@ -105,5 +105,12 @@ if ($entries -notcontains $dir) {
 }
 if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$env:Path;$dir" }
 
-Write-Host "amux $tag installed. Start it with: amux"
+# Add a Start menu shortcut so amux can be started without a terminal.
+$link = Join-Path ([Environment]::GetFolderPath('Programs')) 'amux.lnk'
+$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+$shortcut.TargetPath = Join-Path $dir 'amux.exe'
+$shortcut.WorkingDirectory = $env:USERPROFILE
+$shortcut.Save()
+
+Write-Host "amux $tag installed. Start it from the Start menu or with: amux"
 Write-Host "For a standalone server, update the service binary and start it with amux server --config PATH. See $guide"

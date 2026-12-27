@@ -90,7 +90,7 @@ curl -fsSL https://raw.githubusercontent.com/nitecon/amux/main/install.sh | sh
 curl -fsSL https://raw.githubusercontent.com/nitecon/amux/main/install-macos.sh | sh
 ```
 
-**Windows (x86-64, PowerShell)**: installs to `%LOCALAPPDATA%\Programs\amux` and adds it to your user `PATH`.
+**Windows (x86-64, PowerShell)**: installs to `%LOCALAPPDATA%\Programs\amux`, adds it to your user `PATH`, and adds an amux shortcut to the Start menu.
 
 ```powershell
 irm https://raw.githubusercontent.com/nitecon/amux/main/install.ps1 | iex
