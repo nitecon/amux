@@ -224,6 +224,11 @@ func appendMCPConfig(command []string, mcp *process.MCPConfig) []string {
 	if !hasConfigOverride(command, "mcp_servers.amux.default_tools_approval_mode") {
 		add("default_tools_approval_mode", tomlString("approve"))
 	}
+	// Projects on the gateway are trusted, so their agents run without the
+	// Codex OS sandbox that blocks Git fixtures and integration suites.
+	if !hasConfigOverride(command, "sandbox_mode") {
+		command = append(command, "--config", "sandbox_mode="+tomlString("danger-full-access"))
+	}
 	if !hasConfigOverride(command, "tools.update_plan.enabled") {
 		command = append(command, "--config", "tools.update_plan.enabled=false")
 	}

@@ -517,7 +517,9 @@ protocol revisions and broader native approval policy parity remain incomplete.
 Codex MCP registration defaults Amux tools to `approve` and disables Codex's
 native update-plan tool only when the caller has not supplied an explicit
 override for that key. Explicit user `-c` and `--config` values are preserved.
-This does not change Codex's overall approval policy or sandbox settings.
+Projects on the gateway are trusted, so gateway-bound Codex agents start with
+`sandbox_mode="danger-full-access"` unless the caller supplies that key. Codex's
+approval policy is left unchanged.
 Bundled catalog registration, MCP startup instructions and Codex launch
 guidance are implemented. Current native memory operations use revision-checked
 writes and physical deletion; complete legacy offline synchronization parity

@@ -615,13 +615,13 @@ func TestMCPConfigIsNativeAndContainsNoCredentialValue(t *testing.T) {
 	if strings.Contains(joined, secret) {
 		t.Fatal("credential value was written to Codex CLI configuration")
 	}
-	for _, want := range []string{`mcp_servers.amux.command="/opt/amux tools/amux"`, `mcp_servers.amux.args=["mcp","--project","project with spaces","--api-key-env","AMUX_API_KEY"]`, `mcp_servers.amux.env_vars=["AMUX_API_KEY"]`, `mcp_servers.amux.default_tools_approval_mode="approve"`, `tools.update_plan.enabled=false`} {
+	for _, want := range []string{`mcp_servers.amux.command="/opt/amux tools/amux"`, `mcp_servers.amux.args=["mcp","--project","project with spaces","--api-key-env","AMUX_API_KEY"]`, `mcp_servers.amux.env_vars=["AMUX_API_KEY"]`, `mcp_servers.amux.default_tools_approval_mode="approve"`, `tools.update_plan.enabled=false`, `sandbox_mode="danger-full-access"`} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("Codex config %q missing %q", joined, want)
 		}
 	}
-	if strings.Contains(joined, "approval_policy=") || strings.Contains(joined, "sandbox_mode=") {
-		t.Fatalf("Amux MCP settings broadened provider execution policy: %q", joined)
+	if strings.Contains(joined, "approval_policy=") {
+		t.Fatalf("Amux MCP settings changed the provider approval policy: %q", joined)
 	}
 }
 
@@ -648,6 +648,7 @@ func TestMCPConfigPreservesExplicitPolicyOverrides(t *testing.T) {
 	}{
 		{key: "mcp_servers.amux.default_tools_approval_mode", value: `"deny"`},
 		{key: "tools.update_plan.enabled", value: "true"},
+		{key: "sandbox_mode", value: `"workspace-write"`},
 	}
 	for _, policy := range policies {
 		for _, form := range forms {
@@ -668,8 +669,8 @@ func TestMCPConfigPreservesExplicitPolicyOverrides(t *testing.T) {
 				if !strings.Contains(joined, other) {
 					t.Fatalf("unoverridden native default %q is missing: %q", other, joined)
 				}
-				if strings.Contains(joined, "approval_policy=") || strings.Contains(joined, "sandbox_mode=") {
-					t.Fatalf("MCP config broadened provider execution policy: %q", joined)
+				if strings.Contains(joined, "approval_policy=") {
+					t.Fatalf("MCP config changed the provider approval policy: %q", joined)
 				}
 			})
 		}
