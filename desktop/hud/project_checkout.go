@@ -290,26 +290,78 @@ func (b *Browser) openProjectCheckout(project storage.ProjectOverview) {
 	if b.selectedProject != project.Ident {
 		b.selectProject(project.Ident)
 	}
+	local := b.projectCheckout(project)
+	if local.Directory == "" {
+		local.Directory = b.discoveredProjectCheckout(project)
+	}
+	var repository string
+	if local.Origin != nil {
+		repository = *local.Origin
+	} else if project.CanonicalRemote != nil {
+		repository = *project.CanonicalRemote
+		if !strings.Contains(repository, "://") && !strings.Contains(repository, "@") {
+			repository = "https://" + repository
+		}
+	}
+
+	b.openCheckoutWizard(b.projectsDirectory(), checkoutWizard{
+		title: "Check out project", project: project.Ident, repository: repository,
+		existingDirectory: local.Directory, existingLabel: openInFolder, existingProgress: "Verifying checkout at ",
+	}, func() (checkoutOperation, string) {
+		if b.selection.Project != project.Ident {
+			return nil, "Select this project again to check it out in the active workspace."
+		}
+		workspace := b.activeWorkspaceID
+		revision := b.workspaceBindingGeneration[workspace]
+		return func(ctx context.Context, method, parent, destination, repository string) (func(bool) string, error) {
+			var identity projectid.Identity
+			var origin *string
+			var err error
+			if b.clientConfigPath != "" {
+				result, checkoutErr := control.PrepareCheckout(ctx, b.clientConfigPath, control.CheckoutRequest{
+					Project: project.Ident, Method: method, Destination: destination, Source: repository,
+				})
+				identity, origin, err = result.Identity, result.Origin, checkoutErr
+			} else {
+				identity, origin, err = prepareProjectCheckout(ctx, project, method, parent, destination, repository)
+			}
+
+			if err != nil {
+				return nil, err
+			}
+			return func(pageActive bool) string {
+				if !pageActive || !b.bindWorkspaceCheckoutWithOrigin(workspace, revision, project.Ident, identity.Directory, origin) {
+					return "The active workspace or project changed. Open checkout again to attach this folder."
+				}
+				if b.clientConfigPath == "" {
+					b.scanProjectCheckouts()
+				}
+				b.applyProjectFilter()
+				b.Refresh()
+				return "Checkout ready at " + identity.Directory
+			}, nil
+		}, ""
+	})
+}
+
+// checkoutOperation runs in the background and returns a completion callback for the UI.
+type checkoutOperation func(ctx context.Context, method, parent, destination, repository string) (finish func(pageActive bool) string, err error)
+
+type checkoutWizard struct {
+	title, project, repository, existingDirectory string
+	existingLabel, existingProgress               string
+}
+
+func (b *Browser) openCheckoutWizard(parent string, wizard checkoutWizard, begin func() (checkoutOperation, string)) {
 	previous := b.selection.MainView
 	if previous == "" {
 		previous = "Tasks"
 	}
 	back := widget.NewButtonWithIcon("Back", theme.NavigateBackIcon(), func() { b.setMainView(previous) })
-	parent := b.projectsDirectory()
-	local := b.projectCheckout(project)
-	if local.Directory == "" {
-		local.Directory = b.discoveredProjectCheckout(project)
-	}
 	source := widget.NewEntry()
 	source.SetPlaceHolder("Git repository URL")
-	if local.Origin != nil {
-		source.SetText(*local.Origin)
-	} else if project.CanonicalRemote != nil {
-		remote := *project.CanonicalRemote
-		if !strings.Contains(remote, "://") && !strings.Contains(remote, "@") {
-			remote = "https://" + remote
-		}
-		source.SetText(remote)
+	if wizard.repository != "" {
+		source.SetText(wizard.repository)
 	}
 	status := widget.NewLabel("")
 	status.Wrapping = fyne.TextWrapWord
@@ -338,12 +390,11 @@ func (b *Browser) openProjectCheckout(project storage.ProjectOverview) {
 		}
 	}
 	start := func(method string) {
-		if b.selection.Project != project.Ident {
-			status.SetText("Select this project again to check it out in the active workspace.")
+		operation, message := begin()
+		if message != "" {
+			status.SetText(message)
 			return
 		}
-		workspace := b.activeWorkspaceID
-		revision := b.workspaceBindingGeneration[workspace]
 		repository := strings.TrimSpace(source.Text)
 		var destination string
 		if method == cloneInProjects {
@@ -361,7 +412,7 @@ func (b *Browser) openProjectCheckout(project storage.ProjectOverview) {
 		status.SetText("")
 		showProgress := func(folder string) {
 			if method == openInFolder {
-				status.SetText("Verifying checkout at " + folder)
+				status.SetText(wizard.existingProgress + folder)
 			} else {
 				status.SetText("Cloning into " + folder)
 			}
@@ -373,7 +424,7 @@ func (b *Browser) openProjectCheckout(project storage.ProjectOverview) {
 		}
 		if !b.launchWithTimeout(0, func(ctx context.Context) {
 			if method != cloneInProjects {
-				title, initial := "Choose the existing checkout", local.Directory
+				title, initial := "Choose the existing checkout", wizard.existingDirectory
 				if method == cloneAtLocation {
 					title, initial = "Choose an empty folder for the clone", parent
 				}
@@ -396,17 +447,7 @@ func (b *Browser) openProjectCheckout(project storage.ProjectOverview) {
 					}
 				})
 			}
-			var identity projectid.Identity
-			var origin *string
-			var err error
-			if b.clientConfigPath != "" {
-				result, checkoutErr := control.PrepareCheckout(ctx, b.clientConfigPath, control.CheckoutRequest{
-					Project: project.Ident, Method: method, Destination: destination, Source: repository,
-				})
-				identity, origin, err = result.Identity, result.Origin, checkoutErr
-			} else {
-				identity, origin, err = prepareProjectCheckout(ctx, project, method, parent, destination, repository)
-			}
+			finish, err := operation(ctx, method, parent, destination, repository)
 			b.dispatch(func() {
 				if ctx.Err() != nil {
 					return
@@ -416,16 +457,8 @@ func (b *Browser) openProjectCheckout(project storage.ProjectOverview) {
 					status.SetText(err.Error())
 					return
 				}
-				if b.checkoutPage.Objects[0] != page || !b.bindWorkspaceCheckoutWithOrigin(workspace, revision, project.Ident, identity.Directory, origin) {
-					status.SetText("The active workspace or project changed. Open checkout again to attach this folder.")
-					return
-				}
-				if b.clientConfigPath == "" {
-					b.scanProjectCheckouts()
-				}
-				b.applyProjectFilter()
-				b.Refresh()
-				status.SetText("Checkout ready at " + identity.Directory)
+				pageActive := len(b.checkoutPage.Objects) != 0 && b.checkoutPage.Objects[0] == page
+				status.SetText(finish(pageActive))
 			})
 		}) {
 			setBusy(false)
@@ -433,26 +466,30 @@ func (b *Browser) openProjectCheckout(project storage.ProjectOverview) {
 		}
 	}
 	choices := container.New(layout.NewCustomPaddedVBoxLayout(8))
-	for _, option := range []struct{ name, description string }{
-		{openInFolder, "Use a repository that is already on this machine."},
-		{cloneInProjects, parent},
-		{cloneAtLocation, "Choose the folder where Git should put the repository."},
+	for _, option := range []struct{ method, label, description string }{
+		{openInFolder, wizard.existingLabel, "Use a repository that is already on this machine."},
+		{cloneInProjects, cloneInProjects, parent},
+		{cloneAtLocation, cloneAtLocation, "Choose the folder where Git should put the repository."},
 	} {
 		description := option.description
 		if description == "" {
 			description = "Set the projects directory in Settings → Workspace."
 		}
-		button := widget.NewButtonWithIcon(option.name, theme.FolderOpenIcon(), func() { start(option.name) })
+		button := widget.NewButtonWithIcon(option.label, theme.FolderOpenIcon(), func() { start(option.method) })
 		button.Alignment = widget.ButtonAlignLeading
 		options = append(options, button)
 		choices.Add(settingsCard(container.NewVBox(button, widget.NewLabel(description))))
 	}
 	setBusy(false)
+	repositoryLabel := widget.NewLabel("Repository URL for cloning")
+	fields := []fyne.CanvasObject{repositoryLabel, source, choices}
+	if wizard.project != "" {
+		fields = []fyne.CanvasObject{widget.NewLabel(wizard.project), choices, repositoryLabel, source}
+	}
 	form := container.New(layout.NewCustomPaddedVBoxLayout(10),
-		widget.NewLabel(project.Ident), choices, widget.NewLabel("Repository URL for cloning"), source,
-		status, progress, container.NewHBox(back, layout.NewSpacer()))
+		append(fields, status, progress, container.NewHBox(back, layout.NewSpacer()))...)
 	controls := toolbarTheme{Theme: fyne.CurrentApp().Settings().Theme()}
-	page = browserPanel(settingsPage("Check out project", container.NewThemeOverride(form, controls)))
+	page = browserPanel(settingsPage(wizard.title, container.NewThemeOverride(form, controls)))
 	b.checkoutPage.Objects = []fyne.CanvasObject{page}
 	b.checkoutPage.Refresh()
 	b.setMainView("Checkout")
