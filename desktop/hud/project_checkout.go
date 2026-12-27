@@ -502,13 +502,7 @@ func (b *Browser) setProjectExecutionExcluded(project string, excluded bool) {
 func (b *Browser) registerLocalProject(directory string) {
 	b.browserStatus.SetText("Registering checkout…")
 	b.launchWithTimeout(0, func(ctx context.Context) {
-		checkout, err := projectid.ResolveCheckout(ctx, directory)
-		if err == nil && checkout.GatewayProject == "" {
-			err = fmt.Errorf("the checkout needs a Git origin before it can be registered")
-		}
-		if err == nil {
-			err = b.updateClientCheckout(ctx, control.CheckoutChange{Project: checkout.GatewayProject, Checkout: checkout.Directory, Recreate: true})
-		}
+		checkout, err := b.registerCheckout(ctx, directory)
 		b.dispatch(func() {
 			if ctx.Err() != nil {
 				return

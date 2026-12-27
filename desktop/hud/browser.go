@@ -133,6 +133,7 @@ type Browser struct {
 	projectsDirectoryEntry                              *widget.Entry
 	localCheckoutSummary                                *widget.Label
 	checkoutPage                                        *fyne.Container
+	addProjectButton                                    *widget.Button
 	workspaceIDs                                        []string
 	activeWorkspaceID                                   string
 	workspaceBindingGeneration                          map[string]uint64
@@ -785,7 +786,9 @@ func (b *Browser) buildUI() {
 	cardLists := cardListTheme{Theme: workspaceStyle}
 	projectHeading := browserSectionHeading("PROJECTS")
 	b.selectedProjectFavorite.Importance = widget.LowImportance
-	projectHeader := container.NewVBox(projectHeading, b.projectSearch)
+	b.addProjectButton = widget.NewButtonWithIcon("", theme.ContentAddIcon(), b.openAddProject)
+	b.addProjectButton.Importance = widget.LowImportance
+	projectHeader := container.NewVBox(container.NewBorder(nil, nil, nil, b.addProjectButton, projectHeading), b.projectSearch)
 	b.workspaceFiles = newWorkspaceFilesPane(b.dispatch)
 	b.taskWindowToggle = widget.NewButton("Open tasks separately", b.toggleTaskWindow)
 	railWidth := canvas.NewRectangle(theme.InputBackgroundColor())

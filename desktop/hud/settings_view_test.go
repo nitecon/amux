@@ -33,6 +33,8 @@ func findSettingsButton(object fyne.CanvasObject, name string) *widget.Button {
 		}
 	case *container.ThemeOverride:
 		return findSettingsButton(object.Content, name)
+	case *container.Scroll:
+		return findSettingsButton(object.Content, name)
 	}
 	return nil
 }
