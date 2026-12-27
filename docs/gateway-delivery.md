@@ -183,9 +183,12 @@ tools in [gateway-cli.md](gateway-cli.md#project-agents-and-os-routing).
 
 ## Questions
 
-When an owning agent needs a human decision to continue an active
-(`in_progress` or `stalled`) task, it calls the MCP tool `task_ask` instead of
-moving the task to User review. This MCP-only tool accepts `id`, `question` (non-empty, at most
+A question to the user is the last resort. An agent first does what it can
+itself, settles open points with the other agents on the project through task
+comments and project messages, and hands a task it cannot complete to another
+agent with `task_reassign`. Only when no agent on the project can do or decide
+it does the owning agent of an active (`in_progress` or `stalled`) task call
+the MCP tool `task_ask`, instead of moving the task to User review. This MCP-only tool accepts `id`, `question` (non-empty, at most
 8192 bytes) and optional `options` (at most 8 suggested answers, each a single
 non-empty line of at most 200 bytes). Only the task's active owner may ask. Task
 status and ownership stay unchanged, and the question is also posted as an agent

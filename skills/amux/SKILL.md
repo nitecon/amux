@@ -7,8 +7,10 @@ Use the Amux MCP tools registered for the current session. The session binds its
 project, execution identity, and selected checkout. Keep project identity
 separate from directory names, and use the selected checkout for relative paths.
 For assigned work, read the assignment with `task_get`, use `task_comment` for
-progress, and use `task_ask` when a decision
-is needed. Use `task_agents` and `task_reassign` for an authorized handoff, and
+progress, and treat `task_ask` as the last resort: do what you can yourself,
+settle open points with the other agents on the project, and reassign a task you
+cannot complete. Ask the user only when no agent on the project can do or decide it.
+Use `task_agents` and `task_reassign` for an authorized handoff, and
 `submit_work` for the bound worker's submission when available. Check the
 registered tool schemas for arguments and availability.
 

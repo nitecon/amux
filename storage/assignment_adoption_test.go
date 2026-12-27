@@ -67,7 +67,7 @@ func TestAdoptWorkerAssignmentIsDurableAndIdempotent(t *testing.T) {
 	}
 	promptID := commands[0].ID
 	text := commands[0].Command.Text
-	for _, part := range []string{task.ID, task.Title, "evaluate this task", "perform", "ask the user"} {
+	for _, part := range []string{task.ID, task.Title, "evaluate this task", "perform", EscalationGuidance} {
 		if !strings.Contains(text, part) {
 			t.Fatalf("initial prompt %q omitted %q", text, part)
 		}

@@ -43,8 +43,12 @@ Task assignments receive task identity, concise workflow hints and durable recal
 based on the task. Updates and results retain their existing ownership and
 informational boundaries. Hints cover reading and claiming work, fitting parent
 scope, cross-project delegation, submission through the `submit_work` MCP tool,
-and asking the user with `task_ask` (rather than only a comment, conversation reply,
-or moving the task to User review) when a user decision is needed to continue.
+and escalation. Asking the user is the last resort: an agent does what it can
+itself, settles open points with the other agents on the project through task
+comments and project messages, and reassigns a task it cannot complete. Only when
+no agent on the project can do or decide it does it ask with `task_ask` (rather
+than only a comment, conversation reply,
+or moving the task to User review).
 Substantive untracked work should be associated with a fitting task. Use task tool
 responses directly rather than parsing command output.
 

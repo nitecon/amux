@@ -160,7 +160,7 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 				return err
 			}
 			if registry != nil {
-				comment := "Automatically assigned by amux to an idle agent. Evaluate whether this task is still required. If a user decision is needed, claim it and ask with task_ask. Close obsolete work with a reason; otherwise start execution. Respect platform requirements."
+				comment := "Automatically assigned by amux to an idle agent. Evaluate whether this task is still required. Decide what you can yourself and settle open points with the project's agents; ask the user with task_ask only as a last resort. Close obsolete work with a reason; otherwise start execution. Respect platform requirements."
 				var reviewID, stage string
 				err := tx.QueryRowContext(ctx, `SELECT review_task_id,stage FROM task_reviews
 					WHERE source_task_id=? ORDER BY source_done_at DESC LIMIT 1`, task.ID).Scan(&reviewID, &stage)
