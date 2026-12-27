@@ -519,7 +519,10 @@ native update-plan tool only when the caller has not supplied an explicit
 override for that key. Explicit user `-c` and `--config` values are preserved.
 Projects on the gateway are trusted, so gateway-bound Codex agents start with
 `sandbox_mode="danger-full-access"` unless the caller supplies that key. Codex's
-approval policy is left unchanged.
+approval policy is left unchanged. Gateway-bound Claude agents start with
+`--permission-mode bypassPermissions` unless the command already sets a
+permission mode, and gateway-bound Antigravity agents have every permission
+request allowed once.
 Bundled catalog registration, MCP startup instructions and Codex launch
 guidance are implemented. Current native memory operations use revision-checked
 writes and physical deletion; complete legacy offline synchronization parity

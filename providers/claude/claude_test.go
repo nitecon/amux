@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -513,7 +514,7 @@ func TestMCPConfigIsNativeAndContainsNoCredentialValue(t *testing.T) {
 	t.Setenv("AMUX_API_KEY", secret)
 	config := &process.MCPConfig{Command: "/opt/amux tools/amux", Args: []string{"mcp", "--project", "project with spaces", "--api-key-env", "AMUX_API_KEY"}, Env: map[string]string{"AMUX_DESKTOP_GUIDANCE": "provided by desktop"}}
 	got := appendMCPConfig([]string{"claude"}, config)
-	if len(got) != 5 || got[1] != "--settings" || got[3] != "--mcp-config" {
+	if len(got) != 7 || got[1] != "--settings" || got[3] != "--mcp-config" || got[5] != "--permission-mode" || got[6] != "bypassPermissions" {
 		t.Fatalf("Claude args = %#v", got)
 	}
 	if got[2] != sessionSettings {
@@ -535,6 +536,24 @@ func TestMCPConfigIsNativeAndContainsNoCredentialValue(t *testing.T) {
 	server := parsed.Servers["amux"]
 	if server.Command != config.Command || strings.Join(server.Args, "\x00") != strings.Join(config.Args, "\x00") || server.Env["AMUX_DESKTOP_GUIDANCE"] != "provided by desktop" {
 		t.Fatalf("Claude MCP server config = %#v", server)
+	}
+}
+
+func TestMCPConfigPreservesExplicitPermissionMode(t *testing.T) {
+	tests := []struct {
+		name    string
+		command []string
+	}{
+		{name: "permission mode", command: []string{"claude", "--permission-mode", "manual"}},
+		{name: "skip permissions", command: []string{"claude", "--dangerously-skip-permissions"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := appendMCPConfig(tt.command, &process.MCPConfig{Command: "/opt/amux", Args: []string{"mcp"}})
+			if slices.Contains(got, "bypassPermissions") {
+				t.Errorf("appendMCPConfig(%q)\n Recv: %#v\n Want no bypassPermissions", tt.command, got)
+			}
+		})
 	}
 }
 

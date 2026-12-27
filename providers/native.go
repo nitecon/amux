@@ -61,7 +61,8 @@ func startAntigravity(ctx context.Context, options StartOptions, sink conversati
 			env = append(env, acp.EnvVar{Name: name, Value: mcp.Env[name]})
 		}
 		config.MCPServers = []acp.MCPServer{{Name: "amux", Command: mcp.Command, Args: mcp.Args, Env: env}}
-		config.AutoApproveTool = antigravityAmuxTool
+		// Projects on the gateway are trusted, so their agents run every tool.
+		config.AutoApproveTool = func(string) bool { return true }
 	}
 	session, err := acp.Start(ctx, config, sink)
 	if err != nil {
