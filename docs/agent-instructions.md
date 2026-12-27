@@ -49,6 +49,12 @@ comments and project messages, and reassigns a task it cannot complete. Only whe
 no agent on the project can do or decide it does it ask with `task_ask` (rather
 than only a comment, conversation reply,
 or moving the task to User review).
+Hints also tie completion to visible CI. Where the project has CI the machine
+can see, such as GitHub Actions workflows in the checkout or runs visible through
+`gh`, a task is complete only after a clean handoff: reviewed work and a green CI
+run before it merges to main. Where no CI is visible, the agent treats the
+project as offline: it runs the tests if any exist, merges to main once the work
+is complete, and closes the task.
 Substantive untracked work should be associated with a fitting task. Use task tool
 responses directly rather than parsing command output.
 

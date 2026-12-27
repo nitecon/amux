@@ -17,6 +17,10 @@ const reminderQuietForMS int64 = 10 * 60_000
 // it with the project's agents, or reassign it before asking.
 const EscalationGuidance = "Asking the user is the last resort. Never ask for something you can do or decide yourself, or that the agents on the project can settle between them. When unsure or blocked, first discuss it with the other agents on the project through task comments and project messages. If you cannot complete the task, hand it to another agent with task_agents and task_reassign. Ask the user with task_ask only after no agent on the project can do or decide it, and say what was tried."
 
+// CompletionGuidance ties finishing a task to the CI the machine can see: a clean
+// handoff where CI exists, and an offline merge where it does not.
+const CompletionGuidance = "Check whether the project has CI this machine can see, such as GitHub Actions workflows in the checkout or runs visible through gh. With visible CI, the task is complete only after a clean handoff: the submitted work is reviewed and its CI run is green before it merges to main. With no visible CI, treat the project as offline: run its tests if it has any, merge to main once the work is complete, and close the task."
+
 // userDecisionGuidance keeps every owner-facing prompt on that policy and on the Questions
 // workflow: a justified question keeps ownership instead of parking the task.
 const userDecisionGuidance = " " + EscalationGuidance + " When you do ask, keep ownership; do not move the task to User review. If a question is already open on the task, wait for its answer."

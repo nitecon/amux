@@ -223,7 +223,7 @@ func AssignmentPrompt(task *Task) string {
 	} else {
 		fmt.Fprintf(&prompt, "Please evaluate this task and perform it. "+EscalationGuidance+"\n\nTask ID: %s\nTitle: %s", task.ID, task.Title)
 		if !hasLabel(task.Labels, "task-review") {
-			prompt.WriteString("\nRead the task and its latest comments before starting. If the work changes files, publish it with submit_work so a reviewer can inspect the changes. For a completed task with no file changes, use task_done with changeset null.")
+			prompt.WriteString("\nRead the task and its latest comments before starting. If the work changes files, publish it with submit_work so a reviewer can inspect the changes. For a completed task with no file changes, use task_done with changeset null. " + CompletionGuidance)
 		}
 	}
 	if task.Description != nil && *task.Description != "" {

@@ -14,6 +14,13 @@ Use `task_agents` and `task_reassign` for an authorized handoff, and
 `submit_work` for the bound worker's submission when available. Check the
 registered tool schemas for arguments and availability.
 
+Finishing depends on the CI this machine can see. When the project has visible CI,
+such as GitHub Actions workflows in the checkout or runs visible through `gh`,
+the task is complete only after a clean handoff: the work is reviewed and its CI
+run is green before it merges to main. With no visible CI, treat the project as
+offline: run its tests if it has any, merge to main once the work is complete,
+and close the task.
+
 For checkout work, use `code_read`, `code_symbols`, `code_symbol`, `doc_outline`,
 and `doc_section`. A gateway-bound `code_symbol` can search the selected
 checkout when `file` is omitted; local MCP calls should provide `file`. Use
