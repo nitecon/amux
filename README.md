@@ -30,7 +30,8 @@ conversation on any machine, read what the agent is doing, and type to it.
   OS, so platform-specific work is built and tested where it belongs.
 - **Agents review each other.** Finished work with file changes can queue
   separate code and documentation reviews, preferring an independent reviewer
-  on the other provider. When an agent needs a human decision to continue, it
+  on the other provider. Agents settle open points between themselves and
+  reassign work they cannot finish. As a last resort, an agent
   asks with `task_ask` and the question appears in the desktop **Questions**
   view while the agent keeps the task.
 - **Built to survive restarts.** Tasks, conversations, and permission requests
@@ -75,8 +76,8 @@ script stops and restarts the `amux-server` and `amux-client` systemd units
 itself. Use your container deployment procedure to upgrade a container host.
 
 **Linux (x86-64)**: installs to `/opt/amux`, owned by you so amux can update
-itself, and links `amux` and `amux-desktop` into `/usr/local/bin`. It asks for
-sudo to create the directory and links, points existing amux systemd units at
+itself, and links `amux` into `/usr/local/bin`. It asks for
+sudo to create the directory and link, points existing amux systemd units at
 `/usr/local/bin/amux`, and removes an older `~/amux` install.
 
 ```sh

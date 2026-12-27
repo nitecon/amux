@@ -29,7 +29,7 @@ platform, installs it, and restarts automatically.
 
 The installation directory must be writable by your user and hold the bundle's
 own files. If it is not, for example a root-owned copy in `/usr/local/bin` or
-launchers replaced by links, amux reports the reason and keeps running
+an executable replaced by a link, amux reports the reason and keeps running
 without changing anything. If your user cannot write to the directory, give your
 user write access on Windows or make your user its owner with `chown` on Linux
 and macOS. You can also move amux to a directory you own, then update again.
@@ -52,7 +52,7 @@ installation directory. Give your user write access on Windows, use `chown`
 to make your user the owner on Linux and macOS, or move amux to a directory
 you own. You can also close amux and rerun the
 [install script](../README.md#get-started). On Linux it installs the latest
-release into `/opt/amux` owned by your user, links `amux` and `amux-desktop`
+release into `/opt/amux` owned by your user, links `amux`
 into `/usr/local/bin`, points the `amux-server` and `amux-client` systemd units
 at `/usr/local/bin/amux`, restarts the units that were running, and removes an
 older `~/amux` install and its `~/.local/bin/amux` link.

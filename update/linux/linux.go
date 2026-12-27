@@ -13,9 +13,9 @@ type Updater struct {
 	platform.UnixProcess
 }
 
-func (Updater) LocalNames(executable, cli, gui string) (string, string) {
+func (Updater) LocalName(executable, cli string) string {
 	if filepath.Base(executable) == cli+".bin" {
-		return cli + ".bin", gui + ".bin"
+		return cli + ".bin"
 	}
-	return cli, gui
+	return cli
 }

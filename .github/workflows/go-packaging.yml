@@ -209,7 +209,7 @@ jobs:
           fi
           go run ./cmd/amux-release check-tag "$tag"
           printf 'RELEASE_TAG=%s\n' "$tag" >> "$GITHUB_ENV"
-      - name: Build Amux launchers
+      - name: Build Amux
         shell: bash
         run: sh scripts/build-launchers.sh bin "${RELEASE_TAG#v}"
       - name: Desktop CLI argument smoke
@@ -217,7 +217,7 @@ jobs:
         run: |
           # --help validates argument parsing and binary startup only; it does
           # not open the GUI or prove that a graphical session can render it.
-          bin/amux-desktop${{ matrix.ext }} --help
+          bin/amux${{ matrix.ext }} --help
       - name: Assemble and smoke test portable install
         if: ${{ !startsWith(github.ref, 'refs/heads/amux/') }}
         shell: bash
@@ -226,7 +226,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/install
-          cp "bin/amux${{ matrix.ext }}" "bin/amux-desktop${{ matrix.ext }}" dist/install/
+          cp "bin/amux${{ matrix.ext }}" dist/install/
           cat LICENSE packaging/third-party-licenses.txt > dist/install/LICENSE
           cp assets/models.json dist/install/models.json
           version_args=(--version "$RELEASE_TAG")

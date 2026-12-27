@@ -6,13 +6,13 @@ Use Go 1.26.12 or newer and run the commands from the repository root. The deskt
 
 ```sh
 make build
-./bin/amux-desktop
+./bin/amux
 ```
 
-On Windows, use `bin\amux-desktop.exe`. Keep the desktop next to the CLI.
+On Windows, use `bin\amux.exe`. It is built without a console window.
 
 - `make cli` builds the display-free CLI for a server or headless worker.
-- `make desktop` builds the GUI and CLI. Both use the same native MCP tools.
+- `make desktop` builds the single `amux` binary that runs the desktop, server, and client.
 
 Parity tests can fetch the historical executables with
 `go run ./cmd/amux-release tools --target TARGET --output target/bundled`.

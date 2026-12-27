@@ -110,9 +110,9 @@ func flatMember(name, triple string) bool {
 	}
 	switch triple {
 	case "x86_64-unknown-linux-gnu":
-		return name == "amux" || name == "amux-desktop"
+		return name == "amux"
 	case "x86_64-pc-windows-msvc":
-		return name == "amux.exe" || name == "amux-desktop.exe"
+		return name == "amux.exe"
 	}
 	return false
 }

@@ -26,22 +26,14 @@ func verifyBundle(files map[string][]byte, target string, p platform) (update.Bu
 	if b.Target != target || b.GoOS != p.os || b.GoArch != p.arch || !tagPattern.MatchString(b.Tag) || b.Version != strings.TrimPrefix(b.Tag, "v") || !revisionPattern.MatchString(b.Revision) {
 		return b, fmt.Errorf("invalid bundle metadata")
 	}
-	names := p.binaries()
-	expected := []string{b.BinarySHA256, b.GUIBinarySHA256}
-	if b.GUIBinary != names[1] {
-		return b, fmt.Errorf("invalid bundle executable metadata")
+	name := p.binary()
+	data, ok := files[name]
+	if !ok {
+		return b, fmt.Errorf("missing bundle executable %s", name)
 	}
-	for i, name := range names {
-		data, ok := files[name]
-		if !ok {
-			return b, fmt.Errorf("missing bundle executable %s", name)
-		}
-		if p.os == "darwin" && i == 1 {
-			continue // The macOS app signature covers the desktop binary.
-		}
-		if digest(data) != expected[i] || (p.os != "darwin" && digest(data) != checksum(files["SHA256SUMS"], name)) {
-			return b, fmt.Errorf("%s failed checksum verification", name)
-		}
+	// The macOS app signature covers the executable.
+	if p.os != "darwin" && (digest(data) != b.BinarySHA256 || digest(data) != checksum(files["SHA256SUMS"], name)) {
+		return b, fmt.Errorf("%s failed checksum verification", name)
 	}
 	if _, ok := files["LICENSE"]; !ok {
 		return b, fmt.Errorf("missing bundle license")
@@ -140,8 +132,7 @@ func smokeExecutables(dir string, p platform, rust, baseline bool, version strin
 		}
 		dir = filepath.Join(dir, macExecutables)
 	}
-	names := p.binaries()
-	cli := exec.Command(filepath.Join(dir, names[0]), "--help")
+	cli := exec.Command(filepath.Join(dir, p.binary()), "--help")
 	if rust {
 		cli.Args = []string{cli.Path, "--version"}
 	}
@@ -158,16 +149,11 @@ func smokeExecutables(dir string, p platform, rust, baseline bool, version strin
 			return fmt.Errorf("Go CLI smoke failed: %s (%v)", output, err)
 		}
 	}
-	if output, err := exec.Command(filepath.Join(dir, names[1]), "--help").CombinedOutput(); err != nil {
-		return fmt.Errorf("desktop smoke failed: %s (%v)", output, err)
-	}
 	if version != "" {
 		want := "amux version " + version
-		for _, name := range names[:2] {
-			output, err := exec.Command(filepath.Join(dir, name), "--version").CombinedOutput()
-			if err != nil || strings.TrimSpace(string(output)) != want {
-				return fmt.Errorf("%s --version did not match BUILD.json version %s: %q (%v)", name, version, output, err)
-			}
+		output, err := exec.Command(cli.Path, "--version").CombinedOutput()
+		if err != nil || strings.TrimSpace(string(output)) != want {
+			return fmt.Errorf("--version did not match BUILD.json version %s: %q (%v)", version, output, err)
 		}
 		return smokeNativeMCP(cli.Path)
 	}
@@ -227,7 +213,7 @@ func smokeUpdate(p platform, sourceBin, tag string, archive []byte, expected map
 	defer os.RemoveAll(root)
 	installed := filepath.Join(root, "install")
 	files := make(map[string][]byte)
-	for _, name := range p.binaries() {
+	for _, name := range []string{p.binary()} {
 		files[name], err = os.ReadFile(filepath.Join(sourceBin, name))
 		if err != nil {
 			return err
@@ -255,7 +241,7 @@ func smokeUpdate(p platform, sourceBin, tag string, archive []byte, expected map
 	if err := writeFiles(stage, map[string][]byte{archiveName: archive, "verified.json": metadata}); err != nil {
 		return err
 	}
-	cli := p.binaries()[0]
+	cli := p.binary()
 	helper := filepath.Join(root, "amux-handoff"+p.suffix)
 	if err := os.WriteFile(helper, files[cli], 0755); err != nil {
 		return err

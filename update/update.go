@@ -8,7 +8,7 @@ import (
 type updaterPlatform interface {
 	LockUpdateFile(*os.File) error
 	WaitForProcessExit(int) error
-	LocalNames(executable, cli, gui string) (string, string)
+	LocalName(executable, cli string) string
 	HelperPattern() string
 	PrepareHelper(*exec.Cmd)
 	WriteAccessAdvice() string
@@ -22,7 +22,7 @@ type bundleUpdater interface {
 	MetadataDir(app string) string
 	CheckInstall(dir string) error
 	CheckDestination(dir, app string) error
-	VerifyApp(app, cli, gui string) error
+	VerifyApp(app, cli string) error
 	InstallBundle(dir, app, stage string) error
 }
 

@@ -2,7 +2,7 @@
 # Install or upgrade amux on Linux (x86-64) from the latest GitHub release.
 #   curl -fsSL https://raw.githubusercontent.com/nitecon/amux/main/install.sh | sh
 # Installs into /opt/amux, owned by the installing user so amux can update
-# itself, links the commands into /usr/local/bin, and restarts amux services.
+# itself, links the command into /usr/local/bin, and restarts amux services.
 set -eu
 
 repo=nitecon/amux
@@ -78,7 +78,6 @@ if ! replace; then
 fi
 
 $sudo ln -sfn "$dir/amux" "$bin/amux"
-$sudo ln -sfn "$dir/amux-desktop" "$bin/amux-desktop"
 
 # Remove the earlier per-user layout so nothing launches a stale copy.
 rm -f "$HOME/.local/bin/amux"
@@ -100,5 +99,5 @@ done
 if [ -n "$reload" ]; then $sudo systemctl daemon-reload; fi
 for unit in $active; do $sudo systemctl start "$unit"; done
 
-echo "amux $tag installed. Start the desktop with: amux-desktop"
+echo "amux $tag installed. Start the desktop with: amux"
 [ -z "$active" ] || echo "Restarted:$active"

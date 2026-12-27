@@ -11,12 +11,12 @@ import (
 )
 
 func TestCheckInstallableRejectsFilesTheHelperCannotReplace(t *testing.T) {
-	_, cli, gui, _, err := target()
+	_, cli, _, err := target()
 	if err != nil || runtime.GOOS == "darwin" {
 		t.Skip("the fixture uses a flat release")
 	}
 	dir := t.TempDir()
-	for _, name := range []string{cli, gui} {
+	for _, name := range []string{cli} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -33,12 +33,12 @@ func TestCheckInstallableRejectsFilesTheHelperCannotReplace(t *testing.T) {
 }
 
 func TestCheckInstallableExplainsUnwritableInstallDirectory(t *testing.T) {
-	_, cli, gui, _, err := target()
+	_, cli, _, err := target()
 	if err != nil || runtime.GOOS == "darwin" || runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a flat release in a directory the user cannot write")
 	}
 	dir := t.TempDir()
-	for _, name := range []string{cli, gui} {
+	for _, name := range []string{cli} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -155,7 +155,7 @@ func TestInstallFilesFailureRestoresPreviousFiles(t *testing.T) {
 	if err := os.Mkdir(stage, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for name, content := range map[string]string{"amux": "old cli", "amux-desktop": "old gui"} {
+	for name, content := range map[string]string{"amux": "old cli", "models.json": "old catalog"} {
 		if err := os.WriteFile(filepath.Join(installed, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -167,16 +167,16 @@ func TestInstallFilesFailureRestoresPreviousFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	rename := func(source, destination string) error {
-		if filepath.Dir(source) == stage && filepath.Base(source) == "amux-desktop" {
+		if filepath.Dir(source) == stage && filepath.Base(source) == "models.json" {
 			return errors.New("injected install failure")
 		}
 		return os.Rename(source, destination)
 	}
-	err := installFiles(installed, stage, []string{"amux", "BUILD.json", "amux-desktop"}, func() error { return nil }, rename)
+	err := installFiles(installed, stage, []string{"amux", "BUILD.json", "models.json"}, func() error { return nil }, rename)
 	if err == nil || !strings.Contains(err.Error(), "injected install failure") || strings.Contains(err.Error(), "rollback also failed") {
 		t.Fatalf("install error = %v", err)
 	}
-	for name, want := range map[string]string{"amux": "old cli", "amux-desktop": "old gui"} {
+	for name, want := range map[string]string{"amux": "old cli", "models.json": "old catalog"} {
 		got, readErr := os.ReadFile(filepath.Join(installed, name))
 		if readErr != nil || string(got) != want {
 			t.Fatalf("restored %s = %q, err=%v", name, got, readErr)
@@ -193,12 +193,12 @@ func TestInstallFilesRetainsBackupWhenRollbackFails(t *testing.T) {
 	stage := filepath.Join(root, "stage")
 	_ = os.Mkdir(installed, 0o700)
 	_ = os.Mkdir(stage, 0o700)
-	for _, name := range []string{"amux", "amux-desktop"} {
+	for _, name := range []string{"amux", "models.json"} {
 		_ = os.WriteFile(filepath.Join(installed, name), []byte("old "+name), 0o600)
 		_ = os.WriteFile(filepath.Join(stage, name), []byte("new "+name), 0o600)
 	}
 	rename := func(source, destination string) error {
-		if filepath.Dir(source) == stage && filepath.Base(source) == "amux-desktop" {
+		if filepath.Dir(source) == stage && filepath.Base(source) == "models.json" {
 			return errors.New("injected install failure")
 		}
 		if strings.Contains(filepath.Dir(source), ".amux-update-backup-") {
@@ -206,7 +206,7 @@ func TestInstallFilesRetainsBackupWhenRollbackFails(t *testing.T) {
 		}
 		return os.Rename(source, destination)
 	}
-	err := installFiles(installed, stage, []string{"amux", "amux-desktop"}, func() error { return nil }, rename)
+	err := installFiles(installed, stage, []string{"amux", "models.json"}, func() error { return nil }, rename)
 	if err == nil || !strings.Contains(err.Error(), "rollback also failed") {
 		t.Fatalf("install error = %v", err)
 	}
@@ -223,7 +223,7 @@ func TestInstallFilesRetainsBackupWhenRollbackFails(t *testing.T) {
 	if backup == "" {
 		t.Fatal("backup directory was removed after rollback failure")
 	}
-	for _, name := range []string{"amux", "amux-desktop"} {
+	for _, name := range []string{"amux", "models.json"} {
 		if _, err := os.Stat(filepath.Join(backup, name)); err != nil {
 			t.Fatalf("previous %s was not retained in backup: %v", name, err)
 		}

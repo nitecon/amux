@@ -21,7 +21,7 @@ func TestStagedFlatUpdateRunsHelperAndRestartsDesktop(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the fixture uses a flat Linux release")
 	}
-	_, cliName, guiName, _, err := target()
+	_, cliName, _, err := target()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -44,40 +44,36 @@ func TestStagedFlatUpdateRunsHelperAndRestartsDesktop(t *testing.T) {
 	if err := os.Chmod(cli, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	oldGUI := writeExecutable(t, installDir, guiName, "#!/bin/sh\necho old > \"$AMUX_RESTART_MARKER\"\n")
 	models := []byte("{\"version\":1,\"models\":[]}\n")
 	license := []byte("license\n")
 	writeFile(t, filepath.Join(installDir, "models.json"), models, 0o600)
 	writeFile(t, filepath.Join(installDir, "LICENSE"), license, 0o600)
 	oldCLIHash := mustHash(t, cli)
-	oldGUIHash := mustHash(t, oldGUI)
 	oldBuild := map[string]any{
 		"revision": strings.Repeat("a", 40), "version": "1.0.0", "target": targetTriple(),
-		"gui_binary": guiName, "binary_sha256": oldCLIHash, "gui_binary_sha256": oldGUIHash,
+		"binary_sha256":        oldCLIHash,
 		"model_catalog_sha256": hashBytes(models), "candidate_only": false,
 	}
 	writeJSON(t, filepath.Join(installDir, "BUILD.json"), oldBuild)
-	writeFile(t, filepath.Join(installDir, "SHA256SUMS"), []byte(fmt.Sprintf("%s  %s\n%s  %s\n", oldCLIHash, cliName, oldGUIHash, guiName)), 0o600)
+	writeFile(t, filepath.Join(installDir, "SHA256SUMS"), []byte(fmt.Sprintf("%s  %s\n", oldCLIHash, cliName)), 0o600)
 
 	marker := filepath.Join(root, "restarted")
-	newGUI := []byte("#!/bin/sh\nprintf '%s' \"$*\" > \"$AMUX_RESTART_MARKER\"\n")
 	newFiles := map[string][]byte{
-		cliName: []byte("#!/bin/sh\nexit 0\n"), guiName: newGUI,
+		cliName:       []byte("#!/bin/sh\nprintf '%s' \"$*\" > \"$AMUX_RESTART_MARKER\"\n"),
 		"models.json": models, "LICENSE": license,
 	}
 	build := Build{
 		Revision: strings.Repeat("b", 40), Version: "1.0.1", Tag: "v1.0.1", Target: targetTriple(),
-		GoOS: runtime.GOOS, GoArch: runtime.GOARCH, GUIBinary: guiName,
+		GoOS: runtime.GOOS, GoArch: runtime.GOARCH,
 		CandidateOnly: false,
 	}
 	build.BinarySHA256 = hashBytes(newFiles[cliName])
-	build.GUIBinarySHA256 = hashBytes(newGUI)
 
 	build.ModelCatalogSHA256 = hashBytes(models)
 	buildData, _ := json.Marshal(build)
 	newFiles["BUILD.json"] = append(buildData, '\n')
 	var sums strings.Builder
-	for _, name := range []string{cliName, guiName} {
+	for _, name := range []string{cliName} {
 		sums.WriteString(hashBytes(newFiles[name]) + "  " + name + "\n")
 	}
 	newFiles["SHA256SUMS"] = []byte(sums.String())
@@ -120,20 +116,20 @@ func TestStagedFlatUpdateRunsHelperAndRestartsDesktop(t *testing.T) {
 	if got, err := os.ReadFile(marker); err != nil || string(got) != "--smoke candidate" {
 		t.Fatalf("restarted desktop marker = %q, err=%v", got, err)
 	}
-	if err := verifyInstalled(installDir, build, cliName, guiName); err != nil {
+	if err := verifyInstalled(installDir, build, cliName); err != nil {
 		t.Fatalf("updated bundle failed verification: %v", err)
 	}
 }
 
 func TestRestartLaunchSupportsNoDesktopArguments(t *testing.T) {
-	_, _, guiName, _, err := target()
+	_, cliName, _, err := target()
 	if err != nil {
 		t.Skip(err)
 	}
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "restarted")
 	t.Setenv("AMUX_RESTART_MARKER", marker)
-	desktop := writeExecutable(t, dir, guiName, "#!/bin/sh\n: > \"$AMUX_RESTART_MARKER\"\n")
+	desktop := writeExecutable(t, dir, cliName, "#!/bin/sh\n: > \"$AMUX_RESTART_MARKER\"\n")
 	if err := RelaunchDesktop(desktop, []string{}); err != nil {
 		t.Fatal(err)
 	}

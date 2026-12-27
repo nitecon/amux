@@ -1,8 +1,8 @@
 # macOS client and Mac App Store
 
 CI job `macos` (macos-15, Apple Silicon) builds `amux.app` with
-`scripts/package_macos.sh`. The bundle holds `amux-desktop` (the app
-executable) and the `amux` CLI side by side in `Contents/MacOS`.
+`scripts/package_macos.sh`. The bundle holds one executable, `amux`, in
+`Contents/MacOS`; it is both the app executable and the CLI.
 
 ## Unsigned builds (current)
 

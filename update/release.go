@@ -31,9 +31,7 @@ type Build struct {
 	Target             string `json:"target"`
 	GoOS               string `json:"goos"`
 	GoArch             string `json:"goarch"`
-	GUIBinary          string `json:"gui_binary"`
 	BinarySHA256       string `json:"binary_sha256"`
-	GUIBinarySHA256    string `json:"gui_binary_sha256"`
 	ModelCatalogSHA256 string `json:"model_catalog_sha256"`
 	CandidateOnly      bool   `json:"candidate_only"`
 }
@@ -65,11 +63,10 @@ type stageMetadata struct {
 	Digest string `json:"digest"`
 }
 
-func target() (string, string, string, string, error) {
-	cli, gui := "amux", "amux-desktop"
+func target() (string, string, string, error) {
+	cli := "amux"
 	if runtime.GOOS == "windows" {
 		cli += ".exe"
-		gui += ".exe"
 	}
 	triple := map[string]string{
 		"linux/amd64":   "x86_64-unknown-linux-gnu",
@@ -77,14 +74,14 @@ func target() (string, string, string, string, error) {
 		"darwin/arm64":  "aarch64-apple-darwin",
 	}[runtime.GOOS+"/"+runtime.GOARCH]
 	if triple == "" {
-		return "", "", "", "", fmt.Errorf("amux updates are not available for %s/%s", runtime.GOOS, runtime.GOARCH)
+		return "", "", "", fmt.Errorf("amux updates are not available for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	prefix := map[string]string{
 		"x86_64-unknown-linux-gnu": "amux-linux-x86_64",
 		"x86_64-pc-windows-msvc":   "amux-windows-x86_64",
 		"aarch64-apple-darwin":     "amux-macos-aarch64",
 	}[triple]
-	return triple, cli, gui, prefix, nil
+	return triple, cli, prefix, nil
 }
 
 func archiveExtension(triple string) string {
@@ -166,23 +163,21 @@ func readBuild(dir string) (Build, error) {
 	return build, nil
 }
 
-func verifyInstalled(dir string, build Build, cli, gui string) error {
-	triple, canonicalCLI, canonicalGUI, _, err := target()
+func verifyInstalled(dir string, build Build, cli string) error {
+	triple, canonicalCLI, _, err := target()
 	if err != nil {
 		return err
 	}
-	localCLI, localGUI := native.LocalNames(cli, canonicalCLI, canonicalGUI)
-	if (cli != localCLI || gui != localGUI) || build.Target != triple || build.GUIBinary != canonicalGUI || !revisionPattern.MatchString(build.Revision) {
+	if cli != native.LocalName(cli, canonicalCLI) || build.Target != triple || !revisionPattern.MatchString(build.Revision) {
 		return errors.New("installed build platform or revision metadata differs")
 	}
 	if bundle, ok := native.(bundleUpdater); ok {
 		if app := bundle.AppBundle(dir); app != "" {
-			return bundle.VerifyApp(app, cli, gui)
+			return bundle.VerifyApp(app, cli)
 		}
 		return errors.New("macOS updates require an amux app bundle")
 	}
-	files := map[string]string{cli: build.BinarySHA256, gui: build.GUIBinarySHA256,
-		"models.json": build.ModelCatalogSHA256}
+	files := map[string]string{cli: build.BinarySHA256, "models.json": build.ModelCatalogSHA256}
 	for name, digest := range files {
 		actual, err := fileSHA256(filepath.Join(dir, name))
 		if err != nil || actual != digest {

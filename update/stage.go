@@ -18,7 +18,7 @@ import (
 var revisionPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func Stage(ctx context.Context, executable string) (string, UpdateInfo, error) {
-	triple, _, _, prefix, err := target()
+	triple, _, prefix, err := target()
 	if err != nil {
 		return "", UpdateInfo{}, err
 	}
@@ -99,7 +99,7 @@ func verifyArchiveAt(data []byte, root, expectedTag, expectedTarget string) (Bui
 	if int64(len(data)) > maxReleaseBody || !versionPattern.MatchString(expectedTag) {
 		return build, errors.New("invalid archive size or release tag")
 	}
-	triple, cli, gui, _, err := target()
+	triple, cli, _, err := target()
 	if err != nil || triple != expectedTarget {
 		return build, errors.New("unsupported package target for this computer")
 	}
@@ -121,7 +121,7 @@ func verifyArchiveAt(data []byte, root, expectedTag, expectedTarget string) (Bui
 	if (build.GoOS + "/" + build.GoArch) != runtime.GOOS+"/"+runtime.GOARCH {
 		return build, errors.New("BUILD.json runtime differs from this computer")
 	}
-	if err := verifyInstalled(binaries, build, cli, gui); err != nil {
+	if err := verifyInstalled(binaries, build, cli); err != nil {
 		return build, err
 	}
 	if hasBundle {
@@ -134,8 +134,8 @@ func verifyArchiveAt(data []byte, root, expectedTag, expectedTarget string) (Bui
 	if err != nil {
 		return build, err
 	}
-	if checksums[cli] != build.BinarySHA256 || checksums[gui] != build.GUIBinarySHA256 {
-		return build, errors.New("executable hashes in SHA256SUMS differ from BUILD.json")
+	if checksums[cli] != build.BinarySHA256 {
+		return build, errors.New("executable hash in SHA256SUMS differs from BUILD.json")
 	}
 	return build, nil
 }
@@ -159,8 +159,8 @@ func readChecksums(file string) (map[string]string, error) {
 		}
 		checksums[parts[1]] = strings.ToLower(parts[0])
 	}
-	if len(checksums) != 2 {
-		return nil, errors.New("SHA256SUMS must cover the CLI and desktop executables")
+	if len(checksums) != 1 {
+		return nil, errors.New("SHA256SUMS must cover only the amux executable")
 	}
 	return checksums, nil
 }

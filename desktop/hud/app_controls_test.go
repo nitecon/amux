@@ -35,7 +35,7 @@ func TestUpdateNowAutomaticallySchedulesVerifiedArchive(t *testing.T) {
 
 func TestLaunchItemFileWritesPrivateFileAtomically(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "autostart", "amux.desktop")
-	executable := filepath.Join(t.TempDir(), "amux-desktop")
+	executable := filepath.Join(t.TempDir(), "amux")
 	if err := launchItemFile(path, executable, "[Desktop Entry]\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -53,19 +53,19 @@ func TestLaunchItemFileWritesPrivateFileAtomically(t *testing.T) {
 }
 
 func TestLaunchItemFileRequiresAbsoluteExecutable(t *testing.T) {
-	err := launchItemFile(filepath.Join(t.TempDir(), "item"), "amux-desktop", "content")
+	err := launchItemFile(filepath.Join(t.TempDir(), "item"), "amux", "content")
 	if err == nil || !strings.Contains(err.Error(), "absolute") {
 		t.Fatalf("relative executable error = %v", err)
 	}
 }
 
 func TestLaunchItemContentEscapesExecutablePaths(t *testing.T) {
-	linux := linuxLaunchItemContent(`/Applications/Amux % Beta/"amux-desktop`)
-	if !strings.Contains(linux, `Exec="/Applications/Amux %% Beta/\"amux-desktop"`) {
+	linux := linuxLaunchItemContent(`/Applications/Amux % Beta/"amux`)
+	if !strings.Contains(linux, `Exec="/Applications/Amux %% Beta/\"amux"`) {
 		t.Fatalf("Linux launch entry did not escape path: %q", linux)
 	}
-	mac := macLaunchItemContent(`/Applications/Amux & Beta/amux-desktop`)
-	if !strings.Contains(mac, `<string>/Applications/Amux &amp; Beta/amux-desktop</string>`) {
+	mac := macLaunchItemContent(`/Applications/Amux & Beta/amux`)
+	if !strings.Contains(mac, `<string>/Applications/Amux &amp; Beta/amux</string>`) {
 		t.Fatalf("macOS launch plist did not escape path: %q", mac)
 	}
 }

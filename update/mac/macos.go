@@ -29,7 +29,7 @@ func (Updater) AppBundle(binaryDir string) string {
 	return app
 }
 
-func (Updater) VerifyApp(app, cli, gui string) error {
+func (Updater) VerifyApp(app, cli string) error {
 	info, err := os.Lstat(app)
 	if err != nil || !info.IsDir() {
 		return errors.New("installed app must be a real directory")
@@ -41,7 +41,6 @@ func (Updater) VerifyApp(app, cli, gui string) error {
 	contents := filepath.Join(app, "Contents")
 	for _, relative := range []string{
 		filepath.Join("MacOS", cli),
-		filepath.Join("MacOS", gui),
 		filepath.Join("Resources", "models.json"),
 		filepath.Join("Resources", "BUILD.json"),
 		filepath.Join("Resources", "LICENSE"),

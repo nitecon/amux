@@ -9,7 +9,7 @@ $guide = "https://github.com/$repo/blob/main/deploy/README.md#upgrade-an-existin
 
 Write-Warning "Upgrading? Stop the desktop, gateway, and headless clients and back up server state first. See $guide"
 
-if (Get-Process -Name amux, amux-desktop -ErrorAction SilentlyContinue) {
+if (Get-Process -Name amux -ErrorAction SilentlyContinue) {
     throw 'Stop the amux desktop, gateway, and headless client processes before installing or upgrading.'
 }
 
@@ -69,5 +69,5 @@ try {
     if (-not $keepTmp) { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-Write-Host "amux $tag installed. Start it with: & `"$dir\amux-desktop.exe`""
+Write-Host "amux $tag installed. Start it with: & `"$dir\amux.exe`""
 Write-Host "For a standalone server, update the service binary and start it with amux server --config PATH. See $guide"

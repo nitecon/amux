@@ -44,10 +44,9 @@ docker run "${docker_args[@]}" "golang:$go_version-bookworm" sh -ec '
     apt-get install -y -qq gcc libgl1-mesa-dev libwayland-dev libxkbcommon-dev xorg-dev >/tmp/amux-build-deps.log
     GOFLAGS=-buildvcs=false sh scripts/build-launchers.sh /out "" .bin
     /out/amux.bin headless --help >/dev/null 2>&1
-    /out/amux-desktop.bin --help >/dev/null 2>&1
 '
 
 for artifact in "$stage"/amux*; do
     mv -f -- "$artifact" "bin/${artifact##*/}"
 done
-printf 'Built amux and amux-desktop for macOS, Linux, and Windows in %s/bin\n' "$PWD"
+printf 'Built amux for macOS, Linux, and Windows in %s/bin\n' "$PWD"

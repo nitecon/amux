@@ -14,7 +14,7 @@ func TestCandidateBundleRoundTripAndTamper(t *testing.T) {
 	root := t.TempDir()
 	input := filepath.Join(root, "input")
 	files := map[string][]byte{"LICENSE": []byte("license"), "models.json": []byte("{}")}
-	for _, name := range p.binaries() {
+	for _, name := range []string{p.binary()} {
 		files[name] = []byte(name)
 	}
 	if err := writeFiles(input, files); err != nil {
@@ -36,8 +36,8 @@ func TestCandidateBundleRoundTripAndTamper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(staged) != 6 {
-		t.Fatalf("release has %d files, want two launchers, model catalog, license, and two metadata files", len(staged))
+	if len(staged) != 5 {
+		t.Fatalf("release has %d files, want the executable, model catalog, license, and two metadata files", len(staged))
 	}
 	build, err := verifyBundle(staged, target, p)
 	if err != nil || !build.CandidateOnly || build.Revision != revision {
@@ -51,7 +51,7 @@ func TestCandidateBundleRoundTripAndTamper(t *testing.T) {
 
 func TestArchiveSelectionNeverUsesMemberDirectories(t *testing.T) {
 	var archive bytes.Buffer
-	if err := writeArchive(&archive, map[string][]byte{"../amux": []byte("bad"), "amux": []byte("good")}, nil); err != nil {
+	if err := writeArchive(&archive, map[string][]byte{"../amux": []byte("bad"), "amux": []byte("good")}, ""); err != nil {
 		t.Fatal(err)
 	}
 	files, err := selectArchive(archive.Bytes(), false, flatName)

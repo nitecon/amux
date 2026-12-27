@@ -695,7 +695,7 @@ the same committed transcript.
 
 ## Desktop startup
 
-Launch `amux-desktop` to open the project browser. Gateway connectivity comes
+Launch `amux` to open the project browser. Gateway connectivity comes
 from `~/.amux/config.yaml`, and machine settings come from
 `~/.amux/device.yaml`. First launch opens gateway setup when no configuration
 has been saved. Choose projects and conversations in the browser.

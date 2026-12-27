@@ -258,7 +258,7 @@ func verifyStageAt(executable, archivePath string, metadata stageMetadata, cache
 	if hashBytes(data) != metadata.Digest {
 		return errors.New("staged update archive has changed since verification")
 	}
-	triple, _, _, _, err := target()
+	triple, _, _, err := target()
 	if err != nil {
 		return err
 	}
@@ -266,7 +266,7 @@ func verifyStageAt(executable, archivePath string, metadata stageMetadata, cache
 	if err != nil {
 		return err
 	}
-	dir, _, _, _, err := updateInstallPaths(executable)
+	dir, _, _, err := updateInstallPaths(executable)
 	if err != nil {
 		return err
 	}
@@ -282,23 +282,23 @@ func ensureNewerInstall(dir string, build Build) error {
 }
 
 // Resolve the installation directory before replacing files, but require that
-// both executable entries themselves are regular files in that directory.
-func updateInstallPaths(executable string) (dir, app, localCLI, localGUI string, err error) {
-	_, cli, gui, _, err := target()
+// the executable itself is a regular file in that directory.
+func updateInstallPaths(executable string) (dir, app, localCLI string, err error) {
+	_, cli, _, err := target()
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", err
 	}
-	localCLI, localGUI = native.LocalNames(executable, cli, gui)
+	localCLI = native.LocalName(executable, cli)
 	if !strings.EqualFold(filepath.Base(executable), localCLI) {
-		return "", "", "", "", errors.New("update target must be the installed amux CLI")
+		return "", "", "", errors.New("update target must be the installed amux CLI")
 	}
 	dir, err = filepath.Abs(filepath.Dir(executable))
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", err
 	}
 	bundle, hasBundle := native.(bundleUpdater)
 	if err := checkInstallRestrictions(dir); err != nil {
-		return "", "", "", "", err
+		return "", "", "", err
 	}
 	app = appBundle(dir)
 	directories := []string{dir}
@@ -307,38 +307,36 @@ func updateInstallPaths(executable string) (dir, app, localCLI, localGUI string,
 	}
 	for _, directory := range directories {
 		if info, err := os.Lstat(directory); err != nil || !info.IsDir() {
-			return "", "", "", "", errors.New("amux installation must use real directories")
+			return "", "", "", errors.New("amux installation must use real directories")
 		}
 	}
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", err
 	}
 	if app != "" && appBundle(resolved) == "" {
-		return "", "", "", "", errors.New("amux app bundle executable directory is redirected")
+		return "", "", "", errors.New("amux app bundle executable directory is redirected")
 	}
 	dir = resolved
 	app = appBundle(dir)
 	if err := checkInstallRestrictions(dir); err != nil {
-		return "", "", "", "", err
+		return "", "", "", err
 	}
-	for _, name := range []string{localCLI, localGUI} {
-		if info, err := os.Lstat(filepath.Join(dir, name)); err != nil || !info.Mode().IsRegular() {
-			return "", "", "", "", fmt.Errorf("update target is missing regular file %s", name)
-		}
+	if info, err := os.Lstat(filepath.Join(dir, localCLI)); err != nil || !info.Mode().IsRegular() {
+		return "", "", "", fmt.Errorf("update target is missing regular file %s", localCLI)
 	}
 	if hasBundle {
 		if err := bundle.CheckDestination(dir, app); err != nil {
-			return "", "", "", "", err
+			return "", "", "", err
 		}
 	}
-	return dir, app, localCLI, localGUI, nil
+	return dir, app, localCLI, nil
 }
 
 // CheckInstallable reports problems the helper would otherwise only hit after
 // the desktop has already closed.
 func CheckInstallable(executable string) error {
-	dir, app, localCLI, localGUI, err := updateInstallPaths(executable)
+	dir, app, localCLI, err := updateInstallPaths(executable)
 	if err != nil {
 		return err
 	}
@@ -366,7 +364,7 @@ func CheckInstallable(executable string) error {
 	if _, ok := native.(bundleUpdater); ok {
 		return nil
 	}
-	for _, name := range installFileNames(localCLI, localGUI) {
+	for _, name := range installFileNames(localCLI) {
 		if info, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
 			return fmt.Errorf("installed file %s in %s is not a regular file", name, dir)
 		}
@@ -374,8 +372,8 @@ func CheckInstallable(executable string) error {
 	return nil
 }
 
-func installFileNames(localCLI, localGUI string) []string {
-	return []string{localCLI, localGUI, "models.json", "LICENSE", "BUILD.json", "SHA256SUMS"}
+func installFileNames(localCLI string) []string {
+	return []string{localCLI, "models.json", "LICENSE", "BUILD.json", "SHA256SUMS"}
 }
 
 func applyStaged(executable, archivePath string) (Build, error) {
@@ -399,11 +397,11 @@ func applyStagedAt(executable, archivePath, cacheRoot string) (Build, error) {
 	if hashBytes(data) != metadata.Digest {
 		return empty, errors.New("staged update archive has changed since verification")
 	}
-	triple, cli, gui, _, err := target()
+	triple, cli, _, err := target()
 	if err != nil {
 		return empty, err
 	}
-	dir, app, localCLI, localGUI, err := updateInstallPaths(executable)
+	dir, app, localCLI, err := updateInstallPaths(executable)
 	if err != nil {
 		return empty, err
 	}
@@ -435,11 +433,8 @@ func applyStagedAt(executable, archivePath, cacheRoot string) (Build, error) {
 		if err := os.Rename(filepath.Join(stageDir, cli), filepath.Join(stageDir, localCLI)); err != nil {
 			return empty, err
 		}
-		if err := os.Rename(filepath.Join(stageDir, gui), filepath.Join(stageDir, localGUI)); err != nil {
-			return empty, err
-		}
 	}
-	if err := installFiles(dir, stageDir, installFileNames(localCLI, localGUI), func() error { return verifyInstalled(dir, build, localCLI, localGUI) }, os.Rename); err != nil {
+	if err := installFiles(dir, stageDir, installFileNames(localCLI), func() error { return verifyInstalled(dir, build, localCLI) }, os.Rename); err != nil {
 		return empty, err
 	}
 	return build, nil
@@ -566,7 +561,7 @@ func copyHelper(executable string) (string, error) {
 }
 
 func launchDesktop(executable string, args []string) error {
-	_, cli, gui, _, err := target()
+	_, cli, _, err := target()
 	if err != nil {
 		return err
 	}
@@ -574,8 +569,7 @@ func launchDesktop(executable string, args []string) error {
 	if bundle, ok := native.(bundleUpdater); ok && bundle.AppBundle(dir) == "" {
 		dir = bundle.ArchiveBinaryDir(dir)
 	}
-	_, gui = native.LocalNames(executable, cli, gui)
-	return RelaunchDesktop(filepath.Join(dir, gui), args)
+	return RelaunchDesktop(filepath.Join(dir, native.LocalName(executable, cli)), args)
 }
 
 // RelaunchDesktop starts the desktop as a new application instance.
