@@ -23,39 +23,12 @@ env:
 jobs:
   test:
     if: github.ref_type != 'tag'
-    name: test (${{ matrix.os }}, ${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            ext: ''
-            shard: all
-          - os: macos-15
-            target: aarch64-apple-darwin
-            ext: ''
-            shard: all
-          # Windows Git and file fixtures are slow, so its suite runs on three runners.
-          - os: windows-2025
-            target: x86_64-pc-windows-msvc
-            ext: .exe
-            shard: submission
-          - os: windows-2025
-            target: x86_64-pc-windows-msvc
-            ext: .exe
-            shard: git
-          - os: windows-2025
-            target: x86_64-pc-windows-msvc
-            ext: .exe
-            shard: rest
+        os: [ubuntu-24.04, macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    env:
-      AMUX_INTEGRATION: '1'
-      AMUX_BUNDLED_CONTRACT_DIR: ${{ github.workspace }}/target/bundled
-      AMUX_REFERENCE_AGENT_TOOLS: ${{ github.workspace }}/target/bundled/agent-tools${{ matrix.ext }}
-      AMUX_REFERENCE_MEMORY: ${{ github.workspace }}/target/bundled/memory${{ matrix.ext }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,8 +48,8 @@ jobs:
           path: |
             ${{ steps.go.outputs.build }}
             ${{ steps.go.outputs.modules }}
-          key: go-test-${{ matrix.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
-          restore-keys: go-test-${{ matrix.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-
+          key: go-test-${{ matrix.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: go-test-${{ matrix.os }}-${{ hashFiles('go.sum') }}-
       - name: Install Windows C compiler
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
@@ -98,39 +71,22 @@ jobs:
       - name: Install Linux desktop build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev libwayland-dev libxkbcommon-dev xorg-dev
-      - name: Fetch pinned tools for parity tests
-        run: go run ./cmd/amux-release tools --target ${{ matrix.target }} --output target/bundled
+      # Unit tests only: scenarios that need real Git, large file fixtures or
+      # external processes run locally with AMUX_INTEGRATION=1.
       - name: Test Go packages
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Windows Git subprocess fixtures can exceed the package timeout when
-          # packages share the runner, so the packages that run Git go one at a time.
-          git_packages='./cmd ./desktop/hud ./identity/project ./mcp ./tools ./worker ./worktrees'
-          case '${{ matrix.shard }}' in
-            submission) go test -count=1 -timeout 20m ./tasks/submission ;;
-            git) go test -p=1 -count=1 -timeout 20m $git_packages ;;
-            rest)
-              module="$(go list -m)"
-              skip="$(for package in ./tasks/submission $git_packages; do echo "$module/${package#./}"; done)"
-              go test -count=1 -timeout 20m $(go list ./... | grep -vxF "$skip")
-              ;;
-            *) go test -count=1 -timeout 20m ./... ;;
-          esac
+        run: go test -count=1 -timeout 10m ./...
       - uses: actions/cache/save@v4
         if: github.ref == 'refs/heads/main'
         with:
           path: |
             ${{ steps.go.outputs.build }}
             ${{ steps.go.outputs.modules }}
-          key: go-test-${{ matrix.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          key: go-test-${{ matrix.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   race:
     if: github.ref_type != 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      AMUX_INTEGRATION: '1'
     steps:
       - uses: actions/checkout@v4
         with:

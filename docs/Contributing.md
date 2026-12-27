@@ -9,7 +9,7 @@ go test -count=1 ./...
 go vet ./...
 ```
 
-Set `AMUX_INTEGRATION=1` to also run scenarios that exercise real Git or external processes. On Windows, run `$env:AMUX_INTEGRATION = '1'; go test -p=1 -count=1 -timeout 20m ./...` in PowerShell to match the packaging test step. The packaging workflow enables these scenarios on Linux, Windows, and macOS. [Packaging workflow](../.github/workflows/go-packaging.yml)
+Set `AMUX_INTEGRATION=1` to also run scenarios that exercise real Git, large file fixtures, or external processes: `AMUX_INTEGRATION=1 go test -count=1 -timeout 20m ./...`. On Windows, run `$env:AMUX_INTEGRATION = '1'; go test -p=1 -count=1 -timeout 20m ./...` in PowerShell. The packaging workflow runs unit tests only, so run these scenarios locally before pushing a change that touches Git, worktree, submission, or process handling. [Packaging workflow](../.github/workflows/go-packaging.yml)
 
 Use `go test -race ./...` with a working C toolchain for race detection.
 

@@ -43,6 +43,8 @@ See the [state machine design](docs/StateMachine.md) for implementation details.
 - Test files must match the actual go files there should not be _test.go files which do not match, if you see some in the package you are working on fix it.  Also fix tests doesn't use table driven tests unless it's absolutely required.
 
 # Testing
+- Run local tests with `AMUX_INTEGRATION=1` (`AMUX_INTEGRATION=1 go test -count=1 -timeout 20m ./...`) so the scenarios that use real Git, large file fixtures, and external processes are covered before every push.
+- GitHub runs unit tests only. Never set `AMUX_INTEGRATION` in a workflow or in any committed file that would enable those scenarios on GitHub.
 - Use table driven tests unless it is not possible, ensure using the following structure with logging:
 ```go
 func TestAdd(t *testing.T) {
