@@ -109,3 +109,8 @@ func (Updater) RemoveExecutable(path string) error {
 	}
 	return os.Rename(path, file.Name())
 }
+
+// Restart starts executable as a new process; the caller then exits.
+func (u Updater) Restart(executable string, args []string) error {
+	return u.Relaunch(executable, args)
+}

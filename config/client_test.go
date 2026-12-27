@@ -55,3 +55,23 @@ func TestSaveRejectsInvalidReplacement(t *testing.T) {
 		t.Fatalf("valid replacement was not saved: %+v, %v", config, err)
 	}
 }
+
+func TestAutoUpdateEnabled(t *testing.T) {
+	on, off := true, false
+	tests := []struct {
+		name    string
+		setting *bool
+		want    bool
+	}{
+		{name: "on when unset", want: true},
+		{name: "on when true", setting: &on, want: true},
+		{name: "off when false", setting: &off, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := (Client{AutoUpdate: tt.setting}).AutoUpdateEnabled(); got != tt.want {
+				t.Errorf("AutoUpdateEnabled()\n Recv: %#v\n Want %#v", got, tt.want)
+			}
+		})
+	}
+}

@@ -21,6 +21,27 @@ before opening the old database with the new server. A portable bundle update
 covers the installation you launch it from. Upgrade separately managed services
 and containers through their deployment procedures.
 
+## Automatic updates
+
+Every client checks GitHub for a new release when it starts and every 15
+minutes after that, and installs it without asking. This is on by default. To
+turn it off on a machine, set `auto_update: false` in `~/.amux/config.yaml`.
+A build from source, which has no `update.json` beside it, never updates
+itself.
+
+- **Linux and macOS:** the client (`amux headless`, which the desktop also
+  starts) installs the release in place. Each running amux process then sees
+  the new binary and restarts on it: the client restarts itself, the desktop
+  closes and reopens, and the server exits so its service manager starts it
+  again. Running agents stop and resume through the restarted client.
+- **Windows:** a running executable cannot be replaced, so the desktop does it:
+  it stops the local client, closes, and the update helper installs the release
+  and reopens amux. A Windows machine that runs only `amux headless` does not
+  update itself.
+
+The user running the client must be able to write to the installation
+directory; if not, the client logs the reason and tries again at the next check.
+
 ## Update and restart
 
 In the desktop app, save any work in running sessions, open **Settings → Updates**,

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -245,15 +246,16 @@ func run(parent context.Context, version string, args []string) error {
 	if err != nil {
 		return err
 	}
-	view, err = hud.NewBrowser(hud.BrowserConfig{Version: version, ClientConfigPath: clientConfigPath, Client: client, PreferencesPath: preferences, WorkPreferencesPath: workPreferencesPath, GatewaySetup: setupConfig, NewWindow: windowApp.NewWindow, NotifyGlobal: func(message string) {
-		windowApp.SendNotification(fyne.NewNotification("Amux notification", message))
-	}, AppControls: hud.NewAppControlsPanel(cliExecutable, func(archive string) error {
+	installUpdate := func(archive string) error {
 		if err := scheduleDesktopUpdate(ctx, cliExecutable, clientConfigPath, client.Endpoint(), archive, args); err != nil {
 			return err
 		}
 		fyne.Do(windowApp.Quit)
 		return nil
-	})})
+	}
+	view, err = hud.NewBrowser(hud.BrowserConfig{Version: version, ClientConfigPath: clientConfigPath, Client: client, PreferencesPath: preferences, WorkPreferencesPath: workPreferencesPath, GatewaySetup: setupConfig, NewWindow: windowApp.NewWindow, NotifyGlobal: func(message string) {
+		windowApp.SendNotification(fyne.NewNotification("Amux notification", message))
+	}, AppControls: hud.NewAppControlsPanel(cliExecutable, installUpdate)})
 	if err != nil {
 		return err
 	}
@@ -267,6 +269,22 @@ func run(parent context.Context, version string, args []string) error {
 		window.Close()
 	})
 	view.Start(ctx)
+	if runtime.GOOS == "windows" {
+		// Windows cannot replace a running executable, so the desktop installs
+		// updates by closing amux and letting the update helper reopen it.
+		go update.Watch(ctx, cliExecutable, update.CheckInterval, func() bool { return config.Get().AutoUpdateEnabled() }, installUpdate)
+	} else {
+		// Elsewhere the local client installs updates in place; reopen on the
+		// new version once it has.
+		go func() {
+			if update.WaitReplaced(ctx, cliExecutable, 5*time.Second) {
+				fyne.Do(func() {
+					restartRequested = true
+					windowApp.Quit()
+				})
+			}
+		}()
+	}
 	if failure := update.TakeFailure(); failure != "" {
 		message := widget.NewLabel(failure)
 		message.Wrapping = fyne.TextWrapWord
@@ -282,6 +300,14 @@ func run(parent context.Context, version string, args []string) error {
 	view.Close()
 	cancel()
 	view.Wait()
+	if !restartRequested && config.Get().HostedGateway == nil {
+		// Nothing of amux keeps running once its window has closed, unless the
+		// client hosts the server other machines depend on. A restarting
+		// desktop keeps the client for the window that reopens.
+		if err := stopDesktopClient(context.Background(), clientConfigPath); err != nil {
+			log.Warn().Err(err).Msg("stop local client on close")
+		}
+	}
 	if restartRequested {
 		return errRestartDesktop
 	}

@@ -18,7 +18,7 @@ func TestClientControlReloadReportsRejectedConfig(t *testing.T) {
 	defer cancel()
 	config := filepath.Join(t.TempDir(), "config.yml")
 	reloads := make(chan clientReload)
-	stop, err := control.Serve(config, "https://gateway.test", "test-build", func(requestCtx context.Context, change *control.CheckoutChange) (string, error) {
+	stop, err := control.Serve(config, "https://gateway.test", "test-build", false, func(requestCtx context.Context, change *control.CheckoutChange) (string, error) {
 		return submitClientReload(requestCtx, reloads, ctx.Done(), change)
 	}, nil)
 	if err != nil {

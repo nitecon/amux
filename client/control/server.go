@@ -18,8 +18,10 @@ import (
 // ErrStopping reports that the client exited before completing a request.
 var ErrStopping = errors.New("client stopping")
 
-// Serve starts the authenticated local control API and returns its cleanup function.
-func Serve(settings, endpoint, build string, reload func(context.Context, *CheckoutChange) (string, error), register func(*http.ServeMux)) (func(), error) {
+// Serve starts the authenticated local control API and returns its cleanup
+// function. desktop marks a client a desktop started, which a desktop stops
+// when it closes.
+func Serve(settings, endpoint, build string, desktop bool, reload func(context.Context, *CheckoutChange) (string, error), register func(*http.ServeMux)) (func(), error) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -51,6 +53,9 @@ func Serve(settings, endpoint, build string, reload func(context.Context, *Check
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(BuildHeader, build)
+		if desktop {
+			w.Header().Set(DesktopHeader, "true")
+		}
 		fmt.Fprintln(w, endpoint)
 	})
 	apply := func(w http.ResponseWriter, r *http.Request, change *CheckoutChange) {

@@ -18,6 +18,7 @@ type clientConnection struct {
 	GatewayEndpoint string `yaml:"gateway_endpoint,omitempty"`
 	EnrolledProfile string `yaml:"enrolled_profile,omitempty"`
 	APIKeyEnv       string `yaml:"api_key_env,omitempty"`
+	AutoUpdate      *bool  `yaml:"auto_update,omitempty"`
 }
 
 type clientDevice struct {
@@ -70,7 +71,7 @@ func readClientFiles(path string) (Client, error) {
 		return Client{}, fmt.Errorf("read device settings: %w", err)
 	}
 	settings := Client{
-		GatewayEndpoint: connection.GatewayEndpoint, EnrolledProfile: connection.EnrolledProfile, APIKeyEnv: connection.APIKeyEnv,
+		GatewayEndpoint: connection.GatewayEndpoint, EnrolledProfile: connection.EnrolledProfile, APIKeyEnv: connection.APIKeyEnv, AutoUpdate: connection.AutoUpdate,
 		HostedGateway: device.HostedGateway, WorkerJournal: device.WorkerJournal, TaskToolsCommand: device.TaskToolsCommand,
 		WorkPreferences: device.WorkPreferences, ProjectsDirectory: device.ProjectsDirectory,
 		WorktreesDirectory: device.WorktreesDirectory, MaxRepositoryBytes: device.MaxRepositoryBytes,
@@ -83,7 +84,7 @@ func readClientFiles(path string) (Client, error) {
 }
 
 func splitClient(settings Client) (clientConnection, clientDevice) {
-	connection := clientConnection{GatewayEndpoint: settings.GatewayEndpoint, EnrolledProfile: settings.EnrolledProfile, APIKeyEnv: settings.APIKeyEnv}
+	connection := clientConnection{GatewayEndpoint: settings.GatewayEndpoint, EnrolledProfile: settings.EnrolledProfile, APIKeyEnv: settings.APIKeyEnv, AutoUpdate: settings.AutoUpdate}
 	deviceSettings := clientDevice{
 		HostedGateway: settings.HostedGateway, WorkerJournal: settings.WorkerJournal, TaskToolsCommand: settings.TaskToolsCommand,
 		WorkPreferences: settings.WorkPreferences, ProjectsDirectory: settings.ProjectsDirectory,

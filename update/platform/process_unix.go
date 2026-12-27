@@ -30,3 +30,8 @@ func (UnixProcess) WaitForProcessExit(pid int) error {
 	}
 	return fmt.Errorf("timed out waiting for process %d to exit", pid)
 }
+
+// Restart replaces this process, keeping its process id for a supervisor.
+func (UnixProcess) Restart(executable string, args []string) error {
+	return syscall.Exec(executable, append([]string{executable}, args...), os.Environ())
+}

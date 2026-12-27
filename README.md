@@ -174,7 +174,8 @@ To run the server itself without a desktop, see the
 The **server** owns the task queue, conversations, and enrollment. A
 **client**, either the desktop app or the headless CLI, runs agents in local
 checkouts and streams their conversations back. The desktop app can host the
-server for you, and it keeps running after you close the window.
+server for you, and the server keeps running after you close the window. A
+desktop that is only a client stops its local client when you close it.
 
 ## More documentation
 

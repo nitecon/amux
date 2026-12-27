@@ -22,11 +22,13 @@ type HostedGateway struct {
 }
 
 type Client struct {
-	HostedGateway      *HostedGateway    `yaml:"hosted_gateway,omitempty"`
-	WorkerJournal      string            `yaml:"worker_journal,omitempty"`
-	EnrolledProfile    string            `yaml:"enrolled_profile,omitempty"`
-	GatewayEndpoint    string            `yaml:"gateway_endpoint,omitempty"`
-	APIKeyEnv          string            `yaml:"api_key_env,omitempty"`
+	HostedGateway   *HostedGateway `yaml:"hosted_gateway,omitempty"`
+	WorkerJournal   string         `yaml:"worker_journal,omitempty"`
+	EnrolledProfile string         `yaml:"enrolled_profile,omitempty"`
+	GatewayEndpoint string         `yaml:"gateway_endpoint,omitempty"`
+	APIKeyEnv       string         `yaml:"api_key_env,omitempty"`
+	// AutoUpdate turns automatic updates off when set to false; unset means on.
+	AutoUpdate         *bool             `yaml:"auto_update,omitempty"`
 	TaskToolsCommand   string            `yaml:"task_tools_command,omitempty"`
 	WorkPreferences    string            `yaml:"work_preferences,omitempty"`
 	ProjectsDirectory  string            `yaml:"projects_directory,omitempty"`
@@ -209,4 +211,10 @@ func generateYAML(path string, value any, notes string) error {
 		return err
 	}
 	return nil
+}
+
+// AutoUpdateEnabled reports whether this machine installs new releases by
+// itself. It is on unless auto_update is set to false.
+func (config Client) AutoUpdateEnabled() bool {
+	return config.AutoUpdate == nil || *config.AutoUpdate
 }

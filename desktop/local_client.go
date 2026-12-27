@@ -58,7 +58,7 @@ func scheduleDesktopUpdate(ctx context.Context, cli, settings, endpoint, archive
 		return fmt.Errorf("schedule update: %w", err)
 	}
 	if settings != "" {
-		if err := stopClientForUpdate(ctx, settings); err != nil {
+		if err := stopLocalClient(ctx, settings); err != nil {
 			return err
 		}
 	}
@@ -77,7 +77,7 @@ func scheduleDesktopUpdate(ctx context.Context, cli, settings, endpoint, archive
 	return nil
 }
 
-func stopClientForUpdate(ctx context.Context, settings string) error {
+func stopLocalClient(ctx context.Context, settings string) error {
 	if lock, err := gateway.LockProfile(settings); err == nil {
 		return lock.Close()
 	}
@@ -85,7 +85,7 @@ func stopClientForUpdate(ctx context.Context, settings string) error {
 	defer cancel()
 	lock, err := shutdownClientAndLockProfile(ctx, settings, nil)
 	if err != nil {
-		return fmt.Errorf("stop local client for update: %w", err)
+		return fmt.Errorf("stop local client: %w", err)
 	}
 	return lock.Close()
 }
@@ -145,6 +145,7 @@ func writeClientConfig(ctx context.Context, path, enrollment, endpoint, preferen
 		settings.WorkPreferences = existing.WorkPreferences
 		settings.TaskToolsCommand = existing.TaskToolsCommand
 		settings.ProjectsDirectory = existing.ProjectsDirectory
+		settings.AutoUpdate = existing.AutoUpdate
 	}
 	if preferences != "" {
 		prefs, err := hud.LoadNavigationPreferences(preferences)
@@ -243,7 +244,8 @@ func startOrAttachClient(ctx context.Context, cli, path, endpoint string) error 
 		}
 		_ = lock.Close()
 	}
-	command := exec.Command(cli, "headless")
+	// --desktop marks the client as one a desktop stops when it closes.
+	command := exec.Command(cli, "headless", "--desktop")
 	hideClientWindow(command)
 	log, err := os.OpenFile(filepath.Join(filepath.Dir(path), "client.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 	if err != nil {
@@ -293,4 +295,21 @@ func hostedGatewaySettings(prefs *hud.GatewayPreferences) (*config.HostedGateway
 		prefs.ServerInstanceID = id.String()
 	}
 	return &config.HostedGateway{InstanceID: prefs.ServerInstanceID, AdvertisedHost: host, RemoteHosting: prefs.RemoteHosting}, nil
+}
+
+// stopDesktopClient stops the local client when a desktop started it, so
+// nothing of amux keeps running once the window has closed. A client started
+// another way, such as by a service manager, is left running.
+func stopDesktopClient(ctx context.Context, settings string) error {
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	response, err := control.Open(probeCtx, settings, http.MethodGet, "/status", nil)
+	if err != nil {
+		return nil
+	}
+	response.Body.Close()
+	if response.Header.Get(control.DesktopHeader) != "true" {
+		return nil
+	}
+	return stopLocalClient(ctx, settings)
 }

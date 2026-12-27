@@ -13,6 +13,8 @@ type updaterPlatform interface {
 	PrepareHelper(*exec.Cmd)
 	WriteAccessAdvice() string
 	Relaunch(executable string, args []string) error
+	// Restart runs executable with args in place of this process where it can.
+	Restart(executable string, args []string) error
 	// RemoveIntegration removes what the installer added outside dir.
 	RemoveIntegration(dir string) error
 	// RemoveExecutable removes the executable, which may be the running one.

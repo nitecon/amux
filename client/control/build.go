@@ -10,6 +10,9 @@ import (
 // BuildHeader identifies the client executable used to start the process.
 const BuildHeader = "X-Amux-Client-Build"
 
+// DesktopHeader is set by a client that a desktop started.
+const DesktopHeader = "X-Amux-Client-Desktop"
+
 func ExecutableDigest(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {

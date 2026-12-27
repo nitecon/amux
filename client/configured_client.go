@@ -22,6 +22,7 @@ import (
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/update"
 	"github.com/nitecon/amux/worker"
 )
 
@@ -40,7 +41,7 @@ type configuredPoolExit struct {
 	err error
 }
 
-func runConfiguredClient(parent context.Context, path, state string, stdout, stderr io.Writer) error {
+func runConfiguredClient(parent context.Context, path, state string, desktop bool, stdout, stderr io.Writer) error {
 	owner, err := gateway.LockProfile(path)
 	if err != nil {
 		return err
@@ -68,6 +69,11 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 	executable, err := os.Executable()
 	if err != nil {
 		return err
+	}
+	if runtime.GOOS != "windows" {
+		// Windows cannot replace a running executable, so its desktop installs updates.
+		go update.Watch(ctx, executable, update.CheckInterval, func() bool { return config.Get().AutoUpdateEnabled() },
+			func(archive string) error { return update.Apply(executable, archive) })
 	}
 	build, err := control.ExecutableDigest(executable)
 	if err != nil {
@@ -177,7 +183,7 @@ func runConfiguredClient(parent context.Context, path, state string, stdout, std
 		}()
 		defer func() { stopFleet(); <-fleetDone }()
 	}
-	stopControl, err := control.Serve(path, client.Endpoint(), build, func(requestCtx context.Context, change *control.CheckoutChange) (string, error) {
+	stopControl, err := control.Serve(path, client.Endpoint(), build, desktop, func(requestCtx context.Context, change *control.CheckoutChange) (string, error) {
 		return submitClientReload(requestCtx, reloads, ctx.Done(), change)
 	}, func(mux *http.ServeMux) {
 		mux.Handle("POST /checkout", configuredCheckoutHandler(client, reloads, ctx.Done(), func() string {

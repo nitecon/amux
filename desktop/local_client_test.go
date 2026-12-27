@@ -49,7 +49,7 @@ func TestStopClientForUpdateWaitsForProfileRelease(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- stopClientForUpdate(ctx, settings) }()
+	go func() { done <- stopLocalClient(ctx, settings) }()
 	select {
 	case <-requested:
 	case err := <-done:
