@@ -85,7 +85,7 @@ func start(ctx context.Context, config Config, sink conversation.Sink, launch fu
 	}
 	command := config.Command
 	if len(command) == 0 {
-		command = []string{"codex", "app-server", "--listen", "stdio://"}
+		command = []string{"codex", "--no-daemon", "app-server", "--listen", "stdio://"}
 	}
 	command = appendMCPConfig(command, config.MCP)
 	command = appendDeveloperInstructions(command, config.DeveloperInstructions)

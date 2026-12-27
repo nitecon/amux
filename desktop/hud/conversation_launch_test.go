@@ -52,7 +52,7 @@ func TestProviderLaunchCommandUsesOnlySupportedOptions(t *testing.T) {
 		wantErr  bool
 	}{
 		{"claude", ConversationLaunchPreferences{Model: "sonnet", Persona: "reviewer"}, []string{"claude", "--model", "sonnet", "--agent", "reviewer"}, false},
-		{"codex", ConversationLaunchPreferences{Model: "gpt-5.1"}, []string{"codex", "app-server", "--listen", "stdio://", "--config", `model="gpt-5.1"`}, false},
+		{"codex", ConversationLaunchPreferences{Model: "gpt-5.1"}, []string{"codex", "--no-daemon", "app-server", "--listen", "stdio://", "--config", `model="gpt-5.1"`}, false},
 		{"codex", ConversationLaunchPreferences{Persona: "review carefully"}, nil, true},
 		{"antigravity", ConversationLaunchPreferences{}, nil, false},
 		{"antigravity", ConversationLaunchPreferences{Model: "unknown"}, nil, true},

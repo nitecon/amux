@@ -20,11 +20,10 @@ and output remain attached throughout.
 
 ## Process ownership and cleanup
 
-Amux starts Codex with `--no-daemon` so each terminal runs its own foreground
-server instead of connecting to a shared background server. This applies to
-fresh launches, restored conversations and missing-history fallback on Linux,
-macOS and Windows, including the macOS login-shell launch path. Codex must
-support this option. An explicitly supplied `--no-daemon` is preserved once.
+Amux always starts Codex as `codex --no-daemon app-server`, so each agent runs
+its own foreground server instead of connecting to the shared background
+server, which opens a terminal window for every task. This applies to every
+Codex launch on Linux, macOS and Windows. Codex must support this option.
 
 On Linux, a newly created desktop terminal retains a native pidfd for its
 initial PTY child and its exact process generation. Alacritty starts that child

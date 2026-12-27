@@ -41,7 +41,9 @@ func codexCommand(prefs Preferences) ([]string, error) {
 	if prefs.Persona != "" {
 		return nil, fmt.Errorf("Codex app-server does not expose an agent persona option")
 	}
-	command := []string{"codex", "app-server", "--listen", "stdio://"}
+	// --no-daemon keeps Codex off its shared background server, which opens a
+	// terminal window for every task.
+	command := []string{"codex", "--no-daemon", "app-server", "--listen", "stdio://"}
 	if prefs.Model != "" {
 		command = append(command, "--config", "model="+strconv.Quote(prefs.Model))
 	}
