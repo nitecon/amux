@@ -12,6 +12,7 @@ import (
 
 func showGatewayOnboarding(ctx context.Context, preferences, state string) error {
 	application := app.New()
+	application.SetIcon(appIcon)
 	application.Settings().SetTheme(hud.WorkspaceTheme())
 	window := application.NewWindow("Set up Amux")
 	completed := false

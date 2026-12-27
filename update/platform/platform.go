@@ -9,9 +9,11 @@ import (
 // Flat supplies the behavior shared by standalone executable installs.
 type Flat struct{}
 
-func (Flat) LocalName(_, cli string) string { return cli }
-func (Flat) HelperPattern() string          { return "amux-handoff-*" }
-func (Flat) PrepareHelper(*exec.Cmd)        {}
+func (Flat) LocalName(_, cli string) string     { return cli }
+func (Flat) HelperPattern() string              { return "amux-handoff-*" }
+func (Flat) PrepareHelper(*exec.Cmd)            {}
+func (Flat) RemoveIntegration(string) error     { return nil }
+func (Flat) RemoveExecutable(path string) error { return os.Remove(path) }
 
 func (Flat) WriteAccessAdvice() string {
 	return "Make your user the owner of that directory with chown"

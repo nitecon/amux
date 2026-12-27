@@ -464,7 +464,7 @@ func applyStagedAt(executable, archivePath, cacheRoot string) (Build, error) {
 }
 
 func acquireUpdateLock(dir string) (*os.File, error) {
-	path := filepath.Join(dir, ".amux-update.lock")
+	path := filepath.Join(dir, updateLockName)
 	if info, err := os.Lstat(path); !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
 		return nil, errors.New("update lock must be a regular file")
 	}

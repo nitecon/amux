@@ -41,5 +41,5 @@ in the job to match the App Store Connect record.
   adapt, terminal and agent behavior once a signed sandboxed build exists.
 - App Store installs update through the App Store. The portable updater
   excludes apps with an App Store receipt or embedded provisioning profile.
-- The store listing needs a 1024×1024 icon; `assets/icons/amux.png` is
+- The store listing needs a 1024×1024 icon; `desktop/amux.png` is
   256×256 and is upscaled for now.

@@ -9,7 +9,7 @@ make build
 ./bin/amux
 ```
 
-On Windows, use `bin\amux.exe`. It is built without a console window.
+On Windows, use `bin\amux.exe`. It is built without a console window. Its icon comes from `cmd/amux_windows_amd64.syso`; after changing `assets/icons/amux.ico`, regenerate it with `go run github.com/akavel/rsrc@v0.10.2 -arch amd64 -ico assets/icons/amux.ico -o cmd/amux_windows_amd64.syso`.
 
 - `make cli` builds the display-free CLI for a server or headless worker.
 - `make desktop` builds the single `amux` binary that runs the desktop, server, and client.

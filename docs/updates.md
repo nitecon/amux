@@ -41,10 +41,8 @@ installation directory. On the next update, files the installed manifest lists
 and the new one does not are removed, so nothing from an earlier release is left
 behind. An installation without a manifest predates them: the update removes
 its `amux-desktop`, `agent-tools`, and `agent-memory` executables, `BUILD.json`,
-and `SHA256SUMS`. Files amux never listed are left alone. To uninstall, delete
-the files `update.json` lists and the manifest itself; on Windows also delete
-the `amux` Start menu shortcut and the `PATH` entry the installer added. On macOS the manifest is
-sealed inside `amux.app`, and the app is replaced or removed as a whole.
+and `SHA256SUMS`. Files amux never listed are left alone. On macOS the manifest
+is sealed inside `amux.app`, and the app is replaced or removed as a whole.
 
 If the installation fails after the desktop has closed, amux reopens the
 previous version and shows the reason. If amux cannot reopen, the reason is
@@ -88,6 +86,17 @@ Use your package manager to upgrade installations it manages. To switch from
 a CI candidate to the stable channel, download and install the complete public
 bundle. For a same-host gateway migration, follow the
 [gateway cutover procedure](../deploy/README.md).
+
+## Uninstall
+
+`amux uninstall` removes the files `update.json` lists, the manifest, and the
+installation directory when nothing else is left in it. It also removes what
+the installer added elsewhere: on Linux the `/usr/local/bin/amux` link and the
+application menu entry, so run it with `sudo`; on Windows the Start menu
+shortcut and the `PATH` entry; on macOS the whole `amux.app`. Settings, data,
+and files amux never listed are kept. Stop the desktop and any amux services
+first. On Windows the running executable cannot delete itself, so it is moved
+to your temporary directory.
 
 ## Release packages
 

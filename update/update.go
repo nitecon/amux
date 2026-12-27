@@ -13,6 +13,10 @@ type updaterPlatform interface {
 	PrepareHelper(*exec.Cmd)
 	WriteAccessAdvice() string
 	Relaunch(executable string, args []string) error
+	// RemoveIntegration removes what the installer added outside dir.
+	RemoveIntegration(dir string) error
+	// RemoveExecutable removes the executable, which may be the running one.
+	RemoveExecutable(path string) error
 }
 
 // Bundle operations are needed only on platforms that install an app bundle.

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icons/amux.png" width="96" alt="amux">
+  <img src="desktop/amux.png" width="96" alt="amux">
 </p>
 
 <h1 align="center">amux</h1>
@@ -76,7 +76,8 @@ script stops and restarts the `amux-server` and `amux-client` systemd units
 itself. Use your container deployment procedure to upgrade a container host.
 
 **Linux (x86-64)**: installs to `/opt/amux`, owned by you so amux can update
-itself, and links `amux` into `/usr/local/bin`. It asks for
+itself, links `amux` into `/usr/local/bin`, and adds amux to the application
+menu. It asks for
 sudo to create the directory and link, points existing amux systemd units at
 `/usr/local/bin/amux`, and removes an older `~/amux` install.
 
@@ -84,7 +85,8 @@ sudo to create the directory and link, points existing amux systemd units at
 curl -fsSL https://raw.githubusercontent.com/nitecon/amux/main/install.sh | sh
 ```
 
-**macOS (Apple Silicon)**: installs `~/Applications/amux.app`
+**macOS (Apple Silicon)**: installs `~/Applications/amux.app`, which Spotlight
+and Launchpad find.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nitecon/amux/main/install-macos.sh | sh
@@ -100,6 +102,9 @@ Prefer to click? Download the archive for your OS from the
 [latest release](https://github.com/nitecon/amux/releases/latest) and extract
 it. Each bundle holds the desktop app, the `amux` CLI, and the agent tools.
 Keep the files together.
+
+To remove an installed release, run `amux uninstall` (`sudo amux uninstall` on
+Linux). Your settings and data are kept.
 
 ### Your first task
 

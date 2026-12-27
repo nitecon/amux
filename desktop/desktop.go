@@ -4,6 +4,7 @@ package desktop
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"net"
@@ -25,6 +26,13 @@ import (
 )
 
 var errRestartDesktop = errors.New("restart desktop")
+
+// appIconPNG is shown on every amux window and its taskbar or dock entry.
+//
+//go:embed amux.png
+var appIconPNG []byte
+
+var appIcon = fyne.NewStaticResource("amux.png", appIconPNG)
 
 // Run opens the desktop. version is the running build shown in the header.
 func Run(ctx context.Context, version string, args []string) error {
@@ -183,6 +191,7 @@ func run(parent context.Context, version string, args []string) error {
 	activeGatewayMode := gatewayPrefs.Mode
 
 	windowApp := app.New()
+	windowApp.SetIcon(appIcon)
 	windowApp.Settings().SetTheme(hud.WorkspaceTheme())
 	restartRequested := false
 	var view *hud.Browser

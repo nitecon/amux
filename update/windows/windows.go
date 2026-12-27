@@ -3,14 +3,19 @@
 package windows
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/nitecon/amux/update/platform"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 type Updater struct{ platform.Flat }
@@ -46,4 +51,61 @@ func (Updater) PrepareHelper(command *exec.Cmd) {
 		command.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	command.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
+}
+
+// RemoveIntegration removes the Start menu shortcut and the user PATH entry
+// the installer added.
+func (Updater) RemoveIntegration(dir string) error {
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	shortcut := filepath.Join(config, "Microsoft", "Windows", "Start Menu", "Programs", "amux.lnk")
+	if err := os.Remove(shortcut); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	key, err := registry.OpenKey(registry.CURRENT_USER, "Environment", registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	path, kind, err := key.GetStringValue("Path")
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	kept := withoutPathEntry(path, dir)
+	if kept == path {
+		return nil
+	}
+	if kind == registry.EXPAND_SZ {
+		return key.SetExpandStringValue("Path", kept)
+	}
+	return key.SetStringValue("Path", kept)
+}
+
+func withoutPathEntry(path, dir string) string {
+	var kept []string
+	for _, entry := range strings.Split(path, ";") {
+		if !strings.EqualFold(strings.TrimRight(entry, `\`), strings.TrimRight(dir, `\`)) {
+			kept = append(kept, entry)
+		}
+	}
+	return strings.Join(kept, ";")
+}
+
+// RemoveExecutable moves the executable out of the installation, because
+// Windows cannot delete one that is running. It stays in the temporary
+// directory until that is cleaned.
+func (Updater) RemoveExecutable(path string) error {
+	file, err := os.CreateTemp("", "amux-uninstalled-*.exe")
+	if err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(path, file.Name())
 }

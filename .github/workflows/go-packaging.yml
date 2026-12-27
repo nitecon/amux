@@ -229,6 +229,7 @@ jobs:
           cp "bin/amux${{ matrix.ext }}" dist/install/
           cat LICENSE packaging/third-party-licenses.txt > dist/install/LICENSE
           cp assets/models.json dist/install/models.json
+          if [ "$RUNNER_OS" = Linux ]; then cp desktop/amux.png dist/install/amux.png; fi
           version_args=(--version "$RELEASE_TAG")
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             package_id="$RELEASE_TAG"

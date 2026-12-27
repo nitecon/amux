@@ -35,6 +35,10 @@ func readBounded(reader io.Reader) ([]byte, error) {
 
 func seal(dir, target string, p platform, tag, revision string, candidate bool, output string) error {
 	names := []string{p.binary(), "LICENSE", "models.json"}
+	if p.os == "linux" {
+		// The application menu entry shows this icon.
+		names = append(names, "amux.png")
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -174,7 +178,7 @@ func makeMacIcon(root, resources string) error {
 			}
 			dimension := fmt.Sprint(size * scale)
 			name := fmt.Sprintf("icon_%dx%d%s.png", size, size, suffix)
-			if err := runTool("/usr/bin/sips", "-z", dimension, dimension, "assets/icons/amux.png", "--out", filepath.Join(iconset, name)); err != nil {
+			if err := runTool("/usr/bin/sips", "-z", dimension, dimension, "desktop/amux.png", "--out", filepath.Join(iconset, name)); err != nil {
 				return err
 			}
 		}
