@@ -572,7 +572,13 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	var small string
 	var checkouts taskCheckoutOps
 	if !realGit {
-		small = t.TempDir()
+		// Provisioning reports the resolved path, which differs from the
+		// temporary directory name on macOS and Windows.
+		canonical, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		small = canonical
 		fixture := newWorkerCheckoutFixture(t, nil, map[string]bool{working: true, small: false})
 		checkouts = fixture.ops()
 	} else {
