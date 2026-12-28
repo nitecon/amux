@@ -90,13 +90,14 @@ func sortConversationAgents(agents []storage.AgentPresence, host string) {
 	})
 }
 
-func (b *Browser) loadConversationAgents(project string, generation uint64) {
+func (b *Browser) loadConversationAgents(project string, generation uint64, autoOpen bool) {
 	if b.conversationAgents == nil {
 		return
 	}
 	if project == "" {
 		return
 	}
+	selection := b.conversationSelection
 	b.launch(func(ctx context.Context) {
 		host, _ := os.Hostname()
 		agents, err := b.client.Presence(ctx, project)
@@ -177,7 +178,8 @@ func (b *Browser) loadConversationAgents(project string, generation uint64) {
 			}
 			b.externalAgentSelect.Refresh()
 			b.refreshConversationAgentTabs()
-			if b.selection.ProjectConversation == "" {
+			// Only a project load may auto-open, and a newer user selection takes priority.
+			if autoOpen && b.conversationSelection == selection && b.selection.ProjectConversation == "" {
 				for _, tab := range b.conversationAgentTabs {
 					if !tab.external {
 						b.openFleetAgentConversation(tab.agent)

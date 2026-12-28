@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"fyne.io/fyne/v2"
@@ -131,5 +133,113 @@ func TestConversationAgentPickerOpensRemoteChatThroughGateway(t *testing.T) {
 	waitBrowser(t, fixture.callbacks, func() bool { return b.selection.ProjectConversation == localChat.ID })
 	if b.chats[chatKey("demo", localChat.ID)] != localUI || localUI.composer.Text != "Keep this draft" {
 		t.Fatal("switching subtabs replaced the cached local chat or its draft")
+	}
+}
+
+func TestConversationAgentRefreshPreservesUserOpenAfterFailedAutoOpen(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		external bool
+	}{
+		{name: "local tab"},
+		{name: "external picker", external: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			host, err := os.Hostname()
+			if err != nil {
+				t.Fatal(err)
+			}
+			localOS := runtime.GOOS
+			if localOS == "darwin" {
+				localOS = "macos"
+			}
+			firstID, chosenID := uuid.NewString(), uuid.NewString()
+			first := storage.AgentPresence{State: "busy", PresenceAgent: storage.PresenceAgent{
+				ProjectIdent: "demo", Hostname: &host, AgentID: &firstID,
+				Origin: agent.Origin{SessionID: "a-first", OS: localOS, Provider: "codex"},
+			}}
+			chosen := storage.AgentPresence{State: "idle", PresenceAgent: storage.PresenceAgent{
+				ProjectIdent: "demo", Hostname: &host, AgentID: &chosenID,
+				Origin: agent.Origin{SessionID: "b-chosen", OS: localOS, Provider: "codex"},
+			}}
+			if tt.external {
+				remoteHost := "remote-host"
+				chosen.Hostname = &remoteHost
+			}
+			// The first local agent sorts before the chosen one and its auto-open fails.
+			var autoOpens atomic.Int32
+			entered, release := make(chan struct{}, 1), make(chan struct{})
+			var releaseOnce sync.Once
+			unblock := func() { releaseOnce.Do(func() { close(release) }) }
+			fixture := startEditorBrowser(t, func(next http.Handler) http.Handler {
+				next = withoutComposerNavigationStream(next)
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/v1/projects/demo/worker-presence":
+						_ = json.NewEncoder(w).Encode([]storage.AgentPresence{first, chosen})
+					case "/v1/projects/demo/fleet-agents/" + firstID + "/conversation":
+						autoOpens.Add(1)
+						http.Error(w, "agent is unavailable", http.StatusConflict)
+					case "/v1/projects/demo/fleet-agents/" + chosenID + "/conversation":
+						entered <- struct{}{}
+						select {
+						case <-release:
+						case <-r.Context().Done():
+							return
+						}
+						_ = json.NewEncoder(w).Encode(storage.FleetConversation{
+							Conversation: storage.Conversation{ID: chosenID, ProjectIdent: "demo", Provider: "codex", Owner: chosen.Origin, Generation: 1},
+							Hostname:     *chosen.Hostname,
+						})
+					default:
+						next.ServeHTTP(w, r)
+					}
+				})
+			})
+			defer unblock()
+			b := fixture.browser
+			waitBrowser(t, fixture.callbacks, func() bool {
+				return strings.HasPrefix(b.newConversationStatus.Text, "Could not open chat:")
+			})
+			failedStatus := b.newConversationStatus.Text
+			wantTabs := 2
+			if tt.external {
+				wantTabs = 1
+			}
+			refresh := func() {
+				t.Helper()
+				b.conversationAgentTabs = nil
+				b.refreshOnUI()
+				waitBrowser(t, fixture.callbacks, func() bool {
+					return len(b.conversationAgentTabs) == wantTabs && !b.projectLoading
+				})
+			}
+			refresh()
+			if got := autoOpens.Load(); got != 1 || b.newConversationStatus.Text != failedStatus {
+				t.Fatalf("refresh after failure: opens = %d, status = %q; want 1, %q", got, b.newConversationStatus.Text, failedStatus)
+			}
+			// Queue a project load, then select before its presence callback runs.
+			b.loadProjectConversations()
+			if tt.external {
+				b.externalAgentSelect.SetSelected(b.externalAgentSelect.Options[0])
+			} else {
+				fynetest.Tap(b.conversationAgents.Objects[1].(*widget.Button))
+			}
+			waitBrowser(t, fixture.callbacks, func() bool {
+				select {
+				case <-entered:
+					return true
+				default:
+					return false
+				}
+			})
+			selection := b.conversationSelection
+			refresh()
+			if b.conversationSelection != selection || autoOpens.Load() != 1 {
+				t.Fatalf("refresh replaced pending user open: selection = %d, want %d; auto-opens = %d, want 1", b.conversationSelection, selection, autoOpens.Load())
+			}
+			unblock()
+			waitBrowser(t, fixture.callbacks, func() bool { return b.selection.ProjectConversation == chosenID })
+		})
 	}
 }

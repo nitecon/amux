@@ -120,7 +120,7 @@ func (b *Browser) loadProjectConversations() {
 			b.externalAgentSelect.Disable()
 		}
 	}
-	b.loadConversationAgents(project, generation)
+	b.loadConversationAgents(project, generation, true)
 	b.projectConversationItems = nil
 	b.conversationHistory = nil
 	b.projectConversationsLoading = false

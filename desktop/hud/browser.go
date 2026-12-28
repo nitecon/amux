@@ -1237,7 +1237,7 @@ func (b *Browser) refreshOnUI() {
 	if hasProject {
 		b.refreshTasks()
 		if b.mainView == "Chat" {
-			b.loadConversationAgents(b.selectedProject, b.projectConversationGeneration)
+			b.loadConversationAgents(b.selectedProject, b.projectConversationGeneration, false)
 		}
 	}
 }
