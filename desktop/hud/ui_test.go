@@ -727,3 +727,22 @@ func TestSystemBlockUpdatesInPlaceWhileStreaming(t *testing.T) {
 		})
 	}
 }
+
+func TestConnectedTextShowsTheGatewayRelease(t *testing.T) {
+	tests := []struct {
+		name    string
+		release string
+		want    string
+	}{
+		{name: "tagged release", release: "0.18.8", want: "Gateway connected · v0.18.8"},
+		{name: "source build", release: "source", want: "Gateway connected · source"},
+		{name: "gateway without a version route", release: "", want: "Gateway connected"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := connectedText(tt.release); got != tt.want {
+				t.Errorf("connectedText(%q)\n Recv: %#v\n Want %#v", tt.release, got, tt.want)
+			}
+		})
+	}
+}

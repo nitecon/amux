@@ -168,6 +168,9 @@ func New(store *storage.Store, apiKey string, config HandlerConfig) (*Gateway, e
 	api.registerProviderRoutes(mux)
 	api.registerMachineRoutes(mux)
 	api.registerLogRoutes(mux)
+	mux.HandleFunc("GET /v1/server/version", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"version": version})
+	})
 	api.registerSkillRoutes(mux)
 	api.registerArtifactReadRoutes(mux)
 	api.registerArtifactWriteRoutes(mux)
@@ -316,7 +319,11 @@ const (
 // Start runs the configured server until shutdown. It also stops, with an
 // error, once an update has replaced the running binary, so that the service
 // manager restarts the server on the installed version.
-func Start(ctx context.Context, stdout, stderr io.Writer) error {
+// version is the release this server was built as. Start sets it.
+var version = "source"
+
+func Start(ctx context.Context, release string, stdout, stderr io.Writer) error {
+	version = release
 	keepRecentLogs(stderr)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()

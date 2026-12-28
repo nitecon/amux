@@ -239,3 +239,36 @@ func TestHTTPErrorNamesTheRequestAndTheGatewayCode(t *testing.T) {
 		})
 	}
 }
+
+func TestServerVersionReadsTheGatewayRelease(t *testing.T) {
+	tests := []struct {
+		name    string
+		status  int
+		body    string
+		want    string
+		wantErr bool
+	}{
+		{name: "gateway reports its release", status: http.StatusOK, body: `{"version":"0.18.8"}`, want: "0.18.8"},
+		{name: "older gateway has no version route", status: http.StatusNotFound, body: `{"error":"not found"}`, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/server/version" {
+					t.Errorf("path\n Recv: %#v\n Want %#v", r.URL.Path, "/v1/server/version")
+				}
+				w.WriteHeader(tt.status)
+				w.Write([]byte(tt.body))
+			}))
+			defer host.Close()
+			client, err := New(host.URL, "secret", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := client.ServerVersion(context.Background())
+			if got != tt.want || (err != nil) != tt.wantErr {
+				t.Errorf("ServerVersion()\n Recv: %#v, %v\n Want %#v, error %v", got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}

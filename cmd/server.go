@@ -23,7 +23,7 @@ func serverCommand() *cli.Command {
 			if err := config.LoadServer(cmd.String("config")); err != nil {
 				return err
 			}
-			return gateway.Start(ctx, cmd.Writer, cmd.ErrWriter)
+			return gateway.Start(ctx, version, cmd.Writer, cmd.ErrWriter)
 		},
 	}
 }

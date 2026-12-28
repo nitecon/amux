@@ -502,3 +502,14 @@ func (c *Client) Task(ctx context.Context, project, id string) (*storage.Task, e
 	err := c.do(ctx, "GET", "/v1/projects/"+url.PathEscape(project)+"/tasks/"+url.PathEscape(id)+"?comments=0", nil, nil, &result)
 	return &result, err
 }
+
+// ServerVersion returns the release the gateway runs.
+func (c *Client) ServerVersion(ctx context.Context) (string, error) {
+	var response struct {
+		Version string `json:"version"`
+	}
+	if err := c.do(ctx, "GET", "/v1/server/version", nil, nil, &response); err != nil {
+		return "", err
+	}
+	return response.Version, nil
+}

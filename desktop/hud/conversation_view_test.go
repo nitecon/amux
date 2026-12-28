@@ -197,7 +197,7 @@ func TestChatViewShowsTabsRosterAndToolBlocks(t *testing.T) {
 	var view *UI
 	waitBrowser(t, fixture.callbacks, func() bool {
 		view = b.chats[chatKey("demo", claude.id)]
-		return b.selection.ProjectConversation == claude.id && view != nil && len(view.toolButtons) == 2 && len(view.systemButtons) == 2 && view.connection.Text == "Gateway connected"
+		return b.selection.ProjectConversation == claude.id && view != nil && len(view.toolButtons) == 2 && len(view.systemButtons) == 2 && view.connection.Text == "Gateway connected · source"
 	})
 	captureChatView(t, "chat-default", window.Canvas())
 
@@ -238,7 +238,7 @@ func TestChatViewShowsTabsRosterAndToolBlocks(t *testing.T) {
 	fynetest.Tap(tapSurfaces(b.roster.machines)[0])
 	waitBrowser(t, fixture.callbacks, func() bool {
 		opened := b.chats[chatKey("demo", remote.id)]
-		return b.selection.ProjectConversation == remote.id && opened != nil && opened.connection.Text == "Gateway connected"
+		return b.selection.ProjectConversation == remote.id && opened != nil && opened.connection.Text == "Gateway connected · source"
 	})
 	if len(b.conversationAgentTabs) != 4 || !b.conversationAgentTabs[3].external || b.conversationAgentTabs[3].name != remote.name {
 		t.Fatalf("external tab\n Recv: %#v\n Want a fourth tab for %#v", b.conversationAgentTabs, remote.name)
