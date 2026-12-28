@@ -151,3 +151,23 @@ func TestCancellationRetiresUnresponsiveProcess(t *testing.T) {
 		t.Fatal("provider survived owner cancellation")
 	}
 }
+
+func TestDiagnosticsRemovesTerminalStyle(t *testing.T) {
+	tests := []struct {
+		name   string
+		stderr string
+		want   string
+	}{
+		{name: "colour codes", stderr: "\x1b[2m2026-12-28\x1b[0m \x1b[31mERROR\x1b[0m failed", want: "2026-12-28 ERROR failed"},
+		{name: "plain text", stderr: "no conversation found", want: "no conversation found"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &Process{stderr: &stderrTail{data: []byte(tt.stderr)}}
+			got := p.Diagnostics(errors.New("start failed")).Error()
+			if want := "start failed\nprovider stderr: " + tt.want; got != want {
+				t.Errorf("Diagnostics(%q)\n Recv: %#v\n Want %#v", tt.stderr, got, want)
+			}
+		})
+	}
+}

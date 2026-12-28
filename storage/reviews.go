@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func oppositeReviewProvider(provider string) *string {
@@ -29,28 +29,6 @@ func enqueueTaskReviews(ctx context.Context, tx *sql.Tx, source *Task) ([]Task, 
 	return enqueueReviewStages(ctx, tx, source, *source.DoneAt, []string{"code", "documentation"})
 }
 
-// Move the submitted review to the completion cycle so later completion
-// delivery can reuse the same child.
-func finalizeSubmissionReview(ctx context.Context, tx *sql.Tx, sourceID string, doneAt int64) error {
-	var childID, status string
-	err := tx.QueryRowContext(ctx, `SELECT r.review_task_id,t.status FROM task_reviews r
-		JOIN tasks t ON t.id=r.review_task_id
-		WHERE r.source_task_id=? AND r.stage='submission'
-		ORDER BY r.source_done_at DESC LIMIT 1`, sourceID).Scan(&childID, &status)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if status != "done" {
-		return fmt.Errorf("%w: complete the code review subtask before closing the submitted work", ErrTaskConflict)
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE task_reviews SET stage='code',source_done_at=?
-		WHERE source_task_id=? AND review_task_id=? AND stage='submission'`, doneAt, sourceID, childID)
-	return err
-}
-
 func enqueueReviewStages(ctx context.Context, tx *sql.Tx, source *Task, cycle int64, stages []string) ([]Task, error) {
 	result := []Task{}
 	if source.TaskType != "software" {
@@ -61,15 +39,11 @@ func enqueueReviewStages(ctx context.Context, tx *sql.Tx, source *Task, cycle in
  SELECT EXISTS(SELECT 1 FROM ancestors a JOIN tasks t ON t.id=a.id WHERE EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(t.labels) THEN t.labels ELSE '[]' END) l WHERE l.value IN('task-review','documentation-review','documentation')) OR EXISTS(SELECT 1 FROM task_reviews r WHERE r.review_task_id=a.id))`, source.ID).Scan(&followup); err != nil {
 		return nil, err
 	}
-	integration := len(stages) == 1 && stages[0] == "integration"
-	if !integration && (followup || (source.Kind == "delegated" && source.DelegatedToTaskID != nil)) {
+	if followup || (source.Kind == "delegated" && source.DelegatedToTaskID != nil) {
 		return result, nil
 	}
 	var preferred *string
 	implementer := source.OwnerOrigin
-	if source.Status == "user_review" {
-		implementer = source.CompletionOwner
-	}
 	if implementer != nil {
 		preferred = oppositeReviewProvider(implementer.Provider)
 	} else {
@@ -116,15 +90,12 @@ func enqueueReviewStages(ctx context.Context, tx *sql.Tx, source *Task, cycle in
 			prefix = "Documentation review"
 			spec = documentationReviewSpecification
 		}
-		if stage == "submission" {
-			spec = submissionReviewSpecification
-		}
-		if stage == "integration" {
-			prefix = "Evaluate integration"
-			spec = fmt.Sprintf("Independently evaluate the merged task {source_task_id} ({source_title}). Your checkout starts at the recorded merged commit. Verify the combined result still satisfies the task and preserves upstream behavior. If you find a failure, fix it under this task, publish the changed files with submit_work, then run submit_work with integrate=true to verify and publish the correction into %s. If the target has advanced, first merge its latest tip into your correction in this checkout and verify again. Use task_finish_review with approved only after validation passes. Ask a task question if blocked.", source.Submission.Target)
-		}
 		var existing string
-		err := tx.QueryRowContext(ctx, "SELECT review_task_id FROM task_reviews WHERE source_task_id=? AND source_done_at=? AND stage=?", source.ID, cycle, stage).Scan(&existing)
+		// A review of an earlier completion that is still open covers this
+		// completion too, for example after a reviewer reopened the source task.
+		err := tx.QueryRowContext(ctx, `SELECT r.review_task_id FROM task_reviews r LEFT JOIN tasks t ON t.id=r.review_task_id
+ WHERE r.source_task_id=? AND r.stage=? AND (r.source_done_at=? OR t.status IN ('todo','in_progress','stalled'))
+ ORDER BY r.source_done_at DESC LIMIT 1`, source.ID, stage, cycle).Scan(&existing)
 		if err == nil {
 			t, err := readTask(ctx, tx, source.ProjectIdent, existing)
 			if err != nil {

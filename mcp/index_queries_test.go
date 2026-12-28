@@ -3,24 +3,18 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"net/http/httptest"
+
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"strings"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/gateway"
-	"github.com/nitecon/amux/storage"
 )
 
 func TestIndexQueriesSDKSelectedCheckout(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git unavailable")
-	}
-	main, task := symbolMCPWorktrees(t)
+	main, task, git := checkoutTestWorktrees(t)
 	for dir, body := range map[string]string{main: "package demo\ntype Needle struct{}\nfunc NeedleFn() {}\n", task: "package demo\nfunc OtherNeedle() {}\n"} {
 		if err := os.WriteFile(filepath.Join(dir, "feature.go"), []byte(body), 0600); err != nil {
 			t.Fatal(err)
@@ -29,31 +23,12 @@ func TestIndexQueriesSDKSelectedCheckout(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(main, "note.txt"), []byte("abc"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	store, err := storage.Open(t.Context(), filepath.Join(t.TempDir(), "gateway.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	remote := "github.com/example/demo"
-	if err = store.InsertProject(t.Context(), storage.Project{Ident: "demo", ChannelName: "demo", Kind: "repo", CanonicalRemote: &remote}); err != nil {
-		t.Fatal(err)
-	}
-	handler, err := gateway.NewHandler(store, "code-symbol-test-secret")
-	if err != nil {
-		t.Fatal(err)
-	}
-	host := httptest.NewServer(handler)
-	defer host.Close()
-	defer handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
-	home := t.TempDir()
-	if err = config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: host.URL, APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
-		t.Fatal(err)
-	}
-	a, ca := connectCodeSymbolMCP(t, home, t.TempDir(), main, true)
+	api := checkoutTestGateway(t)
+	a, ca := connectCheckoutMCP(t, api, main, git)
 	defer a.Close()
-	b, cb := connectCodeSymbolMCP(t, home, t.TempDir(), task, true)
+	b, cb := connectCheckoutMCP(t, api, task, git)
 	defer b.Close()
-	local, cl := connectCodeSymbolMCP(t, home, t.TempDir(), main, false)
+	local, cl := connectCheckoutMCP(t, nil, main, git)
 	defer local.Close()
 	listed, err := local.ListTools(cl, nil)
 	if err != nil {
@@ -86,7 +61,7 @@ func TestIndexQueriesSDKSelectedCheckout(t *testing.T) {
 	}
 	built := call(ca, a, "build_index", `{"path":null,"rebuild":true}`)
 	if built.IsError || !strings.Contains(codeSymbolText(t, built), "files and") {
-		t.Fatalf("build: %+v", built)
+		t.Fatalf("build error=%v output=%q", built.IsError, codeSymbolText(t, built))
 	}
 	filtered := call(ca, a, "search_symbols", `{"query":"Needle","kind":"fn","limit":1}`)
 	if filtered.IsError || !strings.Contains(codeSymbolText(t, filtered), "NeedleFn") || strings.Contains(codeSymbolText(t, filtered), "struct") {
@@ -116,7 +91,7 @@ func TestIndexQueriesSDKSelectedCheckout(t *testing.T) {
 	if none.IsError || codeSymbolText(t, none) != "No files found" {
 		t.Fatalf("zero files: %+v", none)
 	}
-	if err = os.WriteFile(filepath.Join(task, "feature.go"), []byte("package demo\nfunc ChangedNeedle() {}\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(task, "feature.go"), []byte("package demo\nfunc ChangedNeedle() {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	edited := call(cb, b, "search_symbols", `{"query":"Needle"}`)

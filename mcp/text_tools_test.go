@@ -9,23 +9,20 @@ import (
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/nitecon/amux/config"
 )
 
 func TestNativeTextMCPUsesBoundCheckoutWithoutHelpers(t *testing.T) {
 	one, two := t.TempDir(), t.TempDir()
-	home, bundles := t.TempDir(), t.TempDir()
-	if err := config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: "http://127.0.0.1:1", APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
+	t.Setenv("AMUX_DESKTOP_GUIDANCE", "")
 	for dir, body := range map[string]string{one: "café alpha\r\ncafé second\r\n", two: "café beta\r\ncafé second\r\n"} {
 		if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	a, ca := connectCodeSymbolMCP(t, home, bundles, one, false)
+	a, ca := connectCheckoutMCP(t, nil, one, checkoutTestGit{})
 	defer a.Close()
-	b, cb := connectCodeSymbolMCP(t, home, bundles, two, false)
+	b, cb := connectCheckoutMCP(t, nil, two, checkoutTestGit{})
 	defer b.Close()
 	listed, err := a.ListTools(ca, nil)
 	if err != nil {

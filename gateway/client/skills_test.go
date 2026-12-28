@@ -16,12 +16,11 @@ import (
 	"testing"
 
 	"github.com/nitecon/amux/gateway"
-	"github.com/nitecon/amux/storage"
 )
 
 func TestSkillTransportRealGateway(t *testing.T) {
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

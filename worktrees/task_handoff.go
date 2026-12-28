@@ -18,7 +18,7 @@ func (w *Worktrees) PublishedTaskCommit(ctx context.Context, repository, remote,
 	if checkout.Upstream != repository || remote != "origin" {
 		return "", fmt.Errorf("the selected checkout does not match the task repository")
 	}
-	resolved := New(checkout.Directory)
+	resolved := w.at(checkout.Directory)
 	if err := resolved.ValidatePushRepository(ctx, repository); err != nil {
 		return "", err
 	}
@@ -30,12 +30,12 @@ func (w *Worktrees) PublishedTaskCommit(ctx context.Context, repository, remote,
 		return "", err
 	}
 	defer operation.Close()
-	head, _, err := validateTaskCheckout(ctx, checkout.Directory, checkout.Directory, branch, true, false)
+	head, _, err := w.validateTaskCheckout(ctx, checkout.Directory, checkout.Directory, branch, true, false)
 	if err != nil {
 		return "", fmt.Errorf("prepare the checkout before handing off: %w", err)
 	}
 	ref := "refs/heads/" + branch
-	value, err := gitValue(ctx, checkout.Directory, "ls-remote", "--refs", remote, ref)
+	value, err := w.gitValue(ctx, checkout.Directory, "ls-remote", "--refs", remote, ref)
 	if err != nil {
 		return "", fmt.Errorf("cannot verify published branch %q: %w", branch, err)
 	}

@@ -11,8 +11,8 @@ import (
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
 	client "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestTasksCommandsRealGateway(t *testing.T) {

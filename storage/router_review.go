@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // ReconcileRouterReviews queues reviews for the completion represented by a
@@ -20,15 +20,16 @@ func (s *Store) ReconcileRouterReviews(ctx context.Context, event fism.Event) (b
 	var payload struct {
 		Project string `json:"project"`
 		Task    *struct {
-			ID     string          `json:"id"`
-			DoneAt json.RawMessage `json:"done_at"`
+			ID                  string          `json:"id"`
+			DoneAt              json.RawMessage `json:"done_at"`
+			ClosedWithoutReview bool            `json:"closed_without_review"`
 		} `json:"task"`
 	}
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		return false, nil
 	}
 	project := strings.ToLower(strings.TrimSpace(payload.Project))
-	if project == "" || payload.Task == nil || strings.TrimSpace(payload.Task.ID) == "" {
+	if project == "" || payload.Task == nil || payload.Task.ClosedWithoutReview || strings.TrimSpace(payload.Task.ID) == "" {
 		return false, nil
 	}
 	var snapshotDoneAt *int64

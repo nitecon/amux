@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icons/amux.png" width="96" alt="amux">
+  <img src="desktop/amux.png" width="96" alt="amux">
 </p>
 
 <h1 align="center">amux</h1>
@@ -26,11 +26,16 @@ conversation on any machine, read what the agent is doing, and type to it.
   machine from the Agents list and message it mid-task. Your prompt queues
   behind the running turn instead of interrupting it.
 - **One queue, many machines.** Idle agents pick up queued tasks automatically.
+  Rank your machines and cap the task agents each one runs under
+  **Settings > Automation > Machines**; work goes to the preferred machine
+  first and spills to the next when it is full.
   Pin a task to `linux`, `windows`, or `macos` and it runs on a machine of that
   OS, so platform-specific work is built and tested where it belongs.
 - **Agents review each other.** Finished work with file changes can queue
   separate code and documentation reviews, preferring an independent reviewer
-  on the other provider. When an agent needs a human decision to continue, it
+  on the other provider. A reviewer that finds a defect sends the task back to
+  the agent that wrote it with one comment. Agents settle open points between themselves and
+  reassign work they cannot finish. As a last resort, an agent
   asks with `task_ask` and the question appears in the desktop **Questions**
   view while the agent keeps the task.
 - **Built to survive restarts.** Tasks, conversations, and permission requests
@@ -45,8 +50,7 @@ conversation on any machine, read what the agent is doing, and type to it.
   minutes, then connect over mutual TLS with certificates that renew
   themselves.
 - **Agents arrive equipped.** Each agent gets an MCP server with task tools,
-  code and knowledge-graph search, and durable memory. Task workers also get
-  work submission. Nothing extra to install.
+  code and knowledge-graph search, and durable memory. Nothing extra to install.
 
 ## Get started
 
@@ -59,8 +63,6 @@ conversation on any machine, read what the agent is doing, and type to it.
 > Release B uses a new transcript format. This fleet chose to leave pre-v0.12
 > conversations out of the upgrade. Keep tasks, identities, current
 > transcripts, and worker journals, including SQLite files with mixed history.
-> The [legacy importer](deploy/README.md#optional-legacy-transcript-retention)
-> is available for deployments that choose to retain that history.
 
 You need Git and at least one signed-in agent CLI
 ([Claude Code](https://claude.com/claude-code),
@@ -77,21 +79,23 @@ script stops and restarts the `amux-server` and `amux-client` systemd units
 itself. Use your container deployment procedure to upgrade a container host.
 
 **Linux (x86-64)**: installs to `/opt/amux`, owned by you so amux can update
-itself, and links `amux` and `amux-desktop` into `/usr/local/bin`. It asks for
-sudo to create the directory and links, points existing amux systemd units at
+itself, links `amux` into `/usr/local/bin`, and adds amux to the application
+menu. It asks for
+sudo to create the directory and link, points existing amux systemd units at
 `/usr/local/bin/amux`, and removes an older `~/amux` install.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nitecon/amux/main/install.sh | sh
 ```
 
-**macOS (Apple Silicon)**: installs `~/Applications/amux.app`
+**macOS (Apple Silicon)**: installs `~/Applications/amux.app`, which Spotlight
+and Launchpad find.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nitecon/amux/main/install-macos.sh | sh
 ```
 
-**Windows (x86-64, PowerShell)**: installs to `%LOCALAPPDATA%\amux`.
+**Windows (x86-64, PowerShell)**: installs to `%LOCALAPPDATA%\Programs\amux`, adds it to your user `PATH`, and adds an amux shortcut to the Start menu.
 
 ```powershell
 irm https://raw.githubusercontent.com/nitecon/amux/main/install.ps1 | iex
@@ -102,20 +106,26 @@ Prefer to click? Download the archive for your OS from the
 it. Each bundle holds the desktop app, the `amux` CLI, and the agent tools.
 Keep the files together.
 
+To remove an installed release, run `amux uninstall` (`sudo amux uninstall` on
+Linux). Your settings and data are kept.
+
 ### Your first task
 
 1. **Choose a mode.** On first launch pick **Server** to host everything on
    this machine. That is all a single machine needs.
-2. **Add a project.** Point amux at a folder of repositories, attach an
-   existing checkout, or clone one from its Git URL.
+2. **Add a project.** Click **+** beside **Projects** to open **Add project**.
+   Choose **Add Existing Checkout**, or enter a **Git repository URL** and
+   choose **Clone at Location**. To enable **Clone in Projects Directory**,
+   set the projects directory in **Settings → Workspace**.
 3. **Queue work.** Choose **New task**, write a title and specification, and
-   create it. amux starts an agent for each provider CLI it finds, and an idle
-   one claims the task.
+   create it. An idle worker pool slot starts a dedicated task agent with a
+   fresh provider session. Your persistent Chat agent stays available.
 4. **Drop in.** Open the task's conversation to watch, answer permission
    requests, or send the agent a message.
 
 Want more agents on a project? Open the **Native worker pool** panel, pick a
-provider and a number of slots, and choose **Start pool**.
+provider, and choose **Start pool**. A pool runs as many task agents as the
+gateway assigns it.
 
 ### Add another machine
 
@@ -147,7 +157,7 @@ To run the server itself without a desktop, see the
 | Update amux | **Settings → Updates**. See [updates](docs/updates.md). |
 | Enroll another machine | **Generate peering key** in Settings. |
 | Stop approving the same command | Choose **Always allow…** on a permission card. See [tool approval rules](docs/Operations.md#tool-approval-rules). |
-| Choose how agents publish work | Direct commit and push, or a pull request per task, under **Work submission settings**. |
+| Set the task branch prefix and tool approvals | Under **Work submission settings**. |
 | Turn automatic reviews on or off | **Server plugin settings** in the desktop app. |
 | Run a saved task on a cron schedule | `amux schedule add`. See [scheduled tasks](docs/Operations.md#scheduled-tasks). |
 | Create, list, answer, park, or close tasks from a shell | `amux tasks`. See [tasks from the command line](docs/gateway-cli.md#tasks-from-the-command-line). |
@@ -170,7 +180,8 @@ To run the server itself without a desktop, see the
 The **server** owns the task queue, conversations, and enrollment. A
 **client**, either the desktop app or the headless CLI, runs agents in local
 checkouts and streams their conversations back. The desktop app can host the
-server for you, and it keeps running after you close the window.
+server for you, and the server keeps running after you close the window. A
+desktop that is only a client stops its local client when you close it.
 
 ## More documentation
 

@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestPrepareRunSupportsTasklessProjectConversation(t *testing.T) {
@@ -33,7 +33,7 @@ func TestPrepareRunSupportsTasklessProjectConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "worker.db"))
+	store, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "worker.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 type nativeDeliveryFake struct{ pending bool }

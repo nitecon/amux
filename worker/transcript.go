@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func promptBinding(run *storage.WorkerRun) tools.PromptBinding {
@@ -170,6 +170,19 @@ func providerContextLimit(err error) bool {
 	}
 	text := strings.ToLower(err.Error())
 	for _, phrase := range []string{"context length", "context_length", "context window", "token limit", "too many tokens", "prompt is too long", "exceeds the maximum length", "provider rpc frame exceeds limit", "bufio.scanner: token too long"} {
+		if strings.Contains(text, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// providerConcurrencyLimit reports whether a provider error says the account
+// already runs its maximum number of sessions. Rate and usage limits do not
+// match: they pass with time, not with fewer agents.
+func providerConcurrencyLimit(text string) bool {
+	text = strings.ToLower(text)
+	for _, phrase := range []string{"too many concurrent", "concurrent sessions", "concurrent agents", "concurrency limit", "maximum number of concurrent"} {
 		if strings.Contains(text, phrase) {
 			return true
 		}

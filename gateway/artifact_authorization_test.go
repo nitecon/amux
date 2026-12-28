@@ -9,11 +9,10 @@ import (
 	"testing"
 
 	"github.com/nitecon/amux/auth"
-	"github.com/nitecon/amux/storage"
 )
 
 func TestArtifactScopedAuthorizationChecksGatewayProjectAndScope(t *testing.T) {
-	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "artifact-auth.sqlite"))
+	store, err := openGatewayFixture(context.Background(), filepath.Join(t.TempDir(), "artifact-auth.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

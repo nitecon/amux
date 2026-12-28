@@ -11,7 +11,7 @@ import (
 	"unicode"
 
 	"github.com/nitecon/amux/eventbus"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 type TaskEvent struct {
@@ -90,6 +90,11 @@ func (s *Store) wakeTaskEvents() {
 	s.eventChanges = make(chan struct{})
 	s.eventMu.Unlock()
 	_ = s.bus.Publish(eventbus.Event{Topic: eventbus.TaskChanged})
+}
+
+// NotifyTaskEventChanges wakes replay consumers after the caller commits task writes.
+func (s *Store) NotifyTaskEventChanges() {
+	s.wakeTaskEvents()
 }
 
 // AppendTaskEvent persists a snapshot before waking subscribers. Canonical task

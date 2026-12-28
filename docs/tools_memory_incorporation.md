@@ -54,7 +54,7 @@ Use actual process execution for acceptance. Use the release fetcher to stage th
 
 Run both sides against equivalent isolated checkouts, stores, and initial state. Compare `isError`, content shape, text, ordering, and state changes. Require exact text where deterministic. A fixture may map nondeterministic IDs, temporary roots, and timestamps by field. For ranking, use fixed corpus, model, configuration, and query fixtures. Compare result IDs and order where deterministic, and document any supported platform-specific score tolerance. Keep real parser, index, SQLite, and inference execution in the acceptance path. Golden files and mock providers can supplement the reference execution.
 
-Take a baseline of the existing tool catalog, including required and optional arguments, defaults, literal argument handling, output encoding, errors, and checkout scope. Reuse [stdio coverage](../amuxruntime/bundled_mcp_process_test.go), [pinned release contracts](../mcp/bundled_version_contract_test.go), and [memory regression fixtures](../mcp/bundled_memory_contract_test.go). Adapt them as tools move in-process. Exercise supported requests with absent or invalid paths, ambiguous results, empty matches, and cancellation wherever those cases apply.
+Take a baseline of the existing tool catalog, including required and optional arguments, defaults, literal argument handling, output encoding, errors, and checkout scope. Reuse [stdio coverage](../cmd/mcp_test.go) and the [pinned release and memory contracts](../mcp/bundled_version_contract_test.go). Adapt them as tools move in-process. Exercise supported requests with absent or invalid paths, ambiguous results, empty matches, and cancellation wherever those cases apply.
 
 ## Milestone 1 — File reads and Markdown
 
@@ -112,28 +112,30 @@ Verify a fresh enrolled client on another machine can retrieve the same project 
 
 **Preflight.** YAGNI limits the importer to supported source formats and data used by the shipped tools or required for compatibility. DRY requires reuse of gateway memory validation, canonical project mapping, and existing import or sync receipts. KISS favors a read-only source snapshot and resumable writes through the enrolled gateway.
 
-- Add `amux --migrate memory` to the standard CLI. Resolve the existing agent-memory store and the configured Go gateway, with explicit source and gateway selection available for multiple installations. Use existing enrolled credentials. A missing source, ambiguous project mapping, or unsupported gateway capability must produce an actionable error.
 - Import durable content, IDs or stable legacy ID mappings, project and global scopes, types, tags, timestamps, links, and deletion records. Preserve sync identities and revisions where compatible, and map them explicitly where gateway revisions are authoritative. Rebuild search data if the old index or embeddings are incompatible.
-- Verify by executing the original tool against a seeded pinned-format store, running the migration command, then calling the native tools from a second enrolled client. Compare reads, search, and gateway records. Repeat after a partial failure and prove no duplicate records, silent conflict overwrites, or resurrected tombstones. Verify that the original store stays unchanged.
+- Verify by executing the original tool against a seeded pinned-format store, exercising the memory import API, then calling the native tools from a second enrolled client. Compare reads, search, and gateway records. Repeat after a partial failure and prove no duplicate records, silent conflict overwrites, or resurrected tombstones. Verify that the original store stays unchanged.
 
 ## Milestone 7 — Migrate agent-tools data
 
 **Preflight.** YAGNI requires inventorying the legacy data and importing only durable records needed for the shipped tools. DRY requires reuse of the code indexer, native OKF parser, and migration reporting conventions from Milestone 6. KISS favors rebuilding derived indexes from the mapped checkout and importing only durable records that cannot be recovered from source.
 
-- Add `amux --migrate tools` to the standard CLI. Discover the existing agent-tools data and associated checkout, or accept an explicit source. Resolve the gateway project before writing. Report imported, skipped, rebuilt, and conflicted records.
 - Preserve durable resource IDs, metadata and relationships. Keep source-backed
   OKF in its existing files where possible. Import database-backed knowledge
   into project files with Git history, without new resource/version tables.
   Rebuild disposable symbol/search caches from the matching checkout and report
   records with no recoverable source. Exclude the retired shared working context.
-- Verify by executing the pinned agent-tools against a real legacy fixture, running the migration command, and comparing symbol lookup, search, knowledge cards, and graph traversal from native MCP. Cover file-backed OKF with the gateway disconnected and durable knowledge from a clean enrolled client with no legacy cache. Repeat the migration and verify the source files and legacy store stay unchanged.
+- Verify by executing the pinned agent-tools against a real legacy fixture, exercising the knowledge import API, and comparing symbol lookup, search, knowledge cards, and graph traversal from native MCP. Cover file-backed OKF with the gateway disconnected and durable knowledge from a clean enrolled client with no legacy cache. Repeat the import and verify the source files and legacy store stay unchanged.
 
-Both commands report the selected source and project, summarize partial
+Both import APIs report the selected source and project, summarize partial
 failures and support retries. Enforce authorization and reject ambiguous
 mappings and unauthorized global writes. Reconcile IDs, content, metadata,
 relationships and counts before delegating legacy cleanup to its owning project.
 
 ## Milestone 8 — Cutover and release
+
+The first helper-free release requires a [manual upgrade](updates.md#first-upgrade-to-a-helper-free-release)
+from earlier installations. Release CI keeps the pinned helpers in parity-test
+staging and verifies the helper-free release through the packaged MCP and updater.
 
 **Preflight.** YAGNI keeps the agent-facing entry point at `amux` MCP. DRY requires desktop and headless workers to share the same native dispatch. KISS makes the native path the only production path once every preceding parity gate passes.
 

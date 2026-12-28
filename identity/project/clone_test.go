@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +23,62 @@ func cloneGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
+type cloneFixtureCheckout struct {
+	origin string
+	head   bool
+}
+
+func cloneFixture(t *testing.T) (cloneGitOperations, map[string]cloneFixtureCheckout) {
+	t.Helper()
+	checkouts := make(map[string]cloneFixtureCheckout)
+	return cloneGitOperations{
+		observe: func(ctx context.Context, directory string, args ...string) (string, error) {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			checkout, ok := checkouts[directory]
+			if !ok {
+				return "", errors.New("not a Git checkout")
+			}
+			switch strings.Join(args, " ") {
+			case "rev-parse --show-toplevel":
+				return directory + "\n", nil
+			case "config --local --get remote.origin.url":
+				if checkout.origin != "" {
+					return checkout.origin + "\n", nil
+				}
+			case "rev-parse --verify HEAD^{commit}":
+				if checkout.head {
+					return strings.Repeat("a", 40) + "\n", nil
+				}
+			default:
+				t.Errorf("unexpected Git observation: %q", args)
+			}
+			return "", errors.New("Git value is absent")
+		},
+		clone: func(ctx context.Context, parent, source, destination string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if _, err := os.Stat(source); err != nil {
+				return err
+			}
+			if err := os.Mkdir(filepath.Join(destination, ".git"), 0755); err != nil {
+				return err
+			}
+			checkouts[destination] = cloneFixtureCheckout{origin: source}
+			return nil
+		},
+	}, checkouts
+}
+
 func TestCloneRepositoryReusesCanonicalRemoteAcrossTransports(t *testing.T) {
 	parent := t.TempDir()
 	checkout := filepath.Join(parent, "project")
-	cloneGit(t, parent, "init", checkout)
-	cloneGit(t, checkout, "remote", "add", "origin", "git@example.org:team/project.git")
-	cloneGit(t, checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "fixture")
+	git, checkouts := cloneFixture(t)
+	if err := os.Mkdir(checkout, 0755); err != nil {
+		t.Fatal(err)
+	}
 	keep := filepath.Join(checkout, "keep")
 	if err := os.WriteFile(keep, []byte("local changes"), 0600); err != nil {
 		t.Fatal(err)
@@ -36,16 +87,17 @@ func TestCloneRepositoryReusesCanonicalRemoteAcrossTransports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkouts[want] = cloneFixtureCheckout{origin: "git@example.org:team/project.git", head: true}
 	ctx := context.Background()
 	remote := "https://example.org/team/project.git"
-	if got, err := CloneRepository(ctx, parent, remote); err != nil || got != want {
+	if got, err := git.cloneRepository(ctx, parent, remote); err != nil || got != want {
 		t.Fatalf("matching remote reuse = %q, %v; want %q", got, err, want)
 	}
-	if _, err := CloneRepository(ctx, parent, "https://example.org/other/project.git"); err == nil {
+	if _, err := git.cloneRepository(ctx, parent, "https://example.org/other/project.git"); err == nil {
 		t.Fatal("reused checkout for a different canonical remote")
 	}
-	cloneGit(t, checkout, "remote", "remove", "origin")
-	if _, err := CloneRepository(ctx, parent, remote); err == nil {
+	checkouts[want] = cloneFixtureCheckout{head: true}
+	if _, err := git.cloneRepository(ctx, parent, remote); err == nil {
 		t.Fatal("reused checkout with missing origin for a remote request")
 	}
 	if data, err := os.ReadFile(keep); err != nil || string(data) != "local changes" {
@@ -53,37 +105,68 @@ func TestCloneRepositoryReusesCanonicalRemoteAcrossTransports(t *testing.T) {
 	}
 }
 
-func TestCloneOriginReadsConfiguredURLWithoutCanonicalizingOrLeakingHTTPCredentials(t *testing.T) {
+func TestCloneOriginReadsConfiguredURL(t *testing.T) {
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		t.Skip("set AMUX_INTEGRATION=1 to exercise real Git")
+	}
 	directory := t.TempDir()
 	cloneGit(t, directory, "init", "--quiet")
 	raw := "https://user:secret@example.org/Team/Project.git?token=fixture"
 	cloneGit(t, directory, "remote", "add", "origin", raw)
 	origin, err := CloneOrigin(context.Background(), directory)
 	if err != nil || origin == nil || *origin != "https://example.org/Team/Project.git" {
-		t.Fatalf("clone origin=%v, err=%v", origin, err)
+		t.Fatalf("clone origin = %v, %v, want sanitized HTTPS URL", origin, err)
 	}
-	cloneGit(t, directory, "remote", "remove", "origin")
-	origin, err = CloneOrigin(context.Background(), directory)
-	if err != nil || origin != nil {
-		t.Fatalf("missing origin=%v, err=%v; want nil", origin, err)
+}
+
+func TestReadCloneOrigin(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+		gitErr error
+		want   string
+	}{
+		{name: "HTTPS credentials", output: "https://user:secret@example.org/Team/Project.git?token=fixture\r\n", want: "https://example.org/Team/Project.git"},
+		{name: "missing origin", gitErr: errors.New("git config exited with status 1")},
+		{name: "empty origin", output: "\n"},
+		{name: "conventional SSH user", output: "ssh://git@example.org/Team/Project.git\n", want: "ssh://git@example.org/Team/Project.git"},
+		{name: "nonstandard SSH user", output: "ssh://deploy@example.org/Team/Project.git\n"},
+		{name: "canceled", gitErr: context.Canceled},
 	}
-	cloneGit(t, directory, "remote", "add", "origin", "ssh://git@example.org/Team/Project.git")
-	origin, err = CloneOrigin(context.Background(), directory)
-	if err != nil || origin == nil || *origin != "ssh://git@example.org/Team/Project.git" {
-		t.Fatalf("SSH clone origin=%v, err=%v", origin, err)
-	}
-	cloneGit(t, directory, "remote", "set-url", "origin", "ssh://deploy@example.org/Team/Project.git")
-	origin, err = CloneOrigin(context.Background(), directory)
-	if err != nil || origin != nil {
-		t.Fatalf("nonstandard SSH user origin=%v, err=%v; want nil", origin, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			directory := t.TempDir()
+			origin, err := readCloneOrigin(ctx, directory, func(gotCtx context.Context, gotDirectory string, args ...string) (string, error) {
+				if gotCtx != ctx || gotDirectory != directory || !slices.Equal(args, []string{"config", "--local", "--get", "remote.origin.url"}) {
+					t.Fatalf("unexpected Git invocation in %q with args %q", gotDirectory, args)
+				}
+				return tt.output, tt.gitErr
+			})
+			var wantErr error
+			if errors.Is(tt.gitErr, context.Canceled) {
+				wantErr = context.Canceled
+			}
+			if !errors.Is(err, wantErr) {
+				t.Errorf("readCloneOrigin error\n Recv: %v\n Want: %v", err, wantErr)
+			}
+			if tt.want == "" {
+				if origin != nil {
+					t.Errorf("readCloneOrigin\n Recv: %q\n Want: nil", *origin)
+				}
+			} else if origin == nil {
+				t.Errorf("readCloneOrigin\n Recv: nil\n Want: %q", tt.want)
+			} else if *origin != tt.want {
+				t.Errorf("readCloneOrigin\n Recv: %q\n Want: %q", *origin, tt.want)
+			}
+		})
 	}
 }
 
 func TestCloneRepositoryRejectsNonCheckoutWithoutModifyingIt(t *testing.T) {
+	git, _ := cloneFixture(t)
 	parent := t.TempDir()
 	remote := "https://example.org/team/project.git"
-	cloneGit(t, parent, "init")
-	cloneGit(t, parent, "remote", "add", "origin", remote)
 	destination := filepath.Join(parent, "project")
 	if err := os.Mkdir(destination, 0755); err != nil {
 		t.Fatal(err)
@@ -94,7 +177,7 @@ func TestCloneRepositoryRejectsNonCheckoutWithoutModifyingIt(t *testing.T) {
 	}
 	assertRejected := func(path string, want string) {
 		t.Helper()
-		if _, err := CloneRepository(context.Background(), parent, remote); err == nil {
+		if _, err := git.cloneRepository(context.Background(), parent, remote); err == nil {
 			t.Fatal("clone accepted a destination that is not a checkout root")
 		}
 		if got, err := os.ReadFile(path); err != nil || string(got) != want {
@@ -115,13 +198,14 @@ func TestCloneRepositoryRejectsNonCheckoutWithoutModifyingIt(t *testing.T) {
 }
 
 func TestCloneRepositoryFailurePreservesFolderAndExplicitRemovalAllowsRetry(t *testing.T) {
+	git, _ := cloneFixture(t)
 	root := t.TempDir()
 	parent := filepath.Join(root, "clones")
 	if err := os.Mkdir(parent, 0755); err != nil {
 		t.Fatal(err)
 	}
 	source := filepath.Join(root, "later.git")
-	if _, err := CloneRepository(context.Background(), parent, source); err == nil {
+	if _, err := git.cloneRepository(context.Background(), parent, source); err == nil {
 		t.Fatal("clone from missing local source unexpectedly succeeded")
 	}
 	destination := filepath.Join(parent, "later")
@@ -132,7 +216,7 @@ func TestCloneRepositoryFailurePreservesFolderAndExplicitRemovalAllowsRetry(t *t
 	if err := os.WriteFile(keep, []byte("user data"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CloneRepository(context.Background(), parent, source); err == nil {
+	if _, err := git.cloneRepository(context.Background(), parent, source); err == nil {
 		t.Fatal("retry reused incomplete folder")
 	}
 	if got, err := os.ReadFile(keep); err != nil || string(got) != "user data" {
@@ -141,8 +225,10 @@ func TestCloneRepositoryFailurePreservesFolderAndExplicitRemovalAllowsRetry(t *t
 	if err := os.RemoveAll(destination); err != nil {
 		t.Fatal(err)
 	}
-	cloneGit(t, root, "init", "--bare", source)
-	got, err := CloneRepository(context.Background(), parent, source)
+	if err := os.Mkdir(source, 0755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := git.cloneRepository(context.Background(), parent, source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,14 +242,17 @@ func TestCloneRepositoryFailurePreservesFolderAndExplicitRemovalAllowsRetry(t *t
 }
 
 func TestCloneRepositoryReusesVerifiedCheckoutAndPreservesLocalFiles(t *testing.T) {
+	git, _ := cloneFixture(t)
 	root := t.TempDir()
 	source := filepath.Join(root, "source.git")
-	cloneGit(t, root, "init", "--bare", source)
+	if err := os.Mkdir(source, 0755); err != nil {
+		t.Fatal(err)
+	}
 	parent := filepath.Join(root, "clone parent")
 	if err := os.Mkdir(parent, 0755); err != nil {
 		t.Fatal(err)
 	}
-	checkout, err := CloneRepository(context.Background(), parent, source)
+	checkout, err := git.cloneRepository(context.Background(), parent, source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +263,7 @@ func TestCloneRepositoryReusesVerifiedCheckoutAndPreservesLocalFiles(t *testing.
 	if err := os.WriteFile(keep, []byte("local edit"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	reused, err := CloneRepository(context.Background(), parent, source)
+	reused, err := git.cloneRepository(context.Background(), parent, source)
 	if err != nil || reused != checkout {
 		t.Fatalf("reuse = %q, %v; want %q", reused, err, checkout)
 	}
@@ -184,6 +273,7 @@ func TestCloneRepositoryReusesVerifiedCheckoutAndPreservesLocalFiles(t *testing.
 }
 
 func TestCloneRepositoryReusesExactLocalCheckoutWithoutOrigin(t *testing.T) {
+	git, checkouts := cloneFixture(t)
 	root := t.TempDir()
 	parent := filepath.Join(root, "projects")
 	if err := os.Mkdir(parent, 0755); err != nil {
@@ -193,8 +283,12 @@ func TestCloneRepositoryReusesExactLocalCheckoutWithoutOrigin(t *testing.T) {
 	if err := os.Mkdir(checkout, 0755); err != nil {
 		t.Fatal(err)
 	}
-	cloneGit(t, checkout, "init")
-	got, err := CloneRepository(context.Background(), parent, checkout)
+	canonical, err := CanonicalDirectory(checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkouts[canonical] = cloneFixtureCheckout{}
+	got, err := git.cloneRepository(context.Background(), parent, checkout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +303,7 @@ func TestCloneRepositoryReusesExactLocalCheckoutWithoutOrigin(t *testing.T) {
 	if err := os.Mkdir(otherParent, 0755); err != nil {
 		t.Fatal(err)
 	}
-	cloned, err := CloneRepository(context.Background(), otherParent, checkout)
+	cloned, err := git.cloneRepository(context.Background(), otherParent, checkout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,6 +319,7 @@ func TestCloneRepositoryReusesExactLocalCheckoutWithoutOrigin(t *testing.T) {
 }
 
 func TestCloneRepositoryRejectsIncompleteLegacyAndReservationSymlink(t *testing.T) {
+	git, checkouts := cloneFixture(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation requires elevated privileges on Windows")
 	}
@@ -235,17 +330,22 @@ func TestCloneRepositoryRejectsIncompleteLegacyAndReservationSymlink(t *testing.
 	}
 	source := filepath.Join(root, "source.git")
 	destination := filepath.Join(parent, "source")
-	cloneGit(t, root, "init", "--bare", source)
+	if err := os.Mkdir(source, 0755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Mkdir(destination, 0755); err != nil {
 		t.Fatal(err)
 	}
-	cloneGit(t, destination, "init")
-	cloneGit(t, destination, "remote", "add", "origin", source)
+	canonical, err := CanonicalDirectory(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkouts[canonical] = cloneFixtureCheckout{origin: source}
 	keep := filepath.Join(destination, "keep")
 	if err := os.WriteFile(keep, []byte("partial data"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CloneRepository(context.Background(), parent, source); err == nil || !strings.Contains(err.Error(), "incomplete") {
+	if _, err := git.cloneRepository(context.Background(), parent, source); err == nil || !strings.Contains(err.Error(), "incomplete") {
 		t.Fatalf("legacy checkout without HEAD should fail as incomplete, got %v", err)
 	}
 	if got, err := os.ReadFile(keep); err != nil || string(got) != "partial data" {
@@ -259,7 +359,7 @@ func TestCloneRepositoryRejectsIncompleteLegacyAndReservationSymlink(t *testing.
 	if err := os.Symlink(outside, reservation); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CloneRepository(context.Background(), parent, filepath.Join(root, "symlink.git")); err == nil {
+	if _, err := git.cloneRepository(context.Background(), parent, filepath.Join(root, "symlink.git")); err == nil {
 		t.Fatal("symlink reservation was accepted")
 	}
 	if got, err := os.ReadFile(outside); err != nil || string(got) != "untouched" {
@@ -268,13 +368,16 @@ func TestCloneRepositoryRejectsIncompleteLegacyAndReservationSymlink(t *testing.
 }
 
 func TestCloneRepositoryPopulatesEmptyDestinationAndHonorsReservation(t *testing.T) {
+	git, _ := cloneFixture(t)
 	root := t.TempDir()
 	parent := filepath.Join(root, "clones")
 	if err := os.Mkdir(parent, 0755); err != nil {
 		t.Fatal(err)
 	}
 	source := filepath.Join(root, "source.git")
-	cloneGit(t, root, "init", "--bare", source)
+	if err := os.Mkdir(source, 0755); err != nil {
+		t.Fatal(err)
+	}
 	destination := filepath.Join(parent, "source")
 	if err := os.Mkdir(destination, 0755); err != nil {
 		t.Fatal(err)
@@ -283,7 +386,7 @@ func TestCloneRepositoryPopulatesEmptyDestinationAndHonorsReservation(t *testing
 	if err := os.WriteFile(reservation, []byte("another clone"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CloneRepository(context.Background(), parent, source); err == nil {
+	if _, err := git.cloneRepository(context.Background(), parent, source); err == nil {
 		t.Fatal("empty destination with an existing reservation was accepted")
 	}
 	if entries, err := os.ReadDir(destination); err != nil || len(entries) != 0 {
@@ -304,7 +407,7 @@ func TestCloneRepositoryPopulatesEmptyDestinationAndHonorsReservation(t *testing
 	if err := os.Remove(destination); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CloneRepository(context.Background(), parent, source); err == nil || !strings.Contains(err.Error(), "already running") {
+	if _, err := git.cloneRepository(context.Background(), parent, source); err == nil || !strings.Contains(err.Error(), "already running") {
 		t.Fatalf("concurrent reservation was not rejected: %v", err)
 	}
 	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
@@ -322,7 +425,7 @@ func TestCloneRepositoryPopulatesEmptyDestinationAndHonorsReservation(t *testing
 	if err := os.Mkdir(destination, 0755); err != nil {
 		t.Fatal(err)
 	}
-	checkout, err := CloneRepository(context.Background(), parent, source)
+	checkout, err := git.cloneRepository(context.Background(), parent, source)
 	if err != nil {
 		t.Fatalf("clone failed after explicit reservation cleanup: %v", err)
 	}
@@ -339,6 +442,9 @@ func TestCloneRepositoryPopulatesEmptyDestinationAndHonorsReservation(t *testing
 }
 
 func TestCloneRepositoryConcurrentAndInterruptedProcess(t *testing.T) {
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		t.Skip("set AMUX_INTEGRATION=1 to exercise real Git and child process cancellation")
+	}
 	if runtime.GOOS == "windows" {
 		t.Skip("the process-gating shim uses a local POSIX shell")
 	}
@@ -523,8 +629,9 @@ func TestObserveTimeoutReportedDistinctlyFromNonCheckout(t *testing.T) {
 	}
 	parent := t.TempDir()
 	checkout := filepath.Join(parent, "project")
-	cloneGit(t, parent, "init", checkout)
-	cloneGit(t, checkout, "remote", "add", "origin", "git@example.org:team/project.git")
+	if err := os.Mkdir(checkout, 0700); err != nil {
+		t.Fatal(err)
+	}
 
 	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()

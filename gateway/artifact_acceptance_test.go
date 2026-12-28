@@ -14,7 +14,7 @@ import (
 
 func TestArtifactAcceptanceRouteUsesMutationAuthorizationAndPersistsAcceptance(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "acceptance.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "acceptance.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

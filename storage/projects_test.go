@@ -3,16 +3,28 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/testfixture"
 )
+
+var openFreshStore = testfixture.CloneDatabase(Open)
+
+// openTestStore opens path, copying the migrated template when the file is new.
+func openTestStore(ctx context.Context, path string) (*Store, error) {
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return openFreshStore(ctx, path)
+	}
+	return Open(ctx, path)
+}
 
 func testStore(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "amux.db"))
+	s, err := openFreshStore(t.Context(), filepath.Join(t.TempDir(), "amux.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

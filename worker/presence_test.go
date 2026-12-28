@@ -5,18 +5,24 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
+	server "github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 type runPresenceRequest struct {
@@ -229,7 +235,8 @@ func TestRunPresenceRetriesLostAckAndOmitsAfterProviderStops(t *testing.T) {
 }
 
 func TestRunPresenceRejectsWrongCheckoutBeforeProviderOpen(t *testing.T) {
-	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", true, http.DefaultTransport)
+	realGit := os.Getenv("AMUX_INTEGRATION") == "1"
+	remote, local, client, host, pool, slot := poolRegistrationFixture(t, t.Context(), "github.com/example/native-pool", realGit, http.DefaultTransport)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	defer remote.Close()
@@ -252,9 +259,14 @@ func TestRunPresenceRejectsWrongCheckoutBeforeProviderOpen(t *testing.T) {
 	if err = local.SaveWorkerRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, pool.Directory, "remote", "set-url", "origin", "git@github.com:example/replacement.git")
+	var resolve presenceCheckoutResolver
+	if realGit {
+		runGit(t, pool.Directory, "remote", "set-url", "origin", "git@github.com:example/replacement.git")
+	} else {
+		resolve = fixturePresenceCheckout("github.com/example/replacement")
+	}
 	var opened atomic.Int32
-	err = Run(ctx, Config{Store: local, Client: client, RunID: run.ID, AdvertisePresence: true, Open: func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
+	err = Run(ctx, Config{Store: local, Client: client, RunID: run.ID, AdvertisePresence: true, resolvePresenceCheckout: resolve, Open: func(context.Context, storage.WorkerRun, conversation.Sink) (providers.Session, error) {
 		opened.Add(1)
 		return nil, errors.New("unexpected provider open")
 	}})
@@ -279,4 +291,65 @@ func mustPoolClient(t *testing.T, endpoint string, transport http.RoundTripper) 
 		t.Fatal(err)
 	}
 	return client
+}
+
+func TestPoolPresenceAdvertisesValidOSHostname(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	remote, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "remote.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	if err := remote.InsertProject(ctx, storage.Project{Ident: "hostname-test", ChannelName: "hostname-test", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := server.NewHandler(remote, "hostname-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := httptest.NewServer(handler)
+	defer host.Close()
+	defer handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	client, err := gatewayclient.New(host.URL, "hostname-secret", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	local, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "local.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	osName := runtime.GOOS
+	if osName == "darwin" {
+		osName = "macos"
+	}
+	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{
+		ID: uuid.NewString(), Server: host.URL, Project: "hostname-test", Directory: t.TempDir(),
+		Provider: "codex", OS: osName,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots, err := local.WorkerPoolSlots(ctx, pool.ID)
+	if err != nil || len(slots) != 1 {
+		t.Fatalf("slots=%+v err=%v", slots, err)
+	}
+	if err := poolPresence(ctx, PoolConfig{Store: local, Client: client, PoolID: pool.ID}, *pool, slots[0], false); err != nil {
+		t.Fatal(err)
+	}
+	presence, err := remote.Presence(ctx, pool.Project)
+	if err != nil || len(presence) != 1 {
+		t.Fatalf("reported presence=%+v err=%v", presence, err)
+	}
+	hostname, hostErr := os.Hostname()
+	hostname = strings.TrimSpace(hostname)
+	valid := hostErr == nil && hostname != "" && len(hostname) <= 128 && strings.IndexFunc(hostname, unicode.IsControl) < 0
+	if valid && (presence[0].Hostname == nil || *presence[0].Hostname != hostname) {
+		t.Fatalf("advertised hostname=%v, want %q", presence[0].Hostname, hostname)
+	}
+	if !valid && presence[0].Hostname != nil {
+		t.Fatalf("invalid OS hostname was advertised: %q", *presence[0].Hostname)
+	}
 }

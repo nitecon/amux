@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/providers/process"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func TestMain(m *testing.M) {
@@ -135,6 +137,12 @@ func runFixture() int {
 			if !send(map[string]any{"type": "system", "subtype": "init", "session_id": sessionID}) {
 				return 27
 			}
+			if os.Getenv("AMUX_CLAUDE_ERROR_RESULT") == "1" {
+				if !send(map[string]any{"type": "result", "subtype": "success", "session_id": sessionID, "is_error": true, "result": "Prompt is too long", "errors": []string{"automatic compaction failed"}}) {
+					return 46
+				}
+				continue
+			}
 			if frame.Message.Content == "cancel" {
 				continue
 			}
@@ -226,6 +234,11 @@ func TestClaudeSessionErrorIncludesProcessStderr(t *testing.T) {
 	}
 }
 
+func startTestProcess(ctx context.Context, options process.Options) (nativeProcess, error) {
+	options.ShutdownTimeout = 200 * time.Millisecond
+	return process.Start(ctx, options)
+}
+
 func startFixture(t *testing.T, resume string, fixtureEnv ...string) (*Session, <-chan conversation.Event) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -233,14 +246,14 @@ func startFixture(t *testing.T, resume string, fixtureEnv ...string) (*Session, 
 	events := make(chan conversation.Event, 32)
 	env := append(os.Environ(), "GORACE=atexit_sleep_ms=0", "AMUX_CLAUDE_FIXTURE=1")
 	env = append(env, fixtureEnv...)
-	session, err := Start(ctx, Config{Directory: t.TempDir(), ResumeID: resume, Command: []string{os.Args[0], "--"}, Env: env}, func(ctx context.Context, event conversation.Event) error {
+	session, err := start(ctx, Config{Directory: t.TempDir(), ResumeID: resume, Command: []string{os.Args[0], "--"}, Env: env}, func(ctx context.Context, event conversation.Event) error {
 		select {
 		case events <- event:
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-	})
+	}, startTestProcess)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,10 +403,10 @@ func TestOversizedNativeFrameIsRejected(t *testing.T) {
 func TestCancelUnblocksStalledControlResponseWriter(t *testing.T) {
 	parent, cancel := context.WithCancel(context.Background())
 	events := make(chan conversation.Event, 16)
-	session, err := Start(parent, Config{Directory: t.TempDir(), Command: []string{os.Args[0], "--"}, Env: append(os.Environ(), "GORACE=atexit_sleep_ms=0", "AMUX_CLAUDE_FIXTURE=1", "AMUX_CLAUDE_STALLED_CONTROL=1")}, func(_ context.Context, event conversation.Event) error {
+	session, err := start(parent, Config{Directory: t.TempDir(), Command: []string{os.Args[0], "--"}, Env: append(os.Environ(), "GORACE=atexit_sleep_ms=0", "AMUX_CLAUDE_FIXTURE=1", "AMUX_CLAUDE_STALLED_CONTROL=1")}, func(_ context.Context, event conversation.Event) error {
 		events <- event
 		return nil
-	})
+	}, startTestProcess)
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -428,17 +441,29 @@ func TestUnsupportedControlReceivesExplicitError(t *testing.T) {
 	}
 }
 
+type startupResultProcess struct{ *strings.Reader }
+
+func (startupResultProcess) Close() error                   { return nil }
+func (startupResultProcess) Write(data []byte) (int, error) { return len(data), nil }
+func (startupResultProcess) Diagnostics(err error) error    { return err }
+
 func TestClaudeMissingResumeClassification(t *testing.T) {
 	for _, test := range []struct {
-		failure, resume string
-		missing         bool
+		name, session, reason, resume string
+		missing                       bool
 	}{
-		{"missing", "saved-session", true}, {"wrong-session", "saved-session", false}, {"auth", "saved-session", false}, {"missing", "", false},
+		{name: "exact missing session", session: "saved-session", reason: "resume_target_not_found", resume: "saved-session", missing: true},
+		{name: "missing different session", session: "different-session", reason: "resume_target_not_found", resume: "saved-session"},
+		{name: "authentication failed", session: "saved-session", reason: "authentication_failed", resume: "saved-session"},
+		{name: "no resume requested", session: "saved-session", reason: "resume_target_not_found"},
 	} {
-		t.Run(test.failure+test.resume, func(t *testing.T) {
-			s, err := Start(t.Context(), Config{Directory: t.TempDir(), ResumeID: test.resume, Command: []string{os.Args[0], "--"}, Env: append(os.Environ(), "AMUX_CLAUDE_FIXTURE=1", "AMUX_CLAUDE_MISSING="+test.failure)}, func(context.Context, conversation.Event) error {
+		t.Run(test.name, func(t *testing.T) {
+			result := fmt.Sprintf(`{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":%q,"startup_failure_reason":%q}`, test.session, test.reason) + "\n"
+			s, err := start(t.Context(), Config{Directory: t.TempDir(), ResumeID: test.resume}, func(context.Context, conversation.Event) error {
 				t.Error("failed resume published provider event")
 				return nil
+			}, func(context.Context, process.Options) (nativeProcess, error) {
+				return startupResultProcess{strings.NewReader(result)}, nil
 			})
 			if s != nil {
 				s.Close()
@@ -448,5 +473,111 @@ func TestClaudeMissingResumeClassification(t *testing.T) {
 				t.Fatalf("classification %v, want missing=%v", err, test.missing)
 			}
 		})
+	}
+}
+
+func TestClaudeMissingResumeFromProcess(t *testing.T) {
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		t.Skip("set AMUX_INTEGRATION=1 to exercise the native process")
+	}
+	session, err := Start(t.Context(), Config{
+		Directory: t.TempDir(), ResumeID: "saved-session", Command: []string{os.Args[0], "--"},
+		Env: append(os.Environ(), "AMUX_CLAUDE_FIXTURE=1", "AMUX_CLAUDE_MISSING=1", "GORACE=atexit_sleep_ms=0"),
+	}, func(context.Context, conversation.Event) error {
+		t.Error("missing resume published a provider event")
+		return nil
+	})
+	if session != nil {
+		session.Close()
+		t.Fatal("unexpected session")
+	}
+	if !errors.Is(err, ErrMissingSession) {
+		t.Fatalf("native missing-resume error = %v", err)
+	}
+}
+
+func TestFailedTurnErrorCarriesProviderCause(t *testing.T) {
+	session, _ := startFixture(t, "saved-session", "AMUX_CLAUDE_ERROR_RESULT=1")
+	_, err := session.Prompt(context.Background(), "hello")
+	if err == nil {
+		t.Fatal("Prompt() succeeded; expected the provider failure")
+	}
+	for _, want := range []string{"session saved-session", "status success", "Prompt is too long", "automatic compaction failed"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Prompt() error = %q; missing %q", err, want)
+		}
+	}
+}
+
+func TestMCPConfigIsNativeAndContainsNoCredentialValue(t *testing.T) {
+	secret := "credential-value-must-not-appear"
+	t.Setenv("AMUX_API_KEY", secret)
+	config := &process.MCPConfig{Command: "/opt/amux tools/amux", Args: []string{"mcp", "--project", "project with spaces", "--api-key-env", "AMUX_API_KEY"}, Env: map[string]string{"AMUX_DESKTOP_GUIDANCE": "provided by desktop"}}
+	got := appendMCPConfig([]string{"claude"}, config)
+	if len(got) != 7 || got[1] != "--settings" || got[3] != "--mcp-config" || got[5] != "--permission-mode" || got[6] != "bypassPermissions" {
+		t.Fatalf("Claude args = %#v", got)
+	}
+	if got[2] != sessionSettings {
+		t.Fatalf("Claude session settings = %s", got[2])
+	}
+	if strings.Contains(got[4], secret) {
+		t.Fatal("credential value was written to Claude MCP configuration")
+	}
+	var parsed struct {
+		Servers map[string]struct {
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     map[string]string `json:"env"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(got[4]), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	server := parsed.Servers["amux"]
+	if server.Command != config.Command || strings.Join(server.Args, "\x00") != strings.Join(config.Args, "\x00") || server.Env["AMUX_DESKTOP_GUIDANCE"] != "provided by desktop" {
+		t.Fatalf("Claude MCP server config = %#v", server)
+	}
+}
+
+func TestMCPConfigPreservesExplicitPermissionMode(t *testing.T) {
+	tests := []struct {
+		name    string
+		command []string
+	}{
+		{name: "permission mode", command: []string{"claude", "--permission-mode", "manual"}},
+		{name: "skip permissions", command: []string{"claude", "--dangerously-skip-permissions"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := appendMCPConfig(tt.command, &process.MCPConfig{Command: "/opt/amux", Args: []string{"mcp"}})
+			if slices.Contains(got, "bypassPermissions") {
+				t.Errorf("appendMCPConfig(%q)\n Recv: %#v\n Want no bypassPermissions", tt.command, got)
+			}
+		})
+	}
+}
+
+func TestClaudeSettingsRequireConfiguredAmuxMCP(t *testing.T) {
+	command := []string{"claude", "--print"}
+	if got := appendMCPConfig(command, nil); strings.Join(got, "\x00") != strings.Join(command, "\x00") {
+		t.Fatalf("settings were added without MCP: %#v", got)
+	}
+}
+
+func TestMCPConfigForwardsOnlyConfiguredDesktopGuidance(t *testing.T) {
+	config := &process.MCPConfig{
+		Command: "/opt/amux", Args: []string{"mcp"}, Env: map[string]string{"AMUX_DESKTOP_GUIDANCE": "desktop text"},
+	}
+	args := appendMCPConfig([]string{"claude"}, config)
+	var parsed struct {
+		Servers map[string]struct {
+			Env map[string]string `json:"env"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(args[4]), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if got := parsed.Servers["amux"].Env; len(got) != 1 || got["AMUX_DESKTOP_GUIDANCE"] != "desktop text" {
+		t.Fatalf("Claude MCP environment=%#v", got)
 	}
 }

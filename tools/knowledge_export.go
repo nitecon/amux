@@ -17,6 +17,10 @@ import (
 // ExportKnowledgeBundle materializes one explicit bundle, or current synthesized
 // concepts if source is empty, without replacing existing destination files.
 func ExportKnowledgeBundle(ctx context.Context, gateway IndexGateway, project, directory, source, destination string, withIndex bool) (string, error) {
+	return (CheckoutTools{}).ExportKnowledgeBundle(ctx, gateway, project, directory, source, destination, withIndex)
+}
+
+func (ops CheckoutTools) ExportKnowledgeBundle(ctx context.Context, gateway IndexGateway, project, directory, source, destination string, withIndex bool) (string, error) {
 	if destination == "" || filepath.IsAbs(destination) || filepath.VolumeName(destination) != "" {
 		return "", fmt.Errorf("export destination must be a relative checkout path")
 	}
@@ -40,7 +44,7 @@ func ExportKnowledgeBundle(ctx context.Context, gateway IndexGateway, project, d
 		if (gateway == nil) != (project == "") {
 			return "", fmt.Errorf("synthesized export requires either a gateway project or a local checkout")
 		}
-		snapshot, e := LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
+		snapshot, e := ops.LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
 		if e != nil {
 			return "", e
 		}

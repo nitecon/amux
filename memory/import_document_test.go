@@ -62,7 +62,7 @@ func TestLegacySnapshotEnvelopePreservesFullCurrentOKFProjection(t *testing.T) {
 func TestLegacySnapshotEnvelopeRejectsInvalidIdentityScopeAndRevision(t *testing.T) {
 	const id = "a36b4afa-be55-4436-8449-a9bb94df2372"
 	base := `{"body":"body","content_raw":null,"tags":[],"project":"fixture-project","agent":null,"source_file":null,"memory_type":"user","superseded_by":null,"condenser_version":null,"okf":{"type":"Agent Memory/user","title":null,"description":null,"resource":null,"status":"stable","stale_after":null,"generated_by":null,"generated_at":null,"extensions":{},"x-agent-memory":{"id":"` + id + `","memory_type":"user","project":"fixture-project","scope":"project"}},"sources":[],"verifications":[],"relationships":[]}`
-	makeSnapshot := func(raw string) *LegacySnapshot {
+	makeSnapshot := func(t *testing.T, raw string) *LegacySnapshot {
 		t.Helper()
 		sum := sha256.Sum256([]byte(raw))
 		snapshot, err := ParseLegacySnapshot([]byte(raw), hex.EncodeToString(sum[:]))
@@ -71,20 +71,25 @@ func TestLegacySnapshotEnvelopeRejectsInvalidIdentityScopeAndRevision(t *testing
 		}
 		return snapshot
 	}
-	if _, err := LegacySnapshotEnvelope(makeSnapshot(base), 0); err == nil {
-		t.Fatal("accepted zero semantic revision")
-	}
 	badID := strings.Replace(base, id, "not-a-uuid", 1)
-	if _, err := LegacySnapshotEnvelope(makeSnapshot(badID), 1); err == nil {
-		t.Fatal("accepted invalid legacy ID")
-	}
 	badScope := strings.Replace(base, `"scope":"project"`, `"scope":"global"`, 1)
-	if _, err := LegacySnapshotEnvelope(makeSnapshot(badScope), 1); err == nil {
-		t.Fatal("accepted inconsistent scope/project")
-	}
 	badProject := strings.Replace(base, `"project":"fixture-project","scope":"project"`, `"project":"other","scope":"project"`, 1)
-	if _, err := LegacySnapshotEnvelope(makeSnapshot(badProject), 1); err == nil {
-		t.Fatal("accepted disagreeing project identities")
+	tests := []struct {
+		name     string
+		snapshot string
+		revision int64
+	}{
+		{name: "zero semantic revision", snapshot: base},
+		{name: "invalid legacy ID", snapshot: badID, revision: 1},
+		{name: "inconsistent scope", snapshot: badScope, revision: 1},
+		{name: "disagreeing project identities", snapshot: badProject, revision: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := LegacySnapshotEnvelope(makeSnapshot(t, tt.snapshot), tt.revision); err == nil {
+				t.Errorf("LegacySnapshotEnvelope revision %d\n Recv: <nil>\n Want: validation error", tt.revision)
+			}
+		})
 	}
 }
 

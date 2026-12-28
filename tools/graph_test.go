@@ -50,12 +50,29 @@ func graphFixture(t *testing.T) string {
 	}
 	git("init", "-q")
 	git("remote", "add", "origin", "https://github.com/example/demo")
-	writeFixture(t, dir, "main.go", "package demo\nimport \"./helper\"\nfunc Foo() { Bar(); Missing() }\n")
-	writeFixture(t, dir, "helper.go", "package demo\nfunc Bar() { Baz() }\nfunc Baz() {}\n")
-	writeFixture(t, dir, "service.ts", "interface ITask {}\nclass Worker implements ITask { run() {} }\nclass Base {}\nclass Child extends Base {}\n")
+	writeGraphFixture(t, dir)
 	git("add", ".")
 	git("commit", "-qm", "fixture")
 	return dir
+}
+
+func writeGraphFixture(t *testing.T, dir string) {
+	t.Helper()
+	writeFixture(t, dir, "main.go", "package demo\nimport \"./helper\"\nfunc Foo() { Bar(); Missing() }\n")
+	writeFixture(t, dir, "helper.go", "package demo\nfunc Bar() { Baz() }\nfunc Baz() {}\n")
+	writeFixture(t, dir, "service.ts", "interface ITask {}\nclass Worker implements ITask { run() {} }\nclass Base {}\nclass Child extends Base {}\n")
+}
+
+func graphCheckoutFixture(t *testing.T) (string, CheckoutTools) {
+	t.Helper()
+	if os.Getenv("AMUX_REFERENCE_AGENT_TOOLS") != "" {
+		return graphFixture(t), CheckoutTools{}
+	}
+	dir := t.TempDir()
+	writeGraphFixture(t, dir)
+	return dir, CheckoutTools{Git: &checkoutFixtureGit{
+		origin: "https://github.com/example/demo", revision: strings.Repeat("a", 40),
+	}}
 }
 
 func TestCodeGraphReferenceParity(t *testing.T) {
@@ -123,39 +140,39 @@ func TestCodeGraphReferenceParity(t *testing.T) {
 }
 
 func TestCodeGraphUsesFreshCheckoutSnapshot(t *testing.T) {
-	dir := graphFixture(t)
+	dir, ops := graphCheckoutFixture(t)
 	gateway := &graphTestGateway{}
 	ctx := context.Background()
 	foo := "symbol://github.com/example/demo/main.go#Foo:fn"
-	before, err := Refs(ctx, gateway, "demo", dir, foo, 20, true)
+	before, err := ops.Refs(ctx, gateway, "demo", dir, foo, 20, true)
 	if err != nil || !strings.Contains(before, "#Bar:fn [resolved]") {
 		t.Fatalf("initial graph=%q err=%v", before, err)
 	}
 	writeFixture(t, dir, "helper.go", "package demo\nfunc Baz() {}\n")
-	after, err := Refs(ctx, gateway, "demo", dir, foo, 20, true)
+	after, err := ops.Refs(ctx, gateway, "demo", dir, foo, 20, true)
 	if err != nil || !strings.Contains(after, "-> ?Bar [extracted]") || strings.Contains(after, "#Bar:fn [resolved]") {
 		t.Fatalf("edited graph=%q err=%v", after, err)
 	}
-	if _, err := Graph(ctx, gateway, "demo", dir, "Foo", GraphOptions{Depth: 1, Limit: 20}); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+	if _, err := ops.Graph(ctx, gateway, "demo", dir, "Foo", GraphOptions{Depth: 1, Limit: 20}); err == nil || !strings.Contains(err.Error(), "ambiguous") {
 		t.Fatalf("name lookup=%v", err)
 	}
 	writeFixture(t, dir, ".agents/knowledge/flow.md", "---\ntype: Runbook\ntitle: Local call map\n---\n# Local call map\n[Foo]("+foo+")\n")
-	if got, err := Graph(ctx, gateway, "demo", dir, "Local call map", GraphOptions{Depth: 1, Limit: 20}); err != nil || !strings.Contains(got, "cites") || !strings.Contains(got, foo) {
+	if got, err := ops.Graph(ctx, gateway, "demo", dir, "Local call map", GraphOptions{Depth: 1, Limit: 20}); err != nil || !strings.Contains(got, "cites") || !strings.Contains(got, foo) {
 		t.Fatalf("authored graph=%q err=%v", got, err)
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := Refs(canceled, gateway, "demo", dir, foo, 20, true); err != context.Canceled {
+	if _, err := ops.Refs(canceled, gateway, "demo", dir, foo, 20, true); err != context.Canceled {
 		t.Fatalf("canceled=%v", err)
 	}
 }
 
 func TestCodeGraphAmbiguousTarget(t *testing.T) {
-	dir := graphFixture(t)
+	dir, ops := graphCheckoutFixture(t)
 	writeFixture(t, dir, "other.go", "package demo\nfunc Bar() {}\n")
 	gateway := &graphTestGateway{}
 	foo := "symbol://github.com/example/demo/main.go#Foo:fn"
-	got, err := Refs(context.Background(), gateway, "demo", dir, foo, 20, true)
+	got, err := ops.Refs(context.Background(), gateway, "demo", dir, foo, 20, true)
 	if err != nil || !strings.Contains(got, "-> ?Bar [ambiguous]") {
 		t.Fatalf("graph=%s err=%v", fmt.Sprint(got), err)
 	}
@@ -174,13 +191,13 @@ func TestCodeGraphAmbiguousTarget(t *testing.T) {
 }
 
 func TestGraphParentRelativeImportAmbiguity(t *testing.T) {
-	dir := graphFixture(t)
+	dir, ops := graphCheckoutFixture(t)
 	writeFixture(t, dir, "app/caller.go", "package app\nimport \"../duplicate\"\n")
 	writeFixture(t, dir, "duplicate.go", "package root\n")
 	writeFixture(t, dir, "other/duplicate.go", "package other\n")
 	gateway := &graphTestGateway{}
 	uri := "repo://github.com/example/demo/app/caller.go"
-	got, err := Imports(context.Background(), gateway, "demo", dir, uri, 20)
+	got, err := ops.Imports(t.Context(), gateway, "demo", dir, uri, 20)
 	if err != nil || !strings.Contains(got, "-> ?../duplicate [ambiguous]") {
 		t.Fatalf("graph=%q err=%v", got, err)
 	}
@@ -287,6 +304,18 @@ func TestGraphPublicOriginSanitizesSecrets(t *testing.T) {
 }
 
 func TestCodeGraphRewrittenOriginNeverLeaksSecrets(t *testing.T) {
+	dir := t.TempDir()
+	writeGraphFixture(t, dir)
+	ops := CheckoutTools{Git: &checkoutFixtureGit{
+		origin:          "https://github.com/example/demo",
+		rewrittenOrigin: "https://alice:password@github.com/Example/Mixed.git?token=secret#hidden",
+		revision:        strings.Repeat("a", 40),
+	}}
+	checkCodeGraphRewrittenOrigin(t, dir, ops)
+}
+
+func TestCodeGraphNativeRewrittenOrigin(t *testing.T) {
+	requireKnowledgeGitIntegration(t)
 	dir := graphFixture(t)
 	env := referenceAgentToolsEnv(t)
 	git := func(args ...string) {
@@ -299,8 +328,13 @@ func TestCodeGraphRewrittenOriginNeverLeaksSecrets(t *testing.T) {
 		}
 	}
 	git("config", "--local", "url.https://alice:password@github.com/Example/Mixed.git?token=secret#hidden.insteadOf", "https://github.com/example/demo")
+	checkCodeGraphRewrittenOrigin(t, dir, CheckoutTools{})
+}
+
+func checkCodeGraphRewrittenOrigin(t *testing.T, dir string, ops CheckoutTools) {
+	t.Helper()
 	query := "symbol://github.com/Example/Mixed.git/main.go#Foo:fn"
-	output, err := Refs(t.Context(), &graphTestGateway{}, "demo", dir, query, 20, true)
+	output, err := ops.Refs(t.Context(), &graphTestGateway{}, "demo", dir, query, 20, true)
 	if err != nil || !strings.Contains(output, "github.com/Example/Mixed.git") {
 		t.Fatalf("safe graph output=%q err=%v", output, err)
 	}
@@ -313,7 +347,7 @@ func TestCodeGraphRewrittenOriginNeverLeaksSecrets(t *testing.T) {
 
 type graphOriginChangeGateway struct {
 	graphTestGateway
-	directory string
+	git *checkoutFixtureGit
 }
 
 func (g *graphOriginChangeGateway) CodeIndex(ctx context.Context, project, checkout string) (*storage.CodeIndex, error) {
@@ -321,22 +355,62 @@ func (g *graphOriginChangeGateway) CodeIndex(ctx context.Context, project, check
 	if err != nil {
 		return nil, err
 	}
-	command := exec.CommandContext(ctx, "git", "-C", g.directory, "remote", "set-url", "origin", "https://github.com/Other/Repo.git")
-	if err := command.Run(); err != nil {
-		return nil, err
-	}
+	g.git.origin = "https://github.com/Other/Repo.git"
 	return saved, nil
 }
 func TestCodeGraphRejectsOriginChangeAfterIndexing(t *testing.T) {
-	dir := graphFixture(t)
-	gateway := &graphOriginChangeGateway{directory: dir}
-	_, err := Refs(t.Context(), gateway, "demo", dir, "symbol://github.com/example/demo/main.go#Foo:fn", 20, true)
+	dir := t.TempDir()
+	writeGraphFixture(t, dir)
+	git := &checkoutFixtureGit{origin: "https://github.com/example/demo", revision: strings.Repeat("a", 40)}
+	ops := CheckoutTools{Git: git}
+	gateway := &graphOriginChangeGateway{git: git}
+	_, err := ops.Refs(t.Context(), gateway, "demo", dir, "symbol://github.com/example/demo/main.go#Foo:fn", 20, true)
 	if err == nil || !strings.Contains(err.Error(), "checkout repository changed after indexing") {
 		t.Fatalf("origin change error=%v", err)
 	}
 }
 
 func TestLocalGraphPublicNamespaceFallbackAndErrors(t *testing.T) {
+	tests := []struct {
+		name, observation  string
+		gitErr, wantErr    error
+		canceled, fallback bool
+	}{
+		{name: "missing origin", gitErr: errors.New("origin missing"), fallback: true},
+		{name: "corrupt git", gitErr: errors.New("corrupt Git directory"), fallback: true},
+		{name: "successful empty origin", observation: "  ", fallback: true},
+		{name: "malformed origin", observation: "invalid-origin"},
+		{name: "output limit", gitErr: projectid.ErrGitOutputLimit, wantErr: projectid.ErrGitOutputLimit},
+		{name: "cancellation", canceled: true, wantErr: context.Canceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			if tt.canceled {
+				canceled, cancel := context.WithCancel(ctx)
+				cancel()
+				ctx = canceled
+			}
+			root := t.TempDir()
+			ops := CheckoutTools{Git: &checkoutFixtureGit{origin: tt.observation, originErr: tt.gitErr}}
+			got, err := ops.graphPublicNamespace(ctx, root, true)
+			if tt.fallback {
+				want, wantErr := localGraphNamespace(root)
+				if wantErr != nil || err != nil || got != want {
+					t.Errorf("local namespace\n Recv: %q, %v\n Want: %q, %v", got, err, want, wantErr)
+				}
+			} else if got != "" || err == nil || tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Errorf("local namespace = %q, %v, want empty namespace and error %v", got, err, tt.wantErr)
+			}
+			if got, err := ops.graphPublicNamespace(ctx, root, false); got != "" || err == nil {
+				t.Errorf("repository namespace = %q, %v, want empty namespace and error", got, err)
+			}
+		})
+	}
+}
+
+func TestLocalGraphNativePublicNamespaceFallbackAndErrors(t *testing.T) {
+	requireKnowledgeGitIntegration(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git unavailable")
 	}
@@ -362,56 +436,64 @@ func TestLocalGraphPublicNamespaceFallbackAndErrors(t *testing.T) {
 			t.Fatalf("git config: %s %v", out, err)
 		}
 	}
-	t.Run("missing origin", func(t *testing.T) {
-		root := makeGit(t)
-		want, err := localGraphNamespace(root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := graphPublicNamespace(t.Context(), root, true)
-		if err != nil || got != want {
-			t.Fatalf("namespace=%q err=%v", got, err)
-		}
-	})
-	t.Run("corrupt git", func(t *testing.T) {
-		root := t.TempDir()
-		if err := os.WriteFile(filepath.Join(root, ".git"), []byte("invalid gitdir"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		identity, err := projectid.FromParts(root, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		want, err := localGraphNamespace(identity.Directory)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := graphPublicNamespace(t.Context(), identity.Directory, true)
-		if err != nil || got != want {
-			t.Fatalf("namespace=%q err=%v", got, err)
-		}
-	})
-	t.Run("malformed origin", func(t *testing.T) {
-		root := makeGit(t)
-		configure(t, root, "invalid-origin")
-		if got, err := graphPublicNamespace(t.Context(), root, true); err == nil || got != "" {
-			t.Fatalf("malformed origin accepted: %q %v", got, err)
-		}
-	})
-	t.Run("output limit", func(t *testing.T) {
-		root := makeGit(t)
-		configure(t, root, "https://github.com/"+strings.Repeat("a", 4100))
-		if got, err := graphPublicNamespace(t.Context(), root, true); !errors.Is(err, projectid.ErrGitOutputLimit) || got != "" {
-			t.Fatalf("oversized origin=%q err=%v", got, err)
-		}
-	})
-	t.Run("cancellation", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		if got, err := graphPublicNamespace(ctx, t.TempDir(), true); !errors.Is(err, context.Canceled) || got != "" {
-			t.Fatalf("canceled namespace=%q err=%v", got, err)
-		}
-	})
+	tests := []struct {
+		name          string
+		origin        string
+		corruptGit    bool
+		canceled      bool
+		wantErr       error
+		invalidOrigin bool
+	}{
+		{name: "missing origin"},
+		{name: "corrupt git", corruptGit: true},
+		{name: "malformed origin", origin: "invalid-origin", invalidOrigin: true},
+		{name: "output limit", origin: "https://github.com/" + strings.Repeat("a", 4100), wantErr: projectid.ErrGitOutputLimit},
+		{name: "cancellation", canceled: true, wantErr: context.Canceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			var root string
+			switch {
+			case tt.corruptGit:
+				root = t.TempDir()
+				if err := os.WriteFile(filepath.Join(root, ".git"), []byte("invalid gitdir"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				identity, err := projectid.FromParts(root, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				root = identity.Directory
+			case tt.canceled:
+				root = t.TempDir()
+				canceled, cancel := context.WithCancel(ctx)
+				cancel()
+				ctx = canceled
+			default:
+				root = makeGit(t)
+			}
+			if tt.origin != "" {
+				configure(t, root, tt.origin)
+			}
+			var want string
+			if !tt.invalidOrigin && tt.wantErr == nil {
+				var err error
+				want, err = localGraphNamespace(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := graphPublicNamespace(ctx, root, true)
+			if tt.invalidOrigin {
+				if got != "" || err == nil {
+					t.Errorf("malformed origin namespace\n Recv: %q, %v\n Want: empty namespace and error", got, err)
+				}
+			} else if got != want || !errors.Is(err, tt.wantErr) {
+				t.Errorf("graphPublicNamespace\n Recv: %q, %v\n Want: %q, %v", got, err, want, tt.wantErr)
+			}
+		})
+	}
 	t.Run("successful empty origin", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("POSIX synthetic Git executable")
@@ -430,4 +512,135 @@ func TestLocalGraphPublicNamespaceFallbackAndErrors(t *testing.T) {
 			t.Fatalf("repository empty origin=%q err=%v", got, err)
 		}
 	})
+}
+
+type localReferenceGateway struct{ index *storage.CodeIndex }
+
+func (*localReferenceGateway) Projects(context.Context) ([]storage.ProjectOverview, error) {
+	return []storage.ProjectOverview{{Project: storage.Project{Ident: "local", Kind: "adhoc"}}}, nil
+}
+func (g *localReferenceGateway) SaveCodeIndex(_ context.Context, index storage.CodeIndex) error {
+	g.index = &index
+	return nil
+}
+func (g *localReferenceGateway) CodeIndex(_ context.Context, project, id string) (*storage.CodeIndex, error) {
+	if g.index == nil || g.index.ProjectIdent != project || g.index.CheckoutID != id {
+		return nil, nil
+	}
+	return g.index, nil
+}
+
+func TestAdhocSelectedRootReferenceParity(t *testing.T) {
+	binary := os.Getenv("AMUX_REFERENCE_AGENT_TOOLS")
+	if binary == "" {
+		t.Skip("AMUX_REFERENCE_AGENT_TOOLS not set")
+	}
+	binary, err := filepath.Abs(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"plain", "unborn", "committed", "origin"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			env := referenceAgentToolsEnv(t, "GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
+			git := func(args ...string) {
+				t.Helper()
+				cmd := exec.Command("git", args...)
+				cmd.Dir, cmd.Env = root, env
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %s %v", args, out, err)
+				}
+			}
+			if mode != "plain" {
+				if _, err := exec.LookPath("git"); err != nil {
+					t.Skip("git unavailable")
+				}
+				git("init", "-q")
+			}
+			if mode == "origin" {
+				git("remote", "add", "origin", "https://github.com/Example/Mixed.git")
+			}
+			writeFixture(t, root, "outer.go", "package fixture\nfunc OuterOnly() {}\n")
+			writeFixture(t, root, "nested/inner.go", "package fixture\nimport \"./helper\"\nfunc InnerOnly() { Helper() }\n")
+			writeFixture(t, root, "nested/helper.go", "package fixture\nfunc Helper() {}\n")
+			writeFixture(t, root, "nested/model.ts", "interface ITask {}\nclass Worker implements ITask {}\n")
+			if mode == "committed" {
+				git("add", ".")
+				git("commit", "-qm", "fixture")
+			}
+			nested := filepath.Join(root, "nested")
+			run := func(args ...string) string {
+				t.Helper()
+				cmd := exec.Command(binary, args...)
+				cmd.Dir, cmd.Env = nested, env
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("reference %v: %s %v", args, out, err)
+				}
+				return string(out)
+			}
+			run("index")
+			g := &localReferenceGateway{}
+			for _, tc := range []struct{ kind, query string }{{"symbol", "Only"}, {"file", "inner"}} {
+				want := run("search", tc.query, "--type", tc.kind)
+				got, err := Search(t.Context(), g, "local", nested, tc.query, SearchOptions{Type: tc.kind, Limit: 20})
+				if err != nil || got != want {
+					t.Fatalf("%s native=%q ref=%q err=%v", tc.kind, got, want, err)
+				}
+			}
+			want := run("symbol", "InnerOnly")
+			got, err := SymbolLookup(t.Context(), g, "local", nested, "InnerOnly", "")
+			if err != nil || got != want {
+				t.Fatalf("symbol native=%q ref=%q err=%v", got, want, err)
+			}
+			if g.index == nil || g.index.Repository != "" || g.index.Revision != g.index.ContentFingerprint {
+				t.Fatal(fmt.Sprintf("invalid local snapshot %+v", g.index))
+			}
+			{
+				identity, err := projectid.FromParts(nested, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				canonical, err := localGraphNamespace(identity.Directory)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if mode == "origin" {
+					canonical = "github.com/Example/Mixed.git"
+				}
+				uri := "symbol://" + canonical + "/inner.go#InnerOnly:fn"
+				want := run("refs", uri, "--all")
+				got, err := Refs(t.Context(), g, "local", nested, uri, 20, true)
+				if err != nil || got != want {
+					t.Fatalf("refs native=%q ref=%q err=%v", got, want, err)
+				}
+				if g.index.Repository != "" {
+					t.Fatalf("public origin became local binding: %+v", g.index)
+				}
+				for _, tc := range []struct {
+					args []string
+					call func() (string, error)
+				}{
+					{[]string{"graph", uri, "--relation", "calls", "--depth", "2"}, func() (string, error) {
+						return Graph(t.Context(), g, "local", nested, uri, GraphOptions{Relation: "calls", Direction: "both", Depth: 2, Limit: 20})
+					}},
+					{[]string{"imports", "repo://" + canonical + "/inner.go"}, func() (string, error) {
+						return Imports(t.Context(), g, "local", nested, "repo://"+canonical+"/inner.go", 20)
+					}},
+					{[]string{"impls", "symbol://" + canonical + "/model.ts#ITask:interface"}, func() (string, error) {
+						return Implementations(t.Context(), g, "local", nested, "symbol://"+canonical+"/model.ts#ITask:interface", 20)
+					}},
+				} {
+					want := run(tc.args...)
+					got, err := tc.call()
+					if err != nil || got != want {
+						t.Fatalf("%v native=%q reference=%q err=%v", tc.args, got, want, err)
+					}
+				}
+			}
+			if strings.Contains(want, "OuterOnly") {
+				t.Fatal("reference unexpectedly selected outside root")
+			}
+		})
+	}
 }

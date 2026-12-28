@@ -12,7 +12,46 @@ import (
 	"syscall"
 	"unicode"
 	"unicode/utf8"
+
+	projectid "github.com/nitecon/amux/identity/project"
 )
+
+// CheckoutTools runs checkout-backed operations with a repository reader.
+// The zero value uses the native Git adapter.
+type CheckoutTools struct {
+	Git CheckoutGit
+	// CheckIgnored rejects writes to ignored paths before a bundle import.
+	CheckIgnored func(context.Context, string, []string) error
+}
+
+// CheckoutGit observes repository metadata and the staged Git index.
+// Filesystem content and parsing remain owned by the checkout tools.
+type CheckoutGit interface {
+	Resolve(context.Context, string) (projectid.Identity, error)
+	Observe(context.Context, string, ...string) (string, error)
+	ReadIndex(context.Context, string, ...string) ([]byte, error)
+}
+
+type nativeCheckoutGit struct{}
+
+func (nativeCheckoutGit) Resolve(ctx context.Context, directory string) (projectid.Identity, error) {
+	return projectid.ResolveCheckout(ctx, directory)
+}
+
+func (nativeCheckoutGit) Observe(ctx context.Context, directory string, args ...string) (string, error) {
+	return projectid.ObserveGit(ctx, directory, args...)
+}
+
+func (nativeCheckoutGit) ReadIndex(ctx context.Context, directory string, args ...string) ([]byte, error) {
+	return knowledgeGitRead(ctx, directory, args...).Output()
+}
+
+func (ops CheckoutTools) git() CheckoutGit {
+	if ops.Git != nil {
+		return ops.Git
+	}
+	return nativeCheckoutGit{}
+}
 
 // CheckoutTargetExists follows symlinks and reports whether a target exists,
 // matching the pinned file-or-resource resolver's path check. A rebasing error

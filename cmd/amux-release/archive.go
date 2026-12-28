@@ -34,7 +34,11 @@ func readBounded(reader io.Reader) ([]byte, error) {
 }
 
 func seal(dir, target string, p platform, tag, revision string, candidate bool, output string) error {
-	names := append(p.binaries(), "LICENSE", "models.json")
+	names := []string{p.binary(), "LICENSE", "models.json"}
+	if p.os == "linux" {
+		// The application menu entry shows this icon.
+		names = append(names, "amux.png")
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -58,41 +62,37 @@ func seal(dir, target string, p platform, tag, revision string, candidate bool, 
 	if p.os == "darwin" {
 		return sealMacApp(files, target, p, tag, revision, candidate, output)
 	}
-	if err := addBuildMetadata(files, target, p, tag, revision, candidate); err != nil {
-		return err
-	}
-	return saveArchive(output, files, p.binaries(), p.archiveExtension() == ".zip")
-}
-
-func addBuildMetadata(files map[string][]byte, target string, p platform, tag, revision string, candidate bool) error {
-	names := p.binaries()
-	cli, gui, tools, memory := names[0], names[1], names[2], names[3]
-	build := update.Build{Revision: revision, Version: strings.TrimPrefix(tag, "v"), Tag: tag, Target: target, GoOS: p.os, GoArch: p.arch, GUIBinary: gui,
-		BinarySHA256: digest(files[cli]), GUIBinarySHA256: digest(files[gui]), BundledSHA256: map[string]string{tools: digest(files[tools]), memory: digest(files[memory])}, ModelCatalogSHA256: digest(files["models.json"]), CandidateOnly: candidate}
-	if p.os == "darwin" {
-		// Signing the app replaces the desktop binary's signature. The app
-		// signature protects the desktop binary and its bundle metadata.
-		build.GUIBinarySHA256 = ""
-	}
-	data, err := json.MarshalIndent(build, "", "  ")
+	binary := p.binary()
+	files[update.ManifestName], err = manifest(files, binary, true, target, p, tag, revision, candidate)
 	if err != nil {
 		return err
 	}
-	files["BUILD.json"] = append(data, '\n')
-	if p.os == "darwin" {
-		return nil
+	return saveArchive(output, files, binary, p.archiveExtension() == ".zip")
+}
+
+// manifest lists every file of a release with its hash. The executable comes
+// first. A signed macOS executable carries no hash, because signing the app
+// rewrites it after the manifest is sealed inside.
+func manifest(files map[string][]byte, executable string, hashExecutable bool, target string, p platform, tag, revision string, candidate bool) ([]byte, error) {
+	build := update.Build{Revision: revision, Version: strings.TrimPrefix(tag, "v"), Tag: tag, Target: target, GoOS: p.os, GoArch: p.arch, CandidateOnly: candidate}
+	entry := update.File{Path: executable, Executable: true}
+	if hashExecutable {
+		entry.SHA256 = digest(files[executable])
 	}
-	var sums strings.Builder
-	for _, name := range names {
-		fmt.Fprintf(&sums, "%s  %s\n", digest(files[name]), name)
+	build.Files = append(build.Files, entry)
+	for _, name := range sortedNames(files) {
+		if name != executable {
+			build.Files = append(build.Files, update.File{Path: name, SHA256: digest(files[name])})
+		}
 	}
-	files["SHA256SUMS"] = []byte(sums.String())
-	return nil
+	data, err := json.MarshalIndent(build, "", "  ")
+	return append(data, '\n'), err
 }
 
 const macApp = "amux.app"
-const macExecutables = macApp + "/Contents/MacOS"
-const macResources = macApp + "/Contents/Resources"
+const macContents = macApp + "/Contents"
+const macExecutables = macContents + "/MacOS"
+const macResources = macContents + "/Resources"
 
 func sealMacApp(files map[string][]byte, target string, p platform, tag, revision string, candidate bool, output string) error {
 	root, err := os.MkdirTemp("", "amux-release-*")
@@ -103,12 +103,8 @@ func sealMacApp(files map[string][]byte, target string, p platform, tag, revisio
 
 	binDir := filepath.Join(root, macExecutables)
 	resDir := filepath.Join(root, macResources)
-	binaries := p.binaries()
-	executables := make(map[string][]byte, len(binaries))
-	for _, name := range binaries {
-		executables[name] = files[name]
-	}
-	if err := writeFiles(binDir, executables); err != nil {
+	binary := p.binary()
+	if err := writeFiles(binDir, map[string][]byte{binary: files[binary]}); err != nil {
 		return err
 	}
 	info, err := os.ReadFile("packaging/macos/Info.plist")
@@ -119,29 +115,26 @@ func sealMacApp(files map[string][]byte, target string, p platform, tag, revisio
 	if err := os.WriteFile(filepath.Join(root, macApp, "Contents", "Info.plist"), info, 0644); err != nil {
 		return err
 	}
-	// Declare amux-desktop as the main executable before signing amux.
-	// Without Info.plist, codesign treats amux as the main by basename.
-	// The app signature seals the desktop and its resources. Sign the
-	// remaining executables first so BUILD.json records their final bytes.
-	for _, name := range []string{binaries[0], binaries[2], binaries[3]} {
-		filename := filepath.Join(binDir, name)
-		if err := runTool("/usr/bin/codesign", "--force", "--sign", "-", filename); err != nil {
-			return err
-		}
-		files[name], err = os.ReadFile(filename)
-		if err != nil {
-			return err
-		}
-	}
-	if err := addBuildMetadata(files, target, p, tag, revision, candidate); err != nil {
-		return err
-	}
-	if err := writeFiles(resDir, map[string][]byte{
-		"BUILD.json": files["BUILD.json"], "models.json": files["models.json"], "LICENSE": files["LICENSE"],
-	}); err != nil {
+	if err := writeFiles(resDir, map[string][]byte{"models.json": files["models.json"], "LICENSE": files["LICENSE"]}); err != nil {
 		return err
 	}
 	if err := makeMacIcon(root, resDir); err != nil {
+		return err
+	}
+	icon, err := os.ReadFile(filepath.Join(resDir, "amux.icns"))
+	if err != nil {
+		return err
+	}
+	// The manifest names files relative to Contents and is sealed with them.
+	executable := "MacOS/" + binary
+	listed, err := manifest(map[string][]byte{
+		executable: nil, "Info.plist": info, "Resources/amux.icns": icon,
+		"Resources/models.json": files["models.json"], "Resources/LICENSE": files["LICENSE"],
+	}, executable, false, target, p, tag, revision, candidate)
+	if err != nil {
+		return err
+	}
+	if err := writeFiles(resDir, map[string][]byte{update.ManifestName: listed}); err != nil {
 		return err
 	}
 	app := filepath.Join(root, macApp)
@@ -169,10 +162,7 @@ func sealMacApp(files map[string][]byte, target string, p platform, tag, revisio
 	if err != nil {
 		return err
 	}
-	for i, name := range binaries {
-		binaries[i] = path.Join(macExecutables, name)
-	}
-	return saveArchive(output, members, binaries, true)
+	return saveArchive(output, members, path.Join(macExecutables, binary), true)
 }
 
 func makeMacIcon(root, resources string) error {
@@ -188,7 +178,7 @@ func makeMacIcon(root, resources string) error {
 			}
 			dimension := fmt.Sprint(size * scale)
 			name := fmt.Sprintf("icon_%dx%d%s.png", size, size, suffix)
-			if err := runTool("/usr/bin/sips", "-z", dimension, dimension, "assets/icons/amux.png", "--out", filepath.Join(iconset, name)); err != nil {
+			if err := runTool("/usr/bin/sips", "-z", dimension, dimension, "desktop/amux.png", "--out", filepath.Join(iconset, name)); err != nil {
 				return err
 			}
 		}
@@ -204,7 +194,7 @@ func verifyMacSignature(app string, deep bool) error {
 	return runTool("/usr/bin/codesign", append(args, app)...)
 }
 
-func saveArchive(output string, files map[string][]byte, binaries []string, zipped bool) error {
+func saveArchive(output string, files map[string][]byte, binary string, zipped bool) error {
 	if len(files) > 64 {
 		return fmt.Errorf("release archive has too many files")
 	}
@@ -234,9 +224,9 @@ func saveArchive(output string, files map[string][]byte, binaries []string, zipp
 	}
 	defer os.Remove(dest.Name())
 	if zipped {
-		err = writeZip(dest, files, binaries)
+		err = writeZip(dest, files, binary)
 	} else {
-		err = writeArchive(dest, files, binaries)
+		err = writeArchive(dest, files, binary)
 	}
 	if err != nil {
 		_ = dest.Close()
@@ -265,20 +255,18 @@ func sortedNames(files map[string][]byte) []string {
 	return sorted
 }
 
-func memberMode(name string, binaries []string) os.FileMode {
-	for _, binary := range binaries {
-		if name == binary {
-			return 0755
-		}
+func memberMode(name, binary string) os.FileMode {
+	if name == binary {
+		return 0755
 	}
 	return 0644
 }
 
-func writeZip(dest io.Writer, files map[string][]byte, binaries []string) error {
+func writeZip(dest io.Writer, files map[string][]byte, binary string) error {
 	archive := zip.NewWriter(dest)
 	for _, name := range sortedNames(files) {
 		header := &zip.FileHeader{Name: name, Method: zip.Deflate}
-		header.SetMode(memberMode(name, binaries))
+		header.SetMode(memberMode(name, binary))
 		member, err := archive.CreateHeader(header)
 		if err != nil {
 			return err
@@ -290,12 +278,12 @@ func writeZip(dest io.Writer, files map[string][]byte, binaries []string) error 
 	return archive.Close()
 }
 
-func writeArchive(dest io.Writer, files map[string][]byte, binaries []string) error {
+func writeArchive(dest io.Writer, files map[string][]byte, binary string) error {
 	gz := gzip.NewWriter(dest)
 	archive := tar.NewWriter(gz)
 	for _, name := range sortedNames(files) {
 		data := files[name]
-		if err := archive.WriteHeader(&tar.Header{Name: name, Mode: int64(memberMode(name, binaries)), Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
+		if err := archive.WriteHeader(&tar.Header{Name: name, Mode: int64(memberMode(name, binary)), Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
 			return err
 		}
 		if _, err := archive.Write(data); err != nil {

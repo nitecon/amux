@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nitecon/amux/desktop/hidewindow"
 	"github.com/nitecon/amux/storage"
 )
 
@@ -44,7 +45,11 @@ type KnowledgeSnapshot struct {
 // LoadKnowledgeSnapshot composes the current selected checkout. A nil roots
 // slice discovers tracked imports; a non-nil slice selects explicit roots.
 func LoadKnowledgeSnapshot(ctx context.Context, gateway IndexGateway, project, directory string, roots []string) (*KnowledgeSnapshot, error) {
-	index, err := currentIndex(ctx, gateway, project, directory)
+	return (CheckoutTools{}).LoadKnowledgeSnapshot(ctx, gateway, project, directory, roots)
+}
+
+func (ops CheckoutTools) LoadKnowledgeSnapshot(ctx context.Context, gateway IndexGateway, project, directory string, roots []string) (*KnowledgeSnapshot, error) {
+	index, err := ops.currentIndex(ctx, gateway, project, directory)
 	if err != nil {
 		return nil, err
 	}
@@ -52,24 +57,24 @@ func LoadKnowledgeSnapshot(ctx context.Context, gateway IndexGateway, project, d
 	if candidate, ok := gateway.(KnowledgeAccessGateway); ok {
 		access = candidate
 	}
-	return snapshotFromIndex(ctx, index, project, directory, roots, access, gateway == nil)
+	return ops.snapshotFromIndex(ctx, index, project, directory, roots, access, gateway == nil)
 }
 
-func snapshotFromIndex(ctx context.Context, index *storage.CodeIndex, project, directory string, roots []string, access KnowledgeAccessGateway, local bool) (*KnowledgeSnapshot, error) {
-	checkout, err := indexedCheckout(ctx, index, directory)
+func (ops CheckoutTools) snapshotFromIndex(ctx context.Context, index *storage.CodeIndex, project, directory string, roots []string, access KnowledgeAccessGateway, local bool) (*KnowledgeSnapshot, error) {
+	checkout, err := ops.indexedCheckout(ctx, index, directory)
 	if err != nil {
 		return nil, err
 	}
-	public, err := graphPublicNamespace(ctx, checkout.Directory, index.Repository == "")
+	public, err := ops.graphPublicNamespace(ctx, checkout.Directory, index.Repository == "")
 	if err != nil {
 		return nil, err
 	}
-	authored, err := loadCheckoutAuthoredKnowledge(ctx, index, directory)
+	authored, err := ops.loadCheckoutAuthoredKnowledge(ctx, index, directory)
 	if err != nil {
 		return nil, err
 	}
 	if roots == nil {
-		roots, err = trackedKnowledgeImports(ctx, checkout.Directory, index.Repository == "")
+		roots, err = ops.trackedKnowledgeImports(ctx, checkout.Directory, index.Repository == "")
 		if err != nil {
 			return nil, err
 		}
@@ -452,9 +457,9 @@ func isTrackedKnowledgeResource(data []byte, id int64) bool {
 	return err == nil && (current == nil) == (item.ActiveVersion == nil) && (current == nil || *current == *item.ActiveVersion)
 }
 
-func trackedKnowledgeImports(ctx context.Context, root string, local bool) ([]string, error) {
-	cmd := knowledgeGitRead(ctx, root, "ls-files", "-z", "--cached", "--", ".")
-	raw, err := cmd.Output()
+func (ops CheckoutTools) trackedKnowledgeImports(ctx context.Context, root string, local bool) ([]string, error) {
+	raw, err := ops.git().ReadIndex(ctx, root, "ls-files", "-z", "--cached", "--", ".")
+
 	if err != nil {
 		var exit *exec.ExitError
 		if local && ctx.Err() == nil && errors.As(err, &exit) && bytes.Contains(exit.Stderr, []byte("not a git repository")) {
@@ -476,8 +481,8 @@ func trackedKnowledgeImports(ctx context.Context, root string, local bool) ([]st
 			if err != nil || strconv.FormatInt(id, 10) != filepath.Base(parent) || filepath.Base(filepath.Dir(parent)) != "resources" {
 				continue
 			}
-			show := knowledgeGitRead(ctx, root, "show", ":./"+relative)
-			data, err := show.Output()
+			data, err := ops.git().ReadIndex(ctx, root, "show", ":./"+relative)
+
 			if err != nil {
 				return nil, fmt.Errorf("read tracked knowledge resource %s: %w", relative, err)
 			}
@@ -486,8 +491,8 @@ func trackedKnowledgeImports(ctx context.Context, root string, local bool) ([]st
 			}
 			continue
 		}
-		show := knowledgeGitRead(ctx, root, "show", ":./"+relative)
-		staged, err := show.Output()
+		data, err := ops.git().ReadIndex(ctx, root, "show", ":./"+relative)
+		staged := data
 		if err != nil {
 			return nil, fmt.Errorf("read tracked manifest %s: %w", relative, err)
 		}
@@ -503,7 +508,7 @@ func trackedKnowledgeImports(ctx context.Context, root string, local bool) ([]st
 			continue
 		}
 		name := filepath.ToSlash(filepath.Join(directory, "manifest.json"))
-		previous, err := knowledgeGitRead(ctx, root, "show", "HEAD:./"+name).Output()
+		previous, err := ops.git().ReadIndex(ctx, root, "show", "HEAD:./"+name)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -534,6 +539,7 @@ func trackedKnowledgeImports(ctx context.Context, root string, local bool) ([]st
 func knowledgeGitRead(ctx context.Context, root string, args ...string) *exec.Cmd {
 	command := append([]string{"-c", "core.hooksPath=" + os.DevNull, "-C", root}, args...)
 	cmd := exec.CommandContext(ctx, "git", command...)
+	hidewindow.Apply(cmd)
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		if !strings.HasPrefix(strings.ToUpper(name), "GIT_") && !strings.EqualFold(name, "LC_ALL") {

@@ -1,8 +1,8 @@
 # macOS client and Mac App Store
 
 CI job `macos` (macos-15, Apple Silicon) builds `amux.app` with
-`scripts/package_macos.sh`. The bundle holds `amux-desktop` (the app
-executable) and the `amux` CLI side by side in `Contents/MacOS`.
+`scripts/package_macos.sh`. The bundle holds one executable, `amux`, in
+`Contents/MacOS`; it is both the app executable and the CLI.
 
 ## Unsigned builds (current)
 
@@ -41,5 +41,5 @@ in the job to match the App Store Connect record.
   adapt, terminal and agent behavior once a signed sandboxed build exists.
 - App Store installs update through the App Store. The portable updater
   excludes apps with an App Store receipt or embedded provisioning profile.
-- The store listing needs a 1024×1024 icon; `assets/icons/amux.png` is
+- The store listing needs a 1024×1024 icon; `desktop/amux.png` is
   256×256 and is upscaled for now.

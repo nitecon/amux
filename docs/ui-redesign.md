@@ -29,6 +29,11 @@ act on the pane that contains them. Tasks, Files and Git respect splits, so each
 pane keeps its own view. Pane controls scroll horizontally in narrow panes.
 Remote task workspaces show task actions and Check out locally.
 
+The **+** button beside **Projects** opens the **Add project** page. Pick an
+existing checkout or clone from a Git repository URL. Amux registers the project
+with the gateway, and the checkout must have a Git origin. **Clone in Projects
+Directory** is available after you set the projects directory in **Settings → Workspace**.
+
 Project stars pin favorites above the rest of the list and persist on this device
 with the saved layout. Added local projects sort alphabetically without changing
 workspace or session identity; unadded local checkouts remain before remote
@@ -62,8 +67,8 @@ Open a task to manage it in the right-hand column. The detail view displays its
 description, specification and comment thread, with Edit, Assign and Close task
 actions. Edit changes the title, description and specification; Close task marks
 it completed. Comments are posted as the user. Assignment lists the gateway's
-available local and gateway-connected agents with machine, provider and OS labels
-and targets the selected execution. Each active task card also has a direct Assign
+machine and provider pairs with their free task capacity and queues the task
+for the selected pool. Each active task card also has a direct Assign
 action. Opening assignment refreshes local presence across matching workspaces
 before reading the gateway directory.
 The gateway retains normal inactivity-based unassignment. Pending actions block
@@ -81,15 +86,16 @@ binary installer and restart flow.
 ## Task routing
 
 The composer supports automatic project routing, queue unassigned, broadcast,
-and an exact live agent execution. The gateway recipient directory is scoped to
+and routing to a specific machine and provider. The composer lists each available
+pair with its free slot count. The gateway recipient directory is scoped to
 the workspace's canonical Git remote. Ordinary agent presence uses the existing
 URL/API key and the terminal's assigned native identity; no additional machine
 or session keys are required. Availability refreshes every 30 seconds and uses
 the gateway's 120-second lease. Closed agents stop advertising and expire there.
 
-Human task creation sends no agent origin headers. The selected session and
-generation come from the directory; stale or unavailable selections are never
-silently changed to automatic routing. Submission rechecks the actual Git
+Human task creation sends no agent origin headers. If the selected machine and provider
+lose their listed capacity, the composer prompts the user to refresh recipients
+or choose another route. Submission rechecks the actual Git
 remote and project, and explicit routing must be acknowledged by the gateway.
 Errors retain an uncertain receipt and never automatically replay a POST.
 
@@ -104,7 +110,7 @@ claims or input are fenced and never automatically repeated after restart.
 Broadcast creates one
 unclaimed task and fans out to matching local agents; agents still arbitrate
 ownership through normal claims. Exact creation targets only the selected
-execution. Later comments follow current ownership, and released tasks can route
+machine and provider pool, whose eligible task agent acquires ownership. Later comments follow current ownership, and released tasks can route
 normally. Existing repository, goal, self-origin and offline-history gates remain.
 
 Gateway support was delegated through task

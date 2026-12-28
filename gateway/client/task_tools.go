@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func (c *Client) CallTaskTool(ctx context.Context, project, conversationID string, origin agent.Origin, name string, arguments json.RawMessage) (storage.ToolResult, error) {

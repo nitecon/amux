@@ -20,17 +20,34 @@ func TestFilterCurrentRecords(t *testing.T) {
 		},
 		"other": {{ID: "foreign", ServerRevision: 1, UpdatedAt: 50, MemoryType: "user", Tags: []string{"one", "two"}}},
 	}, reads: map[string]int{}}
-	got, err := FilterCurrentRecords(t.Context(), fixture, "selected", CurrentFilter{MemoryType: "user", Tags: []string{"one", "two"}, Limit: 1})
-	if err != nil || len(got) != 1 || got[0].ID != "a" || !reflect.DeepEqual(fixture.pulls, []string{"selected"}) || len(fixture.reads) != 0 {
-		t.Fatalf("filtered=%+v pulls=%v reads=%v err=%v", got, fixture.pulls, fixture.reads, err)
+	tests := []struct {
+		name    string
+		filter  CurrentFilter
+		want    []string
+		wantErr bool
+	}{
+		{name: "matching tags and limit", filter: CurrentFilter{MemoryType: "user", Tags: []string{"one", "two"}, Limit: 1}, want: []string{"a"}},
+		{name: "all ordered by update and ID", want: []string{"c", "a", "b"}},
+		{name: "negative limit", filter: CurrentFilter{Limit: -1}, wantErr: true},
 	}
-	got, err = FilterCurrentRecords(t.Context(), fixture, "selected", CurrentFilter{})
-	if err != nil || len(got) != 3 || got[0].ID != "c" || got[1].ID != "a" || got[2].ID != "b" {
-		t.Fatalf("all=%+v err=%v", got, err)
-	}
-	before := len(fixture.pulls)
-	if _, err := FilterCurrentRecords(t.Context(), fixture, "selected", CurrentFilter{Limit: -1}); err == nil || len(fixture.pulls) != before {
-		t.Fatal("negative limit contacted gateway or succeeded")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture.pulls = nil
+			got, err := FilterCurrentRecords(t.Context(), fixture, "selected", tt.filter)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("filter error\n Recv: %v\n Want error: %v", err, tt.wantErr)
+			}
+			var ids, pulls []string
+			for _, record := range got {
+				ids = append(ids, record.ID)
+			}
+			if !tt.wantErr {
+				pulls = []string{"selected"}
+			}
+			if !reflect.DeepEqual(ids, tt.want) || !reflect.DeepEqual(fixture.pulls, pulls) || len(fixture.reads) != 0 {
+				t.Errorf("filtered records and requests\n Recv: IDs=%#v pulls=%#v reads=%#v\n Want: IDs=%#v pulls=%#v no reads", ids, fixture.pulls, fixture.reads, tt.want, pulls)
+			}
+		})
 	}
 }
 
@@ -62,56 +79,79 @@ func TestFilterCurrentRecordsMatchesDescriptiveOrSourceAgent(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err = FilterCurrentRecords(ctx, gateway, "alpha", CurrentFilter{Agent: &want})
-	if err != nil || len(got) != 1 || got[0].ID != item.LegacyID {
-		t.Fatalf("source agent filter=%+v %v", got, err)
+	tests := []struct {
+		name, project string
+		want          int
+	}{
+		{name: "source agent matches", project: "alpha", want: 1},
+		{name: "private scope excludes project record", project: "private"},
 	}
-	got, err = FilterCurrentRecords(ctx, gateway, "private", CurrentFilter{Agent: &want})
-	if err != nil || len(got) != 0 {
-		t.Fatalf("scope leaked=%+v %v", got, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := FilterCurrentRecords(ctx, gateway, tt.project, CurrentFilter{Agent: &want})
+			if err != nil || len(got) != tt.want || (tt.want == 1 && got[0].ID != item.LegacyID) {
+				t.Errorf("FilterCurrentRecords(%q)\n Recv: %#v, %v\n Want: %d matching records, <nil>", tt.project, got, err, tt.want)
+			}
+		})
 	}
 }
 
 func TestCurrentDescriptiveAgentRejectsStaleAndConflictingPlainStamps(t *testing.T) {
-	record := storage.GatewayMemory{ID: "fixture", ProjectIdent: "alpha", ServerRevision: 3}
-	stamps := map[string]importStamp{"one": {Revision: 2, Metadata: json.RawMessage(`{"agent":"old"}`)}}
-	set := func() {
-		raw, err := json.Marshal(map[string]any{importProvenanceKey: importProvenance{Kind: "agent-memory-import-v1", Sources: stamps}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		record.Provenance = json.RawMessage(raw)
+	tests := []struct {
+		name    string
+		stamps  map[string]importStamp
+		want    string
+		wantErr bool
+	}{
+		{name: "stale stamp", stamps: map[string]importStamp{"one": {Revision: 2, Metadata: json.RawMessage(`{"agent":"old"}`)}}},
+		{name: "current stamp", stamps: map[string]importStamp{"one": {Revision: 3, Metadata: json.RawMessage(`{"agent":"codex"}`)}}, want: "codex"},
+		{name: "conflicting agents", stamps: map[string]importStamp{
+			"one": {Revision: 3, Metadata: json.RawMessage(`{"agent":"codex"}`)},
+			"two": {Revision: 3, Metadata: json.RawMessage(`{"agent":"claude"}`)},
+		}, wantErr: true},
+		{name: "null agent", stamps: map[string]importStamp{"null": {Revision: 3, Metadata: json.RawMessage(`{"agent":null}`)}}},
 	}
-	set()
-	if got, err := currentDescriptiveAgent(record); err != nil || got != nil {
-		t.Fatalf("stale stamp=%v %v", got, err)
-	}
-	stamps["one"] = importStamp{Revision: 3, Metadata: json.RawMessage(`{"agent":"codex"}`)}
-	set()
-	if got, err := currentDescriptiveAgent(record); err != nil || got == nil || *got != "codex" {
-		t.Fatalf("current stamp=%v %v", got, err)
-	}
-	stamps["two"] = importStamp{Revision: 3, Metadata: json.RawMessage(`{"agent":"claude"}`)}
-	set()
-	if _, err := currentDescriptiveAgent(record); err == nil {
-		t.Fatal("conflicting descriptive agents accepted")
-	}
-	stamps = map[string]importStamp{"null": {Revision: 3, Metadata: json.RawMessage(`{"agent":null}`)}}
-	set()
-	if got, err := currentDescriptiveAgent(record); err != nil || got != nil {
-		t.Fatalf("null agent=%v %v", got, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]any{importProvenanceKey: importProvenance{Kind: "agent-memory-import-v1", Sources: tt.stamps}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := storage.GatewayMemory{ID: "fixture", ProjectIdent: "alpha", ServerRevision: 3, Provenance: json.RawMessage(raw)}
+			got, err := currentDescriptiveAgent(record)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("currentDescriptiveAgent error\n Recv: %v\n Want error: %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			if tt.want == "" {
+				if got != nil {
+					t.Errorf("currentDescriptiveAgent\n Recv: %q\n Want: <nil>", *got)
+				}
+			} else if got == nil || *got != tt.want {
+				t.Errorf("currentDescriptiveAgent\n Recv: %#v\n Want: %q", got, tt.want)
+			}
+		})
 	}
 }
 
 func TestFilterCurrentRecordsIgnoresEmptyTagFilters(t *testing.T) {
 	fixture := &lookupFixture{records: map[string][]storage.GatewayMemory{"selected": {{ID: "a", ServerRevision: 1, MemoryType: "user", Tags: []string{"one"}}}}, reads: map[string]int{}}
-	got, err := FilterCurrentRecords(t.Context(), fixture, "selected", CurrentFilter{Tags: []string{"", " ", " one ", "one"}})
-	if err != nil || len(got) != 1 || got[0].ID != "a" {
-		t.Fatalf("normalized filter %+v %v", got, err)
+	tests := []struct {
+		name string
+		tags []string
+	}{
+		{name: "normalized tags", tags: []string{"", " ", " one ", "one"}},
+		{name: "empty tags", tags: []string{"", " "}},
 	}
-	got, err = FilterCurrentRecords(t.Context(), fixture, "selected", CurrentFilter{Tags: []string{"", " "}})
-	if err != nil || len(got) != 1 {
-		t.Fatalf("empty filter %+v %v", got, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := FilterCurrentRecords(t.Context(), fixture, "selected", CurrentFilter{Tags: tt.tags})
+			if err != nil || len(got) != 1 || got[0].ID != "a" {
+				t.Errorf("FilterCurrentRecords(%q)\n Recv: %#v, %v\n Want: record a, <nil>", tt.tags, got, err)
+			}
+		})
 	}
 }
 

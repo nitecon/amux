@@ -17,7 +17,7 @@ const pluginSettingsTestKey = "plugin-settings-test-key"
 
 func pluginSettingsFixture(t *testing.T) (*storage.Store, http.Handler) {
 	t.Helper()
-	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "plugins.db"))
+	store, err := openGatewayFixture(context.Background(), filepath.Join(t.TempDir(), "plugins.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

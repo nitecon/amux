@@ -3,11 +3,16 @@ package tools
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	projectid "github.com/nitecon/amux/identity/project"
 )
 
 const document = "---\r\ntitle: X\r\n---\r\n# Top\r\nbody\r\nSetext\r\n======\r\n## Repeat\r\n```\r\n# fake\r\n```\r\nchild\r\n### Nested\r\nmore\r\n## Repeat\r\nlast"
@@ -156,4 +161,79 @@ func TestReferenceParity(t *testing.T) {
 			}
 		})
 	}
+}
+
+type checkoutFixtureGit struct {
+	root, origin, rewrittenOrigin, revision string
+	originErr                               error
+	staged, head                            map[string]string
+}
+
+func (repo *checkoutFixtureGit) Resolve(ctx context.Context, directory string) (projectid.Identity, error) {
+	if err := ctx.Err(); err != nil {
+		return projectid.Identity{}, err
+	}
+	if repo.root != "" {
+		selected, err := projectid.FromParts(directory, "")
+		if err != nil {
+			return projectid.Identity{}, err
+		}
+		root, err := projectid.FromParts(repo.root, "")
+		if err != nil {
+			return projectid.Identity{}, err
+		}
+		if !withinDirectory(root.Directory, selected.Directory) {
+			return projectid.Identity{}, fmt.Errorf("fixture checkout %q does not contain %q", root.Directory, selected.Directory)
+		}
+		directory = root.Directory
+	}
+	return projectid.FromParts(directory, repo.origin)
+}
+
+func (repo *checkoutFixtureGit) Observe(ctx context.Context, _ string, args ...string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	switch {
+	case slices.Equal(args, []string{"remote", "get-url", "origin"}):
+		if repo.originErr != nil {
+			return "", repo.originErr
+		}
+		if repo.rewrittenOrigin != "" {
+			return repo.rewrittenOrigin + "\n", nil
+		}
+		return repo.origin + "\n", nil
+	case slices.Equal(args, []string{"rev-parse", "HEAD"}):
+		return repo.revision + "\n", nil
+	default:
+		return "", fmt.Errorf("unexpected Git observation %q", args)
+	}
+}
+
+func (repo *checkoutFixtureGit) ReadIndex(ctx context.Context, _ string, args ...string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	switch {
+	case slices.Equal(args, []string{"ls-files", "-z", "--cached", "--", "."}):
+		var out strings.Builder
+		for _, path := range slices.Sorted(maps.Keys(repo.staged)) {
+			out.WriteString(path)
+			out.WriteByte(0)
+		}
+		return []byte(out.String()), nil
+	case len(args) == 2 && args[0] == "show":
+		for _, ref := range []struct {
+			prefix string
+			files  map[string]string
+		}{{":./", repo.staged}, {"HEAD:./", repo.head}} {
+			if path, ok := strings.CutPrefix(args[1], ref.prefix); ok {
+				if content, found := ref.files[path]; found {
+					return []byte(content), nil
+				}
+				return nil, fmt.Errorf("fixture path does not exist in %s: %q", ref.prefix, path)
+			}
+		}
+	}
+	return nil, fmt.Errorf("unexpected Git index read %q", args)
 }

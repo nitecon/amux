@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // Rust task_cancel.rs::http_contract and replay_is_idempotent_and_cancelled_can_only_move_to_done.

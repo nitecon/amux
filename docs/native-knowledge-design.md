@@ -72,7 +72,7 @@ read-only scan, not proof of a complete or transactional fleet snapshot.
 
 ## Explicit Git import
 
-`amux --migrate tools` reads a standalone agent-knowledge schema-v2 SQLite
+The knowledge import API reads a standalone agent-knowledge schema-v2 SQLite
 export. An explicit mapping selects one source project and one destination
 Git checkout; global/private memory notes are outside this path. For example:
 
@@ -84,12 +84,6 @@ Git checkout; global/private memory notes are outside this path. For example:
   "checkout": "/path/to/clean/checkout",
   "directory": "knowledge/imported"
 }
-```
-
-```sh
-amux --migrate tools --source /path/to/export.sqlite --mapping /path/to/map.json
-amux --migrate tools --source /path/to/export.sqlite --mapping /path/to/map.json \
-  --backup /private/rollback/export.sqlite --apply
 ```
 
 Preview validates source and mapping shape and reports counts without bodies;
@@ -136,22 +130,36 @@ arbitrary directory, and `--directory` selects the checkout to read without
 selecting a project. Project selection follows explicit `--project`, the bound
 worker (`AMUX_GATEWAY_PROJECT`), then the Amux-owned checkout containing the
 current working directory. Run from a registered project checkout or managed
-task worktree, the flag can be omitted:
+task worktree, `--project` can be omitted while `--import-directory` keeps the
+commands in explicit imported mode:
+
+```sh
+amux tools knowledge --import-directory knowledge/imported get RESOURCE_URI
+amux tools knowledge --import-directory knowledge/imported graph RESOURCE_URI
+```
+
+Omitting `--import-directory` is a separate choice that changes the mode, not
+the project: the commands then read the composed view instead of the import.
 
 ```sh
 amux tools knowledge get RESOURCE_URI
 amux tools knowledge graph RESOURCE_URI
 ```
 
-When a project resolves, `knowledge get` and `knowledge graph` read through the
-gateway; when none resolves they read a fresh local snapshot of the selected
-checkout.
+In the composed view, when a project resolves, `knowledge get` and
+`knowledge graph` read through the gateway; when none resolves they read a
+fresh local snapshot of the selected checkout.
 
 Without `--import-directory`, these commands compose the selected checkout's
 authored `.agents/knowledge` bundle, tracked imports, Markdown, synthesized
 concepts, and indexed code resources, using the gateway checkout binding when a
 project resolves.
-Explicit imported mode remains available without gateway access and preserves
+With `--import-directory`, they read only that local import and never contact
+the gateway. A resolved project, whether passed with `--project` or inferred
+from the bound worker or the current working directory, is used only to check
+the import's recorded scope; a mismatch fails. When no project resolves, the
+import's recorded scope is read as local data.
+Explicit imported mode therefore remains available without gateway access and preserves
 original URI/title/alias/external-ID lookup, body and metadata. Null-current
 rows remain available for lookup and graph references; they have no readable
 document or searchable current segments.

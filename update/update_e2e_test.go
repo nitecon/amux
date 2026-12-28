@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,7 +20,7 @@ func TestStagedFlatUpdateRunsHelperAndRestartsDesktop(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the fixture uses a flat Linux release")
 	}
-	_, cliName, guiName, _, err := target()
+	_, cliName, _, err := target()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -44,53 +43,40 @@ func TestStagedFlatUpdateRunsHelperAndRestartsDesktop(t *testing.T) {
 	if err := os.Chmod(cli, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	oldGUI := writeExecutable(t, installDir, guiName, "#!/bin/sh\necho old > \"$AMUX_RESTART_MARKER\"\n")
-	oldTools := writeExecutable(t, installDir, toolName("agent-tools"), "#!/bin/sh\nexit 0\n")
-	oldMemory := writeExecutable(t, installDir, toolName("memory"), "#!/bin/sh\nexit 0\n")
 	models := []byte("{\"version\":1,\"models\":[]}\n")
 	license := []byte("license\n")
 	writeFile(t, filepath.Join(installDir, "models.json"), models, 0o600)
 	writeFile(t, filepath.Join(installDir, "LICENSE"), license, 0o600)
-	oldCLIHash := mustHash(t, cli)
-	oldGUIHash := mustHash(t, oldGUI)
-	oldToolsHash := mustHash(t, oldTools)
-	oldMemoryHash := mustHash(t, oldMemory)
-	oldBuild := map[string]any{
-		"revision": strings.Repeat("a", 40), "version": "1.0.0", "target": targetTriple(),
-		"gui_binary": guiName, "binary_sha256": oldCLIHash, "gui_binary_sha256": oldGUIHash,
-		"bundled_sha256":       map[string]string{toolName("agent-tools"): oldToolsHash, toolName("memory"): oldMemoryHash},
-		"model_catalog_sha256": hashBytes(models), "candidate_only": false,
-	}
-	writeJSON(t, filepath.Join(installDir, "BUILD.json"), oldBuild)
-	writeFile(t, filepath.Join(installDir, "SHA256SUMS"), []byte(fmt.Sprintf("%s  %s\n%s  %s\n%s  %s\n%s  %s\n", oldCLIHash, cliName, oldGUIHash, guiName, oldToolsHash, toolName("agent-tools"), oldMemoryHash, toolName("memory"))), 0o600)
+	// The installed release also shipped a helper that the new release drops.
+	stale := filepath.Join(installDir, "legacy-helper")
+	writeFile(t, stale, []byte("helper\n"), 0o755)
+	kept := filepath.Join(installDir, "user-file.txt")
+	writeFile(t, kept, []byte("keep\n"), 0o600)
+	writeJSON(t, filepath.Join(installDir, ManifestName), Build{
+		Revision: strings.Repeat("a", 40), Version: "1.0.0", Tag: "v1.0.0", Target: targetTriple(),
+		GoOS: runtime.GOOS, GoArch: runtime.GOARCH,
+		Files: []File{
+			{Path: cliName, SHA256: mustHash(t, cli), Executable: true},
+			{Path: "models.json", SHA256: hashBytes(models)}, {Path: "LICENSE", SHA256: hashBytes(license)},
+			{Path: "legacy-helper", SHA256: mustHash(t, stale), Executable: true},
+		},
+	})
 
 	marker := filepath.Join(root, "restarted")
-	newGUI := []byte("#!/bin/sh\nprintf '%s' \"$*\" > \"$AMUX_RESTART_MARKER\"\n")
 	newFiles := map[string][]byte{
-		cliName: []byte("#!/bin/sh\nexit 0\n"), guiName: newGUI,
-		toolName("agent-tools"): []byte("#!/bin/sh\nexit 0\n"),
-		toolName("memory"):      []byte("#!/bin/sh\nexit 0\n"),
-		"models.json":           models, "LICENSE": license,
+		cliName:       []byte("#!/bin/sh\nprintf '%s' \"$*\" > \"$AMUX_RESTART_MARKER\"\n"),
+		"models.json": models, "LICENSE": license,
 	}
 	build := Build{
 		Revision: strings.Repeat("b", 40), Version: "1.0.1", Tag: "v1.0.1", Target: targetTriple(),
-		GoOS: runtime.GOOS, GoArch: runtime.GOARCH, GUIBinary: guiName,
-		CandidateOnly: false,
+		GoOS: runtime.GOOS, GoArch: runtime.GOARCH,
+		Files: []File{
+			{Path: cliName, SHA256: hashBytes(newFiles[cliName]), Executable: true},
+			{Path: "models.json", SHA256: hashBytes(models)}, {Path: "LICENSE", SHA256: hashBytes(license)},
+		},
 	}
-	build.BinarySHA256 = hashBytes(newFiles[cliName])
-	build.GUIBinarySHA256 = hashBytes(newGUI)
-	build.BundledSHA256 = map[string]string{
-		toolName("agent-tools"): hashBytes(newFiles[toolName("agent-tools")]),
-		toolName("memory"):      hashBytes(newFiles[toolName("memory")]),
-	}
-	build.ModelCatalogSHA256 = hashBytes(models)
 	buildData, _ := json.Marshal(build)
-	newFiles["BUILD.json"] = append(buildData, '\n')
-	var sums strings.Builder
-	for _, name := range []string{cliName, guiName, toolName("agent-tools"), toolName("memory")} {
-		sums.WriteString(hashBytes(newFiles[name]) + "  " + name + "\n")
-	}
-	newFiles["SHA256SUMS"] = []byte(sums.String())
+	newFiles[ManifestName] = append(buildData, '\n')
 	archive := makeBundleArchive(t, newFiles)
 	stageDir := filepath.Join(cacheRoot, "amux", "updates", build.Tag)
 	if err := os.MkdirAll(stageDir, 0o700); err != nil {
@@ -130,20 +116,26 @@ func TestStagedFlatUpdateRunsHelperAndRestartsDesktop(t *testing.T) {
 	if got, err := os.ReadFile(marker); err != nil || string(got) != "--smoke candidate" {
 		t.Fatalf("restarted desktop marker = %q, err=%v", got, err)
 	}
-	if err := verifyInstalled(installDir, build, cliName, guiName); err != nil {
+	if err := verifyInstalled(installDir, build, cliName); err != nil {
 		t.Fatalf("updated bundle failed verification: %v", err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("file dropped from the manifest was left installed: %v", err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatalf("file the manifest never listed was removed: %v", err)
 	}
 }
 
 func TestRestartLaunchSupportsNoDesktopArguments(t *testing.T) {
-	_, _, guiName, _, err := target()
+	_, cliName, _, err := target()
 	if err != nil {
 		t.Skip(err)
 	}
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "restarted")
 	t.Setenv("AMUX_RESTART_MARKER", marker)
-	desktop := writeExecutable(t, dir, guiName, "#!/bin/sh\n: > \"$AMUX_RESTART_MARKER\"\n")
+	desktop := writeExecutable(t, dir, cliName, "#!/bin/sh\n: > \"$AMUX_RESTART_MARKER\"\n")
 	if err := RelaunchDesktop(desktop, []string{}); err != nil {
 		t.Fatal(err)
 	}
@@ -175,13 +167,6 @@ func targetTriple() string {
 	default:
 		return "x86_64-pc-windows-msvc"
 	}
-}
-
-func toolName(name string) string {
-	if runtime.GOOS == "windows" {
-		return name + ".exe"
-	}
-	return name
 }
 
 func writeExecutable(t *testing.T, dir, name, content string) string {
@@ -223,7 +208,7 @@ func makeBundleArchive(t *testing.T, files map[string][]byte) []byte {
 	archive := tar.NewWriter(compressor)
 	for name, content := range files {
 		mode := int64(0o600)
-		if strings.HasPrefix(name, "amux") || strings.HasPrefix(name, "agent-tools") || name == "memory" {
+		if strings.HasPrefix(name, "amux") {
 			mode = 0o755
 		}
 		if err := archive.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(content)), Typeflag: tar.TypeReg}); err != nil {

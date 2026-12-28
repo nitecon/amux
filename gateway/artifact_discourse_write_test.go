@@ -15,7 +15,7 @@ import (
 
 func TestArtifactDiscourseMutationRoutesUseSharedEnvelopeAndProjectScope(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "discourse-http.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "discourse-http.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

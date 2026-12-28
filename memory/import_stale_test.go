@@ -434,3 +434,24 @@ func TestPlainMoveCopyIgnoresScrubbedStaleDescription(t *testing.T) {
 		t.Fatalf("wrong description: %s", snapshot.Raw)
 	}
 }
+
+func sameAppliedMetadata(a, b []byte) bool {
+	x, err := decodeImportJSON(a)
+	if err != nil {
+		return false
+	}
+	y, err := decodeImportJSON(b)
+	return err == nil && reflect.DeepEqual(x, y)
+}
+
+func TestImportMetadataEqualityPreservesNumbersAndRejectsTrailingData(t *testing.T) {
+	if !sameAppliedMetadata([]byte(`{"n":9007199254740993}`), []byte(`{ "n":9007199254740993 }`)) {
+		t.Fatal("same metadata did not match")
+	}
+	if sameAppliedMetadata([]byte(`{"n":9007199254740993}`), []byte(`{"n":9007199254740992}`)) {
+		t.Fatal("large numbers rounded")
+	}
+	if sameAppliedMetadata([]byte(`{"n":1} {}`), []byte(`{"n":1}`)) {
+		t.Fatal("trailing data accepted")
+	}
+}

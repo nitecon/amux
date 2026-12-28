@@ -16,7 +16,7 @@ import (
 
 func TestUpdateTaskMetadataUsesGuardedAPI(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "edit.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "edit.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestUpdateTaskDoesNotRetryFailedSave(t *testing.T) {
 	client, _ := New(host.URL, "secret", nil)
 	title := "Draft"
 	_, err := client.UpdateTask(context.Background(), "demo", "id", storage.TaskMetadataUpdate{Title: &title})
-	if err == nil || requests.Load() != 1 || err.Error() != "gateway request failed (HTTP 502)" {
+	if err == nil || requests.Load() != 1 || err.Error() != "gateway request failed (HTTP 502) PATCH /v1/projects/demo/tasks/id" {
 		t.Fatalf("failed write retried/leaked: %d %v", requests.Load(), err)
 	}
 }

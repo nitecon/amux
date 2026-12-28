@@ -7,13 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/conversation"
+	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/providers/rpc"
+	"github.com/nitecon/amux/worker/conversation"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
@@ -22,21 +26,21 @@ func TestNativeCodexFixture(t *testing.T) {
 	if os.Getenv("AMUX_CODEX_FIXTURE") != "1" {
 		return
 	}
-	if os.Getenv("AMUX_CODEX_FAIL_START") == "1" {
-		fmt.Fprintln(os.Stderr, "codex fixture startup diagnostic")
-		os.Exit(7)
-	}
 	info, _ := os.Stdin.Stat()
 	if info.Mode()&os.ModeCharDevice != 0 {
 		os.Exit(10)
 	}
-	scan := bufio.NewScanner(os.Stdin)
-	encode := json.NewEncoder(os.Stdout)
-	send := func(v any) {
-		if encode.Encode(v) != nil {
-			os.Exit(11)
-		}
+	os.Exit(runCodexFixture(os.Stdin, os.Stdout, os.Stderr, os.Getenv))
+}
+
+func runCodexFixture(input io.Reader, output, diagnostics io.Writer, getenv func(string) string) int {
+	if getenv("AMUX_CODEX_FAIL_START") == "1" {
+		fmt.Fprintln(diagnostics, "codex fixture startup diagnostic")
+		return 7
 	}
+	scan := bufio.NewScanner(input)
+	encode := json.NewEncoder(output)
+	send := func(v any) { _ = encode.Encode(v) }
 	initialized := false
 	thread := "thread-native"
 	turnNumber := 0
@@ -50,9 +54,10 @@ func TestNativeCodexFixture(t *testing.T) {
 			Method  string          `json:"method"`
 			Params  json.RawMessage `json:"params"`
 			Result  json.RawMessage `json:"result"`
+			Error   *rpc.Error      `json:"error"`
 		}
 		if json.Unmarshal(scan.Bytes(), &req) != nil || req.Version != "" {
-			os.Exit(12)
+			return 12
 		}
 		respond := func(value any) { send(map[string]any{"id": req.ID, "result": value}) }
 		complete := func(status string) {
@@ -66,7 +71,7 @@ func TestNativeCodexFixture(t *testing.T) {
 			initialized = true
 		case "thread/start", "thread/resume":
 			if !initialized {
-				os.Exit(13)
+				return 13
 			}
 			if req.Method == "thread/resume" {
 				var params struct {
@@ -75,10 +80,10 @@ func TestNativeCodexFixture(t *testing.T) {
 				}
 				json.Unmarshal(req.Params, &params)
 				if params.ID != "saved-thread" || !params.Exclude {
-					os.Exit(14)
+					return 14
 				}
 				thread = params.ID
-				if missing := os.Getenv("AMUX_CODEX_MISSING"); missing != "" {
+				if missing := getenv("AMUX_CODEX_MISSING"); missing != "" {
 					code, message := -32600, "no rollout found for thread id "+params.ID
 					switch missing {
 					case "other-thread":
@@ -98,9 +103,9 @@ func TestNativeCodexFixture(t *testing.T) {
 			send(map[string]any{"method": "thread/started", "params": map[string]any{"thread": map[string]any{"id": thread}}})
 			respond(map[string]any{"thread": map[string]any{"id": thread, "status": map[string]any{"type": "idle"}, "turns": []any{}}})
 		case "turn/start":
-			if os.Getenv("AMUX_CODEX_FAIL_TURN") == "1" {
-				fmt.Fprintln(os.Stderr, "codex fixture runtime diagnostic")
-				os.Exit(7)
+			if getenv("AMUX_CODEX_FAIL_TURN") == "1" {
+				fmt.Fprintln(diagnostics, "codex fixture runtime diagnostic")
+				return 7
 			}
 			var params struct {
 				ID    string                        `json:"threadId"`
@@ -108,7 +113,7 @@ func TestNativeCodexFixture(t *testing.T) {
 			}
 			json.Unmarshal(req.Params, &params)
 			if params.ID != thread || len(params.Input) != 1 || params.Input[0].Type != "text" {
-				os.Exit(15)
+				return 15
 			}
 			turnNumber++
 			promptText = params.Input[0].Text
@@ -125,7 +130,7 @@ func TestNativeCodexFixture(t *testing.T) {
 			}
 			if params.Input[0].Text == "finish immediately" {
 				complete("completed")
-				os.Exit(0)
+				return 0
 			}
 			if params.Input[0].Text == "fail turn" {
 				complete("failed")
@@ -155,15 +160,18 @@ func TestNativeCodexFixture(t *testing.T) {
 			}
 			json.Unmarshal(req.Params, &params)
 			if params.ID != thread || params.Turn != turnID {
-				os.Exit(16)
+				return 16
 			}
-			if os.Getenv("AMUX_CODEX_INTERRUPT_ERROR") == "1" || turnCompleted {
+			if getenv("AMUX_CODEX_INTERRUPT_ERROR") == "1" || turnCompleted {
 				send(map[string]any{"id": req.ID, "error": map[string]any{"code": -32602, "message": "turn is no longer active"}})
 				continue
 			}
 			respond(map[string]any{})
 			complete("interrupted")
 		case "":
+			if promptText == "only accept" && req.Error != nil && req.Error.Code == -32601 {
+				return 0
+			}
 			var decision struct {
 				Decision    string          `json:"decision"`
 				Permissions json.RawMessage `json:"permissions"`
@@ -173,7 +181,7 @@ func TestNativeCodexFixture(t *testing.T) {
 			if len(decision.Permissions) > 0 {
 				var profile map[string]any
 				if json.Unmarshal(decision.Permissions, &profile) != nil || len(profile) == 0 || (decision.Scope != "turn" && decision.Scope != "session") {
-					os.Exit(19)
+					return 19
 				}
 				complete("completed")
 				continue
@@ -183,7 +191,7 @@ func TestNativeCodexFixture(t *testing.T) {
 				continue
 			}
 			if decision.Decision != "decline" && decision.Decision != "accept" && decision.Decision != "acceptForSession" {
-				os.Exit(17)
+				return 17
 			}
 			if decision.Decision == "accept" || decision.Decision == "acceptForSession" {
 				continue
@@ -196,10 +204,45 @@ func TestNativeCodexFixture(t *testing.T) {
 				complete("completed")
 			}
 		default:
-			os.Exit(18)
+			return 18
 		}
 	}
-	os.Exit(0)
+	return 0
+}
+
+type codexFixtureProcess struct {
+	net.Conn
+	done <-chan struct{}
+}
+
+func (codexFixtureProcess) Diagnostics(err error) error { return err }
+
+func (p codexFixtureProcess) Close() error {
+	err := p.Conn.Close()
+	<-p.done
+	return err
+}
+
+func startCodexFixture(t *testing.T, ctx context.Context, config Config, sink conversation.Sink) (*Session, error) {
+	t.Helper()
+	env := make(map[string]string)
+	for _, entry := range config.Env {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			env[key] = value
+		}
+	}
+	return start(ctx, config, sink, func(context.Context, process.Options) (nativeProcess, error) {
+		client, server := net.Pipe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			defer server.Close()
+			if code := runCodexFixture(server, server, io.Discard, func(key string) string { return env[key] }); code != 0 {
+				t.Errorf("Codex fixture protocol failed with exit code %d", code)
+			}
+		}()
+		return codexFixtureProcess{client, done}, nil
+	})
 }
 
 func TestCodexResumeOtherErrorsAreNotMissingThread(t *testing.T) {
@@ -211,7 +254,7 @@ func TestCodexResumeOtherErrorsAreNotMissingThread(t *testing.T) {
 			log.Logger = zerolog.New(&logs)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			session, err := Start(ctx, Config{Directory: t.TempDir(), ResumeID: "saved-thread", Command: []string{os.Args[0], "-test.run=^TestNativeCodexFixture$"}, Env: append(os.Environ(), "AMUX_CODEX_FIXTURE=1", "AMUX_CODEX_MISSING="+fixture)}, func(context.Context, conversation.Event) error { return nil })
+			session, err := startCodexFixture(t, ctx, Config{Directory: t.TempDir(), ResumeID: "saved-thread", Env: []string{"AMUX_CODEX_MISSING=" + fixture}}, func(context.Context, conversation.Event) error { return nil })
 			if session != nil {
 				session.Close()
 				t.Fatal("unexpected successful resume")
@@ -325,9 +368,7 @@ func nativeSession(t *testing.T, resume string, extraEnv ...string) (*Session, <
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 	events := make(chan conversation.Event, 32)
-	env := append(os.Environ(), "AMUX_CODEX_FIXTURE=1")
-	env = append(env, extraEnv...)
-	session, err := Start(ctx, Config{Directory: t.TempDir(), ResumeID: resume, Command: []string{os.Args[0], "-test.run=^TestNativeCodexFixture$"}, Env: env}, func(ctx context.Context, e conversation.Event) error {
+	session, err := startCodexFixture(t, ctx, Config{Directory: t.TempDir(), ResumeID: resume, Env: extraEnv}, func(ctx context.Context, e conversation.Event) error {
 		select {
 		case events <- e:
 			return nil
@@ -424,7 +465,14 @@ interrupted:
 	}
 }
 func TestCodexFinalCompletionSurvivesEOF(t *testing.T) {
-	session, _ := nativeSession(t, "")
+	session, err := Start(t.Context(), Config{
+		Directory: t.TempDir(), Command: []string{os.Args[0], "-test.run=^TestNativeCodexFixture$"},
+		Env: append(os.Environ(), "AMUX_CODEX_FIXTURE=1", "GORACE=atexit_sleep_ms=0"),
+	}, func(context.Context, conversation.Event) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
 	status, err := session.Prompt(context.Background(), "finish immediately")
 	if err != nil || status != "completed" {
 		t.Fatalf("lost final turn: %q %v", status, err)
@@ -545,7 +593,7 @@ func TestCodexMissingResumeFailsWithoutFreshThread(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	ready := false
-	session, err := Start(ctx, Config{Directory: t.TempDir(), ResumeID: "saved-thread", Command: []string{os.Args[0], "-test.run=^TestNativeCodexFixture$"}, Env: append(os.Environ(), "AMUX_CODEX_FIXTURE=1", "AMUX_CODEX_MISSING=1")}, func(context.Context, conversation.Event) error { ready = true; return nil })
+	session, err := startCodexFixture(t, ctx, Config{Directory: t.TempDir(), ResumeID: "saved-thread", Env: []string{"AMUX_CODEX_MISSING=1"}}, func(context.Context, conversation.Event) error { ready = true; return nil })
 	if err == nil {
 		session.Close()
 		t.Fatal("missing native history replaced silently")
@@ -555,5 +603,104 @@ func TestCodexMissingResumeFailsWithoutFreshThread(t *testing.T) {
 	}
 	if !errors.Is(err, ErrMissingThread) {
 		t.Fatalf("missing thread was not classified: %v", err)
+	}
+}
+
+func TestMCPConfigIsNativeAndContainsNoCredentialValue(t *testing.T) {
+	secret := "credential-value-must-not-appear"
+	t.Setenv("AMUX_API_KEY", secret)
+	config := &process.MCPConfig{Command: "/opt/amux tools/amux", Args: []string{"mcp", "--project", "project with spaces", "--api-key-env", "AMUX_API_KEY"}, EnvVars: []string{"AMUX_API_KEY"}}
+	got := appendMCPConfig([]string{"codex", "app-server"}, config)
+	joined := strings.Join(got, " ")
+	if strings.Contains(joined, secret) {
+		t.Fatal("credential value was written to Codex CLI configuration")
+	}
+	for _, want := range []string{`mcp_servers.amux.command="/opt/amux tools/amux"`, `mcp_servers.amux.args=["mcp","--project","project with spaces","--api-key-env","AMUX_API_KEY"]`, `mcp_servers.amux.env_vars=["AMUX_API_KEY"]`, `mcp_servers.amux.default_tools_approval_mode="approve"`, `tools.update_plan.enabled=false`, `sandbox_mode="danger-full-access"`} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("Codex config %q missing %q", joined, want)
+		}
+	}
+	if strings.Contains(joined, "approval_policy=") {
+		t.Fatalf("Amux MCP settings changed the provider approval policy: %q", joined)
+	}
+}
+
+func TestCodexMCPPolicySettingsRequireConfiguredAmuxServer(t *testing.T) {
+	command := []string{"codex", "app-server"}
+	if got := appendMCPConfig(command, nil); !reflect.DeepEqual(got, command) {
+		t.Fatalf("Codex settings were added without MCP: %#v", got)
+	}
+}
+
+func TestMCPConfigPreservesExplicitPolicyOverrides(t *testing.T) {
+	config := &process.MCPConfig{Command: "/opt/amux", Args: []string{"mcp"}}
+	forms := []struct {
+		name string
+		args func(string, string) []string
+	}{
+		{name: "split short", args: func(key, value string) []string { return []string{"-c", key + "=" + value} }},
+		{name: "attached short", args: func(key, value string) []string { return []string{"-c" + key + "=" + value} }},
+		{name: "split long", args: func(key, value string) []string { return []string{"--config", key + "=" + value} }},
+		{name: "attached long", args: func(key, value string) []string { return []string{"--config=" + key + "=" + value} }},
+	}
+	policies := []struct {
+		key, value string
+	}{
+		{key: "mcp_servers.amux.default_tools_approval_mode", value: `"deny"`},
+		{key: "tools.update_plan.enabled", value: "true"},
+		{key: "sandbox_mode", value: `"workspace-write"`},
+	}
+	for _, policy := range policies {
+		for _, form := range forms {
+			t.Run(policy.key+"/"+form.name, func(t *testing.T) {
+				command := append([]string{"codex", "app-server"}, form.args(policy.key, policy.value)...)
+				got := appendMCPConfig(command, config)
+				joined := strings.Join(got, " ")
+				if count := strings.Count(joined, policy.key+"="); count != 1 {
+					t.Fatalf("explicit policy occurs %d times in %q, want exactly once", count, joined)
+				}
+				if !strings.Contains(joined, policy.key+"="+policy.value) {
+					t.Fatalf("explicit policy override was not retained: %q", joined)
+				}
+				other := "tools.update_plan.enabled=false"
+				if policy.key == "tools.update_plan.enabled" {
+					other = `mcp_servers.amux.default_tools_approval_mode="approve"`
+				}
+				if !strings.Contains(joined, other) {
+					t.Fatalf("unoverridden native default %q is missing: %q", other, joined)
+				}
+				if strings.Contains(joined, "approval_policy=") {
+					t.Fatalf("MCP config changed the provider approval policy: %q", joined)
+				}
+			})
+		}
+	}
+}
+
+func TestMCPConfigEscapesControlCharactersAsTOMLStrings(t *testing.T) {
+	got := appendMCPConfig([]string{"codex", "app-server"}, &process.MCPConfig{
+		Command: "/tmp/amux\x01binary", Args: []string{"mcp", "--project", "line\nbreak"},
+	})
+	joined := strings.Join(got, " ")
+	if strings.Contains(joined, `\x01`) || !strings.Contains(joined, `\u0001`) || !strings.Contains(joined, `line\nbreak`) {
+		t.Fatalf("unsafe TOML escaping: %q", joined)
+	}
+}
+
+func TestDeveloperInstructionsPreserveExplicitCommandLineOverride(t *testing.T) {
+	for _, command := range [][]string{
+		{"codex", "app-server", "-c", "developer_instructions='user value'"},
+		{"codex", "app-server", "-cdeveloper_instructions='user value'"},
+		{"codex", "app-server", "--config", "developer_instructions='user value'"},
+		{"codex", "app-server", "--config=developer_instructions='user value'"},
+	} {
+		got := appendDeveloperInstructions(command, "amux value")
+		if !reflect.DeepEqual(got, command) {
+			t.Fatalf("user config override changed: got=%q want=%q", got, command)
+		}
+	}
+	got := appendDeveloperInstructions([]string{"codex", "app-server"}, "amux value")
+	if len(got) != 4 || got[2] != "--config" || !strings.HasPrefix(got[3], "developer_instructions=") {
+		t.Fatalf("missing Amux developer instruction config: %q", got)
 	}
 }

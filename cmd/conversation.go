@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 
-	"github.com/nitecon/amux/amuxruntime"
-	"github.com/nitecon/amux/config"
 	"github.com/urfave/cli/v3"
 )
 
@@ -19,14 +17,11 @@ func conversationCommand() *cli.Command {
 			if err := noArguments(cmd); err != nil {
 				return err
 			}
-			path, err := config.DefaultClientPath()
+			client, err := loadCommandGateway()
 			if err != nil {
 				return err
 			}
-			if err := config.LoadClient(path); err != nil {
-				return err
-			}
-			return amuxruntime.ExportConversation(ctx, cmd.String("project"), cmd.String("id"), cmd.Writer)
+			return client.ExportConversation(ctx, cmd.String("project"), cmd.String("id"), cmd.Writer)
 		},
 	}}}
 }

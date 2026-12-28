@@ -62,13 +62,13 @@ func writeCheckoutIntent(lease *os.File, intent checkoutIntent) error {
 	return storage.WriteLockedFile(lease, data)
 }
 
-func finishCheckoutIntent(ctx context.Context, directory, path string, lease *os.File, intent checkoutIntent) error {
-	locked, err := checkoutIntentLock(ctx, path, intent)
+func (w *Worktrees) finishCheckoutIntent(ctx context.Context, directory, path string, lease *os.File, intent checkoutIntent) error {
+	locked, err := w.checkoutIntentLock(ctx, path, intent)
 	if err != nil {
 		return err
 	}
 	if locked {
-		if _, err := gitValue(ctx, directory, "worktree", "unlock", path); err != nil {
+		if _, err := w.gitValue(ctx, directory, "worktree", "unlock", path); err != nil {
 			return fmt.Errorf("unlock created task worktree: %w", err)
 		}
 	}
@@ -78,8 +78,8 @@ func finishCheckoutIntent(ctx context.Context, directory, path string, lease *os
 	return nil
 }
 
-func checkoutIntentBinding(ctx context.Context, directory, path, branch string) (checkoutIntent, error) {
-	repository, err := commonGitDirectory(ctx, directory)
+func (w *Worktrees) checkoutIntentBinding(ctx context.Context, directory, path, branch string) (checkoutIntent, error) {
+	repository, err := w.commonGitDirectory(ctx, directory)
 	if err != nil {
 		return checkoutIntent{}, err
 	}
@@ -96,12 +96,12 @@ func (intent checkoutIntent) matches(binding checkoutIntent) bool {
 
 // checkoutIntentLock checks Git's own creation-time lock. An independently
 // created worktree cannot be adopted based on a stale reservation alone.
-func checkoutIntentLock(ctx context.Context, path string, intent checkoutIntent) (bool, error) {
+func (w *Worktrees) checkoutIntentLock(ctx context.Context, path string, intent checkoutIntent) (bool, error) {
 	actual, err := projectid.CanonicalDirectory(path)
 	if err != nil || actual != intent.Path {
 		return false, errors.New("checkout creation intent does not match the actual path")
 	}
-	gitDir, err := gitValue(ctx, path, "rev-parse", "--absolute-git-dir")
+	gitDir, err := w.gitValue(ctx, path, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return false, err
 	}

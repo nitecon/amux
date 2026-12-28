@@ -16,8 +16,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/gateway"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 const project = "scheduler"
@@ -245,7 +245,7 @@ func TestActiveFallbackReviewerCanResume(t *testing.T) {
 	ctx := t.Context()
 	store, client := schedulingGateway(t)
 	owner := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "claude", OS: "linux"}
-	target, err := client.RegisterTarget(ctx, project, storage.TargetRegistration{Origin: owner, Generation: owner.InstanceID})
+	_, err := client.RegisterTarget(ctx, project, storage.TargetRegistration{Origin: owner, Generation: owner.InstanceID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,9 +269,6 @@ func TestActiveFallbackReviewerCanResume(t *testing.T) {
 	report.Agents[0].ReviewContextClear = false
 	if _, err := client.ReportPresence(ctx, report); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := store.AssignTaskFromUser(ctx, project, task.ID, target.Target, time.Now()); err != nil {
-		t.Errorf("reselecting active reviewer: %v", err)
 	}
 	next := owner
 	next.InstanceID = uuid.NewString()

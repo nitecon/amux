@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/auth"
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func migrateTaskHandoff(ctx context.Context, tx *sql.Tx) error {
@@ -159,15 +159,21 @@ func (s *Store) SetTaskCheckoutBlock(ctx context.Context, project, id string, ac
 // and timed recovery. Requeue without a candidate retains the same transcript
 // and queued prompts but fences its former execution immediately.
 func commitTaskOwnerTransfer(ctx context.Context, tx *sql.Tx, task *Task, target *RegisteredTargetIdentity, now int64) error {
-	var ownerID, owner any
-	routing := TaskRouting{Mode: "auto"}
+	routing := sessionTaskRouting{Mode: "auto"}
 	if target != nil {
-		encoded, err := json.Marshal(target.Origin)
+		routing = sessionTaskRouting{Mode: "session", Target: target}
+	}
+	return commitTaskTransfer(ctx, tx, task, target, routing, now)
+}
+
+func commitTaskTransfer(ctx context.Context, tx *sql.Tx, task *Task, execution *RegisteredTargetIdentity, routing any, now int64) error {
+	var ownerID, owner any
+	if execution != nil {
+		encoded, err := json.Marshal(execution.Origin)
 		if err != nil {
 			return err
 		}
-		ownerID, owner = target.Origin.SessionID, string(encoded)
-		routing = TaskRouting{Mode: "session", Target: target}
+		ownerID, owner = execution.Origin.SessionID, string(encoded)
 	}
 	routingJSON, err := json.Marshal(routing)
 	if err != nil {
@@ -178,7 +184,7 @@ func commitTaskOwnerTransfer(ctx context.Context, tx *sql.Tx, task *Task, target
 		ownerID, owner, string(routingJSON), now, task.ID, task.ProjectIdent); err != nil {
 		return err
 	}
-	if target == nil {
+	if execution == nil {
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO thread_revoked(conversation_id,revoked_at)
  SELECT id,? FROM amux_threads WHERE task_id=?`, now, task.ID); err != nil {
 			return err
@@ -187,7 +193,7 @@ func commitTaskOwnerTransfer(ctx context.Context, tx *sql.Tx, task *Task, target
 			return err
 		}
 	} else {
-		identity, err := readRegisteredAgentForSession(ctx, tx, task.ProjectIdent, target.Origin)
+		identity, err := readRegisteredAgentForSession(ctx, tx, task.ProjectIdent, execution.Origin)
 		if err != nil {
 			return err
 		}
@@ -200,7 +206,7 @@ func commitTaskOwnerTransfer(ctx context.Context, tx *sql.Tx, task *Task, target
 				return err
 			}
 		}
-		if _, err := openOwnedThread(ctx, tx, task.ProjectIdent, task.ID, task.ID, target.Origin, principal); err != nil {
+		if _, err := openOwnedThread(ctx, tx, task.ProjectIdent, task.ID, task.ID, execution.Origin, principal); err != nil {
 			return err
 		}
 	}
@@ -222,7 +228,8 @@ func recoveryTarget(ctx context.Context, tx *sql.Tx, task *Task, owner agent.Ori
 	}
 	for _, entry := range directory.Targets {
 		origin := entry.Target.Origin
-		if origin.SessionID == owner.SessionID || (prior != nil && (entry.Agent == nil || entry.Agent.ID == prior.ID)) || !taskplatform.Matches(task.Labels, origin.OS) {
+		if origin.SessionID == owner.SessionID || (prior != nil && (entry.Agent == nil || entry.Agent.ID == prior.ID)) || !platform.Matches(task.Labels, origin.OS) ||
+			(entry.Agent != nil && entry.Agent.Chat) {
 			continue
 		}
 		for _, candidate := range live {
@@ -262,7 +269,7 @@ func (candidate AgentPresence) AvailableForHandoff(task *Task, origin agent.Orig
 		!candidate.Busy && !candidate.Draft && candidate.AutoAssign && (task.Goal == nil || sameOptionalString(candidate.Goal, task.Goal))
 }
 
-func recordTaskHandoff(ctx context.Context, tx *sql.Tx, result *Task, operation string, previous agent.Origin, target *RegisteredTargetIdentity, proof *TaskHandoffProof, now int64) error {
+func recordTaskHandoff(ctx context.Context, tx *sql.Tx, result *Task, operation string, previous agent.Origin, target any, proof *TaskHandoffProof, now int64) error {
 	old, err := json.Marshal(previous)
 	if err != nil {
 		return err
@@ -291,7 +298,7 @@ func recordTaskHandoff(ctx context.Context, tx *sql.Tx, result *Task, operation 
 	return err
 }
 
-func taskHandoffResult(ctx context.Context, q queryer, project, taskID string, proof TaskHandoffProof, actor agent.Origin, target RegisteredTargetIdentity) (*Task, error) {
+func taskHandoffResult(ctx context.Context, q queryer, project, taskID string, proof TaskHandoffProof, actor agent.Origin, target TaskMachineTarget) (*Task, error) {
 	var previous, next, snapshot, storedProof string
 	err := q.QueryRowContext(ctx, `SELECT h.previous_json,h.target_json,h.result_json,h.proof_json FROM task_handoffs h
  JOIN tasks t ON t.id=h.task_id WHERE t.project_ident=? AND h.task_id=? AND h.operation_id=?`, project, taskID, proof.OperationID).Scan(&previous, &next, &snapshot, &storedProof)
@@ -302,7 +309,7 @@ func taskHandoffResult(ctx context.Context, q queryer, project, taskID string, p
 		return nil, err
 	}
 	var recordedActor agent.Origin
-	var recordedTarget RegisteredTargetIdentity
+	var recordedTarget TaskMachineTarget
 	var recordedProof TaskHandoffProof
 	if json.Unmarshal([]byte(previous), &recordedActor) != nil || json.Unmarshal([]byte(next), &recordedTarget) != nil ||
 		json.Unmarshal([]byte(storedProof), &recordedProof) != nil || actor != recordedActor || target != recordedTarget || proof != recordedProof {

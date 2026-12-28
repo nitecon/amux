@@ -5,10 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 var ErrTaskCheckoutPrerequisite = errors.New("waiting for task checkout prerequisite")
@@ -181,10 +182,11 @@ func (s *Store) BindTaskCheckout(ctx context.Context, project, id string, b Task
 	return &b, nil
 }
 
-func legacyTaskSubmission(ctx context.Context, q queryer, id string) (string, error) {
+// completedTaskCommit returns the commit an agent recorded for a task's work.
+func completedTaskCommit(ctx context.Context, q queryer, id string) (string, error) {
 	var line string
 	err := q.QueryRowContext(ctx, `SELECT content FROM task_comments WHERE task_id=? AND author_type='agent'
- AND content LIKE 'Work submitted: %' ORDER BY created_at DESC,rowid DESC LIMIT 1`, id).Scan(&line)
+ AND (content LIKE 'Work completed: %' OR content LIKE 'Work submitted: %') ORDER BY created_at DESC,rowid DESC LIMIT 1`, id).Scan(&line)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -192,23 +194,16 @@ func legacyTaskSubmission(ctx context.Context, q queryer, id string) (string, er
 		return "", err
 	}
 	line, _, _ = strings.Cut(line, "\n")
-	commit := strings.TrimSpace(strings.TrimPrefix(line, "Work submitted: "))
+	_, commit, _ := strings.Cut(line, ": ")
+	commit = strings.TrimSpace(commit)
 	if !gitCommitSHA.MatchString(commit) {
-		return "", fmt.Errorf("%w: task %s has a legacy submission without a full commit ID", ErrTaskCheckoutEvidence, id)
+		return "", fmt.Errorf("%w: task %s has a completion comment without a full commit ID", ErrTaskCheckoutEvidence, id)
 	}
 	return commit, nil
 }
 
 func resolveTaskCheckout(ctx context.Context, q *sql.Tx, task *Task, b *TaskCheckoutBinding) error {
 	b.BaseBranch, b.RequiredCommit, b.IntegrationTarget = b.DefaultBranch, "", b.DefaultBranch
-	if task.CheckoutCommit != "" && task.IntegrationEvaluation {
-		b.BaseBranch, b.RequiredCommit = task.CheckoutBaseBranch, task.CheckoutCommit
-		b.IntegrationTarget = task.CheckoutBaseBranch
-		return nil
-	}
-	if task.Submission != nil {
-		b.IntegrationTarget = task.Submission.Target
-	}
 	if task.Parent == nil || task.Parent.ProjectIdent != task.ProjectIdent {
 		if task.CheckoutCommit != "" {
 			b.BaseBranch, b.RequiredCommit = task.CheckoutBaseBranch, task.CheckoutCommit
@@ -227,13 +222,9 @@ func resolveTaskCheckout(ctx context.Context, q *sql.Tx, task *Task, b *TaskChec
 		return fmt.Errorf("%w: parent checkout repository differs", ErrTaskConflict)
 	}
 	review := hasLabel(task.Labels, "task-review")
-	var commit string
-	if task.CheckoutCommit != "" {
-		commit = task.CheckoutCommit
-	} else if parent.Submission != nil {
-		commit = parent.Submission.Commit
-	} else if review || parent.Status == "done" {
-		commit, err = legacyTaskSubmission(ctx, q, parent.ID)
+	commit := task.CheckoutCommit
+	if commit == "" && (review || parent.Status == "done") {
+		commit, err = completedTaskCommit(ctx, q, parent.ID)
 		if err != nil {
 			return err
 		}
@@ -242,49 +233,32 @@ func resolveTaskCheckout(ctx context.Context, q *sql.Tx, task *Task, b *TaskChec
 	case review:
 		if commit == "" {
 			if parent.Status == "done" || parent.Status == "cancelled" {
-				return fmt.Errorf("%w: parent task %s has no submitted commit", errMissingReviewSubmission, parent.ID)
+				return fmt.Errorf("%w: parent task %s has no completed commit", errMissingReviewSubmission, parent.ID)
 			}
-			return fmt.Errorf("%w: parent task %s has no submitted commit", ErrTaskCheckoutPrerequisite, parent.ID)
+			return fmt.Errorf("%w: parent task %s has no completed commit", ErrTaskCheckoutPrerequisite, parent.ID)
 		}
 		b.RequiredCommit = commit
-		if parent.Submission != nil {
-			b.IntegrationTarget = parent.Submission.Target
-		} else if parentBinding != nil && parentBinding.IntegrationTarget != "" {
+		if parentBinding != nil && parentBinding.IntegrationTarget != "" {
 			b.IntegrationTarget = parentBinding.IntegrationTarget
-		}
-		b.IntegrationTarget, err = survivingTaskCheckoutTarget(ctx, q, parent, b.IntegrationTarget)
-		if err != nil {
-			return err
 		}
 		if parent.Status == "done" {
 			b.BaseBranch = b.IntegrationTarget
 		} else if task.CheckoutBaseBranch != "" {
 			b.BaseBranch = task.CheckoutBaseBranch
-		} else if parent.Submission != nil {
-			b.BaseBranch = parent.Submission.Branch
 		} else if parentBinding != nil && parentBinding.Published {
 			b.BaseBranch = parentBinding.Branch
-		} else if !b.LargeRepository && parent.Status != "done" {
+		} else if !b.LargeRepository {
 			b.BaseBranch = b.Prefix + parent.ID
 		}
 	case parent.Status == "done":
-		if parent.Submission == nil && commit == "" && parent.TaskType == "software" {
-			return fmt.Errorf("%w: completed software parent task %s has no verifiable published submission", ErrTaskCheckoutEvidence, parent.ID)
+		if commit == "" && parent.TaskType == "software" {
+			return fmt.Errorf("%w: completed software parent task %s has no recorded commit", ErrTaskCheckoutEvidence, parent.ID)
 		}
 		b.RequiredCommit = commit
-		if parent.MergedCommit != "" {
-			b.RequiredCommit = parent.MergedCommit
-		}
-		if parent.Submission != nil {
-			b.BaseBranch = parent.Submission.Target
-		} else if parentBinding != nil && parentBinding.IntegrationTarget != "" {
+		if parentBinding != nil && parentBinding.IntegrationTarget != "" {
 			b.BaseBranch = parentBinding.IntegrationTarget
 		}
-		b.BaseBranch, err = survivingTaskCheckoutTarget(ctx, q, parent, b.BaseBranch)
-		if err != nil {
-			return err
-		}
-		if task.Submission == nil && !b.LargeRepository {
+		if !b.LargeRepository {
 			b.IntegrationTarget = b.BaseBranch
 		}
 	case b.LargeRepository:
@@ -293,39 +267,18 @@ func resolveTaskCheckout(ctx context.Context, q *sql.Tx, task *Task, b *TaskChec
 		return fmt.Errorf("%w: parent task %s was cancelled before the child checkout was resolved", ErrTaskCheckoutEvidence, parent.ID)
 	case parentBinding != nil && parentBinding.Published:
 		b.BaseBranch = parentBinding.Branch
-		if task.Submission == nil {
-			b.IntegrationTarget = b.BaseBranch
-		}
+		b.IntegrationTarget = b.BaseBranch
 	default:
 		return fmt.Errorf("%w: parent task %s has no published checkout branch", ErrTaskCheckoutPrerequisite, parent.ID)
 	}
 	return nil
 }
 
-func survivingTaskCheckoutTarget(ctx context.Context, q queryer, parent *Task, target string) (string, error) {
-	for parent.Parent != nil && parent.Parent.ProjectIdent == parent.ProjectIdent {
-		ancestor, err := readTask(ctx, q, parent.ProjectIdent, parent.Parent.ID)
-		if err != nil {
-			return "", err
-		}
-		if ancestor == nil {
-			break
-		}
-		parent = ancestor
-		if ancestor.Status != "done" || ancestor.Submission == nil || ancestor.Submission.Branch != target ||
-			ancestor.Submission.Target == target {
-			continue
-		}
-		target = ancestor.Submission.Target
-	}
-	return target, nil
-}
-
 func parkMissingReview(ctx context.Context, tx *sql.Tx, task *Task) error {
 	if _, err := resolveCheckoutQuestions(ctx, tx, task.ID); err != nil {
 		return err
 	}
-	reason := fmt.Sprintf("Parent task %s has no submitted commit. Provide the commit to review or close this review.", task.Parent.ID)
+	reason := fmt.Sprintf("Parent task %s has no recorded commit. Provide the commit to review or close this review.", task.Parent.ID)
 	_, err := applyTaskWorkflow(ctx, tx, task, TaskWorkflowUpdate{Status: "user_review", ReviewAction: &reason}, task.OwnerOrigin, false)
 	return err
 }
@@ -357,3 +310,8 @@ func parkBlockedReview(ctx context.Context, tx *sql.Tx, task *Task) (bool, error
 	}
 	return false, err
 }
+
+// completedWorkComment starts the agent comment that complete_work records.
+const completedWorkComment = "Work completed: "
+
+var gitCommitSHA = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)

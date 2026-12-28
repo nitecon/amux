@@ -272,10 +272,15 @@ func TestMemoryForgetQueryUnboundRequiresExplicitGlobalScope(t *testing.T) {
 	host := httptest.NewServer(fixture)
 	defer host.Close()
 	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AMUX_CODE_SYMBOL_TEST_KEY", "code-symbol-test-secret")
+	t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
+	t.Setenv("AMUX_DESKTOP_GUIDANCE", "")
 	if err := config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: host.URL, APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
 		t.Fatal(err)
 	}
-	session, ctx := connectCodeSymbolMCP(t, home, t.TempDir(), t.TempDir(), false)
+	session, ctx := startUnboundFixtureWithGit(t, t.TempDir(), checkoutTestGit{})
 	defer session.Close()
 	call := func(raw string) *sdk.CallToolResult {
 		t.Helper()

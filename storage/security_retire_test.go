@@ -14,56 +14,53 @@ import (
 )
 
 func TestRetireCredentialsDrainsPreviousOnlyWhenCountZeroOrExpired(t *testing.T) {
-	ctx := context.Background()
-	t.Run("drained", func(t *testing.T) {
-		s, _, oldCertificate, _, enrolled := enrollSecurityFixture(t)
-		pending, err := s.RenewCertificate(ctx, oldCertificate, RenewalRequest{RequestID: uuid.NewString(), CSRPEM: enrollmentCSR(t)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = s.ActivateCertificate(ctx, certificateFromEnrollmentResponse(t, pending)); err != nil {
-			t.Fatal(err)
-		}
-		retireAt := time.Now()
-		if _, err = s.db.Exec("UPDATE nodes SET previous_until=? WHERE id=?", retireAt.Add(time.Hour).UnixMilli(), enrolled.NodeID); err != nil {
-			t.Fatal(err)
-		}
-		if err = s.RetireCredentials(ctx, map[string]int{enrolled.Serial: 2}, retireAt); err != nil {
-			t.Fatal(err)
-		}
-		var previous string
-		if err = s.db.QueryRow("SELECT previous_serial FROM nodes WHERE id=?", enrolled.NodeID).Scan(&previous); err != nil || previous != enrolled.Serial {
-			t.Fatalf("active previous serial retired early: %q %v", previous, err)
-		}
-		if err = s.RetireCredentials(ctx, map[string]int{}, retireAt.Add(time.Minute)); err != nil {
-			t.Fatal(err)
-		}
-		assertNoPreviousSecuritySerial(t, s, enrolled.NodeID)
-		if err = s.RetireCredentials(ctx, nil, retireAt.Add(2*time.Minute)); err != nil {
-			t.Fatalf("retirement retry should be idempotent: %v", err)
-		}
-		if _, err = s.AuthorizeCertificate(ctx, oldCertificate); err == nil {
-			t.Fatal("drained previous certificate remained authorized")
-		}
-	})
-	t.Run("deadline", func(t *testing.T) {
-		s, _, oldCertificate, _, enrolled := enrollSecurityFixture(t)
-		pending, err := s.RenewCertificate(ctx, oldCertificate, RenewalRequest{RequestID: uuid.NewString(), CSRPEM: enrollmentCSR(t)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = s.ActivateCertificate(ctx, certificateFromEnrollmentResponse(t, pending)); err != nil {
-			t.Fatal(err)
-		}
-		retireAt := time.Now()
-		if _, err = s.db.Exec("UPDATE nodes SET previous_until=? WHERE id=?", retireAt.Add(-time.Millisecond).UnixMilli(), enrolled.NodeID); err != nil {
-			t.Fatal(err)
-		}
-		if err = s.RetireCredentials(ctx, map[string]int{enrolled.Serial: 4}, retireAt); err != nil {
-			t.Fatal(err)
-		}
-		assertNoPreviousSecuritySerial(t, s, enrolled.NodeID)
-	})
+	tests := []struct {
+		name        string
+		overlap     time.Duration
+		connections int
+		drain       bool
+	}{
+		{name: "drained", overlap: time.Hour, connections: 2, drain: true},
+		{name: "deadline", overlap: -time.Millisecond, connections: 4},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			s, _, oldCertificate, _, enrolled := enrollSecurityFixture(t)
+			pending, err := s.RenewCertificate(ctx, oldCertificate, RenewalRequest{RequestID: uuid.NewString(), CSRPEM: enrollmentCSR(t)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.ActivateCertificate(ctx, certificateFromEnrollmentResponse(t, pending)); err != nil {
+				t.Fatal(err)
+			}
+			retireAt := time.Now()
+			if _, err = s.db.Exec("UPDATE nodes SET previous_until=? WHERE id=?", retireAt.Add(tt.overlap).UnixMilli(), enrolled.NodeID); err != nil {
+				t.Fatal(err)
+			}
+			if err = s.RetireCredentials(ctx, map[string]int{enrolled.Serial: tt.connections}, retireAt); err != nil {
+				t.Fatal(err)
+			}
+			if tt.drain {
+				var previous string
+				if err = s.db.QueryRow("SELECT previous_serial FROM nodes WHERE id=?", enrolled.NodeID).Scan(&previous); err != nil || previous != enrolled.Serial {
+					t.Fatalf("active previous serial\n Recv: %q, %v\n Want: %q, <nil>", previous, err, enrolled.Serial)
+				}
+				if err = s.RetireCredentials(ctx, map[string]int{}, retireAt.Add(time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertNoPreviousSecuritySerial(t, s, enrolled.NodeID)
+			if tt.drain {
+				if err = s.RetireCredentials(ctx, nil, retireAt.Add(2*time.Minute)); err != nil {
+					t.Errorf("retirement retry\n Recv: %v\n Want: <nil>", err)
+				}
+				if _, err = s.AuthorizeCertificate(ctx, oldCertificate); err == nil {
+					t.Error("drained previous certificate remained authorized")
+				}
+			}
+		})
+	}
 }
 
 func assertNoPreviousSecuritySerial(t *testing.T, s *SecurityEnrollment, nodeID string) {

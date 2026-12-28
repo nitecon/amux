@@ -12,7 +12,7 @@ import (
 
 func TestGatewayMemorySearchAndDiscoveryReadRetainedRows(t *testing.T) {
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway-memories.sqlite"))
+	s, err := openMemoryFixture(ctx, filepath.Join(t.TempDir(), "gateway-memories.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestGatewayMemorySearchAndDiscoveryReadRetainedRows(t *testing.T) {
 
 func TestGatewayMemoryFreshProfileHasEmptyReadResults(t *testing.T) {
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "fresh-gateway-memory.sqlite"))
+	s, err := openMemoryFixture(ctx, filepath.Join(t.TempDir(), "fresh-gateway-memory.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestGatewayMemoryFreshProfileHasEmptyReadResults(t *testing.T) {
 
 func TestGatewayMemoryPullPagesRevisionsAndSeparatesTombstones(t *testing.T) {
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway-memory-pull.sqlite"))
+	s, err := openMemoryFixture(ctx, filepath.Join(t.TempDir(), "gateway-memory-pull.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

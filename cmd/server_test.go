@@ -79,20 +79,6 @@ func TestServerConfigIsLoadedFromYAML(t *testing.T) {
 	}
 }
 
-func TestServerProcessHelper(t *testing.T) {
-	if os.Getenv("AMUX_GO_SERVER_TEST") != "1" {
-		return
-	}
-	for i, arg := range os.Args {
-		if arg == "--" {
-			os.Args = append([]string{"amux"}, os.Args[i+1:]...)
-			main()
-			return
-		}
-	}
-	os.Exit(2)
-}
-
 func TestServerRunsWithoutDisplayAndStopsOnSignal(t *testing.T) {
 	if os.PathSeparator == '\\' {
 		t.Skip("Windows shutdown uses service control rather than POSIX interrupt")
@@ -107,8 +93,8 @@ func TestServerRunsWithoutDisplayAndStopsOnSignal(t *testing.T) {
 	if err := config.SaveServer(path, settings); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestServerProcessHelper$", "--", "server", "--config", path)
-	cmd.Env = append(os.Environ(), "AMUX_GO_SERVER_TEST=1", "GATEWAY_API_KEY=process-test-key", "DISPLAY=", "WAYLAND_DISPLAY=", "DBUS_SESSION_BUS_ADDRESS=", "HOME="+t.TempDir())
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAmuxProcessHelper$", "--", "server", "--config", path)
+	cmd.Env = append(os.Environ(), "AMUX_GO_CLI_TEST=1", "GATEWAY_API_KEY=process-test-key", "DISPLAY=", "WAYLAND_DISPLAY=", "DBUS_SESSION_BUS_ADDRESS=", "HOME="+t.TempDir())
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

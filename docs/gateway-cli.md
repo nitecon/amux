@@ -49,8 +49,10 @@ checks.
 In a bound native MCP conversation, task tools include `task_list`, `task_get`,
 `task_create`, `task_delegate`, `task_update_delegation`, `task_set_requester`,
 `task_claim`, `task_started`, `task_comment`, `task_ask`, `task_release`,
-`task_user_review`, `task_done`, `task_finish_review`, `task_confirm_mutation`,
-and `task_set_changeset`. Tool arguments use `id` for an existing task. For
+`task_user_review`, `task_done`, `complete_work`, `task_confirm_mutation`,
+and `task_set_changeset`. A task agent can reclaim its own task, and
+`task_claim` on another queued task returns a conflict and leaves that task
+queued for a fresh task agent. Tool arguments use `id` for an existing task. For
 example, `task_create` accepts `title`, optional `parent`, `root_reason`,
 `specification`, and `notify_results`. Normal work should provide a fitting
 `parent`. A root task is allowed only for an explicit user request
@@ -60,6 +62,13 @@ omit `parent`. `task_delegate` accepts `title`,
 `target_project`, optional `parent`, `specification`, and `notify_results`.
 When called from a task conversation, delegation defaults `parent` to that
 conversation's task. Standalone MCP has a narrower task-tool set.
+
+`task_comment` accepts `id`, `body` and optional `reopen`. Any registered agent
+of the project may comment on any of its tasks; a comment on a task another
+agent is working on is delivered to that agent in its task conversation. Set
+`reopen` to `true` when the comment reports a problem the task's agent must
+fix: a done task returns to work and its original agent is started again with
+its history. `amux tasks comment` posts a user comment and has no reopen flag.
 
 Cross-project `task_delegate` creates a source tracking task and a linked target
 task. Target completion makes the tracker available for inspection; closing an
@@ -71,9 +80,13 @@ which transfers the existing task and conversation.
 
 ## Project agents and OS routing
 
-`task_agents` lists current project agents and accepts optional `os` (`linux`,
-`macos`, or `windows`). `task_reassign` previews a handoff with `id`,
-`recipient_session_id`, and optional `instructions`. Confirm with the same `id`
+`task_agents` lists every machine that runs task agents for the project, busy
+machines included, and accepts optional `os` (`linux`, `macos`, or `windows`).
+Each entry has `machine_id`, `hostname`, `os`, `providers`, `rank` (1 is
+preferred for automatic assignment), `max_task_agents`, `running_task_agents`,
+`free_task_agents` and `has_checkout`. Task and standalone conversations can
+both call it, for example to decide where OS-specific work can run. `task_reassign` previews a handoff with `id`,
+`machine_id`, `provider`, and optional `instructions`. Confirm with the same `id`
 and the returned preview in `handoff`, setting `proof.confirmed` to `true`.
 Confirmation is accepted pending completion of the current provider turn; finish
 the reply promptly. This is project-agent routing, not local CMUX
@@ -87,6 +100,11 @@ current execution to its results. `task_set_requester` accepts `id` and optional
 executor; delivery is checked against the exact native execution.
 
 ## File changes and task transitions
+
+To decline a review you own, call `task_release` with its `id` and a `reason`
+of 1 to 4096 bytes. Only an owned review accepts this optional argument. The
+gateway records the reason as a comment and sets `changeset` to `null`.
+The release records no verdict and leaves the source task unchanged.
 
 When `task_done`, `task_release`, or `task_user_review` asks for a changeset,
 provide `changeset` as the full array of modified, added, and deleted paths, or
@@ -104,8 +122,9 @@ configured gateway connection supplies credentials. The gateway project is
 selected in this order: an explicit `comms --project ID`; the bound worker's
 `AMUX_GATEWAY_PROJECT`; the Amux-owned checkout containing the working
 directory, meaning a managed task worktree, a checkout listed under `projects`
-in the device settings, or a checkout bound by the running client. From any
-other directory the command fails and names these options.
+in the device settings, or a checkout bound by the running client. If none of
+these sources supplies a project, `list`, `recv`, and all write commands fail
+and name the project selection options.
 
 `recv` and every write (`send`, `reply`, `action`, `confirm`, `resolve`)
 require a bound native worker origin, and the selected project must be the
@@ -130,48 +149,25 @@ amux tools comms confirm 81
 
 Message IDs are positive gateway-local integers, not task UUIDs. A send, reply,
 or action can have an uncertain outcome if its response is lost; inspect the
-thread list before deciding whether to retry. `whoami` reports local bound
-identity and configured gateway information; it does not perform a gateway
-identity lookup.
+thread list before deciding whether to retry. `whoami` reports configured gateway information
+and can show an unresolved project or a missing worker binding without contacting
+the gateway.
 
-## Submitting work
+## Finishing work
 
-In a bound task conversation, use the native MCP `submit_work` tool with
-`task_id`, `message`, and `paths` (an array of changed paths). Optional
-`resume_commit` publishes a previously created task commit without creating
-another commit; supply the same task and exact path list. Submission checks the
-owned task and checkout, commits only the selected changes, publishes according
-to work-submission settings, and posts a result comment. It does not complete
-the task. There is no standalone public submit-work CLI in the current command
-registration.
+An agent commits and pushes its own changes: commit without attribution lines,
+bring the commit onto the project's latest default branch and push it. Where the
+project has CI the machine can see, wait for a green run on the pushed commit;
+otherwise run the project's tests.
 
-An uncertain result comment is not automatically retried. If publication fails
-after a local commit, follow the reported recovery instructions; use
-`resume_commit` only after verifying the exact commit and paths. Keep unrelated
-working-tree changes intact.
-
-Recovery requires a single-parent commit at the current `HEAD`, exactly one
-matching `AmuxID` task trailer, and a commit that changes exactly the supplied
-paths. The selected paths must be clean, and the index must have no unresolved
-conflicts. If recovery reports a retained stash, preserve its recorded ID.
-Resolve and restore the staged and unstaged work before dropping only that
-verified stash; do not clear the stash list or discard unrelated drafts.
-
-### Integrating an approved submission
-
-After approval, or after Done when automatic review is disabled, an assigned
-integrator uses `submit_work` with `task_id` and `integrate: true` from the
-bound task conversation. The worker verifies the published task commit and
-integrates it into the recorded target. If the target has moved or publication
-is uncertain, inspect the task and remote state before retrying. A successful
-integration still requires the independent evaluation and review workflow to
-finish before the source task is done.
-
-If the integration push succeeded but its gateway update was unconfirmed,
-verify the remote commit and task state, then retry `submit_work` with the same
-`task_id` and `integrate: true` to reconcile the recorded result.
+Then call the native MCP `complete_work` tool with `commit`, the full hash of
+the pushed commit. `id` is optional and defaults to the task the conversation
+works on. The caller must own the task. The tool records a
+`Work completed: <hash>` comment and moves the task from In Progress to Done;
+reviews and follow-up tasks check out that commit. A task that changed no files
+is finished with `task_done` and a null changeset.
 
 For the current command and tool inventory, see
 [`native-capabilities.md`](native-capabilities.md). For task checkout and
-submission lifecycle details, see [`worktrees.md`](worktrees.md) and
+lifecycle details, see [`worktrees.md`](worktrees.md) and
 [`goals/tasks.md`](goals/tasks.md).

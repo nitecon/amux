@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/channels"
 	"github.com/nitecon/amux/eventbus"
 	"github.com/nitecon/amux/fism"
+	"github.com/nitecon/amux/social"
 	"github.com/rs/zerolog/log"
 )
 
@@ -26,7 +26,7 @@ func RunInboundReconciliation(ctx context.Context, registry *fism.Registry, bus 
 // resolved by the router's idempotent event journal. Cancellation may leave
 // buffered input unjournaled; the provider resumes from the last persisted
 // project cursor on the next startup.
-func RunInboundSource(ctx context.Context, emitter EventEmitter, registry *fism.Registry, input <-chan channels.InboundEvent) error {
+func RunInboundSource(ctx context.Context, emitter EventEmitter, registry *fism.Registry, input <-chan social.InboundEvent) error {
 	if ctx == nil || emitter == nil || registry == nil || input == nil {
 		return errors.New("inbound source requires context, emitter, registry, and input")
 	}

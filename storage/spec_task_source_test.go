@@ -19,24 +19,35 @@ func TestFindSpecSourceTaskUsesExactLiteralLines(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := findSpecSourceTask(ctx, store.db, "tasks", "art_", "ver_", "T001")
-	if err != nil || got != nil {
-		t.Fatalf("prefix tuple matched distinct item: task=%+v err=%v", got, err)
+	tests := []struct {
+		name, artifact, version, item, wantID string
+	}{
+		{name: "prefix rejected", artifact: "art_", version: "ver_", item: "T001"},
+		{name: "literal punctuation", artifact: "art_%", version: "ver_%", item: "T001%", wantID: wildcard.ID},
+		{name: "exact item", artifact: "art_", version: "ver_", item: "T0010", wantID: prefix.ID},
 	}
-	got, err = findSpecSourceTask(ctx, store.db, "tasks", "art_%", "ver_%", "T001%")
-	if err != nil || got == nil || got.ID != wildcard.ID {
-		t.Fatalf("literal punctuation tuple not found: task=%+v err=%v", got, err)
-	}
-	got, err = findSpecSourceTask(ctx, store.db, "tasks", "art_", "ver_", "T0010")
-	if err != nil || got == nil || got.ID != prefix.ID {
-		t.Fatalf("exact item tuple not found: task=%+v err=%v", got, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := findSpecSourceTask(ctx, store.db, "tasks", tt.artifact, tt.version, tt.item)
+			if err != nil || (got == nil) != (tt.wantID == "") || got != nil && got.ID != tt.wantID {
+				t.Errorf("findSpecSourceTask(%q, %q, %q)\n Recv: %#v, %v\n Want: task ID %#v, nil", tt.artifact, tt.version, tt.item, got, err, tt.wantID)
+			}
+		})
 	}
 
-	if hasExactDetailsLine("manifest_item_id: T0010\n", "manifest_item_id: T001") {
-		t.Fatal("input validation accepted a prefix match")
+	lineTests := []struct {
+		name, details, line string
+		want                bool
+	}{
+		{name: "line prefix rejected", details: "manifest_item_id: T0010\n", line: "manifest_item_id: T001"},
+		{name: "exact line with CRLF", details: "manifest_item_id: T001%\r\n", line: "manifest_item_id: T001%", want: true},
 	}
-	if !hasExactDetailsLine("manifest_item_id: T001%\r\n", "manifest_item_id: T001%") {
-		t.Fatal("input validation rejected exact literal punctuation line")
+	for _, tt := range lineTests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := hasExactDetailsLine(tt.details, tt.line); got != tt.want {
+				t.Errorf("hasExactDetailsLine(%q, %q)\n Recv: %#v\n Want: %#v", tt.details, tt.line, got, tt.want)
+			}
+		})
 	}
 }
 

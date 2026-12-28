@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // PrepareRun creates a gateway conversation and saves the local recovery record

@@ -16,7 +16,7 @@ import (
 
 func TestPatternRoutesUseRegisteredProductionHandlerAndAuthenticatedAttribution(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "patterns-http.sqlite"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "patterns-http.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,5 +128,16 @@ func TestPatternRoutesUseRegisteredProductionHandlerAndAuthenticatedAttribution(
 	status, body = request(http.MethodGet, "/v1/patterns/"+created.ID, "", "")
 	if status != http.StatusNotFound {
 		t.Fatalf("deleted pattern status=%d body=%s", status, body)
+	}
+}
+
+func TestPatternListRejectsInvalidLifecycleFilters(t *testing.T) {
+	_, handler := newArtifactWriteHTTPFixture(t, false)
+	for _, query := range []string{"version=", "version=v1", "state=", "state=closed"} {
+		response := artifactWriteRequest(handler, http.MethodGet, "/v1/patterns?"+query, nil, nil)
+		field, _, _ := strings.Cut(query, "=")
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), field) {
+			t.Errorf("pattern query %q: status=%d body=%s", query, response.Code, response.Body.String())
+		}
 	}
 }

@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestTaskConversationDurableReplayAndRetry(t *testing.T) {
@@ -360,11 +361,15 @@ func TestResumeConversationRecoversExactTaskOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	display := "Routing identity fixture"
-	target, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: *previous, Generation: previous.InstanceID, DisplayName: &display}, time.Now())
+	_, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: *previous, Generation: previous.InstanceID, DisplayName: &display}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AssignTaskFromUser(ctx, "tasks", task.ID, target.Target, time.Now()); err != nil {
+	routeJSON, err := json.Marshal(sessionTaskRouting{Mode: "session", Target: &RegisteredTargetIdentity{Origin: *previous, Generation: previous.InstanceID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET routing_json=? WHERE id=?", string(routeJSON), task.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", previous); err != nil {
@@ -389,7 +394,7 @@ func TestResumeConversationRecoversExactTaskOwner(t *testing.T) {
 	if err != nil || recovered.Task.OwnerOrigin == nil || *recovered.Task.OwnerOrigin != next {
 		t.Fatalf("recovered task owner %+v: %v", recovered, err)
 	}
-	var route TaskRouting
+	var route sessionTaskRouting
 	if err := json.Unmarshal(recovered.Task.Routing, &route); err != nil || route.Target == nil || route.Target.Origin != next || route.Target.Generation != next.InstanceID {
 		t.Fatalf("recovered routing does not match task owner: %s, %v", recovered.Task.Routing, err)
 	}
@@ -596,5 +601,183 @@ func TestOwnerHandoffOnlyOnChange(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("got %d handoffs for one ownership change", count)
+	}
+}
+
+func TestRestartMissingTaskThreadFencesAndPreservesEvents(t *testing.T) {
+	ctx := t.Context()
+	s := taskStore(t)
+	task := makeTask(t, s, nil)
+	actor := taskActor()
+	c, err := s.CreateConversation(ctx, "tasks", task.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restart := func(native string, generation int64, owner *agent.Origin) (*Conversation, error) {
+		return s.RestartMissingTaskThread(ctx, "tasks", c.ID, native, generation, owner, conversation.MissingThreadRecoveryEvent(native, owner.SessionID, generation))
+	}
+	if _, err = s.BindThreadSession(ctx, "tasks", c.ID, "old", c.Generation, actor, ""); err != nil {
+		t.Fatal(err)
+	}
+	event := conversation.Event{Kind: "text_delta", SessionID: "old", Text: "history"}
+	eventID := uuid.NewString()
+	if _, err = s.AppendThreadEvent(ctx, "tasks", c.ID, c.Generation, eventID, event, actor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = restart("old", c.Generation+1, actor); !errors.Is(err, ErrConversationConflict) {
+		t.Fatalf("stale generation: %v", err)
+	}
+	other := *actor
+	other.InstanceID = uuid.NewString()
+	if _, err = restart("old", c.Generation, &other); !errors.Is(err, ErrTaskOwnership) {
+		t.Fatalf("stale owner: %v", err)
+	}
+	if _, err = restart("different", c.Generation, actor); !errors.Is(err, ErrConversationConflict) {
+		t.Fatalf("different native: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err = restart("old", c.Generation, actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = restart("different", c.Generation, actor); !errors.Is(err, ErrConversationConflict) {
+		t.Fatalf("empty binding accepted a different restart expectation: %v", err)
+	}
+	if _, err = s.BindThreadSession(ctx, "tasks", c.ID, "new", c.Generation, actor, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = restart("old", c.Generation, actor); !errors.Is(err, ErrConversationConflict) {
+		t.Fatalf("new binding replaced: %v", err)
+	}
+	if _, err = s.AppendThreadEvent(ctx, "tasks", c.ID, c.Generation, eventID, event, actor); err != nil {
+		t.Fatalf("old committed event not idempotent: %v", err)
+	}
+	events, err := s.ConversationEvents(ctx, "tasks", c.ID, 0, 100)
+	if err != nil || len(events) != 2 || events[0].Event.Text != "history" {
+		t.Fatalf("lost history: %+v %v", events, err)
+	}
+}
+
+func TestConversationResumeFailureRollsBackTaskOwnerAndCommandInterruption(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	owner := taskActor()
+	task := makeTask(t, s, owner)
+	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", owner); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.CreateConversation(ctx, "tasks", task.ID, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commandID := uuid.NewString()
+	if _, err := s.EnqueueConversationCommand(ctx, "tasks", c.ID, commandID, conversation.Command{Kind: "prompt", Text: "inspect"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimConversationCommand(ctx, "tasks", c.ID, commandID, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER fail_owner_handoff BEFORE UPDATE ON amux_threads BEGIN SELECT RAISE(ABORT,'injected owner handoff failure'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	next := *owner
+	next.InstanceID = uuid.NewString()
+	if _, err := s.ResumeConversation(ctx, "tasks", c.ID, owner.InstanceID, &next); err == nil {
+		t.Fatal("injected transfer failure was swallowed")
+	}
+	loaded, err := s.Task(ctx, "tasks", task.ID)
+	if err != nil || loaded.Task.OwnerOrigin == nil || *loaded.Task.OwnerOrigin != *owner {
+		t.Fatalf("task partially transferred: %+v %v", loaded, err)
+	}
+	saved, err := s.Conversation(ctx, "tasks", c.ID)
+	if err != nil || saved.Owner != *owner {
+		t.Fatalf("conversation partially transferred: %+v %v", saved, err)
+	}
+	commands, err := s.ConversationCommands(ctx, "tasks", c.ID, 0, 100)
+	if err != nil || len(commands) != 1 || commands[0].State != "claimed" {
+		t.Fatalf("command interruption committed on failed handoff: %+v %v", commands, err)
+	}
+}
+
+func TestConversationEventsBeforePagesBackInAscendingOrder(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	task := makeTask(t, s, nil)
+	actor := taskActor()
+	c, err := s.CreateConversation(ctx, "tasks", task.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.BindConversationSession(ctx, "tasks", c.ID, "native", actor); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		if _, err = s.AppendConversationEvent(ctx, "tasks", c.ID, uuid.NewString(), conversation.Event{Kind: "text_delta", SessionID: "native", Text: fmt.Sprint(i)}, actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name       string
+		generation int64
+		before     int64
+		limit      int
+		want       []int64
+		wantErr    error
+	}{
+		{name: "tail page", before: 6, limit: 2, want: []int64{4, 5}},
+		{name: "older page", before: 4, limit: 2, want: []int64{2, 3}},
+		{name: "short first page", before: 2, limit: 2, want: []int64{1}},
+		{name: "nothing before the first event", before: 1, limit: 2, want: []int64{}},
+		{name: "whole transcript", generation: c.Generation, before: 6, limit: 1000, want: []int64{1, 2, 3, 4, 5}},
+		{name: "zero cursor", before: 0, limit: 2, wantErr: ErrConversationInput},
+		{name: "limit over cap", before: 6, limit: 1001, wantErr: ErrConversationInput},
+		{name: "beyond the watermark", before: 7, limit: 2, wantErr: ErrConversationConflict},
+		{name: "superseded generation", generation: c.Generation + 1, before: 6, limit: 2, wantErr: ErrConversationConflict},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			page, err := s.ConversationEventsBefore(ctx, "tasks", c.ID, tt.generation, tt.before, tt.limit)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ConversationEventsBefore(%d, %d) error\n Recv: %#v\n Want %#v", tt.before, tt.limit, err, tt.wantErr)
+			}
+			if tt.wantErr != nil {
+				return
+			}
+			got := []int64{}
+			for _, event := range page {
+				got = append(got, event.Sequence)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("ConversationEventsBefore(%d, %d)\n Recv: %#v\n Want %#v", tt.before, tt.limit, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestConversationEventsBeforeKeepsNewestEventsWithinByteBound(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	task := makeTask(t, s, nil)
+	actor := taskActor()
+	c, err := s.CreateConversation(ctx, "tasks", task.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.BindConversationSession(ctx, "tasks", c.ID, "native", actor); err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Repeat("x", 3<<20)
+	for i := 0; i < 2; i++ {
+		if _, err = s.AppendConversationEvent(ctx, "tasks", c.ID, uuid.NewString(), conversation.Event{Kind: "text_delta", SessionID: "native", Text: text}, actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := s.ConversationEventsBefore(ctx, "tasks", c.ID, 0, 3, 1000)
+	if err != nil || len(page) != 1 || page[0].Sequence != 2 {
+		t.Fatalf("tail page length %d: %v", len(page), err)
+	}
+	page, err = s.ConversationEventsBefore(ctx, "tasks", c.ID, 0, page[0].Sequence, 1000)
+	if err != nil || len(page) != 1 || page[0].Sequence != 1 {
+		t.Fatalf("older page length %d: %v", len(page), err)
 	}
 }

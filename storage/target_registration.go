@@ -12,8 +12,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/auth"
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 const targetRegistrationLease = int64(120_000)
@@ -24,7 +24,9 @@ var ErrTargetInput = errors.New("invalid target registration")
 // TargetRegistration is an explicit manual routing advertisement. Presence
 // reports do not create or renew this lease.
 type TargetRegistration struct {
-	Slot            *int         `json:"slot,omitempty"`
+	Slot *int `json:"slot,omitempty"`
+	// Chat registers the persistent chat agent instead of a task agent.
+	Chat            bool         `json:"chat,omitempty"`
 	Origin          agent.Origin `json:"origin"`
 	Generation      string       `json:"generation"`
 	CanonicalRemote *string      `json:"canonical_remote,omitempty"`
@@ -51,8 +53,25 @@ type RegisteredTargetIdentity struct {
 
 // TargetDirectory is one coherent target snapshot and its canonical project binding.
 type TargetDirectory struct {
-	Targets         []RegisteredTarget `json:"targets"`
-	CanonicalRemote *string            `json:"canonical_remote"`
+	Targets         []RegisteredTarget    `json:"targets"`
+	Machines        []TaskMachineCapacity `json:"machines"`
+	CanonicalRemote *string               `json:"canonical_remote"`
+}
+
+// TaskMachineCapacity describes one machine and provider that runs task agents
+// for the project. Rank, limit and running count belong to the machine, across
+// all of its projects and providers.
+type TaskMachineCapacity struct {
+	Target   TaskMachineTarget `json:"target"`
+	Hostname *string           `json:"hostname,omitempty"`
+	OS       string            `json:"os"`
+	// FreeSlots is MaxTaskAgents minus RunningTaskAgents, never negative.
+	FreeSlots int `json:"free_slots"`
+	// Rank is the 1-based assignment preference; unlisted machines share the last rank.
+	Rank              int  `json:"rank"`
+	MaxTaskAgents     int  `json:"max_task_agents"`
+	RunningTaskAgents int  `json:"running_task_agents"`
+	HasCheckout       bool `json:"has_checkout"`
 }
 
 // migrateTargetRegistration adds the retained Rust target directory without
@@ -154,21 +173,11 @@ func validateTargetProjectBinding(project *Project, remote *string) (*string, er
 	if project == nil || project.ArchivedAt != nil {
 		return nil, ErrTaskNotFound
 	}
-	if project.CanonicalRemote == nil {
-		if project.Kind == "adhoc" && remote == nil {
-			return nil, nil
-		}
+	bound, matches := projectid.MatchBoundRemote(project.Kind, project.CanonicalRemote, remote)
+	if !matches {
 		return nil, ErrTargetBinding
 	}
-	if remote == nil {
-		return nil, ErrTargetBinding
-	}
-	expected, expectedErr := projectid.ParseRemote(*project.CanonicalRemote)
-	actual, actualErr := projectid.ParseRemote(*remote)
-	if expectedErr != nil || actualErr != nil || expected.Canonical != actual.Canonical {
-		return nil, ErrTargetBinding
-	}
-	return &expected.Canonical, nil
+	return bound, nil
 }
 
 func (s *Store) RegisterTarget(ctx context.Context, project string, request TargetRegistration, now time.Time) (RegisteredTarget, error) {
@@ -195,7 +204,7 @@ func (s *Store) RegisterTarget(ctx context.Context, project string, request Targ
 		if request.Slot == nil || *request.Slot < 0 || *request.Slot > 32 {
 			return RegisteredTarget{}, fmt.Errorf("%w: enrolled targets require a slot ordinal from 0 through 32", ErrTargetInput)
 		}
-		identity, err = resolveAgentSlot(ctx, tx, project, machine, request.Origin, *request.Slot)
+		identity, err = resolveAgent(ctx, tx, project, machine, request.Origin, *request.Slot, request.Chat)
 		if err != nil {
 			return RegisteredTarget{}, err
 		}
@@ -209,7 +218,7 @@ func (s *Store) RegisterTarget(ctx context.Context, project string, request Targ
 			return RegisteredTarget{}, ErrAgentInstanceRetired
 		}
 		request.DisplayName = &identity.DisplayName
-	} else if request.Slot != nil {
+	} else if request.Slot != nil || request.Chat {
 		return RegisteredTarget{}, fmt.Errorf("%w: durable slots require machine enrollment", ErrTargetInput)
 	}
 	originJSON, err := json.Marshal(request.Origin)
@@ -282,6 +291,9 @@ func (s *Store) TargetDirectory(ctx context.Context, project string, now time.Ti
 	if err != nil {
 		return TargetDirectory{}, err
 	}
+	if directory.Machines, err = machineCapacities(ctx, tx, project, directory.Targets); err != nil {
+		return TargetDirectory{}, err
+	}
 	return directory, tx.Commit()
 }
 
@@ -350,4 +362,53 @@ func readTargetDirectory(ctx context.Context, tx *sql.Tx, project string, now ti
 		}
 	}
 	return TargetDirectory{Targets: targets, CanonicalRemote: p.CanonicalRemote}, nil
+}
+
+// machineCapacities lists every machine and provider with a live task agent
+// registration, busy or not, with the machine's rank and remaining capacity.
+func machineCapacities(ctx context.Context, q queryer, project string, targets []RegisteredTarget) ([]TaskMachineCapacity, error) {
+	policy, err := readMachinePolicy(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.QueryContext(ctx, "SELECT hostname FROM "+goMachineCheckoutsTable+" WHERE project_ident=? AND unavailable=0", project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	checkouts := make(map[string]bool)
+	for rows.Next() {
+		var hostname string
+		if err := rows.Scan(&hostname); err != nil {
+			return nil, err
+		}
+		checkouts[machineKey(&hostname)] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	machines := []TaskMachineCapacity{}
+	seen := make(map[TaskMachineTarget]bool)
+	for _, entry := range targets {
+		if entry.Agent == nil || entry.Agent.Chat {
+			continue
+		}
+		target := TaskMachineTarget{MachineID: entry.Agent.MachineID, Provider: entry.Agent.Provider}
+		if seen[target] {
+			continue
+		}
+		seen[target] = true
+		key := machineKey(entry.Hostname)
+		running := 0
+		if key != "" {
+			running = policy.running[key]
+		}
+		machines = append(machines, TaskMachineCapacity{
+			Target: target, Hostname: entry.Hostname, OS: entry.Target.Origin.OS,
+			FreeSlots: policy.free(entry.Hostname), Rank: policy.rank(entry.Hostname) + 1,
+			MaxTaskAgents: policy.limit(entry.Hostname), RunningTaskAgents: running,
+			HasCheckout: key != "" && checkouts[key],
+		})
+	}
+	return machines, nil
 }

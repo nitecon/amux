@@ -10,7 +10,7 @@ import (
 
 func searchStore(t *testing.T) *Store {
 	t.Helper()
-	store, err := Open(t.Context(), filepath.Join(t.TempDir(), "search.db"))
+	store, err := openTestStore(t.Context(), filepath.Join(t.TempDir(), "search.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

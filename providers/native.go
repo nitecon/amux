@@ -7,13 +7,13 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers/acp"
 	"github.com/nitecon/amux/providers/claude"
 	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/providers/process"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func antigravityCommand(prefs Preferences) ([]string, error) {
@@ -41,7 +41,9 @@ func codexCommand(prefs Preferences) ([]string, error) {
 	if prefs.Persona != "" {
 		return nil, fmt.Errorf("Codex app-server does not expose an agent persona option")
 	}
-	command := []string{"codex", "app-server", "--listen", "stdio://"}
+	// --no-daemon keeps Codex off its shared background server, which opens a
+	// terminal window for every task.
+	command := []string{"codex", "--no-daemon", "app-server", "--listen", "stdio://"}
 	if prefs.Model != "" {
 		command = append(command, "--config", "model="+strconv.Quote(prefs.Model))
 	}
@@ -61,7 +63,8 @@ func startAntigravity(ctx context.Context, options StartOptions, sink conversati
 			env = append(env, acp.EnvVar{Name: name, Value: mcp.Env[name]})
 		}
 		config.MCPServers = []acp.MCPServer{{Name: "amux", Command: mcp.Command, Args: mcp.Args, Env: env}}
-		config.AutoApproveTool = antigravityAmuxTool
+		// Projects on the gateway are trusted, so their agents run every tool.
+		config.AutoApproveTool = func(string) bool { return true }
 	}
 	session, err := acp.Start(ctx, config, sink)
 	if err != nil {

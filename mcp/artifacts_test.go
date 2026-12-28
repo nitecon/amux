@@ -14,8 +14,8 @@ import (
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestNativeArtifactMCPRealGateway(t *testing.T) {
@@ -26,7 +26,7 @@ func TestNativeArtifactMCPRealGateway(t *testing.T) {
 			t.Setenv("USERPROFILE", t.TempDir())
 			t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
 			t.Setenv("AMUX_ARTIFACT_FIXTURE_KEY", "fixture-key")
-			store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "artifact.db"))
+			store, err := openMCPFixture(ctx, filepath.Join(t.TempDir(), "artifact.db"))
 			if err != nil {
 				t.Fatal(err)
 			}

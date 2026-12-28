@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // RenderCommsWhoami reports the selected binding and redacted gateway status.

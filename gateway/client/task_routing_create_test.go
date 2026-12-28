@@ -14,8 +14,8 @@ import (
 
 func TestCreateRoutedTaskModesAndAcknowledgements(t *testing.T) {
 	actor := delegationTestActor()
-	target := storage.RegisteredTargetIdentity{Origin: actor, Generation: "cccccccc-cccc-4ccc-8ccc-cccccccccccc"}
-	for _, mode := range []string{TaskRoutingAuto, TaskRoutingUnassigned, TaskRoutingBroadcast, TaskRoutingSession} {
+	target := storage.TaskMachineTarget{Provider: actor.Provider, MachineID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc"}
+	for _, mode := range []string{TaskRoutingAuto, TaskRoutingUnassigned, TaskRoutingBroadcast, TaskRoutingMachine} {
 		t.Run(mode, func(t *testing.T) {
 			id := uuid.NewString()
 			remote := "github.com/example/project"
@@ -52,16 +52,13 @@ func TestCreateRoutedTaskModesAndAcknowledgements(t *testing.T) {
 					if json.Unmarshal(body["routing"], &sent) != nil || sent.Mode != mode {
 						t.Errorf("routing request = %s", body["routing"])
 					}
-					if mode == TaskRoutingSession && (sent.Target == nil || *sent.Target != target) {
+					if mode == TaskRoutingMachine && (sent.Target == nil || *sent.Target != target) {
 						t.Errorf("session target changed: %+v", sent.Target)
 					}
 				}
 				owner := any(nil)
-				if mode == TaskRoutingSession {
-					owner = target.Origin
-				}
 				ackRouting := storage.TaskRouting{Mode: mode}
-				if mode == TaskRoutingSession {
+				if mode == TaskRoutingMachine {
 					ackRouting.Target = &target
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{
@@ -179,20 +176,20 @@ func TestCreateRoutedTaskAllowsExplicitRoutingForAdHocProject(t *testing.T) {
 	}
 }
 
-func TestCreateRoutedTaskValidatesSessionTargetBeforeGatewayMutation(t *testing.T) {
+func TestCreateRoutedTaskValidatesMachineTargetBeforeGatewayMutation(t *testing.T) {
 	var requests int
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests++ }))
 	defer host.Close()
 	client, _ := New(host.URL, "fixture-key", host.Client())
-	bad := storage.RegisteredTargetIdentity{Origin: delegationTestActor(), Generation: "not-a-uuid"}
-	_, err := client.CreateRoutedTask(context.Background(), "demo", TaskCreateInput{Title: "Routed"}, nil, storage.TaskRouting{Mode: TaskRoutingSession, Target: &bad})
-	if err == nil || !strings.Contains(err.Error(), "complete canonical target") || requests != 0 {
+	bad := storage.TaskMachineTarget{MachineID: "missing-provider"}
+	_, err := client.CreateRoutedTask(context.Background(), "demo", TaskCreateInput{Title: "Routed"}, nil, storage.TaskRouting{Mode: TaskRoutingMachine, Target: &bad})
+	if err == nil || !strings.Contains(err.Error(), "a machine and provider") || requests != 0 {
 		t.Fatalf("validation err=%v requests=%d", err, requests)
 	}
 }
 
-func targetForMode(mode string, target storage.RegisteredTargetIdentity) *storage.RegisteredTargetIdentity {
-	if mode == TaskRoutingSession {
+func targetForMode(mode string, target storage.TaskMachineTarget) *storage.TaskMachineTarget {
+	if mode == TaskRoutingMachine {
 		return &target
 	}
 	return nil

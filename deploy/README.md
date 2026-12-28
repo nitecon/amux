@@ -66,92 +66,11 @@ before starting the old binary.
 ### Release B transcript cutover
 
 Release B reads the new server transcript format. This fleet chose to leave
-pre-v0.12 conversations out of the upgrade. The fleet does not run the legacy
-importer or require an import receipt. Leaving legacy history out does not
+pre-v0.12 conversations out of the upgrade. Leaving legacy history out does not
 authorize physical deletion. Preserve the database and worker journals,
 including mixed SQLite files that contain both legacy and current records.
 Projects, tasks, comments, enrollments, agent identities, current server
 transcripts, and their pending writes remain in scope for preservation.
-
-#### Optional legacy transcript retention
-
-Deployments choosing to retain their pre-v0.12 conversations can use the
-separately shipped `migrate-v0.12.0` importer from the checksummed release
-assets. The steps below apply only to those deployments.
-
-The importer requires the Release B schema, so first install the matching
-Release B server and clients. Start just the gateway to initialize its schema.
-For standalone imports or explicit author mappings, register each required slot
-while workers are stopped. From the enrolled host, send its certificate-authenticated
-`POST /v1/projects/<project>/task-targets` with the slot ordinal, enrolled
-project’s canonical remote (null for an adhoc project), and a fresh execution
-generation. Use the normal X-Agent-Session-Id, X-Agent-Instance-Id,
-X-Agent-Provider, and X-Agent-OS headers, with the instance UUID as the
-generation. Record the returned `agent.id` against the source inventory.
-Registration alone starts no provider and claims no task. Stop the gateway
-before running the importer. Keep the pre-upgrade server backup. Copy local
-archives into a staging directory for `--archive-root` and retain the original
-archives or a separate backup; `--apply` removes the verified files from the
-staging roots after the database commit. Verify the server backup can be read
-and restored on an isolated copy before `--apply`; retain it and the original
-archive backup until the imported history is verified and the rollback window
-has closed.
-
-Use one `--worker-journal` for every inventoried device journal on both the
-dry run and apply commands. The importer checks these journals before opening
-the gateway database and refuses to proceed if a journal cannot be inspected
-or still has undelivered outbox entries. If an offline journal cannot be
-checked, keep the cutover unresolved until its entries are recovered and
-verified. Use one `--archive-root` for each collected local transcript
-directory. The dry run reads the gateway database and archives and rolls back
-all database changes. Include an explicit mapping file for standalone conversations that
-cannot be resolved from existing enrollment data:
-
-```sh
-./amux-migrate-v0.12.0-linux-x86_64 --database /path/to/application.sqlite \
-  --worker-journal /path/to/device-1/workers.db \
-  --worker-journal /path/to/device-2/workers.db \
-  --archive-root /path/to/collected/transcripts \
-  --standalone-map /secure/path/standalone-map.json \
-  --author-map /secure/path/author-map.json
-```
-
-The standalone map is keyed by legacy conversation UUID, with values such as
-`{"agent_id":"AGENT_UUID","principal":"ENROLLED_MACHINE_ID"}`. The optional
-author map is nested by project and legacy session UUID, for example
-`{"project":{"LEGACY_SESSION_UUID":"AGENT_UUID"}}`. It assigns historical
-message authors only; it does not create or change agent registrations. The
-importer checks mapped identities against the existing project and provider.
-Unmapped historical authors retain their original execution origin without an
-invented agent identity.
-
-Review the dry-run source, destination, event, and archive counts. Pass the
-same complete worker-journal inventory when you rerun the command with
-`--apply`. For a retention deployment, the import verifies the destination
-rows and commits them with a receipt before removing superseded legacy
-conversation rows and the verified archive files. If validation fails, the
-database transaction rolls back and sources remain. After apply, check the
-committed receipt, destination counts, and attribution. Retain the pre-upgrade
-server backup and original archive backups for rollback. Do not start clients or
-report cutover complete until the receipt and imported history have been
-verified. A clean install has no legacy sources to import and starts with an
-empty transcript. Do not run `--apply` until the backup, mappings, and dry-run
-counts have been reviewed.
-
-If Release B clients have already written events before legacy import is
-complete, stop all writers and preserve both histories. Make a consistent
-backup of the current Release B database with SQLite's backup API so committed
-WAL content is included, then run the dry run against an offline copy. Check
-pending commands and active conversation bindings at every destination, even
-when that destination has no events yet. Stop if sources overlap existing
-Release B history or the destination is ambiguous; retain both backups and
-resolve the overlap before applying. Do not replace the current Release B
-database with an older backup without preserving its newer events.
-
-A localhost rehearsal verifies the profile, schema, and importer path. Before
-a multi-host rollout, validate certificate enrollment and slot registration
-from a second host, collect that host's archives and worker journal, verify
-cross-host continuation, and recover any offline journal entries. For a retention deployment, resolve any unavailable journal before importing.
 
 For rollback, stop all Release B writers and restore the matching pre-upgrade
 gateway backup, previous binaries, and archive backups. Restore any client
@@ -198,7 +117,7 @@ Use this procedure when retaining legacy history or restoring Release A.
    terminal result, verify it without replay. If a row is missing, fenced, or
    has a different terminal outcome, retain the pending journal and stop.
 4. If Release B already has newer history, use a copy of its latest stopped
-   database as the import candidate. Do not restore the Release A database
+   database as the recovery copy. Do not restore the Release A database
    over it. In one transaction, reconcile only the exact legacy command row
    from the verified receipt, conditional on the original project,
    conversation, command, owner, target instance, and observed `claimed`
@@ -206,13 +125,10 @@ Use this procedure when retaining legacy history or restoring Release A.
    timestamp. Keep the legacy command-change trigger enabled.
    Require exactly one updated row, or an already verified identical terminal
    row. Stop on conflicts and verify Release B tables are unchanged.
-5. Acknowledge the matching result in the copied journal only after the import
-   candidate holds the verified terminal state. Acknowledge in outbox order,
+5. Acknowledge the matching result in the copied journal only after the recovery
+   copy holds the verified terminal state. Acknowledge in outbox order,
    advance that run’s outbox cursor to the result sequence, and leave its event
    cursor unchanged. Keep the original journal and gateway receipt separately.
-   Run the published importer in dry-run mode with the recovered journal and
-   the full inventory. The importer preserves queued or claimed legacy
-   commands as transcript events; it does not import terminal command rows.
 
 ### Release A task worktrees
 
@@ -220,7 +136,7 @@ Follow the upgrade steps above and restart the gateway before the desktop and
 headless clients. Release A uses the existing conversation records and requires
 no transcript migration. Confirm that a worker opens a test task in a managed
 worktree, that `git status -sb` shows its task branch tracking origin, and that
-the task stays pending until its integrated result passes independent evaluation.
+the task stays In Progress until the worker calls `complete_work`.
 
 The default size limit is 500,000,000 bytes (500 MB). It counts the shared Git
 directory and stored Git LFS data, including external LFS storage. Files in the
@@ -262,7 +178,7 @@ Build the standalone server image from the repository root:
 docker build -t amux-server:local .
 ```
 
-The image uses Go 1.26.11 and a C compiler to build a statically linked `./cmd` with CGO enabled, then copies the binary into a `scratch` runtime. It runs as UID/GID 65532, keeps SQLite state under `/data`, and includes license notices at `/usr/share/licenses/amux/LICENSE`. The Go base image is version tagged; no immutable digest or security audit is claimed here.
+The image uses Go 1.26.12 and a C compiler to build a statically linked `./cmd` with CGO enabled, then copies the binary into a `scratch` runtime. It runs as UID/GID 65532, keeps SQLite state under `/data`, and includes license notices at `/usr/share/licenses/amux/LICENSE`. The Go base image is version tagged; no immutable digest or security audit is claimed here.
 
 Create a private environment file on the host (outside the build context) containing `GATEWAY_API_KEY=<strong-secret>`, then start a loopback-only instance on a Linux host:
 
@@ -404,12 +320,9 @@ log; each run's work is in its task and conversation transcript.
 ### Agent tools on desktop and headless hosts
 
 Both entry points give Codex, Claude, and Antigravity the same project-scoped
-stdio MCP server registered by the local Amux client. Task operations and `submit_work` use the Go gateway.
-The current code navigation and knowledge-graph tools are exposed when
-`agent-tools` is installed, and the memory tools when the `memory` executable
-is installed. Put those executables beside `amux` or set `AMUX_BUNDLED_DIR`.
-Install them on the machine running the agent so reads and searches see that
-machine's checkout.
+stdio MCP server registered by the local Amux client. Task operations use the Go gateway.
+The native code navigation and knowledge-graph tools read the checkout on the
+machine running the agent. The native memory tools use the configured gateway.
 
 Keep MCP as the provider-facing interface. The gateway already has tables and
 sync APIs for shared project memory, which makes it the natural home for native

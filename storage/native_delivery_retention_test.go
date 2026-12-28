@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/fism"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func insertNativeReceiptRetentionFixture(t *testing.T, s *Store, uid, status string, at int64, conversationID, commandID *string) {

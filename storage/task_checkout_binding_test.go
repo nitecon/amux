@@ -38,7 +38,7 @@ func TestTaskCheckoutBindingUsesDefaultAfterParentCompletesWithoutChanges(t *tes
 
 func TestTaskCheckoutBindingFencesOwnerAndPreservesPublication(t *testing.T) {
 	ctx := t.Context()
-	s, task, owner, target := reassignmentFixture(t, nil, time.Now())
+	s, task, owner, _ := reassignmentFixture(t, nil, time.Now())
 	if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{Status: "in_progress", Changeset: []byte("null")}, &owner); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,9 @@ func TestTaskCheckoutBindingFencesOwnerAndPreservesPublication(t *testing.T) {
 	if _, err := s.BindTaskCheckout(ctx, "tasks", task.ID, wrongProject, &owner); !errors.Is(err, ErrTaskConflict) {
 		t.Fatalf("unrelated repository: %v", err)
 	}
-	if _, err := s.BindTaskCheckout(ctx, "tasks", task.ID, b, &target.Origin); !errors.Is(err, ErrTaskOwnership) {
+	foreign := owner
+	foreign.InstanceID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+	if _, err := s.BindTaskCheckout(ctx, "tasks", task.ID, b, &foreign); !errors.Is(err, ErrTaskOwnership) {
 		t.Fatalf("foreign owner: %v", err)
 	}
 	if _, err := s.BindTaskCheckout(ctx, "tasks", task.ID, b, &owner); err != nil {
@@ -141,7 +143,7 @@ func TestTaskCheckoutBindingResolvesLegacyCompletedParentAndReview(t *testing.T)
 	}
 }
 
-func TestLateReviewResolvesSurvivingTargetAfterSourceRetirement(t *testing.T) {
+func TestLateReviewResolvesCompletedWorkCommit(t *testing.T) {
 	ctx := t.Context()
 	s, source, owner, _ := reassignmentFixture(t, nil, time.Now())
 	if _, err := s.TransitionTask(ctx, source.ProjectIdent, source.ID, "in_progress", &owner); err != nil {
@@ -154,18 +156,10 @@ func TestLateReviewResolvesSurvivingTargetAfterSourceRetirement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const submitted = "1111111111111111111111111111111111111111"
-	const merged = "2222222222222222222222222222222222222222"
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO task_integrations(task_id,submission_json,merged_commit)
- VALUES(?,json_object('commit',?,'remote','origin','branch',?,'target','main','large',json('false')),?)`, source.ID, submitted, binding.Branch, merged); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET status='done' WHERE id=?", source.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO task_branch_retirements(task_id,project_ident,branch,expected_commit,state)
- VALUES(?,?,?,?,'completed')`, source.ID, source.ProjectIdent, binding.Branch, submitted); err != nil {
-		t.Fatal(err)
+	const completed = "1111111111111111111111111111111111111111"
+	done, err := s.CompleteTaskWork(ctx, source.ProjectIdent, source.ID, completed, &owner)
+	if err != nil || done.Status != "done" || done.TaskType != "software" {
+		t.Fatalf("complete work: %+v %v", done, err)
 	}
 	review, err := s.CreateTaskSubtask(ctx, TaskSubtaskInsert{
 		ParentProject: source.ProjectIdent, ParentID: source.ID, Title: "Review landed work", Reporter: "test", Labels: []string{"task-review"},
@@ -179,7 +173,7 @@ func TestLateReviewResolvesSurvivingTargetAfterSourceRetirement(t *testing.T) {
 	actual, err := s.BindTaskCheckout(ctx, review.ProjectIdent, review.ID, TaskCheckoutBinding{
 		Repository: binding.Repository, Remote: "origin", Prefix: "work/", Branch: "work/" + review.ID, DefaultBranch: "main",
 	}, &owner)
-	if err != nil || actual.BaseBranch != "main" || actual.RequiredCommit != submitted || actual.IntegrationTarget != "main" {
-		t.Fatalf("late review against retired source: %+v %v", actual, err)
+	if err != nil || actual.BaseBranch != "main" || actual.RequiredCommit != completed || actual.IntegrationTarget != "main" {
+		t.Fatalf("late review against completed source: %+v %v", actual, err)
 	}
 }

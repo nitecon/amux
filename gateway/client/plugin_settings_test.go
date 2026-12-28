@@ -17,7 +17,7 @@ import (
 
 func TestPluginSettingsRealServerListAndUpdate(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "plugins.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "plugins.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func (t *lostPluginAckTransport) RoundTrip(request *http.Request) (*http.Respons
 
 func TestSetPluginEnabledDoesNotRetryLostAcknowledgement(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "lost-ack.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "lost-ack.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

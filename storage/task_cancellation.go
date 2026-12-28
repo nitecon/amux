@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 const taskCancellationReasonBytes = 16384
@@ -178,9 +178,6 @@ func (s *Store) CancelTask(ctx context.Context, project, id string, reason strin
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status='cancelled',updated_at=? WHERE id=? AND project_ident=?", now, id, task.ProjectIdent); err != nil {
-			return err
-		}
-		if err := retireSubmissionReviews(ctx, tx, task); err != nil {
 			return err
 		}
 		task, err = readTask(ctx, tx, project, id)

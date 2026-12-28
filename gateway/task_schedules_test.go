@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/tasks/schedule"
 )
 
 func TestTaskScheduleHTTPLifecycle(t *testing.T) {
@@ -78,7 +79,7 @@ func TestGatewayClockTickStartsDueTaskSchedule(t *testing.T) {
 	defer stop()
 	store, _ := taskAPI(t)
 	created := time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC)
-	if _, err := store.CreateTaskSchedule(ctx, "tasks", storage.TaskScheduleInput{
+	if _, err := schedule.Create(ctx, store, "tasks", storage.TaskScheduleInput{
 		Name: "hourly-loop", Cron: "0 * * * *", Timezone: "UTC", Title: "SRE hourly loop", Specification: "Run one cycle.",
 	}, created.UnixMilli()); err != nil {
 		t.Fatal(err)

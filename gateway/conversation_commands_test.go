@@ -14,8 +14,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/auth"
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 func TestConversationCommandsHTTPAndStreamShareDurableState(t *testing.T) {

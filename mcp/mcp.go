@@ -10,17 +10,16 @@ import (
 	"github.com/google/uuid"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nitecon/amux/config"
+	"github.com/nitecon/amux/desktop/wizards/startup"
 	"github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers/process"
-	"github.com/nitecon/amux/startupguidance"
 	"github.com/nitecon/amux/storage"
 	checkouttools "github.com/nitecon/amux/tools"
 	"github.com/nitecon/amux/worker"
-	"github.com/nitecon/amux/worksubmission"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // Binding identifies the worker session served by this MCP process.
@@ -38,6 +37,10 @@ type Binding struct {
 
 // Start serves the bound session over the official MCP transport.
 func Start(ctx context.Context, transport sdk.Transport, binding Binding) error {
+	return startWithCheckout(ctx, transport, binding, checkouttools.CheckoutTools{})
+}
+
+func startWithCheckout(ctx context.Context, transport sdk.Transport, binding Binding, checkout checkouttools.CheckoutTools) error {
 	workingDirectory := ""
 	if binding.Directory != nil {
 		if *binding.Directory == "" {
@@ -83,15 +86,12 @@ func Start(ctx context.Context, transport sdk.Transport, binding Binding) error 
 	}
 	var settings config.Client
 	if binding.Native {
-		path, err := config.DefaultClientPath()
-		if err != nil {
-			return err
-		}
-		if err := config.LoadClient(path); err != nil {
+		if err := config.LoadDefaultClient(); err != nil {
 			return fmt.Errorf("load MCP client connectivity: %w", err)
 		}
 		settings = config.Get()
-		client, _, err = gatewayclient.NewForProfile(settings.GatewayEndpoint, settings.EnrolledProfile, os.Getenv(settings.APIKeyEnv))
+		var err error
+		client, err = gatewayclient.FromSettings(settings)
 		if err != nil {
 			return err
 		}
@@ -102,7 +102,11 @@ func Start(ctx context.Context, transport sdk.Transport, binding Binding) error 
 	// and the gateway validates ownership when those calls are made.
 	workerBinding := worker.HandoffBinding{Project: binding.Project, ConversationID: id.String(), Directory: workingDirectory,
 		Owner: origin, JournalPath: binding.JournalPath, RunID: binding.RunID}
-	catalog := mcpTools(ctx, client, workerBinding, directory, settings.WorkPreferences, selectedGoal, binding.Standalone)
+	catalog := mcpToolsWithCheckout(ctx, client, workerBinding, directory, selectedGoal, binding.Standalone, checkout)
+	return serveCatalog(ctx, transport, catalog)
+}
+
+func serveCatalog(ctx context.Context, transport sdk.Transport, catalog toolCatalog) error {
 	server := sdk.NewServer(&sdk.Implementation{Name: "amux", Version: "1.0.0"}, &sdk.ServerOptions{Instructions: catalog.instructions})
 	for _, tool := range catalog.tools {
 		sdk.AddTool(server, &sdk.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema}, func(ctx context.Context, req *sdk.CallToolRequest, _ map[string]json.RawMessage) (*sdk.CallToolResult, any, error) {
@@ -136,24 +140,27 @@ type toolCatalog struct {
 	call         func(context.Context, string, json.RawMessage) (storage.ToolResult, error)
 }
 
-func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.HandoffBinding, directory, workPreferences string, selectedGoal *string, standalone bool) toolCatalog {
+func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.HandoffBinding, directory string, selectedGoal *string, standalone bool) toolCatalog {
+	return mcpToolsWithCheckout(ctx, client, binding, directory, selectedGoal, standalone, checkouttools.CheckoutTools{})
+}
+
+func mcpToolsWithCheckout(ctx context.Context, client *gatewayclient.Client, binding worker.HandoffBinding, directory string, selectedGoal *string, standalone bool, checkout checkouttools.CheckoutTools) toolCatalog {
 	project, conversationID, origin := binding.Project, binding.ConversationID, binding.Owner
 	nativeRequested := client != nil
 	var indexGateway checkouttools.IndexGateway
 	if client != nil {
 		indexGateway = client.WithCaller(&origin, conversationID)
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		executable = ""
+	resolveCheckout := projectid.ResolveCheckout
+	if checkout.Git != nil {
+		resolveCheckout = checkout.Git.Resolve
 	}
-	runner := bundledToolRunner{Executable: executable, OverrideDirectory: os.Getenv("AMUX_BUNDLED_DIR"), Directory: binding.Directory}
-	configuredWorkPreferences := os.Getenv("AMUX_WORK_SUBMISSION_PREFERENCES")
+	checkoutDirectory := toolWorkingDirectory(binding.Directory)
 	taskTools := gateway.AgentTaskTools()
 	if standalone {
 		taskTools = gateway.StandaloneConversationTaskTools()
 	}
-	tools := make([]storage.TaskTool, 0, len(bundledToolCatalog)+len(filesystemTools)+len(gateway.AgentTaskTools())+len(taskRoutingMCPTools)+1)
+	tools := make([]storage.TaskTool, 0, len(bundledToolCatalog)+len(filesystemTools)+len(gateway.AgentTaskTools())+len(taskRoutingMCPTools))
 	if nativeRequested {
 		tools = append(tools, taskTools...)
 		tools = append(tools, projectMessageMCPTools...)
@@ -162,15 +169,13 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 		tools = append(tools, specMCPTools...)
 		tools = append(tools, remotePatternTools...)
 		tools = append(tools, skillSyncTools...)
-		if !standalone {
-			tools = append(tools, submitWorkMCPTool())
-		}
 		for _, tool := range taskRoutingMCPTools {
 			if standalone && tool.Name == "task_reassign" {
 				continue
 			}
 			tools = append(tools, tool)
 		}
+		tools = append(tools, logsTool)
 	}
 	tools = append(tools, indexedQueryTools...)
 	tools = append(tools, knowledgeRefsTool, memoryProjectsTool, memoryForgetQueryTool)
@@ -212,11 +217,12 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 	if client != nil {
 		recall = client
 	}
-	instructions := mcpStartupInstructionsFor(ctx, origin.Provider, os.Getenv("AMUX_AGENT_PROVIDER"), runner, standalone, tools, recall, project)
+	instructions := mcpStartupInstructionsFor(ctx, origin.Provider, os.Getenv("AMUX_AGENT_PROVIDER"), checkoutDirectory, standalone, tools, recall, project)
 	if !nativeRequested && instructions != "" {
-		instructions = startupguidance.UnboundContext(mcpStartupCapabilities(tools)) + startupguidance.CheckoutInstruction(runner.workingDirectory())
+		instructions = startup.UnboundContext(mcpStartupCapabilities(tools)) + startup.CheckoutInstruction(checkoutDirectory)
 	}
 	return toolCatalog{tools: tools, instructions: instructions, call: func(callCtx context.Context, name string, args json.RawMessage) (storage.ToolResult, error) {
+		checkoutDirectory := toolWorkingDirectory(binding.Directory)
 		if isNativeMemoryTool(name) || isMemoryExtra(name) || name == "memory_projects" {
 			memoryClient, memoryProject := client.WithCaller(&origin, conversationID), project
 			if !nativeRequested {
@@ -227,7 +233,7 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 						memoryProject = memory.GlobalScopeIdent
 					}
 				} else {
-					memoryClient, memoryProject, err = unboundMemoryGateway(callCtx, runner.workingDirectory())
+					memoryClient, memoryProject, err = unboundMemoryGateway(callCtx, checkoutDirectory, resolveCheckout)
 				}
 				if err != nil {
 					return bundledToolError(err.Error()), nil
@@ -246,31 +252,31 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 			return callNativeMemory(callCtx, memoryClient, memoryProject, provider, name, args), nil
 		}
 		if name == "knowledge_refs" {
-			return callCodeRefs(callCtx, indexGateway, project, runner.workingDirectory(), args), nil
+			return callCodeRefs(callCtx, checkout, indexGateway, project, checkoutDirectory, args), nil
 		}
 		if name == memoryOKFValidateTool.Name {
 			return callMemoryOKFValidate(callCtx, args), nil
 		}
 		if name == "find_files" || name == "build_index" || name == "search_symbols" {
-			return callIndexQuery(callCtx, indexGateway, project, runner.workingDirectory(), name, args), nil
+			return callIndexQuery(callCtx, checkout, indexGateway, project, checkoutDirectory, name, args), nil
 		}
 		if name == "grep" || name == "sed" {
-			return callTextTool(callCtx, indexGateway, project, runner.workingDirectory(), name, args), nil
+			return callTextTool(callCtx, indexGateway, project, checkoutDirectory, name, args), nil
 		}
 		if isFilesystemTool(name) {
-			return callFilesystemTool(callCtx, runner.workingDirectory(), name, args), nil
+			return callFilesystemTool(callCtx, checkoutDirectory, name, args), nil
 		}
 		if name == "knowledge_get" || name == "knowledge_graph" {
 			for _, spec := range bundledToolCatalog {
 				if spec.Name == name {
-					return callNativeKnowledge(callCtx, indexGateway, project, runner.workingDirectory(), spec, args), nil
+					return callNativeKnowledge(callCtx, checkout, indexGateway, project, checkoutDirectory, spec, args), nil
 				}
 			}
 		}
 		if name == "code_search" {
 			for _, spec := range bundledToolCatalog {
 				if spec.Name == name {
-					return callCodeSearch(callCtx, indexGateway, project, runner, spec, args)
+					return callCodeSearch(callCtx, checkout, indexGateway, project, checkoutDirectory, spec, args)
 				}
 			}
 		}
@@ -282,24 +288,17 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 						if err != nil {
 							return bundledToolError(err.Error()), nil
 						}
-						if !checkouttools.CheckoutTargetExists(runner.workingDirectory(), values["file"]) {
-							return callNativeKnowledgeDocument(callCtx, indexGateway, project, runner.workingDirectory(), spec, args), nil
+						if !checkouttools.CheckoutTargetExists(checkoutDirectory, values["file"]) {
+							return callNativeKnowledgeDocument(callCtx, checkout, indexGateway, project, checkoutDirectory, spec, args), nil
 						}
 					}
-					return callCheckoutTool(callCtx, indexGateway, project, runner.workingDirectory(), spec, args), nil
+					return callCheckoutTool(callCtx, checkout, indexGateway, project, checkoutDirectory, spec, args), nil
 				}
 			}
 		}
-		if name == "submit_work" && nativeRequested && !standalone {
-			preferencesPath, err := worksubmission.OptionalPreferencesPath(workPreferences, configuredWorkPreferences)
-			if err != nil {
-				return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
-			}
-			return callSubmitWorkMCP(callCtx, client, project, conversationID, directory, origin, selectedGoal, preferencesPath, args)
-		}
 		if nativeRequested {
 			if isSkillSyncTool(name) {
-				return callSkillSync(callCtx, client, runner.workingDirectory(), name, args), nil
+				return callSkillSync(callCtx, client, checkoutDirectory, name, args), nil
 			}
 			if isRemotePatternTool(name) {
 				return callRemotePattern(callCtx, client, binding, name, args), nil
@@ -316,6 +315,9 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 			if isProjectMessageMCP(name) {
 				return callProjectMessageMCP(callCtx, client, binding, name, args), nil
 			}
+			if name == logsTool.Name {
+				return callLogsTool(callCtx, client, args), nil
+			}
 			if name == "agent_identity" || name == "task_agents" || (!standalone && name == "task_reassign") {
 				return callTaskRoutingMCP(callCtx, client, binding, name, args), nil
 			}
@@ -323,29 +325,23 @@ func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.
 				if name != tool.Name {
 					continue
 				}
-				if name == "task_finish_review" {
-					var verdict struct {
-						ID string `json:"id"`
-					}
-					if json.Unmarshal(args, &verdict) == nil && verdict.ID != "" {
-						if err := worksubmission.VerifyTaskReview(callCtx, client, project, verdict.ID, directory); err != nil {
-							return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
-						}
-					}
-				}
 				if name == "task_delegate" {
 					if err := client.RequireTaskHierarchy(callCtx); err != nil {
 						return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
 					}
 				}
-				return client.CallTaskToolWithGoal(callCtx, project, conversationID, origin, selectedGoal, name, args)
+				result, err := client.CallTaskToolWithGoal(callCtx, project, conversationID, origin, selectedGoal, name, args)
+				for i := range result.Content {
+					result.Content[i].Text = client.LocalizeAttachments(callCtx, result.Content[i].Text)
+				}
+				return result, err
 			}
 		}
 		return bundledToolError("unknown tool: " + name), nil
 	}}
 }
 
-func mcpStartupInstructionsFor(ctx context.Context, explicitProvider, environmentProvider string, runner bundledToolRunner, localConversation bool, tools []storage.TaskTool, recall memory.RetrievalTransport, project string) string {
+func mcpStartupInstructionsFor(ctx context.Context, explicitProvider, environmentProvider string, checkoutDirectory string, localConversation bool, tools []storage.TaskTool, recall memory.RetrievalTransport, project string) string {
 	provider := explicitProvider
 	if provider == "" {
 		provider = environmentProvider
@@ -359,20 +355,20 @@ func mcpStartupInstructionsFor(ctx context.Context, explicitProvider, environmen
 	if os.Getenv(process.ManagedMCPEnv) == "1" {
 		recall = nil
 	}
-	return nativeMCPStartupInstructions(ctx, runner, localConversation, tools, recall, project)
+	return nativeMCPStartupInstructions(ctx, checkoutDirectory, localConversation, tools, recall, project)
 }
 
-func nativeMCPStartupInstructions(ctx context.Context, runner bundledToolRunner, localConversation bool, tools []storage.TaskTool, recall memory.RetrievalTransport, project string) string {
+func nativeMCPStartupInstructions(ctx context.Context, checkoutDirectory string, localConversation bool, tools []storage.TaskTool, recall memory.RetrievalTransport, project string) string {
 	memories := memory.StartupRecall(ctx, recall, project)
 	capabilities := mcpStartupCapabilities(tools)
 	if localConversation {
-		return startupguidance.LocalConversationContext(capabilities, memories) + startupguidance.CheckoutInstruction(runner.workingDirectory())
+		return startup.LocalConversationContext(capabilities, memories) + startup.CheckoutInstruction(checkoutDirectory)
 	}
-	return startupguidance.ContextForCheckout(runner.workingDirectory(), capabilities, memories)
+	return startup.ContextForCheckout(checkoutDirectory, capabilities, memories)
 }
 
-func mcpStartupCapabilities(tools []storage.TaskTool) startupguidance.Tools {
-	capabilities := startupguidance.Tools{}
+func mcpStartupCapabilities(tools []storage.TaskTool) startup.Tools {
+	capabilities := startup.Tools{}
 	memoryTools := 0
 	for _, tool := range tools {
 		capabilities.Code = capabilities.Code || tool.Name == "code_symbols"

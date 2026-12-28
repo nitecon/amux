@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -222,5 +223,42 @@ func TestKnowledgeReferenceDocumentParity(t *testing.T) {
 				t.Fatalf("virtual document mismatch\nnative=%q\nreference=%q", got, out)
 			}
 		})
+	}
+}
+
+func TestLocalKnowledgeUsesTrackedManifestScopeWithoutGateway(t *testing.T) {
+	root, git := newFixtureImportCheckout(t)
+	dbpath := knowledgeSourceFixture(t)
+	db, err := sql.Open("sqlite", dbpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE resources SET external_id='id-'||id,title='Title '||id,kind='Service',origin_id='fixture'; UPDATE resource_versions SET indexed_at=id; UPDATE edges SET relation='uses',confidence='high'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	source, err := readImportedKnowledgeFixture(t.Context(), dbpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := importedKnowledgeFixtureOptions{SourceNamespace: "local-fixture", SourceProject: "project", DestinationProject: "gateway-one", Checkout: root, Directory: "knowledge/one"}
+	writeImportedKnowledgeFixture(t, source, options, git)
+	snapshot, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), nil, "", root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource, err := snapshot.Resolve("okf://project/path")
+	if err != nil || resource == nil {
+		t.Fatalf("imported resource=%+v err=%v", resource, err)
+	}
+	options.SourceNamespace = "second-fixture"
+	options.DestinationProject = "gateway-two"
+	options.Directory = "knowledge/two"
+	writeImportedKnowledgeFixture(t, source, options, git)
+	_, err = git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), nil, "", root, nil)
+	if err == nil || !strings.Contains(err.Error(), "inconsistent destination projects") {
+		t.Fatalf("scope mismatch=%v", err)
 	}
 }

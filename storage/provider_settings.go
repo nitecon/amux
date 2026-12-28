@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 var switchableProviderIDs = [...]string{"antigravity", "claude", "codex"}

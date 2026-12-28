@@ -10,13 +10,13 @@ import (
 
 	"github.com/google/uuid"
 	server "github.com/nitecon/amux/gateway"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestPresenceRoundTripAndReplayFence(t *testing.T) {
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "presence.db"))
+	s, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "presence.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

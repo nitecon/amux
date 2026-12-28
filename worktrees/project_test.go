@@ -11,6 +11,7 @@ import (
 )
 
 func TestResolveProjectOrder(t *testing.T) {
+	requireGitIntegration(t)
 	ctx := t.Context()
 	home := t.TempDir()
 	t.Setenv("HOME", home)

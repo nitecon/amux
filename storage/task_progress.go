@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/eventbus"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 const taskQuietMS int64 = 5 * 60_000
@@ -181,7 +181,7 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 					return err
 				}
 				heading := "Stalled task: progress requested"
-				instructions := fmt.Sprintf("No agent action has been observed for five minutes. Recovery nudge %d of 2. Continue task %s or ask with task_ask if you need a user decision. With no new activity the task will be reassigned five minutes after the second nudge.", pings+1, task.ID)
+				instructions := fmt.Sprintf("No agent action has been observed for five minutes. Recovery nudge %d of 2. Continue task %s, or hand it to another agent with task_agents and task_reassign if you cannot complete it. Ask the user with task_ask only as a last resort. With no new activity the task will be reassigned five minutes after the second nudge.", pings+1, task.ID)
 				if task.Status == "todo" {
 					heading = "Queued task reservation"
 					instructions = fmt.Sprintf("Task %s is reserved to you but has not started. Reservation reminder %d of 2. Claim the task or release the reservation so an available agent can take it.", task.ID, pings+1)

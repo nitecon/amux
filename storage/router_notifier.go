@@ -9,7 +9,7 @@ import (
 
 	"github.com/nitecon/amux/eventbus"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
 )
 
 var routerNotifierKinds = map[string]string{
@@ -100,7 +100,9 @@ func (s *Store) announceRouterTask(ctx context.Context, tx *sql.Tx, registry *fi
 	}
 	kind := routerNotifierKinds[event.ID]
 	var answerQueued bool
-	if kind == "task_commented" && userComment(payload.Comment) {
+	// A comment already queued as a prompt in the task conversation reaches the
+	// owner there: a user answer, or a comment from another agent.
+	if kind == "task_commented" {
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_commands WHERE conversation_id=json_extract(?, '$.id') AND id=json_extract(?, '$.id'))`, string(payload.Task), string(payload.Comment)).Scan(&answerQueued)
 		if err != nil {
 			return false, err
@@ -187,7 +189,7 @@ func routerNotifierNewTask(eventID string, task json.RawMessage) bool {
 	if delegatedTaskNotReady(task) {
 		return false
 	}
-	labels, err := taskplatform.ParseLabels(task)
+	labels, err := platform.ParseLabels(task)
 	return err == nil && !hasLabel(labels, "task-review")
 }
 
@@ -231,8 +233,8 @@ func routerNotifierRecipient(kind string, taskRaw, actorRaw json.RawMessage, age
 	if err := json.Unmarshal(taskRaw, &task); err != nil || task == nil || agent.SessionID == "" || agent.InstanceID == "" {
 		return false
 	}
-	labels, err := taskplatform.ParseLabels(taskRaw)
-	if err != nil || !taskplatform.Matches(labels, agent.OS) {
+	labels, err := platform.ParseLabels(taskRaw)
+	if err != nil || !platform.Matches(labels, agent.OS) {
 		return false
 	}
 	if goal := task["goal"]; len(goal) > 0 && !isJSONNull(goal) {
@@ -260,7 +262,7 @@ func routerNotifierRecipient(kind string, taskRaw, actorRaw json.RawMessage, age
 		statusValue == "user_review" || unassignedCreation || (ownerlessTodo && !broadcastCreation) {
 		return false
 	}
-	if kind == "task_created" && notifierRoutingMode(routing) == "session" {
+	if kind == "task_created" && routingMode == "session" {
 		var target struct {
 			Origin     json.RawMessage `json:"origin"`
 			Generation *string         `json:"generation"`

@@ -17,13 +17,13 @@ import (
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/fism"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestGlobalNotificationPublishesAndReplaysIndependently(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "global-notifications.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "global-notifications.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestAgentNotificationRequiresBoundEnrolledRecipient(t *testing.T) {
 func TestGlobalNotificationClientReplaysUntilHandled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "desktop-notifications.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "desktop-notifications.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

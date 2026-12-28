@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // ConversationCommand records durable intent independently from delivery. A
@@ -221,12 +222,21 @@ const pendingTaskConversationsQuery = `SELECT c.id
 		      AND json_extract(e.event_json,'$.data.generation')=c.generation
 		      AND json_extract(e.event_json,'$.session_id')!=''))
  AND NOT EXISTS(SELECT 1 FROM thread_revoked r WHERE r.conversation_id=c.id)
-		  AND json_extract(c.owner_json,'$.session_id')=?
 		  AND c.provider=? AND json_extract(c.owner_json,'$.os')=? AND c.principal=?
 		ORDER BY c.created_at,c.id`
 
-// PendingTaskConversations finds task threads with unfinished prompts for a
-// stable worker session. The worker still needs its local recovery journal.
+// reservedTaskConversationsQuery finds queued tasks reserved to the task agent
+// that ran them before, such as a task resumed from user review.
+const reservedTaskConversationsQuery = `SELECT c.id FROM tasks t JOIN amux_threads c ON c.id=t.id
+ WHERE t.project_ident=? AND t.status='todo' AND c.task_id=t.id AND c.native_session_id!=''
+ AND json_extract(t.owner_origin_json,'$.session_id')=json_extract(c.owner_json,'$.session_id')
+ AND c.provider=? AND json_extract(c.owner_json,'$.os')=? AND c.principal=?
+ ORDER BY c.created_at,c.id`
+
+// PendingTaskConversations finds task threads waiting for the task agent that
+// owns them on the caller's machine, provider and OS: threads with unfinished
+// prompts, and queued tasks reserved to that agent. Any idle slot can resume
+// the agent; the worker still needs its local recovery journal.
 // Only conversations created under the caller's authenticated principal are
 // listed; origin headers alone reveal nothing, and conversations
 // without a recorded principal are withheld.
@@ -234,20 +244,31 @@ func (s *Store) PendingTaskConversations(ctx context.Context, project string, ow
 	if principal == "" {
 		return []string{}, nil
 	}
-	rows, err := s.db.QueryContext(ctx, pendingTaskConversationsQuery, project, owner.SessionID, owner.Provider, owner.OS, principal)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+	for _, query := range []string{pendingTaskConversationsQuery, reservedTaskConversationsQuery} {
+		rows, err := s.db.QueryContext(ctx, query, project, owner.Provider, owner.OS, principal)
+		if err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
 	}
-	return ids, rows.Err()
+	return ids, nil
 }
 
 func (s *Store) ConversationCommands(ctx context.Context, project, id string, after int64, limit int) ([]ConversationCommand, error) {

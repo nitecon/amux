@@ -43,6 +43,10 @@ type traversedEdge struct {
 
 // Graph traverses current knowledge and code relationships in this checkout.
 func Graph(ctx context.Context, gateway IndexGateway, project, directory, query string, options GraphOptions) (string, error) {
+	return (CheckoutTools{}).Graph(ctx, gateway, project, directory, query, options)
+}
+
+func (ops CheckoutTools) Graph(ctx context.Context, gateway IndexGateway, project, directory, query string, options GraphOptions) (string, error) {
 	if options.Direction == "" {
 		options.Direction = "both"
 	}
@@ -52,7 +56,7 @@ func Graph(ctx context.Context, gateway IndexGateway, project, directory, query 
 	if options.Depth < 0 || options.Limit < 0 {
 		return "", fmt.Errorf("graph depth and limit must be non-negative")
 	}
-	g, query, err := loadKnowledgeGraph(ctx, gateway, project, directory, query)
+	g, query, err := ops.loadKnowledgeGraph(ctx, gateway, project, directory, query)
 	if err != nil {
 		return "", err
 	}
@@ -71,10 +75,14 @@ func Graph(ctx context.Context, gateway IndexGateway, project, directory, query 
 
 // Refs returns incoming and outgoing calls for a current resource.
 func Refs(ctx context.Context, gateway IndexGateway, project, directory, query string, limit int, all bool) (string, error) {
+	return (CheckoutTools{}).Refs(ctx, gateway, project, directory, query, limit, all)
+}
+
+func (ops CheckoutTools) Refs(ctx context.Context, gateway IndexGateway, project, directory, query string, limit int, all bool) (string, error) {
 	if limit < 0 {
 		return "", fmt.Errorf("graph limit must be non-negative")
 	}
-	g, query, err := loadKnowledgeGraph(ctx, gateway, project, directory, query)
+	g, query, err := ops.loadKnowledgeGraph(ctx, gateway, project, directory, query)
 	if err != nil {
 		return "", err
 	}
@@ -122,15 +130,23 @@ func Refs(ctx context.Context, gateway IndexGateway, project, directory, query s
 
 // Imports returns incoming and outgoing import edges for a code resource.
 func Imports(ctx context.Context, gateway IndexGateway, project, directory, query string, limit int) (string, error) {
-	return Graph(ctx, gateway, project, directory, query, GraphOptions{Relation: "imports", Direction: "both", Depth: 1, Limit: limit})
+	return (CheckoutTools{}).Imports(ctx, gateway, project, directory, query, limit)
+}
+
+func (ops CheckoutTools) Imports(ctx context.Context, gateway IndexGateway, project, directory, query string, limit int) (string, error) {
+	return ops.Graph(ctx, gateway, project, directory, query, GraphOptions{Relation: "imports", Direction: "both", Depth: 1, Limit: limit})
 }
 
 // Implementations returns implementation and inheritance edges.
 func Implementations(ctx context.Context, gateway IndexGateway, project, directory, query string, limit int) (string, error) {
+	return (CheckoutTools{}).Implementations(ctx, gateway, project, directory, query, limit)
+}
+
+func (ops CheckoutTools) Implementations(ctx context.Context, gateway IndexGateway, project, directory, query string, limit int) (string, error) {
 	if limit < 0 {
 		return "", fmt.Errorf("graph limit must be non-negative")
 	}
-	g, query, err := loadKnowledgeGraph(ctx, gateway, project, directory, query)
+	g, query, err := ops.loadKnowledgeGraph(ctx, gateway, project, directory, query)
 	if err != nil {
 		return "", err
 	}
@@ -161,11 +177,11 @@ func Implementations(ctx context.Context, gateway IndexGateway, project, directo
 	return renderGraphEdges(edges), nil
 }
 
-func loadKnowledgeGraph(ctx context.Context, gateway IndexGateway, project, directory, query string) (*codeGraph, string, error) {
+func (ops CheckoutTools) loadKnowledgeGraph(ctx context.Context, gateway IndexGateway, project, directory, query string) (*codeGraph, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
-	snapshot, err := LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
+	snapshot, err := ops.LoadKnowledgeSnapshot(ctx, gateway, project, directory, nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -179,13 +195,13 @@ func loadKnowledgeGraph(ctx context.Context, gateway IndexGateway, project, dire
 	return snapshot.graph, resource.URI, nil
 }
 
-func indexedCheckout(ctx context.Context, index *storage.CodeIndex, directory string) (projectid.Identity, error) {
+func (ops CheckoutTools) indexedCheckout(ctx context.Context, index *storage.CodeIndex, directory string) (projectid.Identity, error) {
 	var checkout projectid.Identity
 	var err error
 	if index.Repository == "" {
 		checkout, err = projectid.FromParts(directory, "")
 	} else {
-		checkout, err = projectid.ResolveCheckout(ctx, directory)
+		checkout, err = ops.git().Resolve(ctx, directory)
 	}
 	if err != nil {
 		return checkout, err
@@ -200,7 +216,11 @@ func indexedCheckout(ctx context.Context, index *storage.CodeIndex, directory st
 // canonical selected directory as the public namespace, as the pinned tool
 // does. This display identity does not affect the index's local binding.
 func graphPublicNamespace(ctx context.Context, directory string, local bool) (string, error) {
-	origin, err := projectid.ObserveGit(ctx, directory, "remote", "get-url", "origin")
+	return (CheckoutTools{}).graphPublicNamespace(ctx, directory, local)
+}
+
+func (ops CheckoutTools) graphPublicNamespace(ctx context.Context, directory string, local bool) (string, error) {
+	origin, err := ops.git().Observe(ctx, directory, "remote", "get-url", "origin")
 	if err != nil {
 		if !local || projectid.IsGitContextError(err) || errors.Is(err, projectid.ErrGitOutputLimit) {
 			return "", fmt.Errorf("observe checkout origin: %w", err)

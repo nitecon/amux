@@ -18,9 +18,9 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 var ErrUnavailable = errors.New("gateway is unavailable")
@@ -30,11 +30,22 @@ type HTTPError struct {
 	Status int
 	// Code is populated only for known, allowlisted responses. Raw
 	// response messages are intentionally excluded from transport errors.
-	Code           string
+	Code string
+	// Request is the method and path that failed, without query or payload.
+	Request        string
 	checkoutDetail string
 }
 
-func (e *HTTPError) Error() string { return fmt.Sprintf("gateway request failed (HTTP %d)", e.Status) }
+func (e *HTTPError) Error() string {
+	text := fmt.Sprintf("gateway request failed (HTTP %d)", e.Status)
+	if e.Request != "" {
+		text += " " + e.Request
+	}
+	if e.Code != "" {
+		text += ": " + e.Code
+	}
+	return text
+}
 func Retryable(err error) bool {
 	if errors.Is(err, ErrUnavailable) {
 		return true
@@ -51,8 +62,9 @@ type Client struct {
 	nodeID    string
 	// caller is the bound agent sent on requests that name no other origin,
 	// with the conversation it runs in, if any.
-	caller       *agent.Origin
-	conversation string
+	caller                  *agent.Origin
+	conversation            string
+	verifyPublishedCheckout func(context.Context, string, string, string, string) (string, error)
 }
 
 // WithCaller returns a client whose requests carry origin as the caller
@@ -219,7 +231,7 @@ func (c *Client) doTaskGoalLimitWithHeaders(ctx context.Context, method, path st
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		failure := &HTTPError{Status: response.StatusCode}
+		failure := &HTTPError{Status: response.StatusCode, Request: method + " " + strings.SplitN(path, "?", 2)[0]}
 		if method == http.MethodPut && strings.HasSuffix(path, "/checkout-binding") &&
 			(response.StatusCode == http.StatusFailedDependency || response.StatusCode == http.StatusUnprocessableEntity) {
 			var envelope struct {

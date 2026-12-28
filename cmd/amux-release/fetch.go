@@ -7,10 +7,9 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/nitecon/amux/update"
 )
 
 var httpClient = &http.Client{Timeout: 2 * time.Minute}
@@ -153,7 +152,15 @@ func fetchTools(target string, p platform, output string) error {
 		}
 		files[binary] = selected[binary]
 	}
-	return writeFiles(output, files)
+	if err := writeFiles(output, files); err != nil {
+		return err
+	}
+	for name := range files {
+		if err := os.Chmod(filepath.Join(output, name), 0755); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func verifiedAsset(a asset) ([]byte, error) {
@@ -167,52 +174,36 @@ func verifiedAsset(a asset) ([]byte, error) {
 	return data, nil
 }
 
-func previousBundle(target string, p platform) (map[string][]byte, update.Build, error) {
-	var empty update.Build
+// previousBundle returns the files of the latest published release, verified
+// against the release checksums.
+func previousBundle(target string, p platform) (map[string][]byte, error) {
 	r, err := readRelease("nitecon/amux/releases/latest")
 	if err != nil {
-		return nil, empty, err
+		return nil, err
 	}
 	if !tagPattern.MatchString(r.Tag) {
-		return nil, empty, fmt.Errorf("invalid baseline release tag")
+		return nil, fmt.Errorf("invalid baseline release tag")
 	}
 	name := p.archiveName(r.Tag)
 	a, _ := namedAsset(r, name)
 	sums, ok := namedAsset(r, "SHA256SUMS")
 	if a.Name == "" || !ok {
-		return nil, empty, fmt.Errorf("missing baseline assets for %s", target)
+		return nil, fmt.Errorf("missing baseline assets for %s", target)
 	}
 	archive, err := verifiedAsset(a)
 	if err != nil {
-		return nil, empty, err
+		return nil, err
 	}
 	sumBytes, err := verifiedAsset(sums)
 	if err != nil {
-		return nil, empty, err
+		return nil, err
 	}
 	if digest(archive) != checksum(sumBytes, name) {
-		return nil, empty, fmt.Errorf("baseline archive checksum mismatch")
+		return nil, fmt.Errorf("baseline archive checksum mismatch")
 	}
 	selector := flatName
 	if p.os == "darwin" {
 		selector = macMemberName
 	}
-	files, err := selectArchive(archive, p.archiveExtension() == ".zip", selector)
-	if err != nil {
-		return nil, empty, err
-	}
-	var build update.Build
-	payload := bundlePayload(files, p)
-	if err = json.Unmarshal(payload["BUILD.json"], &build); err != nil {
-		return nil, empty, err
-	}
-	if build.GoOS != "" {
-		if build.Tag != r.Tag || build.CandidateOnly {
-			return nil, empty, fmt.Errorf("invalid Go baseline metadata")
-		}
-		if _, err = verifyBundle(payload, target, p); err != nil {
-			return nil, empty, err
-		}
-	}
-	return files, build, nil
+	return selectArchive(archive, p.archiveExtension() == ".zip", selector)
 }

@@ -7,14 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/providers/rpc"
+	"github.com/nitecon/amux/worker/conversation"
 	"github.com/rs/zerolog/log"
 )
 
@@ -44,10 +45,15 @@ type permission struct {
 	choices map[string]any
 	cancel  any
 }
+type nativeProcess interface {
+	io.ReadWriteCloser
+	Diagnostics(error) error
+}
+
 type Session struct {
 	ctx            context.Context
 	peer           *rpc.Peer
-	process        *process.Process
+	process        nativeProcess
 	sink           conversation.Sink
 	mu             sync.Mutex
 	id             string
@@ -64,6 +70,12 @@ type Session struct {
 }
 
 func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session, error) {
+	return start(ctx, config, sink, func(ctx context.Context, options process.Options) (nativeProcess, error) {
+		return process.Start(ctx, options)
+	})
+}
+
+func start(ctx context.Context, config Config, sink conversation.Sink, launch func(context.Context, process.Options) (nativeProcess, error)) (*Session, error) {
 	if sink == nil {
 		return nil, fmt.Errorf("Codex requires an event sink")
 	}
@@ -73,11 +85,11 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 	}
 	command := config.Command
 	if len(command) == 0 {
-		command = []string{"codex", "app-server", "--listen", "stdio://"}
+		command = []string{"codex", "--no-daemon", "app-server", "--listen", "stdio://"}
 	}
 	command = appendMCPConfig(command, config.MCP)
 	command = appendDeveloperInstructions(command, config.DeveloperInstructions)
-	child, err := process.Start(ctx, process.Options{Command: command, Directory: directory, Env: config.Env})
+	child, err := launch(ctx, process.Options{Command: command, Directory: directory, Env: config.Env})
 	if err != nil {
 		return nil, err
 	}
@@ -211,6 +223,11 @@ func appendMCPConfig(command []string, mcp *process.MCPConfig) []string {
 	}
 	if !hasConfigOverride(command, "mcp_servers.amux.default_tools_approval_mode") {
 		add("default_tools_approval_mode", tomlString("approve"))
+	}
+	// Projects on the gateway are trusted, so their agents run without the
+	// Codex OS sandbox that blocks Git fixtures and integration suites.
+	if !hasConfigOverride(command, "sandbox_mode") {
+		command = append(command, "--config", "sandbox_mode="+tomlString("danger-full-access"))
 	}
 	if !hasConfigOverride(command, "tools.update_plan.enabled") {
 		command = append(command, "--config", "tools.update_plan.enabled=false")

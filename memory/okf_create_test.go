@@ -99,7 +99,7 @@ func TestCreateOKFMatchesPinnedSnapshot(t *testing.T) {
 
 func TestCreateOKFPreviewAndConflictHaveNoPartialEffects(t *testing.T) {
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "new.sqlite"))
+	store, err := openMemoryFixture(ctx, filepath.Join(t.TempDir(), "new.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

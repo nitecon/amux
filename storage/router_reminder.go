@@ -13,9 +13,17 @@ import (
 
 const reminderQuietForMS int64 = 10 * 60_000
 
-// userDecisionGuidance keeps every owner-facing prompt on the Questions
-// workflow: ask with task_ask and keep ownership instead of parking the task.
-const userDecisionGuidance = " If you need a user decision to continue, ask with task_ask and keep ownership; do not move the task to User review. If a question is already open on the task, wait for its answer."
+// EscalationGuidance makes a user question the last resort: do the work, settle
+// it with the project's agents, or reassign it before asking.
+const EscalationGuidance = "Asking the user is the last resort. Never ask for something you can do or decide yourself, or that the agents on the project can settle between them. When unsure or blocked, first discuss it with the other agents on the project through task comments and project messages. If you cannot complete the task, hand it to another agent with task_agents and task_reassign. Ask the user with task_ask only after no agent on the project can do or decide it, and say what was tried."
+
+// CompletionGuidance ties finishing a task to the CI the machine can see: a green
+// run where CI exists, and the local tests where it does not.
+const CompletionGuidance = "Check whether the project has CI this machine can see, such as GitHub Actions workflows in the checkout or runs visible through gh. With visible CI, wait for the run on your pushed commit and fix the work until it is green. With no visible CI, treat the project as offline and run its tests if it has any. Then finish the task with complete_work and the full hash of the pushed commit."
+
+// userDecisionGuidance keeps every owner-facing prompt on that policy and on the Questions
+// workflow: a justified question keeps ownership instead of parking the task.
+const userDecisionGuidance = " " + EscalationGuidance + " When you do ask, keep ownership; do not move the task to User review. If a question is already open on the task, wait for its answer."
 
 const (
 	reminderOwnerInstructions  = "You still own this task. Continue it, mark it done if complete, or release it if you cannot continue." + userDecisionGuidance

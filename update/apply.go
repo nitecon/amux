@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -258,7 +259,7 @@ func verifyStageAt(executable, archivePath string, metadata stageMetadata, cache
 	if hashBytes(data) != metadata.Digest {
 		return errors.New("staged update archive has changed since verification")
 	}
-	triple, _, _, _, err := target()
+	triple, _, _, err := target()
 	if err != nil {
 		return err
 	}
@@ -266,7 +267,7 @@ func verifyStageAt(executable, archivePath string, metadata stageMetadata, cache
 	if err != nil {
 		return err
 	}
-	dir, _, _, _, err := updateInstallPaths(executable)
+	dir, _, _, err := updateInstallPaths(executable)
 	if err != nil {
 		return err
 	}
@@ -282,23 +283,23 @@ func ensureNewerInstall(dir string, build Build) error {
 }
 
 // Resolve the installation directory before replacing files, but require that
-// both executable entries themselves are regular files in that directory.
-func updateInstallPaths(executable string) (dir, app, localCLI, localGUI string, err error) {
-	_, cli, gui, _, err := target()
+// the executable itself is a regular file in that directory.
+func updateInstallPaths(executable string) (dir, app, localCLI string, err error) {
+	_, cli, _, err := target()
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", err
 	}
-	localCLI, localGUI = native.LocalNames(executable, cli, gui)
+	localCLI = native.LocalName(executable, cli)
 	if !strings.EqualFold(filepath.Base(executable), localCLI) {
-		return "", "", "", "", errors.New("update target must be the installed amux CLI")
+		return "", "", "", errors.New("update target must be the installed amux CLI")
 	}
 	dir, err = filepath.Abs(filepath.Dir(executable))
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", err
 	}
 	bundle, hasBundle := native.(bundleUpdater)
 	if err := checkInstallRestrictions(dir); err != nil {
-		return "", "", "", "", err
+		return "", "", "", err
 	}
 	app = appBundle(dir)
 	directories := []string{dir}
@@ -307,38 +308,36 @@ func updateInstallPaths(executable string) (dir, app, localCLI, localGUI string,
 	}
 	for _, directory := range directories {
 		if info, err := os.Lstat(directory); err != nil || !info.IsDir() {
-			return "", "", "", "", errors.New("amux installation must use real directories")
+			return "", "", "", errors.New("amux installation must use real directories")
 		}
 	}
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", err
 	}
 	if app != "" && appBundle(resolved) == "" {
-		return "", "", "", "", errors.New("amux app bundle executable directory is redirected")
+		return "", "", "", errors.New("amux app bundle executable directory is redirected")
 	}
 	dir = resolved
 	app = appBundle(dir)
 	if err := checkInstallRestrictions(dir); err != nil {
-		return "", "", "", "", err
+		return "", "", "", err
 	}
-	for _, name := range []string{localCLI, localGUI} {
-		if info, err := os.Lstat(filepath.Join(dir, name)); err != nil || !info.Mode().IsRegular() {
-			return "", "", "", "", fmt.Errorf("update target is missing regular file %s", name)
-		}
+	if info, err := os.Lstat(filepath.Join(dir, localCLI)); err != nil || !info.Mode().IsRegular() {
+		return "", "", "", fmt.Errorf("update target is missing regular file %s", localCLI)
 	}
 	if hasBundle {
 		if err := bundle.CheckDestination(dir, app); err != nil {
-			return "", "", "", "", err
+			return "", "", "", err
 		}
 	}
-	return dir, app, localCLI, localGUI, nil
+	return dir, app, localCLI, nil
 }
 
 // CheckInstallable reports problems the helper would otherwise only hit after
 // the desktop has already closed.
 func CheckInstallable(executable string) error {
-	dir, app, localCLI, localGUI, err := updateInstallPaths(executable)
+	dir, app, localCLI, err := updateInstallPaths(executable)
 	if err != nil {
 		return err
 	}
@@ -366,21 +365,19 @@ func CheckInstallable(executable string) error {
 	if _, ok := native.(bundleUpdater); ok {
 		return nil
 	}
-	triple, _, _, _, err := target()
-	if err != nil {
-		return err
+	// The installed manifest names the files the helper will replace or remove.
+	names := []string{localCLI}
+	if installed, err := readInstalled(dir); err == nil {
+		if names, err = installedNames(installed, localCLI); err != nil {
+			return err
+		}
 	}
-	for _, name := range installFileNames(triple, localCLI, localGUI) {
+	for _, name := range names {
 		if info, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
 			return fmt.Errorf("installed file %s in %s is not a regular file", name, dir)
 		}
 	}
 	return nil
-}
-
-func installFileNames(triple, localCLI, localGUI string) []string {
-	files := append([]string{localCLI, localGUI}, bundledToolNames(triple)...)
-	return append(files, "models.json", "LICENSE", "BUILD.json", "SHA256SUMS")
 }
 
 func applyStaged(executable, archivePath string) (Build, error) {
@@ -404,11 +401,11 @@ func applyStagedAt(executable, archivePath, cacheRoot string) (Build, error) {
 	if hashBytes(data) != metadata.Digest {
 		return empty, errors.New("staged update archive has changed since verification")
 	}
-	triple, cli, gui, _, err := target()
+	triple, cli, _, err := target()
 	if err != nil {
 		return empty, err
 	}
-	dir, app, localCLI, localGUI, err := updateInstallPaths(executable)
+	dir, app, localCLI, err := updateInstallPaths(executable)
 	if err != nil {
 		return empty, err
 	}
@@ -440,18 +437,34 @@ func applyStagedAt(executable, archivePath, cacheRoot string) (Build, error) {
 		if err := os.Rename(filepath.Join(stageDir, cli), filepath.Join(stageDir, localCLI)); err != nil {
 			return empty, err
 		}
-		if err := os.Rename(filepath.Join(stageDir, gui), filepath.Join(stageDir, localGUI)); err != nil {
+	}
+	names, err := installedNames(build, localCLI)
+	if err != nil {
+		return empty, err
+	}
+	// Files the installed manifest lists and the new one does not are removed, so
+	// an update leaves nothing behind. An installation without a manifest predates
+	// manifests, so its legacy files are removed instead.
+	var stale []string
+	previous := legacyNames(cli)
+	if installed, err := readInstalled(dir); err == nil {
+		if previous, err = installedNames(installed, localCLI); err != nil {
 			return empty, err
 		}
 	}
-	if err := installFiles(dir, stageDir, installFileNames(triple, localCLI, localGUI), func() error { return verifyInstalled(dir, build, localCLI, localGUI) }, os.Rename); err != nil {
+	for _, name := range previous {
+		if !slices.Contains(names, name) {
+			stale = append(stale, name)
+		}
+	}
+	if err := installFiles(dir, stageDir, names, stale, func() error { return verifyInstalled(dir, build, localCLI) }, os.Rename); err != nil {
 		return empty, err
 	}
 	return build, nil
 }
 
 func acquireUpdateLock(dir string) (*os.File, error) {
-	path := filepath.Join(dir, ".amux-update.lock")
+	path := filepath.Join(dir, updateLockName)
 	if info, err := os.Lstat(path); !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
 		return nil, errors.New("update lock must be a regular file")
 	}
@@ -471,7 +484,10 @@ func acquireUpdateLock(dir string) (*os.File, error) {
 	return file, nil
 }
 
-func installFiles(dir, stageDir string, files []string, verify func() error, rename func(string, string) error) error {
+// installFiles moves files from stageDir into dir and takes the remove files out
+// of dir. Replaced and removed files wait in a backup directory until the new
+// installation verifies, so a failure restores the previous one.
+func installFiles(dir, stageDir string, files, remove []string, verify func() error, rename func(string, string) error) error {
 	backupDir, err := os.MkdirTemp(dir, ".amux-update-backup-")
 	if err != nil {
 		return err
@@ -509,6 +525,20 @@ func installFiles(dir, stageDir string, files []string, verify func() error, ren
 			return platform.RollbackFailure(backupDir, rollback(), fmt.Errorf("cannot install %s: %w", name, err))
 		}
 		installedNew = append(installedNew, name)
+	}
+	for _, name := range remove {
+		destination := filepath.Join(dir, name)
+		info, err := os.Lstat(destination)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return platform.RollbackFailure(backupDir, rollback(), fmt.Errorf("installed file %s is not regular", name))
+		}
+		if err := rename(destination, filepath.Join(backupDir, name)); err != nil {
+			return platform.RollbackFailure(backupDir, rollback(), fmt.Errorf("cannot remove old %s: %w", name, err))
+		}
+		backedUp = append(backedUp, name)
 	}
 	if err := verify(); err != nil {
 		return platform.RollbackFailure(backupDir, rollback(), fmt.Errorf("new bundle failed verification: %w", err))
@@ -571,7 +601,7 @@ func copyHelper(executable string) (string, error) {
 }
 
 func launchDesktop(executable string, args []string) error {
-	_, cli, gui, _, err := target()
+	_, cli, _, err := target()
 	if err != nil {
 		return err
 	}
@@ -579,11 +609,16 @@ func launchDesktop(executable string, args []string) error {
 	if bundle, ok := native.(bundleUpdater); ok && bundle.AppBundle(dir) == "" {
 		dir = bundle.ArchiveBinaryDir(dir)
 	}
-	_, gui = native.LocalNames(executable, cli, gui)
-	return RelaunchDesktop(filepath.Join(dir, gui), args)
+	return RelaunchDesktop(filepath.Join(dir, native.LocalName(executable, cli)), args)
 }
 
 // RelaunchDesktop starts the desktop as a new application instance.
 func RelaunchDesktop(executable string, args []string) error {
 	return native.Relaunch(executable, args)
+}
+
+// legacyNames lists what releases installed before they shipped a manifest.
+func legacyNames(cli string) []string {
+	suffix := strings.TrimPrefix(cli, "amux")
+	return []string{"amux-desktop" + suffix, "agent-tools" + suffix, "agent-memory" + suffix, "BUILD.json", "SHA256SUMS"}
 }

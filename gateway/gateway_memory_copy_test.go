@@ -15,7 +15,7 @@ import (
 
 func TestGatewayMemoryCopyRoute(t *testing.T) {
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "copy.sqlite"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "copy.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

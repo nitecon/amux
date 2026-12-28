@@ -20,19 +20,23 @@ type CheckoutAuthoredKnowledge struct {
 // LoadCheckoutAuthoredKnowledge validates the gateway checkout binding and
 // loads .agents/knowledge as a fresh, read-only source snapshot.
 func LoadCheckoutAuthoredKnowledge(ctx context.Context, gateway IndexGateway, project, directory string) (*CheckoutAuthoredKnowledge, error) {
-	index, err := currentIndex(ctx, gateway, project, directory)
-	if err != nil {
-		return nil, err
-	}
-	return loadCheckoutAuthoredKnowledge(ctx, index, directory)
+	return (CheckoutTools{}).loadAuthoredKnowledge(ctx, gateway, project, directory)
 }
 
-func loadCheckoutAuthoredKnowledge(ctx context.Context, index *storage.CodeIndex, directory string) (*CheckoutAuthoredKnowledge, error) {
-	checkout, err := indexedCheckout(ctx, index, directory)
+func (ops CheckoutTools) loadAuthoredKnowledge(ctx context.Context, gateway IndexGateway, project, directory string) (*CheckoutAuthoredKnowledge, error) {
+	index, err := ops.currentIndex(ctx, gateway, project, directory)
 	if err != nil {
 		return nil, err
 	}
-	public, err := graphPublicNamespace(ctx, checkout.Directory, index.Repository == "")
+	return ops.loadCheckoutAuthoredKnowledge(ctx, index, directory)
+}
+
+func (ops CheckoutTools) loadCheckoutAuthoredKnowledge(ctx context.Context, index *storage.CodeIndex, directory string) (*CheckoutAuthoredKnowledge, error) {
+	checkout, err := ops.indexedCheckout(ctx, index, directory)
+	if err != nil {
+		return nil, err
+	}
+	public, err := ops.graphPublicNamespace(ctx, checkout.Directory, index.Repository == "")
 	if err != nil {
 		return nil, err
 	}

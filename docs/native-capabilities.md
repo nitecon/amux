@@ -42,8 +42,12 @@ selects the project only; commands that require a worker identity still
 require it.
 
 `amux tools knowledge get` and `knowledge graph` use the same order but treat a
-failed resolution as local mode: they read through the gateway whenever a
-project resolves and from a fresh local snapshot when none does. The other
+failed resolution as local mode. Their composed view (no
+`--import-directory`) reads through the gateway whenever a project resolves
+and from a fresh local snapshot when none does. With `--import-directory` they
+read only that local import and never contact the gateway; a resolved project,
+whether explicit or inferred from the bound worker or the working directory,
+is used only to check the import's recorded scope. The other
 checkout commands (`index`, `search`, name-only `symbol`, standalone
 `tools graph`) do not use the resolver; they reach the gateway only when
 `--project ID` is passed.
@@ -138,7 +142,7 @@ offline tools keep working. Cards show the aggregate or explicitly report it
 unavailable, with unknown historical baselines identified rather than assumed
 complete. The count-only storage keeps no source bodies or access-event history.
 
-`amux migrate tools --apply` requires an authenticated destination project.
+Importing knowledge access counts requires an authenticated destination project.
 After its verified Git import, it imports access contributions under the
 explicit source namespace, source project and source resource identity.
 Repeated imports apply only increases over that source's previous contribution.
@@ -149,8 +153,17 @@ retry. Source cleanup remains a separate verified step.
 `amux tools session --peers` lists currently advertised enrolled worker sessions
 for the bound or explicitly selected project across machines. `--json` returns
 the gateway target records. Expired and unenrolled targets are excluded.
-The existing bound MCP `task_agents` tool provides the native target directory;
-CMUX workspace and surface identifiers are not reproduced.
+The bound MCP `task_agents` tool lists every machine that runs task agents for
+the current project, busy machines included, with its providers and free
+capacity.
+
+The bound MCP `logs` tool returns recent Amux logs for diagnosing Amux itself.
+`source: "client"` reads the end of this machine's `~/.amux/client.log`;
+`source: "server"` reads the gateway's newest log events from
+`GET /v1/server/logs`. `lines` (default 100, at most 1000) and `contains` narrow
+the result. The server keeps its newest 5,000 events in memory and logs every
+request: a served request at debug, a refused one (4xx) as a warning with the
+reason and code it answered, and a failure (5xx) as an error.
 
 `amux memory copy --source-project SOURCE --target-project TARGET
 --base-revision REV [MEMORY_ID]` creates fresh IDs and leaves the sources
@@ -331,7 +344,7 @@ Amux already has useful native ownership to reuse:
   identity, project messaging/comms, artifacts, reviews, specifications,
   patterns, checkout management, and work submission should be reused by the
   corresponding adapters, not reimplemented in `tools/`.
-- `worker/` and `startupguidance/` deliver session guidance and recall through
+- `worker/` and `desktop/wizards/startup/` deliver session guidance and recall through
   bundled helper execution. `docs/agent-instructions.md` documents current
   memory and code hints, but does not replace the helper skill/setup workflows.
 - `storage/` contains durable task, artifact, review, specification, pattern,
@@ -339,10 +352,7 @@ Amux already has useful native ownership to reuse:
   validation, domain orchestration, and import logic belong in `tools/` or
   `memory/` under the stated package boundaries.
 
-The development executables formerly under `tools/` have been moved to
-`cmd/amux-release/` and `cmd/migrate-v0.12.0/` in the current worktree. They are
-CLI entry points, not tool-domain implementations. This inventory does not
-propose moving or porting the self-updater in either original helper.
+The release helper formerly under `tools/` lives in `cmd/amux-release/`.
 
 ## Capability map
 
@@ -364,7 +374,7 @@ close milestones.
 | Memory `push`, `pull` and sync/conflict workflows | Not exposed by amux MCP. Existing gateway memory push/pull transport and revisions/tombstones are reusable. | `memory/` orchestration over enrolled gateway APIs; partial transport foundation, end-to-end CLI parity and offline/conflict behavior unverified. |
 | Memory `projects`, `enrich`, `prune`, `update`, `setup` and updater | CLI lists projects and counts, offers enrichment/maintenance, installer/setup generation for hooks/rules/skills, gateway config, and self-update commands. | Inventory list/count and `enrich`/`prune` effects and setup outputs for replacement guidance. Do not port helper self-updaters; amux owns its own update path. |
 | Agent-tools `setup` rules/skill/perms/hooks/gateway and `update` | Existing amux agent instructions and provider setup are distinct and do not reproduce all legacy generated files or setup menus. | Retire/update shipped amux guidance after deciding the supported entry points. Changes to original app repos remain their owners' responsibility. Do not port agent-tools self-updater. |
-| Agent-tools `validate`, `import`, `export` and helper data/index stores | These CLI/data operations are outside current MCP. Amux has a separate historical `migrate-v0.12.0` utility, not a legacy agent-tools importer. | `tools/` for domain parsing; migration orchestration in owning runtime/CLI. Missing. Inventory durable knowledge separately from rebuildable indexes; design idempotent imports only after migration choices are discussed. |
+| Agent-tools `validate`, `import`, `export` and helper data/index stores | These CLI/data operations are outside current MCP. | `tools/` for domain parsing; migration orchestration in owning runtime/CLI. Missing. Inventory durable knowledge separately from rebuildable indexes; design idempotent imports only after migration choices are discussed. |
 
 ## CLI and skill inventory from pinned binaries and tagged definitions
 
@@ -514,16 +524,21 @@ use a fresh local snapshot when `--project` is omitted. Supplying a project
 selects the authenticated gateway path; an explicitly empty project is rejected.
 `knowledge get` and `knowledge graph` are selected differently: they resolve
 the project as described under "Current native retrieval and peers" (explicit
-`knowledge --project ID`, the bound worker, then the Amux-owned checkout) and
-use the gateway whenever that succeeds, including with no flag inside a worker
-or an Amux-owned checkout. They use a local snapshot only when no project
-resolves; an explicitly empty `--project` is still rejected. The checkout
+`knowledge --project ID`, the bound worker, then the Amux-owned checkout). In
+the composed view (no `--import-directory`) they use the gateway whenever that
+succeeds, including with no flag inside a worker or an Amux-owned checkout,
+and a local snapshot only when no project resolves. An explicitly empty
+`--project` is rejected in either view. The checkout
 fallback reads the current working directory, while `tools --directory PATH`
 only selects the checkout whose knowledge is read, so running from an owned
 checkout with `--directory` elsewhere still selects the owned checkout's
 project. The
-explicit `knowledge --import-directory` view reads only that local import and
-uses a supplied project solely to check its recorded scope.
+explicit `knowledge --import-directory` view reads only that local import
+without constructing a gateway client. It uses the resolved project, whether
+passed with `--project` or inferred from the bound worker or the Amux-owned
+checkout, solely to check the import's recorded scope, and fails when they
+differ. When no project resolves it reads the import's recorded scope as local
+data.
 
 MCP also exposes `build_index` and `search_symbols`; the latter
 filters by exact symbol kind and file pattern before applying its limit.

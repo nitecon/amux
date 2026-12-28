@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 const taskOSTestID = "66666666-6666-4666-8666-666666666666"

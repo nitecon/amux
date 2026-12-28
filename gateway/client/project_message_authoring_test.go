@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	server "github.com/nitecon/amux/gateway"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestPostHumanProjectMessagePinsThreadRootAndOmitsNativeIdentity(t *testing.T) {
@@ -158,7 +158,7 @@ func TestParseHumanProjectMessageReceiptRequiresExactFieldsAndParentOrder(t *tes
 
 func TestPostHumanProjectMessageRoundTripDurableAndConfirmedPerNativeSession(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "human-message.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "human-message.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestPostHumanProjectMessageRoundTripDurableAndConfirmedPerNativeSession(t *
 
 func TestPostHumanProjectMessageCommittedLostAckIsNotRetried(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "lost-human-ack.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "lost-human-ack.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

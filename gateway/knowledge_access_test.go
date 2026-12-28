@@ -17,7 +17,7 @@ import (
 
 func TestKnowledgeAccessRouteValidationAndAtomicity(t *testing.T) {
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

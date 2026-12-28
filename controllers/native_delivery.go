@@ -5,7 +5,7 @@ import (
 
 	"github.com/nitecon/amux/eventbus"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 const nativeDeliveryPluginID = "native-delivery"

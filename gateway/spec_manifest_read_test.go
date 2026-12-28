@@ -14,7 +14,7 @@ import (
 
 func TestSpecManifestReadRoutesSelectVersionAndReturnPersistedStatus(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "spec-manifest.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "spec-manifest.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func specManifestPtr(value string) *string { return &value }
 
 func TestSpecManifestReadRoutesReturnSourceErrors(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "manifest-errors.db"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "manifest-errors.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

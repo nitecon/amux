@@ -253,6 +253,20 @@ func TestExplicitIgnoredRootStillAppliesDescendantRules(t *testing.T) {
 }
 
 func TestIndexNestedWorktreeWithinIgnoredParent(t *testing.T) {
+	repo := t.TempDir()
+	worktree := filepath.Join(repo, "ignored", "worktree")
+	metadata := filepath.Join(repo, ".git", "worktrees", "nested")
+	writeFixture(t, repo, ".git/worktrees/nested/commondir", "../..\n")
+	writeFixture(t, worktree, ".git", "gitdir: "+metadata+"\n")
+	writeFixture(t, repo, ".gitignore", "ignored/\n*.log\n")
+	writeFixture(t, worktree, ".gitignore", "ignored/\n*.log\n")
+	writeFixture(t, worktree, "code.go", "package example\nfunc Existing() {}\n")
+	ops := CheckoutTools{Git: &checkoutFixtureGit{root: worktree, origin: "https://github.com/example/project.git", revision: strings.Repeat("a", 40)}}
+	checkIndexNestedWorktree(t, worktree, ops)
+}
+
+func TestIndexNativeNestedWorktreeWithinIgnoredParent(t *testing.T) {
+	requireKnowledgeGitIntegration(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git unavailable")
 	}
@@ -275,9 +289,14 @@ func TestIndexNestedWorktreeWithinIgnoredParent(t *testing.T) {
 	git("commit", "-qm", "initial")
 	git("worktree", "add", "--detach", filepath.Join(repo, "ignored", "worktree"))
 	worktree := filepath.Join(repo, "ignored", "worktree")
+	checkIndexNestedWorktree(t, worktree, CheckoutTools{})
+}
+
+func checkIndexNestedWorktree(t *testing.T, worktree string, ops CheckoutTools) {
+	t.Helper()
 	writeFixture(t, worktree, "added.go", "package example\nfunc Added() {}\n")
 	writeFixture(t, worktree, "hidden.log", "ignored")
-	index, err := BuildIndex(context.Background(), "project", worktree)
+	index, err := ops.BuildIndex(t.Context(), "project", worktree)
 	if err != nil {
 		t.Fatal(err)
 	}

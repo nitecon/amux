@@ -13,6 +13,15 @@ var (
 	activeClient Client
 )
 
+// LoadDefaultClient loads and publishes the user's client configuration.
+func LoadDefaultClient() error {
+	path, err := DefaultClientPath()
+	if err != nil {
+		return err
+	}
+	return LoadClient(path)
+}
+
 // LoadClient publishes client YAML settings after validation and any read-only reload checks succeed.
 func LoadClient(path string, checks ...func(Client) error) error {
 	selected, err := ReadClient(path)

@@ -13,8 +13,8 @@ import (
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
 	client "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestSpecMCPLifecycleRealGateway(t *testing.T) {
@@ -26,7 +26,7 @@ func TestSpecMCPLifecycleRealGateway(t *testing.T) {
 			t.Setenv("USERPROFILE", home)
 			t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
 			t.Setenv("AMUX_SPEC_TEST_KEY", "fixture-key")
-			store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "db.sqlite"))
+			store, err := openMCPFixture(ctx, filepath.Join(t.TempDir(), "db.sqlite"))
 			if err != nil {
 				t.Fatal(err)
 			}

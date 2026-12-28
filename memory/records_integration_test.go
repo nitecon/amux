@@ -1,12 +1,16 @@
 package memory_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -592,5 +596,370 @@ func TestOKFPutReplacesSyncedDocumentWithoutSnapshot(t *testing.T) {
 	}
 	if unchanged, err := memory.CurrentRecord(ctx, client, "documents", broken.ID); err != nil || unchanged.ServerRevision != broken.ServerRevision || string(unchanged.OKF) != string(broken.OKF) {
 		t.Fatalf("rejected put changed the record: %+v err=%v", unchanged, err)
+	}
+}
+
+func TestCurrentMemoryProvenancePreservesLargeNumbers(t *testing.T) {
+	ctx := t.Context()
+	store, client, _ := currentMemoryGateway(t, "provenance-key")
+	if err := store.InsertProject(ctx, storage.Project{Ident: "provenance", ChannelName: "provenance", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	raw := json.RawMessage(`{"nested":{"large":9007199254740993,"items":[1,{"negative":-9007199254740993,"unknown":[true,null,"keep"]}]}}`)
+	content, typ := "initial provenance", "user"
+	response, err := client.PushMemories(ctx, "provenance", []memory.PushItem{{Content: &content, MemoryType: &typ, Provenance: raw}})
+	if err != nil || response == nil || len(response.Results) != 1 || response.Results[0].GatewayMemoryID == nil {
+		t.Fatalf("seed: %+v %v", response, err)
+	}
+	id := *response.Results[0].GatewayMemoryID
+	check := func(stage string) {
+		t.Helper()
+		err := store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+			record, found, e := tx.Memory(ctx, "provenance", id)
+			if e != nil {
+				return e
+			}
+			if !found {
+				t.Fatal("record missing")
+			}
+			actual, e := json.Marshal(record.Provenance)
+			if e != nil {
+				return e
+			}
+			var want, got bytes.Buffer
+			if e = json.Compact(&want, raw); e != nil {
+				return e
+			}
+			if e = json.Compact(&got, actual); e != nil {
+				return e
+			}
+			if !bytes.Equal(want.Bytes(), got.Bytes()) {
+				t.Errorf("%s provenance: got %s want %s", stage, got.Bytes(), want.Bytes())
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("seed")
+	changed := "updated provenance"
+	if result, err := memory.UpdateCurrent(ctx, client, "provenance", id, &changed, nil, nil); err != nil || result.Action != "updated" {
+		t.Fatalf("update %+v %v", result, err)
+	}
+	check("update")
+	competing := &racingMemoryTransport{RecordTransport: client, client: client, project: "provenance", targetID: id}
+	stale := "stale edit"
+	if result, err := memory.UpdateCurrent(ctx, competing, "provenance", id, &stale, nil, nil); !errors.Is(err, memory.ErrRecordConflict) || result.Action != "conflict" {
+		t.Fatalf("conflict %+v %v", result, err)
+	}
+	check("conflict")
+}
+
+type observedMemoryPage struct {
+	since    int64
+	size     uint64
+	tooLarge bool
+}
+type observingMemoryTransport struct {
+	memory.RecordTransport
+	pages []observedMemoryPage
+}
+
+func (o *observingMemoryTransport) PullMemories(ctx context.Context, project string, req memory.PullRequest) (*memory.PullResponse, error) {
+	page, err := o.RecordTransport.PullMemories(ctx, project, req)
+	o.pages = append(o.pages, observedMemoryPage{since: *req.SinceRevision, size: *req.PageSize, tooLarge: errors.Is(err, memory.ErrRecordPageTooLarge)})
+	return page, err
+}
+
+func TestCurrentRecordsAdaptsOversizedPagesAndCoalescesUpdates(t *testing.T) {
+	ctx := t.Context()
+	store, client, _ := currentMemoryGateway(t, "large-pages")
+	if err := store.InsertProject(ctx, storage.Project{Ident: "large-pages", ChannelName: "large-pages", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for i := 0; i < 4; i++ {
+		content := fmt.Sprintf("record-%d:", i) + strings.Repeat("a", 1500<<10)
+		typ := "user"
+		response, err := client.PushMemories(ctx, "large-pages", []memory.PushItem{{Content: &content, MemoryType: &typ}})
+		if err != nil || response == nil || len(response.Results) != 1 || response.Results[0].Action != "created" || response.Results[0].GatewayMemoryID == nil {
+			t.Fatalf("push %d: %+v %v", i, response, err)
+		}
+		ids = append(ids, *response.Results[0].GatewayMemoryID)
+	}
+	size := uint64(500)
+	since := int64(0)
+	if _, err := client.PullMemories(ctx, "large-pages", memory.PullRequest{PageSize: &size, SinceRevision: &since, IncludeTombstones: true}); !errors.Is(err, memory.ErrRecordPageTooLarge) {
+		t.Fatalf("large page error: %v", err)
+	}
+	observed := &observingMemoryTransport{RecordTransport: client}
+	interleaved := &interleavedListTransport{RecordTransport: observed, client: client, project: "large-pages", updateID: ids[0], tombstoneID: ids[1]}
+	records, err := memory.CurrentRecords(ctx, interleaved, "large-pages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !interleaved.raced || len(records) != 3 {
+		t.Fatalf("mutation=%v count=%d", interleaved.raced, len(records))
+	}
+	updatedFound := false
+	for _, record := range records {
+		if record.ID == ids[1] {
+			t.Fatal("tombstoned record returned")
+		}
+		if record.ID == ids[0] {
+			updatedFound = true
+			if record.Content != "interleaved updated after page one" {
+				t.Fatalf("stale record: %q", record.Content)
+			}
+		}
+	}
+	if !updatedFound {
+		t.Fatal("updated record missing")
+	}
+	found, err := memory.CurrentRecord(ctx, client, "large-pages", ids[3])
+	if err != nil || found.ID != ids[3] {
+		t.Fatalf("lookup after adaptive pages: %+v %v", found.ID, err)
+	}
+	if len(observed.pages) < 2 || !observed.pages[0].tooLarge {
+		t.Fatalf("expected oversized page retry: %+v", observed.pages)
+	}
+	for i := 1; i < len(observed.pages); i++ {
+		prev, cur := observed.pages[i-1], observed.pages[i]
+		if prev.tooLarge && (cur.since != prev.since || cur.size >= prev.size) {
+			t.Fatalf("retry advanced cursor or did not shrink: %+v -> %+v", prev, cur)
+		}
+	}
+}
+
+type changingScopeTransport struct {
+	memory.RecordTransport
+	calls int
+}
+
+func (f *changingScopeTransport) PullMemories(_ context.Context, project string, req memory.PullRequest) (*memory.PullResponse, error) {
+	f.calls++
+	return &memory.PullResponse{
+		ProjectIdent: project, ServerRevision: int64(f.calls),
+		SinceRevision: *req.SinceRevision, NextSinceRevision: *req.SinceRevision + 1,
+		HasMore:  true,
+		Memories: []storage.GatewayMemory{{ID: "unstable", ProjectIdent: project, Content: "removed during pagination"}},
+	}, nil
+}
+
+func TestCurrentRecordsDoesNotExposeChangingSnapshot(t *testing.T) {
+	transport := &changingScopeTransport{}
+	records, err := memory.CurrentRecords(t.Context(), transport, "proof")
+	if err == nil || !strings.Contains(err.Error(), "snapshot changed") || len(records) != 0 || transport.calls != 4 {
+		t.Fatalf("changing snapshot exposed records or retried without bound: records=%+v calls=%d err=%v", records, transport.calls, err)
+	}
+}
+
+type failingPageTransport struct {
+	memory.RecordTransport
+	err     error
+	sizes   []uint64
+	cursors []int64
+}
+
+func (f *failingPageTransport) PullMemories(_ context.Context, _ string, req memory.PullRequest) (*memory.PullResponse, error) {
+	f.sizes = append(f.sizes, *req.PageSize)
+	f.cursors = append(f.cursors, *req.SinceRevision)
+	return nil, f.err
+}
+func TestCurrentRecordsRetriesOnlyBoundedPageSizeErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		err         error
+		wantRetries bool
+	}{{"oversized", memory.ErrRecordPageTooLarge, true}, {"unavailable", gatewayclient.ErrUnavailable, false}, {"same text without sentinel", errors.New("gateway response exceeds wire limit"), false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := &failingPageTransport{err: tc.err}
+			_, err := memory.CurrentRecords(t.Context(), transport, "proof")
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("error: %v", err)
+			}
+			if !tc.wantRetries && len(transport.sizes) != 1 {
+				t.Fatalf("unexpected retries: %v", transport.sizes)
+			}
+			if tc.wantRetries {
+				if len(transport.sizes) < 2 || transport.sizes[len(transport.sizes)-1] != 1 {
+					t.Fatalf("did not stop at one: %v", transport.sizes)
+				}
+				for i := 1; i < len(transport.sizes); i++ {
+					if transport.sizes[i] >= transport.sizes[i-1] || transport.cursors[i] != 0 {
+						t.Fatalf("incorrect retry: %v %v", transport.sizes, transport.cursors)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestCurrentMemoryRejectsMalformedPushReceiptsWithoutRetry(t *testing.T) {
+	const (
+		project = "fixture"
+		current = "00000000-0000-4000-8000-000000000001"
+		other   = "00000000-0000-4000-8000-000000000002"
+		hash    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	)
+	for _, tc := range []struct {
+		name      string
+		receipt   string
+		operation string
+		wantError string
+		wantPulls int
+	}{
+		{name: "update mismatched id", receipt: `{"action":"updated","gateway_memory_id":"` + other + `","server_revision":2,"content_hash":"` + hash + `"}`, operation: "update", wantError: "does not match the requested memory", wantPulls: 1},
+		{name: "forget mismatched id", receipt: `{"action":"tombstoned","gateway_memory_id":"` + other + `","server_revision":2,"content_hash":"` + hash + `"}`, operation: "forget", wantError: "does not match the requested memory", wantPulls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			postCount, pullCount := 0, 0
+			host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/projects/fixture/memories/pull":
+					pullCount++
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprintf(w, `{"project_ident":"fixture","server_revision":1,"since_revision":0,"next_since_revision":0,"has_more":false,"memories":[{"gateway_memory_id":"%s","project_ident":"fixture","server_revision":1,"content":"original content","memory_type":"user","tags":[],"content_hash":"%s","created_at":1,"updated_at":1}],"tombstones":[],"conflicts":[]}`, current, hash)
+				case "/v1/projects/fixture/memories/push":
+					postCount++
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprintf(w, `{"project_ident":"fixture","results":[%s]}`, tc.receipt)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer host.Close()
+			client, err := gatewayclient.New(host.URL, "fixture-key", host.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := t.Context()
+			var mutationErr error
+			switch tc.operation {
+			case "update":
+				content := "updated content"
+				_, mutationErr = memory.UpdateCurrent(ctx, client, project, current, &content, nil, nil)
+			case "forget":
+				_, mutationErr = memory.ForgetCurrent(ctx, client, project, current)
+			}
+			if mutationErr == nil || !strings.Contains(mutationErr.Error(), tc.wantError) {
+				t.Fatalf("mutation error=%v, want substring %q", mutationErr, tc.wantError)
+			}
+			if postCount != 1 || pullCount != tc.wantPulls {
+				t.Fatalf("HTTP calls: push=%d pull=%d, want push=1 pull=%d", postCount, pullCount, tc.wantPulls)
+			}
+		})
+	}
+}
+
+func TestStoreCurrentCreatesStructuredRecordWithKnownBaseline(t *testing.T) {
+	ctx := t.Context()
+	store, client, _ := currentMemoryGateway(t, "fixture-key")
+	if err := store.InsertProject(ctx, storage.Project{Ident: "records", ChannelName: "records", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"---\r\nA headline: explanation\r\nhttps://example.test/a", "No final newline \u2028 <>&", "Heading\n"} {
+		result, err := memory.StoreCurrent(ctx, client, "records", memory.StoreRequest{Content: body, MemoryType: " REFERENCE ", Tags: []string{" first ", "first", "second"}})
+		if err != nil || result.Action != "created" || result.GatewayMemoryID == nil || result.ServerRevision == nil || result.ContentHash == nil {
+			t.Fatalf("store %+v %v", result, err)
+		}
+		record, err := memory.CurrentRecord(ctx, client, "records", *result.GatewayMemoryID)
+		if err != nil || record.Content != body || record.MemoryType != "reference" || !reflect.DeepEqual(record.Tags, []string{"first", "second"}) || record.ConceptHash == nil || len(record.OKF) == 0 || record.ContentHash != *result.ContentHash {
+			t.Fatalf("record %+v %v", record, err)
+		}
+		var count storage.GatewayMemoryAccess
+		var found bool
+		err = store.WithGatewayMemoryTx(ctx, func(tx *storage.GatewayMemoryTx) error {
+			var e error
+			count, found, e = tx.MemoryAccess(ctx, "records", record.ID)
+			return e
+		})
+		if err != nil || !found || !count.BaselineKnown || count.Count != 0 {
+			t.Fatalf("access %+v found=%v err=%v", count, found, err)
+		}
+		document, err := memory.CurrentOKFDocument(ctx, client, "records", record.ID)
+		provenance, _ := json.Marshal(record.Provenance)
+		if err != nil || !strings.Contains(string(provenance), "x-agent-memory-derived") {
+			t.Fatalf("derived document=%q err=%v", document, err)
+		}
+		preview, err := memory.EnrichCurrent(ctx, client, "records", []string{record.ID}, false)
+		if err != nil || preview.Items[0].Action != "unchanged" {
+			t.Fatalf("enrich %+v %v", preview, err)
+		}
+		changed := body + " edited"
+		updated, err := memory.UpdateCurrent(ctx, client, "records", record.ID, &changed, nil, nil)
+		if err != nil || updated.Action != "updated" {
+			t.Fatalf("update %+v %v", updated, err)
+		}
+		latest, err := memory.CurrentRecord(ctx, client, "records", record.ID)
+		if err != nil || latest.Content != changed || latest.ConceptHash == nil {
+			t.Fatalf("updated %+v %v", latest, err)
+		}
+	}
+	same := "Synthetic duplicate store"
+	a, err := memory.StoreCurrent(ctx, client, "records", memory.StoreRequest{Content: same, MemoryType: "user"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := memory.StoreCurrent(ctx, client, "records", memory.StoreRequest{Content: same, MemoryType: "user"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Action != "created" || b.Action != "created" || *a.GatewayMemoryID == *b.GatewayMemoryID {
+		t.Fatalf("duplicate stores %+v %+v", a, b)
+	}
+}
+
+func TestStoreCurrentUncertainReceiptDoesNotRetryOrAttachSourceHeaders(t *testing.T) {
+	calls := 0
+	var observed []http.Header
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		observed = append(observed, r.Header.Clone())
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/push") {
+			_, _ = io.WriteString(w, `{"project_ident":"records","results":[]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"created":true,"dry_run":false,"semantic_revision":1}`)
+	}))
+	defer host.Close()
+	client, err := gatewayclient.New(host.URL, "fixture", host.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	body, typ := "fixture", "user"
+	_, err = client.PushMemoriesWithSource(ctx, "records", memory.PushSource{}, []memory.PushItem{{Content: &body, MemoryType: &typ}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = memory.StoreCurrent(ctx, client, "records", memory.StoreRequest{Content: body, MemoryType: typ})
+	if err == nil || !strings.Contains(err.Error(), "uncertain") || calls != 2 {
+		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+	if observed[0].Get("X-Agent-Hostname") != observed[1].Get("X-Agent-Hostname") {
+		t.Fatalf("hostname differs: %v", observed)
+	}
+	for _, key := range []string{"X-Agent-Id", "X-Memory-Client-Id", "X-Memory-Client-Version"} {
+		if observed[0].Get(key) != observed[1].Get(key) || observed[1].Get(key) != "" {
+			t.Fatalf("source header %s differs: %v", key, observed)
+		}
+	}
+}
+
+func TestStoreCurrentRejectsOversizeBeforeRequest(t *testing.T) {
+	calls := 0
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; _ = json.NewEncoder(w).Encode(map[string]any{}) }))
+	defer host.Close()
+	client, err := gatewayclient.New(host.URL, "fixture", host.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = memory.StoreCurrent(t.Context(), client, "alpha", memory.StoreRequest{Content: strings.Repeat("x", 1<<20), MemoryType: "user"})
+	if err == nil || !strings.Contains(err.Error(), "byte limit") || calls != 0 {
+		t.Fatalf("err=%v calls=%d", err, calls)
 	}
 }

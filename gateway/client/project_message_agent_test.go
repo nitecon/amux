@@ -9,10 +9,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/nitecon/amux/channels"
 	server "github.com/nitecon/amux/gateway"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/social"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 type sdkExternalMessageProvider struct{}
@@ -21,7 +21,7 @@ func (sdkExternalMessageProvider) EnsureRoom(context.Context, string) (string, e
 	return "external-room", nil
 }
 
-func (sdkExternalMessageProvider) Send(_ context.Context, _ string, parent *string, _ channels.OutboundMessage) (string, error) {
+func (sdkExternalMessageProvider) Send(_ context.Context, _ string, parent *string, _ social.OutboundMessage) (string, error) {
 	if parent == nil {
 		return "opaque-provider-root", nil
 	}
@@ -151,7 +151,7 @@ func TestAgentProjectMessageRejectsInvalidInputsBeforeHTTP(t *testing.T) {
 
 func TestAgentProjectMessagesRoundTripThroughRealServer(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "agent-messages.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "agent-messages.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestAgentProjectMessagesRoundTripThroughRealServer(t *testing.T) {
 
 func TestExternalProjectRoomAndOpaqueMessageReceiptsRoundTripThroughServer(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "external-agent-messages.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "external-agent-messages.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestExternalProjectRoomAndOpaqueMessageReceiptsRoundTripThroughServer(t *te
 	if err := store.InsertProject(ctx, storage.Project{Ident: "external", ChannelName: "discord", RoomID: "external-room", Kind: "repo"}); err != nil {
 		t.Fatal(err)
 	}
-	handler, err := server.New(store, "message-key", server.HandlerConfig{Channels: map[string]channels.Outbound{"discord": sdkExternalMessageProvider{}}})
+	handler, err := server.New(store, "message-key", server.HandlerConfig{Channels: map[string]social.Outbound{"discord": sdkExternalMessageProvider{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestCreateProjectMessageRoomAcceptsConfiguredExternalProject(t *testing.T) 
 
 func TestAgentProjectMessageCommittedLostAckIsNotRetried(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "agent-message-lost-ack.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "agent-message-lost-ack.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/mcp"
+	"github.com/nitecon/amux/worker/identity/agent"
 	"github.com/urfave/cli/v3"
 )
 

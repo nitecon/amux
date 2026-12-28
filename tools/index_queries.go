@@ -16,6 +16,10 @@ import (
 // RefreshIndex replaces the native checkout snapshot. Both values of rebuild
 // refresh the full snapshot; neither removes unrelated or legacy data.
 func RefreshIndex(ctx context.Context, gateway IndexWriter, project, directory string, path *string, rebuild bool) (string, error) {
+	return (CheckoutTools{}).RefreshIndex(ctx, gateway, project, directory, path, rebuild)
+}
+
+func (ops CheckoutTools) RefreshIndex(ctx context.Context, gateway IndexWriter, project, directory string, path *string, rebuild bool) (string, error) {
 	target := "."
 	if path != nil {
 		target = *path
@@ -28,7 +32,7 @@ func RefreshIndex(ctx context.Context, gateway IndexWriter, project, directory s
 	if gateway == nil {
 		index, err = localIndex(ctx, root)
 	} else {
-		index, err = Index(ctx, gateway, project, root)
+		index, err = ops.Index(ctx, gateway, project, root)
 	}
 	if err != nil {
 		return "", err

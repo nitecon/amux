@@ -16,8 +16,8 @@ sessions on startup** to resume their provider conversations too.
 | Windows | `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`, value `amux` |
 
 These native per-user mechanisms need no administrator access. They launch the
-installed `amux-desktop` executable directly, with no shell command, project
-directory, or credentials in the entry. Keep the CLI and desktop together in a
+installed `amux` executable directly, with no shell command, project
+directory, or credentials in the entry. Keep amux in a
 stable installation directory. After moving the installation, turn the option
 off and on and save each change to update the registered path. Updates that
 replace binaries in place retain the registration.

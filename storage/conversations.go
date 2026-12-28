@@ -6,15 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/auth"
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/eventbus"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 var (
@@ -43,6 +44,7 @@ type Conversation struct {
 	CreatedAt        int64              `json:"created_at"`
 	Generation       int64              `json:"generation"`
 	Watermark        int64              `json:"watermark"`
+	Revoked          bool               `json:"revoked,omitempty"`
 }
 type ConversationEvent struct {
 	ID             string             `json:"id"`
@@ -75,7 +77,8 @@ const threadColumns = `c.id,c.project_ident,c.task_id,c.provider,c.native_sessio
  COALESCE((SELECT MAX(e.sequence) FROM amux_thread_events e WHERE e.conversation_id=c.id),0),
  (SELECT json_object('agent_id',a.id,'display_name',a.display_name,'origin',json(c.owner_json))
  FROM amux_agent_sessions s JOIN amux_agents a ON a.id=s.agent_id
- WHERE s.project_ident=c.project_ident AND s.session_id=json_extract(c.owner_json,'$.session_id') AND a.provider=c.provider)`
+ WHERE s.project_ident=c.project_ident AND s.session_id=json_extract(c.owner_json,'$.session_id') AND a.provider=c.provider),
+ EXISTS(SELECT 1 FROM thread_revoked r WHERE r.conversation_id=c.id)`
 
 func readConversation(ctx context.Context, q queryer, project, id string) (*Conversation, error) {
 	return scanConversation(q.QueryRowContext(ctx, "SELECT "+threadColumns+" FROM amux_threads c WHERE c.project_ident=? AND c.id=?", project, id), false)
@@ -85,7 +88,7 @@ func scanConversation(row interface{ Scan(...any) error }, withTitle bool, extra
 	var owner string
 	var taskID sql.NullString
 	var ownerAttribution *string
-	fields := []any{&c.ID, &c.ProjectIdent, &taskID, &c.Provider, &c.NativeSessionID, &owner, &c.CreatedAt, &c.Generation, &c.Watermark, &ownerAttribution}
+	fields := []any{&c.ID, &c.ProjectIdent, &taskID, &c.Provider, &c.NativeSessionID, &owner, &c.CreatedAt, &c.Generation, &c.Watermark, &ownerAttribution, &c.Revoked}
 	if withTitle {
 		fields = append(fields, &c.TaskTitle, &c.UpdatedAt)
 	}
@@ -283,11 +286,7 @@ func (s *Store) mutateConversation(ctx context.Context, project, id string, orig
 	if principal != "" && principal != auth.PrincipalID(ctx) {
 		return nil, ErrTaskOwnership
 	}
-	revoked, err := conversationRevoked(ctx, tx, id)
-	if err != nil || revoked {
-		if err != nil {
-			return nil, err
-		}
+	if c.Revoked {
 		return nil, ErrTaskOwnership
 	}
 	if err = change(tx, c, *actor); err != nil {
@@ -460,7 +459,7 @@ func (s *Store) ResumeThread(ctx context.Context, project, id, previousInstance 
 				return err
 			}
 			routing := task.Routing
-			var route TaskRouting
+			var route sessionTaskRouting
 			if err := json.Unmarshal(routing, &route); err == nil && route.Mode == "session" && route.Target != nil && route.Target.Origin == c.Owner {
 				route.Target = &RegisteredTargetIdentity{Origin: actor, Generation: actor.InstanceID}
 				routing, err = json.Marshal(route)
@@ -579,7 +578,20 @@ func (s *Store) ConversationEvents(ctx context.Context, project, id string, afte
 
 // ConversationEventsAt rejects pages from a superseded standalone generation.
 func (s *Store) ConversationEventsAt(ctx context.Context, project, id string, generation, after int64, limit int) ([]ConversationEvent, error) {
-	if after < 0 || limit < 1 || limit > 1000 {
+	return s.conversationEventPage(ctx, project, id, generation, after, limit, false)
+}
+
+// ConversationEventsBefore returns the events immediately before a sequence in
+// ascending order, so a reader can open a transcript at its tail and page back.
+func (s *Store) ConversationEventsBefore(ctx context.Context, project, id string, generation, before int64, limit int) ([]ConversationEvent, error) {
+	if before < 1 {
+		return nil, fmt.Errorf("%w: invalid conversation replay range", ErrConversationInput)
+	}
+	return s.conversationEventPage(ctx, project, id, generation, before, limit, true)
+}
+
+func (s *Store) conversationEventPage(ctx context.Context, project, id string, generation, cursor int64, limit int, backward bool) ([]ConversationEvent, error) {
+	if cursor < 0 || limit < 1 || limit > 1000 {
 		return nil, fmt.Errorf("%w: invalid conversation replay range", ErrConversationInput)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -591,10 +603,14 @@ func (s *Store) ConversationEventsAt(ctx context.Context, project, id string, ge
 	if err != nil {
 		return nil, err
 	}
-	if (generation != 0 && generation != c.Generation) || after > c.Watermark {
+	query, last := "sequence>? ORDER BY sequence", c.Watermark
+	if backward {
+		query, last = "sequence<? ORDER BY sequence DESC", c.Watermark+1
+	}
+	if (generation != 0 && generation != c.Generation) || cursor > last {
 		return nil, ErrConversationConflict
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT sequence,event_id,event_json,created_at,author_json FROM amux_thread_events WHERE conversation_id=? AND sequence>? ORDER BY sequence LIMIT ?", id, after, limit)
+	rows, err := tx.QueryContext(ctx, "SELECT sequence,event_id,event_json,created_at,author_json FROM amux_thread_events WHERE conversation_id=? AND "+query+" LIMIT ?", id, cursor, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -609,7 +625,8 @@ func (s *Store) ConversationEventsAt(ctx context.Context, project, id string, ge
 			return nil, err
 		}
 		// Bound a replay page by bytes as well as count. Resume from the last
-		// returned sequence; an event is never split across pages.
+		// returned sequence (the first when paging back); an event is never
+		// split across pages.
 		if bytes+len(raw) > 4<<20 && len(result) > 0 {
 			break
 		}
@@ -623,6 +640,9 @@ func (s *Store) ConversationEventsAt(ctx context.Context, project, id string, ge
 			}
 		}
 		result = append(result, e)
+	}
+	if backward {
+		slices.Reverse(result)
 	}
 	return result, rows.Err()
 }

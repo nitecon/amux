@@ -11,9 +11,9 @@ import (
 	"strings"
 
 	"github.com/nitecon/amux/auth"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/taskplatform"
+	"github.com/nitecon/amux/tasks/platform"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 const specificationHint = "If this is a complex task, make sure it has a proper specification so another agent can pick up the work if you drop it."
@@ -133,10 +133,6 @@ func (a *Gateway) registerTaskRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/reorder", a.reorderTasks)
 	mux.HandleFunc("GET /v1/projects/{ident}/tasks/{id}/checkout-binding", a.taskCheckoutBinding)
 	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/checkout-binding", a.taskCheckoutBinding)
-	mux.HandleFunc("GET /v1/projects/{ident}/task-branch-retirements", a.pendingTaskBranchRetirements)
-	mux.HandleFunc("GET /v1/projects/{ident}/integration-candidates", a.integrationCandidates)
-	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/external-integration", a.recordExternalIntegration)
-	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/branch-retirement", a.taskBranchRetirement)
 	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/checkout-block", a.taskCheckoutBlock)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/reassign", a.reassignTask)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/assign", a.assignTask)
@@ -185,7 +181,7 @@ func (a *Gateway) createTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "title must be non-empty")
 		return
 	}
-	if _, err := taskplatform.RequiredOS(req.Labels); err != nil {
+	if _, err := platform.RequiredOS(req.Labels); err != nil {
 		writeError(w, 400, err.Error())
 		return
 	}
@@ -196,7 +192,7 @@ func (a *Gateway) createTask(w http.ResponseWriter, r *http.Request) {
 	if req.Specification != nil {
 		req.Details = req.Specification
 	}
-	if req.Routing != nil && req.Routing.Mode != "auto" && req.Routing.Mode != "unassigned" && req.Routing.Mode != "broadcast" && req.Routing.Mode != "session" {
+	if req.Routing != nil && req.Routing.Mode != "auto" && req.Routing.Mode != "unassigned" && req.Routing.Mode != "broadcast" && req.Routing.Mode != "machine" {
 		writeError(w, http.StatusUnprocessableEntity, "unsupported task routing mode")
 		return
 	}
@@ -385,11 +381,16 @@ func (a *Gateway) transitionTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "task update must be an object")
 		return
 	}
+	abandon := false
 	if req.Status != nil && !bytes.Equal(bytes.TrimSpace(req.Status), []byte("null")) {
 		var status string
-		if json.Unmarshal(req.Status, &status) != nil || (status != "todo" && status != "in_progress" && status != "user_review" && status != "done") {
+		if json.Unmarshal(req.Status, &status) != nil || (status != "todo" && status != "in_progress" && status != "user_review" && status != "done" && status != "closed") {
 			writeError(w, http.StatusBadRequest, "invalid task status")
 			return
+		}
+		abandon = status == "closed"
+		if abandon {
+			status = "done"
 		}
 		req.TaskWorkflowUpdate.Status = status
 	}
@@ -397,7 +398,7 @@ func (a *Gateway) transitionTask(w http.ResponseWriter, r *http.Request) {
 		taskError(w, err)
 		return
 	}
-	req.Policy = storage.TaskTransitionPolicy{HumanRequest: origin == nil, CheckGoal: origin != nil, SelectedGoal: r.Header.Get("X-Task-Goal")}
+	req.Policy = storage.TaskTransitionPolicy{HumanRequest: origin == nil, Abandon: abandon, CheckGoal: origin != nil, SelectedGoal: r.Header.Get("X-Task-Goal")}
 	task, err := a.store.UpdateTaskWorkflow(r.Context(), r.PathValue("ident"), r.PathValue("id"), req.TaskWorkflowUpdate, origin)
 	if err != nil {
 		taskError(w, err)

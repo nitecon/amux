@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // SetTaskRequester changes the durable result subscriber without changing task

@@ -55,24 +55,22 @@ seconds after startup. On each tick, `presence` evaluates agents before the
 `assignment` plugin sweeps the queue. Agents that remain idle can receive later
 queued work without another activity or task event.
 
-The server's `assignment` plugin gives each idle agent (no terminal output for 30
-seconds, no draft, no owned in-progress task) the oldest eligible queued task in
-its project. Creation time defines FIFO. Eligibility respects the task's OS label,
-review exclusion, explicit User review, goal, delegation, owner and exact session
-routing. The server claims the task as that agent through the normal task store,
-comments why, and sends a `Queued task review` (or `Queued independent review`)
-notification asking the agent to check whether the task is still required,
-implement it, ask the user, or close it with a reason. One task is handed to an
-idle agent at a time.
+For native pools, the server assigns the oldest eligible queued task to a fresh
+task session advertised by an idle slot. Creation time defines FIFO. Eligibility
+respects the project, OS label, goal, review and delegation rules, ownership,
+and the task agent limit on the machine. Assignment also honors the selected
+machine and provider or an internal reservation for a specific session. The slot
+starts a dedicated agent in a clean provider session, and the gateway records the exact execution that owns the task.
 
-Immediately before each task notification is pasted, the desktop appends the
+In the legacy desktop terminal delivery path, immediately before pasting a
+task notification, the desktop appends the
 current provider-specific native-subagent policy from **Settings → Models & Routing**.
 This also covers reviews, updates and deliveries that were queued before a settings
 change. The lead retains custody and submission; helpers receive scoped work, not
 independent Amux claims. Review notifications permit analysis only. The server's
 assignment and eligibility rules are unchanged. See [models and native delegation](models.md).
 
-Codex gets first choice of ordinary work only while available to take it; busy,
+For terminal delivery, Codex gets first choice of ordinary work only while available to take it; busy,
 occupied, drafting or refusing Codex agents do not prevent an available Claude
 agent from progressing the queue. Unknown activity remains ineligible for work.
 The desktop restarts terminals after confirmed process exit or failed launch,
@@ -96,12 +94,14 @@ decisions should be raised with `task_ask`; **User review** remains available
 when parking a task for the user to take over or return later. Do not repeat
 completed deployments merely to reconcile ticket state.
 
-While a task waits on an open question, its owner can finish the current turn
-and take another assignment. An answer resumes the saved conversation once the
-slot is idle. If the owner is gone or cannot resume within the 15-minute
-recovery window, the gateway returns the answered task to the queue.
+When a native task agent finishes its turn with an open question, it keeps
+ownership and frees the slot for a different task agent. Once the user answers,
+any idle slot in the same pool can use the original worker journal to resume
+the saved task agent and provider session in the same checkout. Automatic
+follow-up discovery requires the same enrolled client and a recorded principal.
+If the owner is gone or cannot resume within the 15-minute recovery window, the gateway returns the answered task to the queue.
 
-An explicit release records the session and instance for the task. Automatic
+An explicit release of an ordinary task records the session and instance. Automatic
 assignment skips the unchanged task for that session across instance changes
 and server restarts. Other eligible sessions can take it. An eligible native
 task conversation can call `task_claim` with
@@ -109,6 +109,10 @@ the task `id` under normal ownership rules. Task edits (title, description, spec
 routing or rank), moving to Done, Cancelled or User review, or a new comment from
 another execution or the user clear the guard. The releasing execution's own
 comments and automatic assignment comments do not clear it.
+
+Releasing an owned review, with or without a reason, adds `review-declined:<session>`.
+This permanently excludes that session from automatic assignment and explicit
+`task_claim` for that review, even after task edits or comments.
 
 For an execution dependency, keep the existing result subscription on the
 handoff (`notify_results: true` or an authorized `task_set_requester`), record
@@ -122,7 +126,7 @@ it does not establish readiness for every waiting task. For a blocking human
 decision while keeping ownership, ask with `task_ask`; **User review** is for
 parking a task outside automatic assignment.
 
-Settings → General → **Clear context before new tasks** is off by default.
+For reused desktop terminals, Settings → General → **Clear context before new tasks** is off by default.
 When enabled, an agent that has been idle for at least 30 seconds receives
 `/clear`, then waits five seconds before receiving a new task. Reviews, comments,
 reminders and previously started work keep their context. Typing or changing the
@@ -179,9 +183,12 @@ tools in [gateway-cli.md](gateway-cli.md#project-agents-and-os-routing).
 
 ## Questions
 
-When an owning agent needs a human decision to continue an active
-(`in_progress` or `stalled`) task, it calls the MCP tool `task_ask` instead of
-moving the task to User review. This MCP-only tool accepts `id`, `question` (non-empty, at most
+A question to the user is the last resort. An agent first does what it can
+itself, settles open points with the other agents on the project through task
+comments and project messages, and hands a task it cannot complete to another
+agent with `task_reassign`. Only when no agent on the project can do or decide
+it does the owning agent of an active (`in_progress` or `stalled`) task call
+the MCP tool `task_ask`, instead of moving the task to User review. This MCP-only tool accepts `id`, `question` (non-empty, at most
 8192 bytes) and optional `options` (at most 8 suggested answers, each a single
 non-empty line of at most 200 bytes). Only the task's active owner may ask. Task
 status and ownership stay unchanged, and the question is also posted as an agent
@@ -268,7 +275,7 @@ Review assignment prefers an independent reviewer from the requested provider.
 An online independent reviewer from that provider keeps the review queued even
 when busy. A contributor may take a fallback review only as the sole online
 project session. Fallbacks require the receiving client to advertise
-`review_context_clear`. Integration evaluations always require independence.
+`review_context_clear`.
 These checks also apply to claims, reassignment, handoffs, and owner recovery.
 Reviews use the same FIFO assignment
 as other work, except that each ordinary assignment in a project is followed by
@@ -314,8 +321,9 @@ lists every project with `{"ident", "canonical_remote", "machines": [{"hostname"
 "origin"}], "agents", "active"}`. Every 30 seconds the desktop reports its open
 workspaces and lists the other projects in the sidebar: those checked out on other
 machines first, then the rest, each alphabetically. Right-click one to clone it from
-a reported origin into the Default Projects directory or a chosen folder. This
-data is display only and never affects routing.
+a reported origin into the Default Projects directory or a chosen folder. To
+add a project from a checkout or a Git URL, click **+** beside **Projects** to
+open **Add project**. The checkout reports are display only and never affect routing.
 
 ## Built-in agent identity
 
@@ -325,12 +333,21 @@ separate checkouts get separate UUIDs. The gateway project name is separate and
 uses the lowercase repository basename, such as `amux` or `sre`. Existing verified
 gateway aliases remain usable.
 
-Amux assigns a name to each terminal from a built-in pool of 500 technology
-contributors across the eras, with Will Hattingh at entry 251. The name is saved
-with the assignment and displayed with the provider, such as `Alan Turing - Codex`.
-Terminal numbers and project UUIDs continue to determine distinct internal session
-IDs. After the pool wraps, a numeric suffix keeps names distinct. The desktop also
-discovers providers started in ordinary shell tabs after `cd`.
+On an enrolled machine, the gateway keeps one persistent Chat identity per
+project and provider, even when its session changes. Each new task session gets
+its own agent UUID and display name. The task agent keeps that identity when
+it resumes on another slot. Chat agents never receive task assignments.
+
+The gateway selects names from a built-in pool of 500 technology contributors,
+with Will Hattingh at entry 251. It uses the Chat agent’s UUID to select a Chat
+name and the task session ID to select a task agent’s name. It displays the
+name with the provider, for example
+`Alan Turing - Codex`. The saved name persists across restarts and slot changes.
+Names can repeat. Each agent has a distinct UUID.
+
+In the legacy desktop terminal path, terminal numbers and local project UUIDs
+distinguish sessions. The desktop also discovers providers started in ordinary
+shell tabs after `cd`.
 
 Amux launches each agent with its identity in `AMUX_AGENT_*` environment
 variables. Bound MCP task calls use that native execution context. The top-level
@@ -349,8 +366,8 @@ labels use the latest live registration for the session after a restart; task
 mutation and delivery authorization still require the exact execution identity.
 
 Use the desktop Agents view for local registrations and `task_agents` for
-connected agents in the current project. Gateway task MCP tools use the bound
-worker project and configured gateway. Amux owns assignment and registration.
+every machine that runs task agents for the current project, busy machines
+included, with its providers and free capacity. Gateway task MCP tools use the bound worker project and configured gateway. Amux owns assignment and registration.
 No agent-tools update, provider hook,
 or actor announcement is required. Notifications are filtered per native agent: assigned task creation, comments,
 and completion go only to the owner; unassigned TODO work waits for assignment to

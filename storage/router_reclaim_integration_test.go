@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/controllers"
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/fism"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestReclaimRuntimeUsesCommittedPresenceAndStallsOfflineNativeWork(t *testing.T) {
@@ -129,4 +130,15 @@ func TestReclaimRuntimeUsesCommittedPresenceAndStallsOfflineNativeWork(t *testin
 		t.Fatal(err)
 	}
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM task_comments WHERE task_id='"+legacy.ID+"'", int64(1))
+}
+
+func assertReclaimValue(t *testing.T, s *Store, query string, want any, args ...any) {
+	t.Helper()
+	var got any
+	if err := s.db.QueryRowContext(context.Background(), query, args...).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("query %q = %#v, want %#v", query, got, want)
+	}
 }

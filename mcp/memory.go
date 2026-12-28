@@ -24,12 +24,12 @@ func isNativeMemoryTool(name string) bool {
 func memoryRetrievalArgs(queryName, queryDescription string, defaultLimit int) []bundledArg {
 	return []bundledArg{
 		{Name: queryName, Description: queryDescription, Required: true},
-		{Name: "limit", Description: fmt.Sprintf("Maximum results (default %d)", defaultLimit), Flag: "--limit", Kind: bundledOption, JSONTypes: []string{"string", "integer", "null"}},
-		{Name: "only", Description: "Hard-filter results to this project within the selected gateway corpus", Flag: "--only", Kind: bundledOption, JSONTypes: []string{"string", "null"}},
-		{Name: "no_project_boost", Description: "Disable current-project and global score boosts", Flag: "--no-project-boost", Kind: bundledOption, JSONTypes: []string{"string", "boolean", "null"}},
-		{Name: "graph_depth", Description: "Graph neighbor depth (default 1; 0 disables; effective maximum 2)", Flag: "--graph-depth", Kind: bundledOption, JSONTypes: []string{"string", "integer", "null"}},
-		{Name: "concept_type", Description: "Filter by concept type", Flag: "--concept-type", Kind: bundledOption, JSONTypes: []string{"string", "null"}},
-		{Name: "tag", Description: "Filter by tag", Flag: "--tag", Kind: bundledOption, JSONTypes: []string{"string", "null"}},
+		{Name: "limit", Description: fmt.Sprintf("Maximum results (default %d)", defaultLimit), JSONTypes: []string{"string", "integer", "null"}},
+		{Name: "only", Description: "Hard-filter results to this project within the selected gateway corpus", JSONTypes: []string{"string", "null"}},
+		{Name: "no_project_boost", Description: "Disable current-project and global score boosts", JSONTypes: []string{"string", "boolean", "null"}},
+		{Name: "graph_depth", Description: "Graph neighbor depth (default 1; 0 disables; effective maximum 2)", JSONTypes: []string{"string", "integer", "null"}},
+		{Name: "concept_type", Description: "Filter by concept type", JSONTypes: []string{"string", "null"}},
+		{Name: "tag", Description: "Filter by tag", JSONTypes: []string{"string", "null"}},
 	}
 }
 

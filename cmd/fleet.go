@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/amuxruntime"
 	"github.com/urfave/cli/v3"
 )
 
@@ -20,15 +18,12 @@ func fleetCommand() *cli.Command {
 			if err := noArguments(cmd); err != nil {
 				return err
 			}
-			path, err := config.DefaultClientPath()
+			client, err := loadCommandGateway()
 			if err != nil {
 				return err
 			}
-			if err := config.LoadClient(path); err != nil {
-				return err
-			}
-			if err := amuxruntime.CloseFleetConversation(ctx, cmd.String("project"), cmd.String("conversation")); err != nil {
-				return err
+			if err := client.CloseFleetConversation(ctx, cmd.String("project"), cmd.String("conversation")); err != nil {
+				return fmt.Errorf("close fleet conversation: %w", err)
 			}
 			_, err = fmt.Fprintln(cmd.Writer, "Fleet conversation closed; transcript retained.")
 			return err

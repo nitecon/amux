@@ -231,14 +231,12 @@ Observed body.','hash',1)`, id)
 		t.Fatal(err)
 	}
 	expected := run("get", "okf://fixture/observed")
-	source, err := ReadKnowledgeSource(t.Context(), dbpath)
+	source, err := readImportedKnowledgeFixture(t.Context(), dbpath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, repo := importGitFixture(t)
-	if err = ImportKnowledgeGit(t.Context(), source, KnowledgeGitImport{SourceNamespace: "fixture", SourceProject: sourceProject, DestinationProject: "local", Checkout: repo, Directory: "knowledge/import"}); err != nil {
-		t.Fatal(err)
-	}
+	repo := importedKnowledgeFixtureCheckout(t)
+	writeImportedKnowledgeFixture(t, source, importedKnowledgeFixtureOptions{SourceNamespace: "fixture", SourceProject: sourceProject, DestinationProject: "local", Checkout: repo, Directory: "knowledge/import"}, nil)
 	snapshot, err := LoadKnowledgeSnapshot(t.Context(), &localReferenceGateway{}, "local", repo, nil)
 	if err != nil {
 		t.Fatal(err)

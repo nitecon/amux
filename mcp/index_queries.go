@@ -16,7 +16,7 @@ var indexedQueryTools = []storage.TaskTool{
 	{Name: "search_symbols", Description: "Search indexed checkout symbols by name, kind, and file pattern.", InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"kind":{"type":["string","null"]},"file_pattern":{"type":["string","null"]},"limit":{"type":["integer","null"],"minimum":0}},"required":["query"]}`)},
 }
 
-func callIndexQuery(ctx context.Context, c tools.IndexGateway, project, directory, name string, raw json.RawMessage) storage.ToolResult {
+func callIndexQuery(ctx context.Context, checkout tools.CheckoutTools, c tools.IndexGateway, project, directory, name string, raw json.RawMessage) storage.ToolResult {
 	var out string
 	var err error
 	switch name {
@@ -48,7 +48,7 @@ func callIndexQuery(ctx context.Context, c tools.IndexGateway, project, director
 		if a.Rebuild != nil {
 			rebuild = *a.Rebuild
 		}
-		out, err = tools.RefreshIndex(ctx, c, project, directory, a.Path, rebuild)
+		out, err = checkout.RefreshIndex(ctx, c, project, directory, a.Path, rebuild)
 	case "search_symbols":
 		var a struct {
 			Query *string `json:"query"`
@@ -71,7 +71,7 @@ func callIndexQuery(ctx context.Context, c tools.IndexGateway, project, director
 			err = fmt.Errorf("search limit exceeds supported range")
 			break
 		}
-		out, err = tools.Search(ctx, c, project, directory, *a.Query, tools.SearchOptions{File: a.File, Kind: a.Kind, Limit: int(limit)})
+		out, err = checkout.Search(ctx, c, project, directory, *a.Query, tools.SearchOptions{File: a.File, Kind: a.Kind, Limit: int(limit)})
 		if err == nil && out == "" {
 			out = fmt.Sprintf("No symbols found matching '%s'", *a.Query)
 		}

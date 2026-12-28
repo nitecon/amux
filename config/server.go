@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/social"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -77,7 +78,7 @@ func (settings Server) Validate() error {
 	if (settings.CertPath == "") != (settings.KeyPath == "") {
 		return errors.New("tls-cert and tls-key must be supplied together")
 	}
-	if (settings.DiscordTokenEnv != "" || settings.DiscordGuildID != "" || settings.DiscordCategoryID != "") &&
+	if settings.discordEnabled() &&
 		(settings.DiscordTokenEnv == "" || settings.DiscordGuildID == "") {
 		return errors.New("discord-token-env and discord-guild-id must be supplied together")
 	}
@@ -85,6 +86,21 @@ func (settings Server) Validate() error {
 		return errors.New("invalid listen address")
 	}
 	return nil
+}
+
+func (settings Server) discordEnabled() bool {
+	return settings.DiscordTokenEnv != "" || settings.DiscordGuildID != "" || settings.DiscordCategoryID != ""
+}
+
+// SocialAdapters resolves the server's configured messaging adapters.
+func (settings Server) SocialAdapters() map[string]social.AdapterConfig {
+	adapters := make(map[string]social.AdapterConfig)
+	if settings.discordEnabled() {
+		adapters["discord"] = social.AdapterConfig{
+			Token: os.Getenv(settings.DiscordTokenEnv), ServerID: settings.DiscordGuildID, CategoryID: settings.DiscordCategoryID,
+		}
+	}
+	return adapters
 }
 
 // ReadServer reads server settings and fills in omitted defaults.

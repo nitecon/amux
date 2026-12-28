@@ -74,64 +74,73 @@ func TestMigrateLegacyTaskStatusPreservesDatabase(t *testing.T) {
 }
 
 func TestMigrateLegacyTaskStatusSkipAndReject(t *testing.T) {
-	t.Run("fresh", func(t *testing.T) {
-		path, db := openStatusDB(t)
-		if err := migrateLegacyTaskStatus(context.Background(), db, path); err != nil {
-			t.Fatal(err)
-		}
-		assertNoStatusBackup(t, path)
-	})
-	t.Run("current schema", func(t *testing.T) {
-		path, db := openStatusDB(t)
-		_, err := db.Exec("CREATE TABLE tasks(id TEXT,status TEXT " + currentTaskStatusCheck + ")")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := migrateLegacyTaskStatus(context.Background(), db, path); err != nil {
-			t.Fatal(err)
-		}
-		assertNoStatusBackup(t, path)
-	})
-	t.Run("unknown uppercase literal", func(t *testing.T) {
-		path, db := openStatusDB(t)
-		_, err := db.Exec(`CREATE TABLE tasks(id TEXT,status TEXT CHECK(status IN ('TODO','in_progress','done')))`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := migrateLegacyTaskStatus(context.Background(), db, path); err == nil || !strings.Contains(err.Error(), "unrecognized tasks status constraint") {
-			t.Fatalf("expected fail-closed status constraint error, got %v", err)
-		}
-		assertNoStatusBackup(t, path)
-	})
+	tests := []struct {
+		name    string
+		schema  string
+		wantErr string
+	}{
+		{name: "fresh"},
+		{name: "current schema", schema: "CREATE TABLE tasks(id TEXT,status TEXT " + currentTaskStatusCheck + ")"},
+		{name: "unknown uppercase literal", schema: "CREATE TABLE tasks(id TEXT,status TEXT CHECK(status IN ('TODO','in_progress','done')))", wantErr: "unrecognized tasks status constraint"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path, db := openStatusDB(t)
+			if tt.schema != "" {
+				if _, err := db.Exec(tt.schema); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := migrateLegacyTaskStatus(context.Background(), db, path)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Errorf("migration error\n Recv: %v\n Want: <nil>", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("migration error\n Recv: %v\n Want: %q", err, tt.wantErr)
+			}
+			assertNoStatusBackup(t, path)
+		})
+	}
 }
 
 func TestMigrateLegacyTaskStatusRollsBack(t *testing.T) {
-	t.Run("temporary name collision", func(t *testing.T) {
-		path, db := legacyStatusFixture(t, `CHECK(status IN ('todo','in_progress','done'))`)
-		if _, err := db.Exec("CREATE TABLE tasks_status_rebuild(sentinel TEXT); INSERT INTO tasks_status_rebuild VALUES('untouched')"); err != nil {
-			t.Fatal(err)
-		}
-		if err := migrateLegacyTaskStatus(context.Background(), db, path); err == nil {
-			t.Fatal("expected collision failure")
-		}
-		assertEqual(t, db, "SELECT title FROM tasks WHERE id='t1'", "kept title")
-		assertEqual(t, db, "SELECT sentinel FROM tasks_status_rebuild", "untouched")
-		assertEqual(t, db, "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name='tasks_audit_update'", int64(1))
-		assertEqual(t, db, "PRAGMA foreign_keys", int64(1))
-	})
-	t.Run("preexisting foreign key violation", func(t *testing.T) {
-		path, db := legacyStatusFixture(t, `CHECK(status IN ('todo','in_progress','done'))`)
-		if _, err := db.Exec("PRAGMA foreign_keys=OFF; INSERT INTO task_comments(id,task_id,content) VALUES('orphan','missing','orphan'); PRAGMA foreign_keys=ON"); err != nil {
-			t.Fatal(err)
-		}
-		if err := migrateLegacyTaskStatus(context.Background(), db, path); err == nil || !strings.Contains(err.Error(), "foreign key violation") {
-			t.Fatalf("expected foreign key check failure, got %v", err)
-		}
-		assertEqual(t, db, "SELECT title FROM tasks WHERE id='t1'", "kept title")
-		assertSchemaContains(t, db, `CHECK(status IN ('todo','in_progress','done'))`)
-		assertEqual(t, db, "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name='tasks_audit_update'", int64(1))
-		assertEqual(t, db, "PRAGMA foreign_keys", int64(1))
-	})
+	const statusCheck = "CHECK(status IN ('todo','in_progress','done'))"
+	tests := []struct {
+		name    string
+		setup   string
+		wantErr string
+		check   func(*testing.T, *sql.DB)
+	}{
+		{
+			name:  "temporary name collision",
+			setup: "CREATE TABLE tasks_status_rebuild(sentinel TEXT); INSERT INTO tasks_status_rebuild VALUES('untouched')",
+			check: func(t *testing.T, db *sql.DB) {
+				assertEqual(t, db, "SELECT sentinel FROM tasks_status_rebuild", "untouched")
+			},
+		},
+		{
+			name:    "preexisting foreign key violation",
+			setup:   "PRAGMA foreign_keys=OFF; INSERT INTO task_comments(id,task_id,content) VALUES('orphan','missing','orphan'); PRAGMA foreign_keys=ON",
+			wantErr: "foreign key violation",
+			check:   func(t *testing.T, db *sql.DB) { assertSchemaContains(t, db, statusCheck) },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path, db := legacyStatusFixture(t, statusCheck)
+			if _, err := db.Exec(tt.setup); err != nil {
+				t.Fatal(err)
+			}
+			if err := migrateLegacyTaskStatus(context.Background(), db, path); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("migration error\n Recv: %v\n Want: an error containing %q", err, tt.wantErr)
+			}
+			assertEqual(t, db, "SELECT title FROM tasks WHERE id='t1'", "kept title")
+			tt.check(t, db)
+			assertEqual(t, db, "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name='tasks_audit_update'", int64(1))
+			assertEqual(t, db, "PRAGMA foreign_keys", int64(1))
+		})
+	}
 }
 
 func legacyStatusFixture(t *testing.T, check string) (string, *sql.DB) {
@@ -213,4 +222,56 @@ func assertSchemaContains(t *testing.T, db *sql.DB, fragment string) {
 	if !strings.Contains(ddl, fragment) || !strings.Contains(ddl, "retained table comment") {
 		t.Fatalf("tasks schema did not retain expected SQL/comment: %s", ddl)
 	}
+}
+
+func TestCreateTaskStatusBackupLeavesProtectedSnapshot(t *testing.T) {
+	path, db := legacyStatusFixture(t, `CHECK(status IN ('todo','in_progress','done'))`)
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	backupDir, backupPath, err := createTaskStatusBackup(context.Background(), conn, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if backupPath != filepath.Join(backupDir, "database.sqlite") {
+		t.Fatalf("backup path %q is outside backup directory %q", backupPath, backupDir)
+	}
+	info, err := os.Stat(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
+		t.Fatalf("backup mode %o, want 600", info.Mode().Perm())
+	}
+	dirInfo, err := os.Stat(backupDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && dirInfo.Mode().Perm() != 0700 {
+		t.Fatalf("backup directory mode %o, want 700", dirInfo.Mode().Perm())
+	}
+	backup, err := sql.Open("sqlite", backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backup.Close()
+	assertEqual(t, backup, "SELECT title FROM tasks WHERE id='t1'", "kept title")
+	assertSchemaContains(t, backup, `CHECK(status IN ('todo','in_progress','done'))`)
+}
+
+func TestTaskStatusBackupFailureLeavesOriginalSchemaAndRows(t *testing.T) {
+	path, db := legacyStatusFixture(t, `CHECK(status IN ('todo','in_progress','done'))`)
+	blockedParent := filepath.Join(t.TempDir(), "regular-file")
+	if err := os.WriteFile(blockedParent, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	blockedDBPath := filepath.Join(blockedParent, "tasks.sqlite")
+	if err := migrateLegacyTaskStatus(context.Background(), db, blockedDBPath); err == nil || !strings.Contains(err.Error(), "create protected task status backup directory") {
+		t.Fatalf("expected backup creation failure, got %v", err)
+	}
+	assertEqual(t, db, "SELECT title FROM tasks WHERE id='t1'", "kept title")
+	assertSchemaContains(t, db, `CHECK(status IN ('todo','in_progress','done'))`)
+	assertNoStatusBackup(t, path)
 }

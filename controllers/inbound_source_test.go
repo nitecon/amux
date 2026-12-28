@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/channels"
 	"github.com/nitecon/amux/fism"
+	"github.com/nitecon/amux/social"
 )
 
 type inboundEmitterFunc func(context.Context, *fism.Registry, fism.EmitRequest) (fism.EmitResult, error)
@@ -26,7 +26,7 @@ func TestRunInboundSourceBackpressuresAndRetriesSameUIDInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := make(chan channels.InboundEvent, 256)
+	input := make(chan social.InboundEvent, 256)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -61,7 +61,7 @@ func TestRunInboundSourceBackpressuresAndRetriesSameUIDInOrder(t *testing.T) {
 		defer close(producerDone)
 		defer close(input)
 		for i := range 300 {
-			event := channels.InboundEvent{ChannelName: "discord", RoomID: "room", Message: channels.InboundMessage{
+			event := social.InboundEvent{ChannelName: "discord", RoomID: "room", Message: social.InboundMessage{
 				ID: fmt.Sprintf("message-%03d", i), Content: fmt.Sprintf("body-%03d", i), Sender: "not-persisted", AuthorKind: "human",
 			}}
 			select {
@@ -165,8 +165,8 @@ func TestRunInboundSourceCancellationInterruptsRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := make(chan channels.InboundEvent, 1)
-	input <- channels.InboundEvent{ChannelName: "discord", RoomID: "room", Message: channels.InboundMessage{ID: "m"}}
+	input := make(chan social.InboundEvent, 1)
+	input <- social.InboundEvent{ChannelName: "discord", RoomID: "room", Message: social.InboundMessage{ID: "m"}}
 	ctx, cancel := context.WithCancel(context.Background())
 	entered := make(chan struct{})
 	emitter := inboundEmitterFunc(func(context.Context, *fism.Registry, fism.EmitRequest) (fism.EmitResult, error) {

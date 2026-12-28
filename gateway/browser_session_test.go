@@ -77,7 +77,7 @@ func TestBrowserSessionAttributesSingleAndBulkMessageResolution(t *testing.T) {
 func browserSessionTestFixture(t *testing.T) (*storage.Store, *httptest.Server, *account.Account) {
 	t.Helper()
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "browser-session.sqlite"))
+	store, err := openGatewayFixture(ctx, filepath.Join(t.TempDir(), "browser-session.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

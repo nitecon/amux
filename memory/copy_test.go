@@ -250,7 +250,7 @@ func TestCopyPreservesOpaqueProvenanceAcrossCopies(t *testing.T) {
 
 func TestCopyGlobalCreationRollsBackOnLaterInvalidType(t *testing.T) {
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "copy.sqlite"))
+	store, err := openMemoryFixture(ctx, filepath.Join(t.TempDir(), "copy.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestCopyGlobalCreationRollsBackOnLaterInvalidType(t *testing.T) {
 
 func TestCopyDryRunValidatesWithoutCreatingGlobalScope(t *testing.T) {
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "preview.sqlite"))
+	store, err := openMemoryFixture(ctx, filepath.Join(t.TempDir(), "preview.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

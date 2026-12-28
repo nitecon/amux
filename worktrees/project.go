@@ -9,13 +9,16 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/clientcontrol"
+	"github.com/nitecon/amux/client/control"
 	"github.com/nitecon/amux/config"
 	projectid "github.com/nitecon/amux/identity/project"
 )
 
 // ErrNoProject reports that no gateway project could be selected.
 var ErrNoProject = errors.New("no gateway project selected: pass --project, run inside a bound Amux worker (AMUX_GATEWAY_PROJECT), or run from an Amux-owned project checkout or task worktree")
+
+// ErrCheckoutInUse reports a checkout another run holds. It frees itself when that run ends.
+var ErrCheckoutInUse = errors.New("checkout is in use")
 
 // ResolveProject selects the gateway project for a command. An explicit
 // project wins, then the bound worker environment, then the Amux-owned
@@ -65,7 +68,7 @@ func checkoutProject(ctx context.Context) string {
 	// client and are not written to the device file.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	workspace, err := clientcontrol.LoadWorkspace(ctx, path)
+	workspace, err := control.LoadWorkspace(ctx, path)
 	if err != nil {
 		return ""
 	}

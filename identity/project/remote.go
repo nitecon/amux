@@ -12,6 +12,21 @@ import (
 // NormalizeIdent normalizes an existing identifier, without registering a name.
 func NormalizeIdent(raw string) string { return strings.ToLower(strings.TrimSpace(raw)) }
 
+// MatchBoundRemote matches a target's checkout against the project's binding
+// and returns the canonical repository. An unbound adhoc project accepts an
+// unbound checkout.
+func MatchBoundRemote(kind string, bound, checkout *string) (*string, bool) {
+	if bound == nil || checkout == nil {
+		return nil, kind == "adhoc" && bound == nil && checkout == nil
+	}
+	expected, expectedErr := ParseRemote(*bound)
+	actual, actualErr := ParseRemote(*checkout)
+	if expectedErr != nil || actualErr != nil || expected.Canonical != actual.Canonical {
+		return nil, false
+	}
+	return &expected.Canonical, true
+}
+
 // SanitizeIdent derives a channel-compatible identifier for registration.
 func SanitizeIdent(raw string) string {
 	trimmed := raw

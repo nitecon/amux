@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/auth"
-	"github.com/nitecon/amux/conversation"
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func registerThreadAgent(t *testing.T, s *Store, project, machine string, origin agent.Origin) (context.Context, string) {
@@ -20,7 +20,7 @@ func registerThreadAgent(t *testing.T, s *Store, project, machine string, origin
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	identity, err := resolveAgentSlot(ctx, tx, project, machine, origin, 1)
+	identity, err := resolveAgent(ctx, tx, project, machine, origin, 0, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,10 +119,83 @@ func TestFleetProviderRestartKeepsIdentityAndTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := s.Conversation(ctx, "tasks", id)
-	if err != nil || info.Owner.SessionID != origin.SessionID || info.Owner.InstanceID == origin.InstanceID || info.NativeSessionID != "" || info.Generation != 1 || info.Watermark != 1 {
+	if err != nil || info.Owner.SessionID != origin.SessionID || info.Owner.InstanceID == origin.InstanceID || info.NativeSessionID != "" || info.Generation != 1 || info.Watermark != 2 {
 		t.Fatalf("provider restart changed transcript or host: %+v %v", info, err)
+	}
+	events, err := s.ConversationEvents(ctx, "tasks", id, 0, 10)
+	want := "The previous Codex session could not be resumed, so this chat continues in a new session restored from the saved transcript."
+	if err != nil || len(events) != 2 || events[0].Event.Text != "history" || events[1].Event.Kind != "local_error" || events[1].Event.Text != want {
+		t.Fatalf("provider restart notice\n Recv: %+v %v\n Want %#v", events, err, want)
 	}
 	if err := s.RestartFleetProviderThread(ownerCtx, "tasks", id, "machine", expect); !errors.Is(err, ErrConversationConflict) {
 		t.Fatalf("stale restart did not fence: %v", err)
+	}
+}
+
+func TestFleetConversationStaysOpenWhileTaskAgentsWork(t *testing.T) {
+	s := taskStore(t)
+	ctx := t.Context()
+	const machine = "linux-host"
+	chat := *taskActor()
+	worker := assignmentOrigin("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", chat.Provider, chat.OS)
+	enrolled, chatAgent := registerThreadAgent(t, s, "tasks", machine, chat)
+	now := time.Now().UTC()
+	tx, err := s.db.BeginTx(enrolled, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	taskAgent, err := resolveAgent(enrolled, tx, "tasks", machine, worker, 1, false)
+	if err != nil || taskAgent.Chat || taskAgent.ID == chatAgent {
+		t.Fatalf("task agent %+v, %v", taskAgent, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	// Both sessions report themselves assignable. Only the task agent may be.
+	if accepted, err := s.ReportPresenceWithPrincipal(ctx, PresenceReport{
+		Source: "fixture-pool", Sequence: 1,
+		Agents: []PresenceAgent{idleAssignmentAgent("tasks", chat, now), idleAssignmentAgent("tasks", worker, now)},
+	}, now, machine); err != nil || !accepted {
+		t.Fatalf("presence accepted %v, %v", accepted, err)
+	}
+	first, second := makeTask(t, s, nil), makeTask(t, s, nil)
+	opened, err := s.OpenFleetConversation(ctx, "tasks", chatAgent, now)
+	if err != nil || opened.Owner != chat {
+		t.Fatalf("chat before assignment %+v, %v", opened, err)
+	}
+	if err := s.ReconcileAssignments(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	owners := map[string]int{}
+	for _, task := range []*Task{first, second} {
+		detail, err := s.Task(ctx, "tasks", task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if detail.Task.OwnerOrigin != nil {
+			owners[detail.Task.OwnerOrigin.SessionID]++
+		}
+	}
+	tests := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{name: "open chat does not block the task agent", got: owners[worker.SessionID], want: 1},
+		{name: "chat agent is never assigned", got: owners[chat.SessionID], want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Errorf("assignments\n Recv: %#v\n Want %#v", tt.got, tt.want)
+			}
+		})
+	}
+	if reopened, err := s.OpenFleetConversation(ctx, "tasks", chatAgent, now); err != nil || reopened.ID != chatAgent {
+		t.Fatalf("chat while a task runs on the machine %+v, %v", reopened, err)
+	}
+	if _, err := s.OpenFleetConversation(ctx, "tasks", taskAgent.ID, now); !errors.Is(err, ErrFleetAgentUnavailable) {
+		t.Fatalf("task agent opened as a chat: %v", err)
 	}
 }

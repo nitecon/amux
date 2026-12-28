@@ -12,8 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/fism"
 	server "github.com/nitecon/amux/gateway"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func projectMessageActor() agent.Origin {
@@ -119,7 +119,7 @@ func TestConfirmProjectMessageRequiresExactAcknowledgement(t *testing.T) {
 
 func TestProjectMessageDeliveryRoundTripUsesExactNativeSession(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "inbox.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "inbox.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestProjectMessageDeliveryRoundTripUsesExactNativeSession(t *testing.T) {
 
 func TestConfirmProjectMessageCommittedLostAckIsNotRetried(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "lost-ack.db"))
+	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "lost-ack.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

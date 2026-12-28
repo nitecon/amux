@@ -68,23 +68,24 @@ func (g *countingKnowledgeGateway) SaveCodeIndex(ctx context.Context, index stor
 
 func TestKnowledgeAllSearchIndexesCheckoutOnce(t *testing.T) {
 	root := t.TempDir()
+	ops := CheckoutTools{Git: &checkoutFixtureGit{}}
 	writeFixture(t, root, "main.go", "package fixture\nfunc Needle() {}\n")
 	writeFixture(t, root, ".agents/knowledge/guide.md", "---\ntype: Guide\ntitle: Needle guide\n---\n# Needle\nneedle\n")
 	gateway := &countingKnowledgeGateway{localReferenceGateway: &localReferenceGateway{}}
-	out, err := Search(t.Context(), gateway, "local", root, "needle", SearchOptions{Type: "all", Limit: 20})
+	out, err := ops.Search(t.Context(), gateway, "local", root, "needle", SearchOptions{Type: "all", Limit: 20})
 	if err != nil || gateway.writes != 1 || !strings.Contains(out, "okf") || !strings.Contains(out, "symbol") {
 		t.Fatalf("all=%q writes=%d %v", out, gateway.writes, err)
 	}
 	empty := ""
-	out, err = Search(t.Context(), gateway, "local", root, "needle", SearchOptions{Type: "knowledge", File: &empty, Limit: 20})
+	out, err = ops.Search(t.Context(), gateway, "local", root, "needle", SearchOptions{Type: "knowledge", File: &empty, Limit: 20})
 	if err != nil || out != "" {
 		t.Fatalf("explicit empty path filter=%q %v", out, err)
 	}
 }
 
 func TestKnowledgeSearchUsesImportedCurrentSegmentsForAnyNamespace(t *testing.T) {
-	_, root := importGitFixture(t)
-	path := knowledgeSourceFixture(t, 2, false)
+	root, git := newFixtureImportCheckout(t)
+	path := knowledgeSourceFixture(t)
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -96,15 +97,13 @@ func TestKnowledgeSearchUsesImportedCurrentSegmentsForAnyNamespace(t *testing.T)
 	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	source, err := ReadKnowledgeSource(t.Context(), path)
+	source, err := readImportedKnowledgeFixture(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := KnowledgeGitImport{SourceNamespace: "fixture", SourceProject: "project", DestinationProject: "local", Checkout: root, Directory: ".hidden/import"}
-	if err = ImportKnowledgeGit(t.Context(), source, opts); err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := LoadKnowledgeSnapshot(t.Context(), &localReferenceGateway{}, "local", root, nil)
+	opts := importedKnowledgeFixtureOptions{SourceNamespace: "fixture", SourceProject: "project", DestinationProject: "local", Checkout: root, Directory: ".hidden/import"}
+	writeImportedKnowledgeFixture(t, source, opts, git)
+	snapshot, err := git.checkoutTools().LoadKnowledgeSnapshot(t.Context(), &localReferenceGateway{}, "local", root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,17 +171,15 @@ func TestKnowledgeSearchImportedActorReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := run("search", "archiveneedle", "--type", "knowledge", "--namespace", "actor")
-	source, err := ReadKnowledgeSource(t.Context(), dbpath)
+	source, err := readImportedKnowledgeFixture(t.Context(), dbpath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Importer requires a clean fixture checkout and uses only fixture-local Git identity.
 	importGitCommand(t, root, "config", "user.name", "Fixture")
 	importGitCommand(t, root, "config", "user.email", "fixture@example.invalid")
-	opts := KnowledgeGitImport{SourceNamespace: "fixture", SourceProject: "github.com/example/demo", DestinationProject: "demo", Checkout: root, Directory: ".hidden/import"}
-	if err = ImportKnowledgeGit(t.Context(), source, opts); err != nil {
-		t.Fatal(err)
-	}
+	opts := importedKnowledgeFixtureOptions{SourceNamespace: "fixture", SourceProject: "github.com/example/demo", DestinationProject: "demo", Checkout: root, Directory: ".hidden/import"}
+	writeImportedKnowledgeFixture(t, source, opts, nil)
 	snapshot, err := LoadKnowledgeSnapshot(t.Context(), &graphTestGateway{}, "demo", root, nil)
 	if err != nil {
 		t.Fatal(err)

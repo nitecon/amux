@@ -164,27 +164,36 @@ func TestExpandGraphNeighborsKeepsTopTwelveAndIncomingRemainder(t *testing.T) {
 		return out
 	}
 	incoming := []GraphEdge{{ID: "incoming-c", SourceID: "c", TargetID: graphString("a"), Reference: "a", Relation: "supports"}, {ID: "incoming-b", SourceID: "b", TargetID: graphString("a"), Reference: "a", Relation: "supports"}}
-	t.Run("eleven outgoing permits one incoming", func(t *testing.T) {
-		edges := append(unresolved(), GraphEdge{ID: "resolved", SourceID: "a", TargetID: graphString("x"), Reference: "z", Relation: "supports"})
-		edges = append(edges, incoming...)
-		got, err := ExpandGraphNeighbors(t.Context(), seed, records, edges, GraphOptions{Depth: 1, Limit: 30})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := []string{"a", "x", "b"}; !reflect.DeepEqual(graphIDs(got), want) {
-			t.Fatalf("ids=%v want=%v", graphIDs(got), want)
-		}
-	})
-	t.Run("top twelve displace later edges and starve incoming", func(t *testing.T) {
-		edges := []GraphEdge{{ID: "late", SourceID: "a", TargetID: graphString("c"), Reference: "r11", Relation: "cites"}, {ID: "ordinal-zero", SourceID: "a", TargetID: graphString("y"), Reference: "r10", Relation: "cites", Ordinal: graphOrdinal(0)}, {ID: "ordinal-null", SourceID: "a", TargetID: graphString("x"), Reference: "r10", Relation: "cites"}}
-		edges = append(edges, unresolved()...)
-		edges = append(edges, incoming...)
-		got, err := ExpandGraphNeighbors(t.Context(), seed, records, edges, GraphOptions{Depth: 1, Limit: 30})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := []string{"a", "x", "y"}; !reflect.DeepEqual(graphIDs(got), want) {
-			t.Fatalf("ids=%v want=%v", graphIDs(got), want)
-		}
-	})
+	tests := []struct {
+		name  string
+		edges []GraphEdge
+		want  []string
+	}{
+		{
+			name:  "eleven outgoing permits one incoming",
+			edges: []GraphEdge{{ID: "resolved", SourceID: "a", TargetID: graphString("x"), Reference: "z", Relation: "supports"}},
+			want:  []string{"a", "x", "b"},
+		},
+		{
+			name: "top twelve displace later edges and starve incoming",
+			edges: []GraphEdge{
+				{ID: "late", SourceID: "a", TargetID: graphString("c"), Reference: "r11", Relation: "cites"},
+				{ID: "ordinal-zero", SourceID: "a", TargetID: graphString("y"), Reference: "r10", Relation: "cites", Ordinal: graphOrdinal(0)},
+				{ID: "ordinal-null", SourceID: "a", TargetID: graphString("x"), Reference: "r10", Relation: "cites"},
+			},
+			want: []string{"a", "x", "y"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			edges := append(append(unresolved(), tt.edges...), incoming...)
+			got, err := ExpandGraphNeighbors(t.Context(), seed, records, edges, GraphOptions{Depth: 1, Limit: 30})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ids := graphIDs(got); !reflect.DeepEqual(ids, tt.want) {
+				t.Errorf("ExpandGraphNeighbors IDs\n Recv: %#v\n Want: %#v", ids, tt.want)
+			}
+		})
+	}
 }

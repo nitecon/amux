@@ -165,7 +165,11 @@ func TestImportedLifecycleIgnoresUnrecognizedCurrentMarker(t *testing.T) {
 	}
 }
 
-type storeLookupTransport struct{ applyFixtureTransport }
+type storeLookupTransport struct{ store *storage.Store }
+
+func (f *storeLookupTransport) PullMemories(ctx context.Context, project string, request PullRequest) (*PullResponse, error) {
+	return Pull(ctx, f.store, project, request)
+}
 
 func (f *storeLookupTransport) MemoryProjects(ctx context.Context) (*ProjectsResponse, error) {
 	return Projects(ctx, f.store)
@@ -187,7 +191,7 @@ func TestLookupResolvesProjectWithOnlySupersededImports(t *testing.T) {
 	if _, err := ImportCurrent(t.Context(), store, "alpha", ImportCurrentRequest{SourceNamespace: "source", SourceSHA256: strings.Repeat("a", 64), Memories: []ImportCurrentItem{item}}); err != nil {
 		t.Fatal(err)
 	}
-	gateway := &storeLookupTransport{applyFixtureTransport{store: store}}
+	gateway := &storeLookupTransport{store: store}
 	projects, err := gateway.MemoryProjects(t.Context())
 	if err != nil || len(projects.Projects) != 1 || projects.Projects[0].MemoryCount != 0 {
 		t.Fatalf("projects %+v %v", projects, err)

@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/gateway"
 	client "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/memory"
@@ -46,7 +45,7 @@ func TestMemoryProjectsRejectsInvalidArgumentsBeforeNetwork(t *testing.T) {
 }
 
 func TestMemoryProjectsMCPRealGateway(t *testing.T) {
-	store, err := storage.Open(t.Context(), filepath.Join(t.TempDir(), "gateway.db"))
+	store, err := openMCPFixture(t.Context(), filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,12 +62,14 @@ func TestMemoryProjectsMCPRealGateway(t *testing.T) {
 	host := httptest.NewServer(handler)
 	defer host.Close()
 	defer handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
-	home := t.TempDir()
-	if err = config.SaveClient(filepath.Join(home, ".amux", "config.yaml"), config.Client{GatewayEndpoint: host.URL, APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
+	api, err := client.New(host.URL, "code-symbol-test-secret", nil)
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("AMUX_BUNDLED_DIR", t.TempDir())
+	t.Setenv("AMUX_DESKTOP_GUIDANCE", "")
 	checkout := t.TempDir()
-	session, ctx := connectCodeSymbolMCP(t, home, t.TempDir(), checkout, true)
+	session, ctx := connectCheckoutMCP(t, api, checkout, checkoutTestGit{})
 	defer session.Close()
 	listed, err := session.ListTools(ctx, nil)
 	if err != nil {
@@ -105,10 +106,6 @@ func TestMemoryProjectsMCPRealGateway(t *testing.T) {
 	if got := call(); got != `<projects count="0"/>` {
 		t.Fatalf("empty=%q", got)
 	}
-	api, err := client.New(host.URL, "code-symbol-test-secret", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for index, project := range []string{"demo", "demo", "other<&", "dead"} {
 		body, typ := fmt.Sprintf("content %s %d", project, index), "user"
 		res, e := api.PushMemories(t.Context(), project, []memory.PushItem{{Content: &body, MemoryType: &typ}})
@@ -138,7 +135,7 @@ func TestMemoryProjectsMCPRealGateway(t *testing.T) {
 	if !deadFound {
 		t.Fatalf("missing empty project clock: %+v", inventory)
 	}
-	local, localCtx := connectCodeSymbolMCP(t, home, t.TempDir(), checkout, false)
+	local, localCtx := connectCheckoutMCP(t, nil, checkout, checkoutTestGit{})
 	defer local.Close()
 	list, err := local.ListTools(localCtx, nil)
 	if err != nil {
@@ -160,11 +157,11 @@ func TestMemoryProjectsMCPRealGateway(t *testing.T) {
 	wrong := httptest.NewServer(wrongHandler)
 	defer wrong.Close()
 	defer wrongHandler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
-	wrongHome := t.TempDir()
-	if err = config.SaveClient(filepath.Join(wrongHome, ".amux", "config.yaml"), config.Client{GatewayEndpoint: wrong.URL, APIKeyEnv: "AMUX_CODE_SYMBOL_TEST_KEY"}); err != nil {
+	wrongAPI, err := client.New(wrong.URL, "code-symbol-test-secret", wrong.Client())
+	if err != nil {
 		t.Fatal(err)
 	}
-	bad, badCtx := connectCodeSymbolMCP(t, wrongHome, t.TempDir(), checkout, true)
+	bad, badCtx := connectCheckoutMCP(t, wrongAPI, checkout, checkoutTestGit{})
 	defer bad.Close()
 	r, e := bad.CallTool(badCtx, &sdk.CallToolParams{Name: "memory_projects", Arguments: json.RawMessage(`{}`)})
 	if e != nil || !r.IsError || !strings.Contains(codeSymbolText(t, r), "401") {

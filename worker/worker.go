@@ -12,15 +12,16 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/providers/claude"
 	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tools"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
+	"github.com/rs/zerolog/log"
 )
 
 // Open transfers ownership only on success. On error it must clean up any
@@ -32,21 +33,26 @@ var errFollowUpNoProgress = errors.New("task conversation follow-up expired befo
 // EventObserver receives journal events after the gateway acknowledges them.
 type EventObserver func(storage.WorkerRun, string, conversation.Event)
 
-// Maintenance runs after provider shutdown so a finished agent cannot race
-// checkout cleanup. It is also invoked by host startup reconciliation.
+// Maintenance retires idle task worktrees. It runs before a run prepares its
+// worktree and after the run has released it.
 type Maintenance func(context.Context, storage.WorkerRun) error
 
 type Config struct {
-	Observe           EventObserver
-	Maintenance       Maintenance
-	Store             *storage.Store
-	Client            *gatewayclient.Client
-	RunID             string
-	Open              Open
-	followUp          bool
-	takeover          func(context.Context, *storage.WorkerRun, agent.Origin) (*storage.WorkerRun, error)
-	checkoutReserved  *os.File
-	AdvertisePresence bool
+	Observe                 EventObserver
+	Maintenance             Maintenance
+	Store                   *storage.Store
+	Client                  *gatewayclient.Client
+	RunID                   string
+	Open                    Open
+	followUp                bool
+	followUpDeadline        <-chan time.Time
+	takeover                func(context.Context, *storage.WorkerRun, agent.Origin) (*storage.WorkerRun, error)
+	checkoutReserved        *os.File
+	taskCheckouts           taskCheckoutOps
+	promptCheckout          tools.CheckoutTools
+	resolvePresenceCheckout presenceCheckoutResolver
+	handoffCheckout         *handoffCheckoutReader
+	AdvertisePresence       bool
 }
 
 // OpenNative selects the provider persisted with the worker run. Keeping this
@@ -132,6 +138,13 @@ func retry(ctx context.Context, operation func() error) error {
 		}
 	}
 }
+
+// MissingNativeSession reports that a provider could not resume the saved
+// native session because it no longer exists.
+func MissingNativeSession(err error) bool {
+	return errors.Is(err, codex.ErrMissingThread) || errors.Is(err, claude.ErrMissingSession)
+}
+
 func Run(parent context.Context, config Config) (runErr error) {
 	if config.checkoutReserved != nil {
 		defer config.checkoutReserved.Close()
@@ -250,12 +263,19 @@ func Run(parent context.Context, config Config) (runErr error) {
 		if checkoutLease != nil {
 			_ = checkoutLease.Close()
 		}
+		// The agent has stopped and released its worktree: save its work to the
+		// task branch and remove the worktree.
+		if config.Maintenance != nil {
+			maintenanceCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Minute)
+			_ = config.Maintenance(maintenanceCtx, *r)
+			cancel()
+		}
 	}()
 	if config.Observe != nil {
 		defer config.Observe(*r, "", conversation.Event{Kind: "closed"})
 	}
 	if config.Maintenance != nil {
-		maintenanceCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 15*time.Second)
+		maintenanceCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Minute)
 		_ = config.Maintenance(maintenanceCtx, *r)
 		cancel()
 	}
@@ -282,11 +302,6 @@ func Run(parent context.Context, config Config) (runErr error) {
 			session.Close()
 		}
 		group.Wait()
-		if config.Maintenance != nil {
-			maintenanceCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 15*time.Second)
-			_ = config.Maintenance(maintenanceCtx, *r)
-			cancel()
-		}
 		if config.AdvertisePresence {
 			omitRunPresence(config.Client, config.Store, r.ID, clientRun)
 		}
@@ -297,7 +312,9 @@ func Run(parent context.Context, config Config) (runErr error) {
 		if reportErr != nil {
 			return reportErr
 		}
-		if reportErr = retry(parent, func() error { return sendRunPresence(parent, config.Client, current, report, hostname) }); reportErr != nil {
+		if reportErr = retry(parent, func() error {
+			return sendRunPresence(parent, config.Client, current, report, hostname, config.resolvePresenceCheckout)
+		}); reportErr != nil {
 			return reportErr
 		}
 	}
@@ -346,7 +363,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 	if err := recordLifecycle(ctx, config, phase, "worker_starting", nil); err != nil {
 		return err
 	}
-	checkoutLease, err = taskCheckoutRecovered(ctx, config.Client, r, config.checkoutReserved, config.followUp, recoveredRestart)
+	checkoutLease, err = config.taskCheckouts.taskCheckoutRecovered(ctx, config.Client, r, config.checkoutReserved, config.followUp, recoveredRestart)
 	if err != nil {
 		if parent.Err() != nil {
 			return nil
@@ -437,9 +454,9 @@ func Run(parent context.Context, config Config) (runErr error) {
 		return err
 	}
 	opened, err := config.Open(ctx, *r, sink)
-	missingNative := (r.Owner.Provider == "codex" && errors.Is(err, codex.ErrMissingThread)) ||
-		(r.Owner.Provider == "claude" && errors.Is(err, claude.ErrMissingSession))
-	if err != nil && missingNative && r.NativeSessionID != "" && !r.Standalone {
+	// A standalone chat returns the error: its client rotates the provider
+	// thread on the gateway and starts a new run.
+	if err != nil && MissingNativeSession(err) && r.NativeSessionID != "" && !r.Standalone {
 		stopFlusher()
 		<-flusherDone
 		// Publish the failure and every earlier event before rotating the binding.
@@ -521,7 +538,9 @@ func Run(parent context.Context, config Config) (runErr error) {
 				if err != nil {
 					return err
 				}
-				err = retry(ctx, func() error { return sendRunPresence(ctx, config.Client, current, report, hostname) })
+				err = retry(ctx, func() error {
+					return sendRunPresence(ctx, config.Client, current, report, hostname, config.resolvePresenceCheckout)
+				})
 				if err != nil {
 					if ctx.Err() != nil {
 						return nil
@@ -540,9 +559,12 @@ func Run(parent context.Context, config Config) (runErr error) {
 	}
 	var followUpDeadline <-chan time.Time
 	if config.followUp {
-		timer := time.NewTimer(30 * time.Second)
-		defer timer.Stop()
-		followUpDeadline = timer.C
+		followUpDeadline = config.followUpDeadline
+		if followUpDeadline == nil {
+			timer := time.NewTimer(30 * time.Second)
+			defer timer.Stop()
+			followUpDeadline = timer.C
+		}
 	}
 	turns := make(chan turnResult, 1)
 	activeID := ""
@@ -642,7 +664,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 					if err == nil {
 						binding := promptBinding(current)
 						binding.Directory = r.Directory
-						promptContext = tools.BuildPromptContext(turnCtx, config.Client, binding, text, promptState)
+						promptContext = config.promptCheckout.BuildPromptContext(turnCtx, config.Client, binding, text, promptState)
 						err = sink(turnCtx, conversation.Event{Kind: "user_message", SessionID: current.NativeSessionID, MessageID: id, Text: text, Data: promptContext.Receipt})
 						if err == nil {
 							promptState.Accept(promptContext.Receipt)
@@ -666,17 +688,24 @@ func Run(parent context.Context, config Config) (runErr error) {
 						}
 						prompt = boundRestoredContext(prior, prompt) + prompt
 						if err = turnCtx.Err(); err == nil {
-							_, err = session.Prompt(turnCtx, prompt)
+							_, err = session.Prompt(turnCtx, config.Client.LocalizeAttachments(turnCtx, prompt))
 						}
 						mu.Lock()
 						replayingPrompt = false
 						mu.Unlock()
 					}
-					if prior != "" && providerContextLimit(err) {
-						const block = "The provider could not accept the complete saved conversation. Which provider or model with a larger context should continue this work?"
+					// A saved conversation the provider can no longer accept fails every
+					// later turn too. Ask on the task and park the run instead of
+					// restarting into the same failure.
+					surfaced := false
+					if providerContextLimit(err) {
+						block := "The provider could not accept the complete saved conversation. Which provider or model with a larger context should continue this work?\n\nProvider error: " + err.Error()
 						if thread, lookupErr := config.Client.Conversation(ctx, r.Project, r.ConversationID); lookupErr == nil && thread.TaskID != "" {
 							if _, askErr := config.Client.AskTaskQuestion(ctx, r.Project, thread.TaskID, block, nil, &r.Owner); askErr != nil {
 								err = errors.Join(err, askErr)
+							} else {
+								surfaced = true
+								log.Warn().Str("project", r.Project).Str("task", thread.TaskID).Str("conversation", r.ConversationID).Err(err).Msg("provider rejected the saved conversation; asked on the task")
 							}
 						} else if lookupErr == nil {
 							err = errors.Join(err, sink(ctx, conversation.Event{Kind: "local_error", SessionID: current.NativeSessionID, Text: block}))
@@ -694,6 +723,8 @@ func Run(parent context.Context, config Config) (runErr error) {
 					cancel()
 					if saveErr != nil {
 						err = saveErr
+					} else if surfaced {
+						err = nil
 					}
 					turns <- turnResult{id, err}
 				}(c.ID, c.Command.Text, firstTurnContext)

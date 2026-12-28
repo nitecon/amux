@@ -7,13 +7,14 @@ import (
 	"net/url"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 type targetRegistrationBody struct {
 	Slot            *int    `json:"slot,omitempty"`
+	Chat            bool    `json:"chat,omitempty"`
 	Generation      string  `json:"generation"`
 	CanonicalRemote *string `json:"canonical_remote"`
 	DisplayName     *string `json:"display_name"`
@@ -34,7 +35,7 @@ func (c *Client) RegisterTarget(ctx context.Context, project string, request sto
 	body := targetRegistrationBody{
 		Generation: request.Generation, CanonicalRemote: request.CanonicalRemote,
 		DisplayName: request.DisplayName, Hostname: request.Hostname,
-		Slot: request.Slot,
+		Slot: request.Slot, Chat: request.Chat,
 	}
 	var registered storage.RegisteredTarget
 	if err := c.do(ctx, http.MethodPost, taskTargetsPath(project), body, origin, &registered); err != nil {
@@ -47,7 +48,7 @@ func (c *Client) RegisterTarget(ctx context.Context, project string, request sto
 		identity := registered.Agent
 		if identity == nil || uuid.Validate(identity.ID) != nil || uuid.Validate(identity.MachineID) != nil ||
 			(c.nodeID != "" && identity.MachineID != c.nodeID) || identity.DisplayName == "" ||
-			identity.Project != projectid.NormalizeIdent(project) || identity.Provider != origin.Provider || identity.Slot != *request.Slot {
+			identity.Project != projectid.NormalizeIdent(project) || identity.Provider != origin.Provider || identity.Slot != *request.Slot || identity.Chat != request.Chat {
 			return storage.RegisteredTarget{}, fmt.Errorf("invalid gateway agent identity for requested slot")
 		}
 	}
@@ -56,7 +57,7 @@ func (c *Client) RegisterTarget(ctx context.Context, project string, request sto
 
 // Targets lists the live, explicitly registered targets for a project.
 func (c *Client) Targets(ctx context.Context, project string) ([]storage.RegisteredTarget, error) {
-	directory, err := c.taskTargetDirectory(ctx, project)
+	directory, err := c.TaskTargetDirectory(ctx, project)
 	if err != nil {
 		return nil, err
 	}
@@ -66,4 +67,13 @@ func (c *Client) Targets(ctx context.Context, project string) ([]storage.Registe
 		}
 	}
 	return directory.Targets, nil
+}
+
+// TaskTargetDirectory returns the live registrations and available task capacity.
+func (c *Client) TaskTargetDirectory(ctx context.Context, project string) (storage.TargetDirectory, error) {
+	var directory storage.TargetDirectory
+	if err := c.do(ctx, http.MethodGet, taskTargetsPath(project), nil, nil, &directory); err != nil {
+		return directory, err
+	}
+	return directory, nil
 }

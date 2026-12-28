@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestFreshWorkerPreloadsEveryEntryAndAttributedTaskComment(t *testing.T) {
@@ -237,5 +237,33 @@ func TestProviderContextLimitRecognizesFrameLimit(t *testing.T) {
 	}
 	if providerContextLimit(nil) || providerContextLimit(fmt.Errorf("authentication failed")) {
 		t.Fatal("unrelated failure classified as context limit")
+	}
+}
+
+func TestProviderConcurrencyLimit(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{name: "too many concurrent sessions", text: "Too many concurrent sessions for this account", want: true},
+		{name: "too many concurrent requests", text: "API Error: too many concurrent requests", want: true},
+		{name: "concurrent sessions limit", text: "You have reached the limit of concurrent sessions", want: true},
+		{name: "concurrent agents limit", text: "account exceeded its concurrent agents", want: true},
+		{name: "concurrency limit", text: "Concurrency limit reached, try again later", want: true},
+		{name: "maximum number of concurrent", text: "Maximum number of concurrent connections exceeded", want: true},
+		{name: "wrapped provider error", text: "provider start: rpc error: TOO MANY CONCURRENT SESSIONS", want: true},
+		{name: "rate limit", text: "429 Too Many Requests: rate limit exceeded", want: false},
+		{name: "usage limit", text: "You have hit your usage limit. Upgrade your plan.", want: false},
+		{name: "context limit", text: "prompt is too long: context length exceeded", want: false},
+		{name: "ordinary failure", text: "fixture provider failed", want: false},
+		{name: "empty", text: "", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := providerConcurrencyLimit(tt.text); got != tt.want {
+				t.Errorf("providerConcurrencyLimit(%q)\n Recv: %#v\n Want %#v", tt.text, got, tt.want)
+			}
+		})
 	}
 }

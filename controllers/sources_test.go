@@ -377,34 +377,32 @@ func TestClockSourceOverflowWaitsForSubsequentTick(t *testing.T) {
 }
 
 func TestSourcesReturnBusClosedUnlessCanceled(t *testing.T) {
-	t.Run("task", func(t *testing.T) {
-		bus := eventbus.New()
-		done := startTaskSource(context.Background(), taskDrainerFunc(func(context.Context, *fism.Registry, int) (int, error) { return 0, nil }), sourceRegistry(t), bus)
-		bus.Close()
-		select {
-		case err := <-done:
-			if !errors.Is(err, eventbus.ErrBusClosed) {
-				t.Fatalf("error=%v, want ErrBusClosed", err)
+	tests := []struct {
+		name  string
+		start func(*testing.T, *eventbus.Bus) <-chan error
+	}{
+		{name: "task", start: func(t *testing.T, bus *eventbus.Bus) <-chan error {
+			return startTaskSource(context.Background(), taskDrainerFunc(func(context.Context, *fism.Registry, int) (int, error) { return 0, nil }), sourceRegistry(t), bus)
+		}},
+		{name: "clock", start: func(_ *testing.T, bus *eventbus.Bus) <-chan error {
+			return startClockSource(context.Background(), func(context.Context, time.Time) error { return nil }, bus, ClockConfig{})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bus := eventbus.New()
+			done := tt.start(t, bus)
+			bus.Close()
+			select {
+			case err := <-done:
+				if !errors.Is(err, eventbus.ErrBusClosed) {
+					t.Errorf("source error\n Recv: %v\n Want: %v", err, eventbus.ErrBusClosed)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("source did not return after bus close")
 			}
-		case <-time.After(time.Second):
-			t.Fatal("task source did not return after bus close")
-		}
-	})
-	t.Run("clock", func(t *testing.T) {
-		bus := eventbus.New()
-		done := startClockSource(context.Background(), func(context.Context, time.Time) error {
-			return nil
-		}, bus, ClockConfig{})
-		bus.Close()
-		select {
-		case err := <-done:
-			if !errors.Is(err, eventbus.ErrBusClosed) {
-				t.Fatalf("error=%v, want ErrBusClosed", err)
-			}
-		case <-time.After(time.Second):
-			t.Fatal("clock source did not return after bus close")
-		}
-	})
+		})
+	}
 }
 
 func waitFor(t *testing.T, condition func() bool) {

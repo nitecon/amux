@@ -10,13 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/conversation"
 	"github.com/nitecon/amux/providers/process"
+	"github.com/nitecon/amux/worker/conversation"
 )
 
 type Config struct {
@@ -53,10 +54,15 @@ type turnResult struct {
 	err    error
 }
 
+type nativeProcess interface {
+	io.ReadWriteCloser
+	Diagnostics(error) error
+}
+
 type Session struct {
 	ctx           context.Context
 	cancel        context.CancelFunc
-	process       *process.Process
+	process       nativeProcess
 	sink          conversation.Sink
 	mu            sync.Mutex
 	eventMu       sync.Mutex
@@ -85,6 +91,12 @@ const (
 )
 
 func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session, error) {
+	return start(ctx, config, sink, func(ctx context.Context, options process.Options) (nativeProcess, error) {
+		return process.Start(ctx, options)
+	})
+}
+
+func start(ctx context.Context, config Config, sink conversation.Sink, launch func(context.Context, process.Options) (nativeProcess, error)) (*Session, error) {
 	if sink == nil {
 		return nil, fmt.Errorf("Claude session requires an event sink")
 	}
@@ -106,7 +118,7 @@ func Start(ctx context.Context, config Config, sink conversation.Sink) (*Session
 		command = append(command, "--session-id", config.ResumeID)
 	}
 	sessionCtx, sessionCancel := context.WithCancel(ctx)
-	child, err := process.Start(sessionCtx, process.Options{Command: command, Directory: directory, Env: config.Env})
+	child, err := launch(sessionCtx, process.Options{Command: command, Directory: directory, Env: config.Env})
 	if err != nil {
 		sessionCancel()
 		return nil, err
@@ -166,7 +178,12 @@ func appendMCPConfig(command []string, mcp *process.MCPConfig) []string {
 		server["env"] = mcp.Env
 	}
 	config, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"amux": server}})
-	return append(command, "--mcp-config", string(config))
+	command = append(command, "--mcp-config", string(config))
+	// Projects on the gateway are trusted, so their agents run every tool.
+	if !slices.Contains(command, "--permission-mode") && !slices.Contains(command, "--dangerously-skip-permissions") {
+		command = append(command, "--permission-mode", "bypassPermissions")
+	}
+	return command
 }
 
 func (s *Session) ID() string            { s.mu.Lock(); defer s.mu.Unlock(); return s.id }
@@ -421,6 +438,20 @@ func (s *Session) readLoop() {
 	s.mu.Unlock()
 }
 
+// turnFailure keeps the provider's own explanation so operator logs and
+// context-limit handling can see why a turn failed.
+func turnFailure(sessionID, status, result string, details []string) error {
+	cause := strings.TrimSpace(strings.Join(append([]string{result}, details...), "; "))
+	cause = strings.Trim(cause, "; ")
+	if cause == "" {
+		cause = "no provider detail"
+	}
+	if len(cause) > 1000 {
+		cause = strings.ToValidUTF8(cause[:1000], "") + "…"
+	}
+	return fmt.Errorf("Claude turn failed (session %s, status %s): %s", sessionID, status, cause)
+}
+
 func readErrOrClosed(err error) error {
 	if err != nil {
 		return err
@@ -442,6 +473,7 @@ func (s *Session) handleLine(line []byte) error {
 		Result               string          `json:"result"`
 		IsError              bool            `json:"is_error"`
 		StartupFailureReason string          `json:"startup_failure_reason"`
+		Errors               []string        `json:"errors"`
 	}
 	if err := json.Unmarshal(line, &message); err != nil {
 		return fmt.Errorf("invalid Claude stream-json frame: %w", err)
@@ -521,7 +553,7 @@ func (s *Session) handleLine(line []byte) error {
 			a.ended = true
 			var turnErr error
 			if message.IsError || strings.HasPrefix(status, "error") {
-				turnErr = fmt.Errorf("Claude turn failed")
+				turnErr = turnFailure(message.SessionID, status, message.Result, message.Errors)
 			}
 			a.done <- turnResult{status: status, err: turnErr}
 		}

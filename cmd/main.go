@@ -9,10 +9,11 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/nitecon/amux/amuxruntime"
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/gateway"
+	"github.com/nitecon/amux/desktop"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/providers/process"
+	"github.com/nitecon/amux/tools"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/urfave/cli/v3"
@@ -21,6 +22,13 @@ import (
 var (
 	version = "source"
 )
+
+func loadCommandGateway() (*gatewayclient.Client, error) {
+	if err := config.LoadDefaultClient(); err != nil {
+		return nil, err
+	}
+	return gatewayclient.FromConfig()
+}
 
 func setLogger() {
 	zerolog.TimeFieldFormat = time.RFC3339Nano
@@ -48,16 +56,15 @@ func main() {
 }
 
 func newCommand() *cli.Command {
+	return newCommandWithCheckout(tools.CheckoutTools{})
+}
+
+func newCommandWithCheckout(checkout tools.CheckoutTools) *cli.Command {
 	cmd := &cli.Command{
 		Name:    "amux",
 		Usage:   "Run the Amux desktop, server, or headless client",
 		Version: version,
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "migrate", Usage: "Import a verified legacy export (memory or tools)"},
-			&cli.StringFlag{Name: "source", Usage: "Standalone SQLite export for --migrate"},
-			&cli.StringFlag{Name: "mapping", Usage: "Explicit JSON scope and record mappings for --migrate"},
-			&cli.StringFlag{Name: "backup", Usage: "Protected rollback SQLite backup path for --migrate --apply"},
-			&cli.BoolFlag{Name: "apply", Usage: "Apply the reviewed migration plan; otherwise preview only"},
 			&cli.BoolFlag{
 				Name:    "debug",
 				Aliases: []string{"d"},
@@ -65,63 +72,16 @@ func newCommand() *cli.Command {
 			},
 		},
 		Before: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
-			for _, flag := range []string{"migrate", "source", "mapping", "backup", "apply"} {
-				if cmd.IsSet(flag) && cmd.Args().Len() != 0 {
-					return ctx, fmt.Errorf("--%s cannot be combined with another command or positional argument", flag)
-				}
-			}
 			zerolog.SetGlobalLevel(zerolog.InfoLevel)
 			if cmd.Bool("debug") {
 				zerolog.SetGlobalLevel(zerolog.DebugLevel)
 			}
 			return ctx, nil
 		},
-		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if cmd.String("migrate") != "" {
-				return migrateLegacy(ctx, cmd)
-			}
-			for _, flag := range []string{"source", "mapping", "backup", "apply"} {
-				if cmd.IsSet(flag) {
-					return fmt.Errorf("--%s requires --migrate", flag)
-				}
-			}
-			return startDesktop(ctx, cmd)
-		},
-		Commands: []*cli.Command{updateCommand(), fleetCommand(), conversationCommand(), scheduleCommand(), tasksCommand(),
-			toolsCommand(),
-			memoryCommand(),
-			{
-				Name:    "server",
-				Aliases: []string{"s"},
-				Usage:   "Run the server",
-				Flags: []cli.Flag{
-					&cli.StringFlag{Name: "config", Aliases: []string{"c"}, Usage: "Load server YAML from FILE"},
-				},
-				Action: func(ctx context.Context, cmd *cli.Command) error {
-					if err := noArguments(cmd); err != nil {
-						return err
-					}
-					if err := config.LoadServer(cmd.String("config")); err != nil {
-						return err
-					}
-					return gateway.Start(ctx, cmd.Writer, cmd.ErrWriter)
-				},
-			},
-			{
-				Name:    "headless",
-				Aliases: []string{"c"},
-				Usage:   "Run the client without the desktop",
-				Flags: []cli.Flag{
-					&cli.StringFlag{Name: "state", Usage: "Durable worker journal"},
-				},
-				Action: func(ctx context.Context, cmd *cli.Command) error {
-					// The configured client handles reloads and stops on cancellation.
-					if err := noArguments(cmd); err != nil {
-						return err
-					}
-					return amuxruntime.StartClient(ctx, cmd.String("state"), cmd.Writer, cmd.ErrWriter)
-				},
-			},
+		Action: startDesktop,
+		Commands: []*cli.Command{updateCommand(), uninstallCommand(), fleetCommand(), conversationCommand(), scheduleCommand(), tasksCommand(),
+			toolsCommand(checkout),
+			memoryCommand(), serverCommand(), headlessCommand(),
 		},
 	}
 	return cmd
@@ -132,4 +92,25 @@ func noArguments(cmd *cli.Command) error {
 		return fmt.Errorf("unexpected argument %q", cmd.Args().First())
 	}
 	return nil
+}
+
+func startDesktop(ctx context.Context, cmd *cli.Command) error {
+	if err := noArguments(cmd); err != nil {
+		return err
+	}
+	return desktop.Run(ctx, version, os.Args[1:])
+}
+
+func requiredOperand(cmd *cli.Command, label string) error {
+	if cmd.NArg() == 1 {
+		return nil
+	}
+	message := fmt.Sprintf("error: the following required arguments were not provided:\n  <%s>", label)
+	if cmd.NArg() > 1 {
+		message = fmt.Sprintf("error: unexpected argument '%s' found", cmd.Args().Get(1))
+	}
+	if _, err := fmt.Fprintf(cmd.ErrWriter, "%s\n\nUsage: %s <%s>\n\nFor more information, try '--help'.\n", message, cmd.FullName(), label); err != nil {
+		return err
+	}
+	return cli.Exit("", 2)
 }

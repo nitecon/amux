@@ -5,12 +5,13 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 type targetRegistrationRequest struct {
 	Slot            *int    `json:"slot,omitempty"`
+	Chat            bool    `json:"chat,omitempty"`
 	Generation      string  `json:"generation"`
 	CanonicalRemote *string `json:"canonical_remote"`
 	DisplayName     *string `json:"display_name"`
@@ -67,6 +68,7 @@ func (a *Gateway) registerTargetRoutes(mux *http.ServeMux) {
 			DisplayName:     request.DisplayName,
 			Hostname:        request.Hostname,
 			Slot:            request.Slot,
+			Chat:            request.Chat,
 		}, time.Now().UTC())
 		if err != nil {
 			targetRegistrationError(w, err)
@@ -89,8 +91,9 @@ func (a *Gateway) registerTargetRoutes(mux *http.ServeMux) {
 			}
 		}
 		writeJSON(w, struct {
-			Targets         []targetListEntry `json:"targets"`
-			CanonicalRemote *string           `json:"canonical_remote"`
-		}{Targets: entries, CanonicalRemote: directory.CanonicalRemote})
+			Targets         []targetListEntry             `json:"targets"`
+			Machines        []storage.TaskMachineCapacity `json:"machines"`
+			CanonicalRemote *string                       `json:"canonical_remote"`
+		}{Targets: entries, Machines: directory.Machines, CanonicalRemote: directory.CanonicalRemote})
 	})
 }

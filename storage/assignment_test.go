@@ -2,11 +2,16 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
-	"github.com/nitecon/amux/identity/agent"
+	"github.com/nitecon/amux/auth"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func assignmentOrigin(session, instance, provider, os string) agent.Origin {
@@ -96,6 +101,114 @@ func TestReconcileAssignmentsUsesFIFOAcrossSessions(t *testing.T) {
 	}
 	if len(seenAudit) != 2 {
 		t.Fatalf("actor audit missed assignment: %v", seenAudit)
+	}
+}
+
+func TestRejectedDirectClaimLeavesTaskForFreshAssignment(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	if err := s.InsertProject(ctx, Project{Ident: "tasks", Kind: "adhoc", ChannelName: "internal"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	first := makeTask(t, s, nil)
+	second := makeTask(t, s, nil)
+	original := taskActor()
+	slot := 1
+	if _, err := s.RegisterTarget(auth.WithEnrolledMachine(ctx, original.SessionID), "tasks", TargetRegistration{
+		Origin: *original, Generation: original.InstanceID, Slot: &slot,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateConversation(ctx, "tasks", first.ID, original); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"in_progress", "todo"} {
+		if _, err := s.TransitionTask(ctx, "tasks", first.ID, status, original); err != nil {
+			t.Fatalf("transition original task to %s: %v", status, err)
+		}
+		if _, err := s.TransitionTask(ctx, "tasks", second.ID, "in_progress", original); !errors.Is(err, ErrTaskConflict) {
+			t.Fatalf("second claim while original task is %s: %v", status, err)
+		}
+	}
+	fresh := assignmentOrigin("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "codex", "linux")
+	reportAssignmentPresence(t, s, now, "workers", 1, idleAssignmentAgent("tasks", *original, now))
+	if err := s.ReconcileAssignments(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Task(ctx, "tasks", second.ID); err != nil || got.Task.Status != "todo" || got.Task.OwnerOrigin != nil {
+		t.Fatalf("used session received queued task: %+v, %v", got, err)
+	}
+	// Keep the released task behind the requested task in the queue.
+	setTaskCreatedAt(t, s, first, 20)
+	setTaskCreatedAt(t, s, second, 10)
+	reportAssignmentPresence(t, s, now, "workers", 2, idleAssignmentAgent("tasks", *original, now), idleAssignmentAgent("tasks", fresh, now))
+	if err := s.ReconcileAssignments(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Task(ctx, "tasks", second.ID); err != nil || got.Task.Status != "in_progress" || got.Task.OwnerOrigin == nil || *got.Task.OwnerOrigin != fresh {
+		t.Fatalf("fresh session did not receive queued task: %+v, %v", got, err)
+	}
+}
+
+func TestUnadoptedOfferLeavesTaskSessionAvailable(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		complete bool
+	}{
+		{name: "withdrawn"},
+		{name: "completed before adoption", complete: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := testStore(t)
+			ctx := t.Context()
+			if err := s.InsertProject(ctx, Project{Ident: "tasks", Kind: "adhoc", ChannelName: "internal"}); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			session := taskActor()
+			slot := 1
+			if _, err := s.RegisterTarget(auth.WithEnrolledMachine(ctx, session.SessionID), "tasks", TargetRegistration{
+				Origin: *session, Generation: session.InstanceID, Slot: &slot,
+			}, now); err != nil {
+				t.Fatal(err)
+			}
+			first := makeTask(t, s, nil)
+			encoded, err := json.Marshal(session)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.taskMutation(ctx, session, func(tx *sql.Tx, owner *agent.Origin) error {
+				_, err := reserveAssignment(ctx, tx, *first, *owner, encoded)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tt.complete {
+				completed, err := s.UpdateTaskWorkflow(ctx, "tasks", first.ID, TaskWorkflowUpdate{
+					Status: "done", Changeset: json.RawMessage("null"), Policy: TaskTransitionPolicy{HumanRequest: true},
+				}, nil)
+				if err != nil || completed.Status != "done" || completed.OwnerOrigin == nil || *completed.OwnerOrigin != *session {
+					t.Fatalf("completion did not retain the offered owner: %+v, %v", completed, err)
+				}
+			} else {
+				if _, err := s.ApplyTaskTransition(ctx, "tasks", first.ID, "todo", nil, TaskTransitionPolicy{HumanRequest: true}); err != nil {
+					t.Fatal(err)
+				}
+				other := assignmentOrigin("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "codex", "linux")
+				if _, err := s.TransitionTask(ctx, "tasks", first.ID, "in_progress", &other); err != nil {
+					t.Fatal(err)
+				}
+			}
+			second := makeTask(t, s, nil)
+			reportAssignmentPresence(t, s, now, "workers", 1, idleAssignmentAgent("tasks", *session, now))
+			if err := s.ReconcileAssignments(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := s.Task(ctx, "tasks", second.ID); err != nil || got.Task.OwnerOrigin == nil || *got.Task.OwnerOrigin != *session {
+				t.Fatalf("ended offer blocked a fresh assignment: %+v, %v", got, err)
+			}
+		})
 	}
 }
 
@@ -295,5 +408,249 @@ func TestReconcileAssignmentsUsesPresenceClockAtExactBoundaries(t *testing.T) {
 	got, err = s.Task(ctx, "tasks", second.ID)
 	if err != nil || got.Task.Status != "in_progress" {
 		t.Fatalf("backwards clock lost eligible assignment: %+v, %v", got, err)
+	}
+}
+
+func TestAssignmentBatchFailureRollsBackClaimsAndEvents(t *testing.T) {
+	s := taskStore(t)
+	ctx := context.Background()
+	a := makeTask(t, s, nil)
+	b := makeTask(t, s, nil)
+	setTaskCreatedAt(t, s, a, 1)
+	setTaskCreatedAt(t, s, b, 2)
+	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER fail_assignment BEFORE UPDATE ON tasks
+ WHEN NEW.status='in_progress' AND OLD.created_at=2
+ BEGIN SELECT RAISE(ABORT,'injected assignment failure'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	other := *taskActor()
+	other.SessionID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	other.InstanceID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	reportAssignmentPresence(t, s, now, "host", 1,
+		idleAssignmentAgent("tasks", *taskActor(), now), idleAssignmentAgent("tasks", other, now))
+	before, err := s.TaskEvents(ctx, EventQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReconcileAssignments(ctx, now); err == nil {
+		t.Fatal("injected failure was swallowed")
+	}
+	for _, task := range []*Task{a, b} {
+		got, err := s.Task(ctx, "tasks", task.ID)
+		if err != nil || got.Task.Status != "todo" || got.Task.OwnerOrigin != nil {
+			t.Fatalf("failed tick left partial claim: %+v, %v", got, err)
+		}
+	}
+	after, err := s.TaskEvents(ctx, EventQuery{})
+	if err != nil || len(after) != len(before) {
+		t.Fatalf("failed tick published durable events: before=%d after=%d err=%v", len(before), len(after), err)
+	}
+	var turns int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM assignment_turns WHERE project='tasks'").Scan(&turns); err != nil || turns != 0 {
+		t.Fatalf("failed tick changed ordinary/review turn: count=%d err=%v", turns, err)
+	}
+	var actor *string
+	if err := s.db.QueryRowContext(ctx, "SELECT origin_json FROM task_mutation_context WHERE id=1").Scan(&actor); err != nil || actor != nil {
+		t.Fatalf("mutation context leaked: %v %v", actor, err)
+	}
+	if _, err := s.db.ExecContext(ctx, "DROP TRIGGER fail_assignment"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReconcileAssignments(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []*Task{a, b} {
+		got, err := s.Task(ctx, "tasks", task.ID)
+		if err != nil || got.Task.Status != "in_progress" {
+			t.Fatalf("retry failed: %+v, %v", got, err)
+		}
+	}
+}
+
+func TestReconcileAssignmentsRanksMachinesAndEnforcesTaskAgentLimits(t *testing.T) {
+	// machineAgent is one live session of a machine in a pass. Sessions 1-9
+	// run on alpha, 11-19 on beta, 21-29 on gamma and 31-39 on delta.
+	type machineAgent struct {
+		session  int
+		busy     bool
+		chat     bool
+		released bool
+	}
+	hostOf := func(session int) string {
+		return []string{"alpha", "beta", "gamma", "delta"}[session/10]
+	}
+	tests := []struct {
+		name     string
+		settings []MachineSetting
+		passes   [][]machineAgent
+		// want is the number of tasks each machine owns after every pass.
+		want []map[string]int
+	}{
+		{
+			name:     "limit reached on the preferred machine spills to the next",
+			settings: []MachineSetting{{"alpha", 2}, {"beta", 50}},
+			passes: [][]machineAgent{
+				{{session: 1}, {session: 11}},
+				{{session: 1, busy: true}, {session: 2}, {session: 11}},
+				{{session: 1, busy: true}, {session: 2, busy: true}, {session: 3}, {session: 11, busy: true}, {session: 12}},
+			},
+			want: []map[string]int{{"alpha": 1}, {"alpha": 2, "beta": 1}, {"alpha": 2, "beta": 2}},
+		},
+		{
+			name:     "lower rank waits while the preferred machine has capacity and no idle session",
+			settings: []MachineSetting{{"alpha", 5}, {"beta", 50}},
+			passes: [][]machineAgent{
+				{{session: 1}, {session: 11}},
+				{{session: 1, busy: true}, {session: 11}},
+				{{session: 1, busy: true}, {session: 2}, {session: 11}},
+			},
+			want: []map[string]int{{"alpha": 1}, {"alpha": 1}, {"alpha": 2}},
+		},
+		{
+			name:     "hostname comparison ignores case",
+			settings: []MachineSetting{{"ALPHA", 1}, {"Beta", 50}},
+			passes:   [][]machineAgent{{{session: 1}, {session: 11}}},
+			want:     []map[string]int{{"alpha": 1, "beta": 1}},
+		},
+		{
+			name:     "unlisted machines share the last rank",
+			settings: []MachineSetting{{"alpha", 50}},
+			passes:   [][]machineAgent{{{session: 21}, {session: 31}}},
+			want:     []map[string]int{{"gamma": 1, "delta": 1}},
+		},
+		{
+			name:     "unlisted machine waits for a listed machine",
+			settings: []MachineSetting{{"beta", 50}},
+			passes:   [][]machineAgent{{{session: 11}, {session: 21}}},
+			want:     []map[string]int{{"beta": 1}},
+		},
+		{
+			name:     "no saved list keeps one task for every idle machine",
+			settings: nil,
+			passes:   [][]machineAgent{{{session: 1}, {session: 11}}},
+			want:     []map[string]int{{"alpha": 1, "beta": 1}},
+		},
+		{
+			name:     "chat session on the preferred machine is ignored",
+			settings: []MachineSetting{{"alpha", 50}, {"beta", 50}},
+			passes:   [][]machineAgent{{{session: 1, chat: true}, {session: 11}}},
+			want:     []map[string]int{{"beta": 1}},
+		},
+		{
+			name:     "session that released the tasks does not hold them back",
+			settings: []MachineSetting{{"alpha", 50}, {"beta", 50}},
+			passes:   [][]machineAgent{{{session: 1, released: true}, {session: 11}}},
+			want:     []map[string]int{{"beta": 1}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := taskStore(t)
+			ctx := context.Background()
+			now := time.UnixMilli(1_800_000_000_000)
+			if _, err := s.SetMachineSettings(ctx, tt.settings); err != nil {
+				t.Fatal(err)
+			}
+			tasks := make([]*Task, 5)
+			for i := range tasks {
+				tasks[i] = makeTask(t, s, nil)
+				setTaskCreatedAt(t, s, tasks[i], int64(10*(i+1)))
+			}
+			for pass, agents := range tt.passes {
+				reports := make(map[string][]PresenceAgent)
+				for _, entry := range agents {
+					origin := machineSession(entry.session)
+					host := hostOf(entry.session)
+					presence := idleAssignmentAgent("tasks", origin, now)
+					presence.Hostname, presence.Busy = &host, entry.busy
+					reports[host] = append(reports[host], presence)
+					if pass > 0 {
+						continue
+					}
+					if entry.chat {
+						markChatSession(t, s, "tasks", origin)
+					}
+					for _, task := range tasks {
+						if !entry.released {
+							break
+						}
+						if _, err := s.db.ExecContext(ctx, "INSERT INTO assignment_releases(task_id,session_id,instance_id) VALUES(?,?,?)", task.ID, origin.SessionID, origin.InstanceID); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				for host, presence := range reports {
+					reportAssignmentPresence(t, s, now, host, int64(pass+1), presence...)
+				}
+				if err := s.ReconcileAssignments(ctx, now); err != nil {
+					t.Fatal(err)
+				}
+				got := make(map[string]int)
+				for _, task := range tasks {
+					detail, err := s.Task(ctx, "tasks", task.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if owner := detail.Task.OwnerOrigin; owner != nil {
+						var session int
+						if _, err := fmt.Sscanf(owner.SessionID[:8], "%d", &session); err != nil {
+							t.Fatal(err)
+						}
+						got[hostOf(session)]++
+					}
+				}
+				if !reflect.DeepEqual(got, tt.want[pass]) {
+					t.Fatalf("tasks owned per machine after pass %d\n Recv: %#v\n Want %#v", pass+1, got, tt.want[pass])
+				}
+			}
+		})
+	}
+}
+
+func TestReconcileAssignmentsLeavesQueuedTaskWaitingOnAnAnswer(t *testing.T) {
+	tests := []struct {
+		name       string
+		answered   bool
+		wantStatus string
+	}{
+		{name: "unanswered question keeps the task queued", wantStatus: "todo"},
+		{name: "answered question lets the task start", answered: true, wantStatus: "in_progress"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := taskStore(t)
+			ctx := context.Background()
+			now := time.UnixMilli(1_800_000_000_000)
+			task := makeTask(t, s, nil)
+			a := taskActor()
+			reportAssignmentPresence(t, s, now, "workers", 1, idleAssignmentAgent("tasks", *a, now))
+			if err := s.ReconcileAssignments(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			question, err := s.AskTaskQuestion(ctx, "tasks", task.ID, "Which branch?", nil, a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The task returns to the queue while it is still reserved for its owner.
+			if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET status='todo',started_at=NULL WHERE id=?", task.ID); err != nil {
+				t.Fatal(err)
+			}
+			if tt.answered {
+				if _, err := s.AnswerTaskQuestion(ctx, "tasks", task.ID, question.ID, "main"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.ReconcileAssignments(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Task(ctx, "tasks", task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Task.Status != tt.wantStatus {
+				t.Errorf("status after reconcile\n Recv: %#v\n Want %#v", got.Task.Status, tt.wantStatus)
+			}
+		})
 	}
 }

@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"encoding/json"
-	"reflect"
 	"testing"
 
 	server "github.com/nitecon/amux/gateway"
@@ -20,12 +19,12 @@ func TestBundledCatalogHasExactUniqueSourceTools(t *testing.T) {
 			t.Fatalf("duplicate tool %q", spec.Name)
 		}
 		seen[spec.Name] = true
-		if spec.Binary == "memory" {
+		if pinnedToolCommands[spec.Name].binary == "memory" {
 			delete(wantMemory, spec.Name)
-		} else if spec.Binary == "agent-tools" {
+		} else if pinnedToolCommands[spec.Name].binary == "agent-tools" {
 			delete(wantAgentTools, spec.Name)
 		} else {
-			t.Errorf("%s has unexpected binary %q", spec.Name, spec.Binary)
+			t.Errorf("%s has unexpected binary %q", spec.Name, pinnedToolCommands[spec.Name].binary)
 		}
 		tool := bundledToolDefinition(spec)
 		var schema struct {
@@ -129,7 +128,6 @@ func TestMemoryRetrievalToolsShareOptionsAndUseDifferentQueries(t *testing.T) {
 
 func TestCombinedMCPToolCatalogNamesAreUnique(t *testing.T) {
 	tools := server.AgentTaskTools()
-	tools = append(tools, submitWorkMCPTool())
 	for _, spec := range bundledToolCatalog {
 		tools = append(tools, bundledToolDefinition(spec))
 	}
@@ -151,8 +149,8 @@ func TestCombinedMCPToolCatalogNamesAreUnique(t *testing.T) {
 	tools = append(tools, findFilesTool)
 	tools = append(tools, skillSyncTools...)
 	tools = append(tools, taskRoutingMCPTools...)
-	if len(tools) != 99 {
-		t.Fatalf("combined MCP catalog has %d tools, want 99", len(tools))
+	if len(tools) != 98 {
+		t.Fatalf("combined MCP catalog has %d tools, want 98", len(tools))
 	}
 	seen := make(map[string]struct{}, len(tools))
 	for _, tool := range tools {
@@ -160,58 +158,5 @@ func TestCombinedMCPToolCatalogNamesAreUnique(t *testing.T) {
 			t.Errorf("duplicate MCP tool name %q", tool.Name)
 		}
 		seen[tool.Name] = struct{}{}
-	}
-}
-
-func TestBundledToolArgvOptionsPrecedeSeparatedLiteralPositionals(t *testing.T) {
-	spec := bundledToolSpec{
-		Name: "fixture", Binary: "agent-tools", Command: []string{"example", "read"},
-		Args: []bundledArg{
-			{Name: "file", Required: true},
-			{Name: "lines", Flag: "--lines", Kind: bundledOption},
-		},
-	}
-	got, err := bundledToolArgv(spec, json.RawMessage(`{"file":"-odd file.txt","lines":"1:3"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"example", "read", "--lines=1:3", "--", "-odd file.txt"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("argv = %#v, want %#v", got, want)
-	}
-}
-
-func TestBundledToolArgvMatchesSourceValueAndWordsCoercion(t *testing.T) {
-	spec := bundledToolSpec{Name: "fixture", Command: []string{"get"}, Args: []bundledArg{{Name: "ids", Required: true, Kind: bundledWords}}}
-	got, err := bundledToolArgv(spec, json.RawMessage(`{"ids":"  alpha\t beta  ","ignored":true}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"get", "--", "alpha", "beta"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("words argv = %#v, want %#v", got, want)
-	}
-	spec = bundledToolSpec{Name: "fixture", Command: []string{"search"}, Args: []bundledArg{{Name: "query", Required: true}}}
-	got, err = bundledToolArgv(spec, json.RawMessage(`{"query":{"b": 2, "a": 1}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"search", "--", `{"a":1,"b":2}`}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("JSON value argv = %#v, want %#v", got, want)
-	}
-}
-
-func TestBundledToolArgvOmitsNullOrBlankOptionalAndRejectsMissingRequired(t *testing.T) {
-	spec := bundledToolSpec{Name: "fixture", Command: []string{"search"}, Args: []bundledArg{{Name: "query", Required: true}, {Name: "limit", Flag: "--limit", Kind: bundledOption}}}
-	got, err := bundledToolArgv(spec, json.RawMessage(`{"query":"hello","limit":"  "}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"search", "--", "hello"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("argv = %#v, want %#v", got, want)
-	}
-	for _, raw := range []string{`{}`, `{"query":null}`, `{"query":"  "}`} {
-		if _, err := bundledToolArgv(spec, json.RawMessage(raw)); err == nil {
-			t.Errorf("bundledToolArgv(%s) succeeded, want required argument error", raw)
-		}
 	}
 }

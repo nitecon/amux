@@ -9,9 +9,9 @@ import (
 
 	"github.com/google/uuid"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
-	"github.com/nitecon/amux/identity/agent"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // The managed launcher supplies these values to CLI tools and the MCP process.
@@ -36,6 +36,10 @@ type HandoffAcceptance struct {
 // StageTaskHandoff accepts a verified local request. The worker publishes it
 // after the current provider turn and its outbox finish.
 func StageTaskHandoff(ctx context.Context, client *gatewayclient.Client, binding HandoffBinding, taskID string, request gatewayclient.TaskHandoffRequest) (*HandoffAcceptance, error) {
+	return stageTaskHandoff(ctx, client, binding, taskID, request, projectid.ResolveCheckout)
+}
+
+func stageTaskHandoff(ctx context.Context, client *gatewayclient.Client, binding HandoffBinding, taskID string, request gatewayclient.TaskHandoffRequest, resolve presenceCheckoutResolver) (*HandoffAcceptance, error) {
 	operation, err := uuid.Parse(request.Proof.OperationID)
 	if err != nil || operation == uuid.Nil || operation.String() != request.Proof.OperationID || !request.Proof.Confirmed {
 		return nil, fmt.Errorf("confirm the exact published commit from the handoff preview")
@@ -97,11 +101,11 @@ func StageTaskHandoff(ctx context.Context, client *gatewayclient.Client, binding
 		thread.Generation != run.ThreadGeneration || thread.TaskID != taskID {
 		return nil, storage.ErrTaskOwnership
 	}
-	checkout, err := projectid.ResolveCheckout(ctx, binding.Directory)
+	checkout, err := resolve(ctx, binding.Directory)
 	if err != nil {
 		return nil, err
 	}
-	preview, err := client.PreviewTaskHandoff(ctx, run.Project, taskID, request.Target.Origin.SessionID,
+	preview, err := client.PreviewTaskHandoff(ctx, run.Project, taskID, request.Target,
 		checkout.Directory, request.Proof.Instructions, binding.Owner)
 	if err != nil {
 		return nil, err

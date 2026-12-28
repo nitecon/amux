@@ -16,7 +16,8 @@ func TestCheckoutAuthoredKnowledgeUsesSelectedRootAndFreshFiles(t *testing.T) {
 		writeFixture(t, tc.root, ".agents/knowledge/service.md", "---\ntype: Service\ntitle: "+tc.title+"\n---\n# "+tc.title+"\n")
 	}
 	gateway := &localReferenceGateway{}
-	first, err := LoadCheckoutAuthoredKnowledge(t.Context(), gateway, "local", root1)
+	ops := CheckoutTools{Git: &checkoutFixtureGit{}}
+	first, err := ops.loadAuthoredKnowledge(t.Context(), gateway, "local", root1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +25,7 @@ func TestCheckoutAuthoredKnowledgeUsesSelectedRootAndFreshFiles(t *testing.T) {
 	if err != nil || doc == nil || !strings.Contains(uri, "/.agents/knowledge/service.md") {
 		t.Fatalf("first=%+v %q %v", doc, uri, err)
 	}
-	second, err := LoadCheckoutAuthoredKnowledge(t.Context(), gateway, "local", root2)
+	second, err := ops.loadAuthoredKnowledge(t.Context(), gateway, "local", root2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +36,7 @@ func TestCheckoutAuthoredKnowledgeUsesSelectedRootAndFreshFiles(t *testing.T) {
 		t.Fatal("foreign URI accepted")
 	}
 	writeFixture(t, root1, ".agents/knowledge/service.md", "---\ntype: Service\ntitle: Edited Service\n---\n# Edited Service\n")
-	fresh, err := LoadCheckoutAuthoredKnowledge(t.Context(), gateway, "local", root1)
+	fresh, err := ops.loadAuthoredKnowledge(t.Context(), gateway, "local", root1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,18 +46,19 @@ func TestCheckoutAuthoredKnowledgeUsesSelectedRootAndFreshFiles(t *testing.T) {
 	if doc, _, err := fresh.Resolve("First Service"); err != nil || doc != nil {
 		t.Fatalf("stale=%+v %v", doc, err)
 	}
-	if _, err := LoadCheckoutAuthoredKnowledge(t.Context(), gateway, "foreign", root1); err == nil {
+	if _, err := ops.loadAuthoredKnowledge(t.Context(), gateway, "foreign", root1); err == nil {
 		t.Fatal("unknown selected gateway project accepted")
 	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := LoadCheckoutAuthoredKnowledge(canceled, gateway, "local", root1); err == nil {
+	if _, err := ops.loadAuthoredKnowledge(canceled, gateway, "local", root1); err == nil {
 		t.Fatal("canceled lookup succeeded")
 	}
 }
 
 func TestCheckoutAuthoredKnowledgeRejectsBundleOutsideCheckout(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
+	ops := CheckoutTools{Git: &checkoutFixtureGit{}}
 	writeFixture(t, outside, "document.md", "---\ntype: Service\n---\ncontent\n")
 	if err := os.Mkdir(filepath.Join(root, ".agents"), 0700); err != nil {
 		t.Fatal(err)
@@ -64,7 +66,7 @@ func TestCheckoutAuthoredKnowledgeRejectsBundleOutsideCheckout(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, ".agents", "knowledge")); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if _, err := LoadCheckoutAuthoredKnowledge(t.Context(), &localReferenceGateway{}, "local", root); err == nil {
+	if _, err := ops.loadAuthoredKnowledge(t.Context(), &localReferenceGateway{}, "local", root); err == nil {
 		t.Fatal("outside bundle accepted")
 	}
 }
