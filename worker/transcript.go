@@ -176,3 +176,16 @@ func providerContextLimit(err error) bool {
 	}
 	return false
 }
+
+// providerConcurrencyLimit reports whether a provider error says the account
+// already runs its maximum number of sessions. Rate and usage limits do not
+// match: they pass with time, not with fewer agents.
+func providerConcurrencyLimit(text string) bool {
+	text = strings.ToLower(text)
+	for _, phrase := range []string{"too many concurrent", "concurrent sessions", "concurrent agents", "concurrency limit", "maximum number of concurrent"} {
+		if strings.Contains(text, phrase) {
+			return true
+		}
+	}
+	return false
+}

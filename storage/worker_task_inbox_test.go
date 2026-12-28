@@ -10,7 +10,7 @@ import (
 
 func TestWorkerTaskInboxReplaysLegacyParentSnapshot(t *testing.T) {
 	ctx := context.Background()
-	store, pool, _ := workerPoolFixture(t, 1)
+	store, pool, _ := workerPoolFixture(t)
 	createWorkerPool(t, store, pool)
 	slot := onlyPoolSlot(t, store, pool.ID)
 	if _, _, err := store.WorkerTaskConsumer(ctx, pool.Server); err != nil {

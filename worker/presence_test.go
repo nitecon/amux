@@ -327,7 +327,7 @@ func TestPoolPresenceAdvertisesValidOSHostname(t *testing.T) {
 	}
 	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{
 		ID: uuid.NewString(), Server: host.URL, Project: "hostname-test", Directory: t.TempDir(),
-		Provider: "codex", OS: osName, SlotCount: 1,
+		Provider: "codex", OS: osName,
 	})
 	if err != nil {
 		t.Fatal(err)

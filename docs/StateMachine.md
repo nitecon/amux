@@ -28,8 +28,9 @@ gateway startup path. See the [state machine upgrade plan](goals/statemachine-up
 
 Explicit assignment, handoff, and exact task creation persist routing mode
 `machine` with a `target` containing `machine_id` and `provider`. The pending
-reservation has no execution owner. The assignment controller matches eligible
-idle task slots in that pool and offers the task to one slot. Its session
+reservation has no execution owner. The assignment controller matches the
+idle task slot of that pool and offers it the task. The pool then adds a new
+idle slot. Its session
 becomes the execution owner when the offer is reserved. A replaced idle slot
 session leaves the pool reservation intact. A chat agent cannot receive the offer.
 
@@ -492,8 +493,8 @@ reject it as an owner. Every other registered session is a task agent with an
 identity of its own, so an assignment always selects a session that has not run
 another task. An open chat is not an assignment input. A task that returns to
 the queue from user review is routed to the session of the task agent that ran
-it while that agent's worker pool still reports task slots; a slot of the pool
-hosts the session again and adopts the task.
+it while that agent's worker pool still reports task slots; the pool's idle
+slot hosts the session again and adopts the task.
 
 The server has one identity directory in `task_target_presence`. The legacy
 REST target adapter and event-driven Presence use explicit read/write contracts

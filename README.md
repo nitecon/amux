@@ -119,7 +119,8 @@ Linux). Your settings and data are kept.
    requests, or send the agent a message.
 
 Want more agents on a project? Open the **Native worker pool** panel, pick a
-provider and a number of slots, and choose **Start pool**.
+provider, and choose **Start pool**. A pool runs as many task agents as the
+gateway assigns it.
 
 ### Add another machine
 

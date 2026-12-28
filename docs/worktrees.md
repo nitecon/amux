@@ -11,7 +11,7 @@ client reconciles on startup, after gateway change broadcasts and reconnects,
 and every five minutes, including while idle. Worker runs reconcile before and
 after execution. It removes closed-task worktrees whose exact HEAD is still
 recoverable from the live remote task, base or default branch, and asks the current task owner about
-retained candidates at twice the configured local pool slots. Open tasks,
+retained candidates at twice the configured local worker pools. Open tasks,
 including User review, and parents with open descendants retain their worktrees
 regardless of that limit. This
 document records the contract for Release A of the
@@ -191,11 +191,11 @@ branch or the merged result. Retire the task branch only after a successful
 merge. Keep and report any worktree that still contains local-only work.
 
 Automatic host reconciliation counts Amux-managed worktrees on the machine
-against the number of configured local agent slots, including idle slots. At
-two or more worktrees per slot, clean up closed-task worktrees whose changes are
+against the number of configured local worker pools, one per project and
+provider. At two or more worktrees per pool, clean up closed-task worktrees whose changes are
 committed and recoverable remotely. For worktrees that need a decision, ask a
 cleanup question identifying their tasks, paths, and unpublished changes. With
-zero configured slots, completion cleanup still applies. Open tasks, User review
+zero configured pools, completion cleanup still applies. Open tasks, User review
 tasks and parents with open descendants are preserved even under disk pressure.
 Execution and Git locks are temporary: retain the worktree and retry on a later
 pass without opening a user question on another task.
@@ -245,7 +245,7 @@ checkout and use its existing task branch. Do not create another worktree.”
   server conversation before execution. When a task and its subtasks close,
   Amux removes their worktrees on every machine with the project, and a
   reconciliation loop catches any that were missed. The maintenance hook
-  evaluates cleanup at twice the configured local slot count.
+  evaluates cleanup at twice the configured local pool count.
 
 - **Finishing.** The agent that did the work commits it, brings it onto the
   latest default branch, pushes it and calls `complete_work` with the commit

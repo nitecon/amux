@@ -33,12 +33,10 @@ type WorkerPool struct {
 	Provider  string   `json:"provider"`
 	OS        string   `json:"os"`
 	Command   []string `json:"command,omitempty"`
-	SlotCount int      `json:"slot_count"`
 	Goal      *string  `json:"goal,omitempty"`
 }
 
 type WorkerPoolSlot struct {
-	Ordinal        int          `json:"ordinal"`
 	ID             string       `json:"id"`
 	PoolID         string       `json:"pool_id"`
 	Owner          agent.Origin `json:"owner"`
@@ -80,9 +78,6 @@ func validateWorkerPool(pool WorkerPool) error {
 	info, err := os.Stat(pool.Directory)
 	if err != nil || !info.IsDir() {
 		return fmt.Errorf("%w: checkout directory must exist", ErrWorkerPoolInput)
-	}
-	if pool.SlotCount < 1 || pool.SlotCount > 32 {
-		return fmt.Errorf("%w: slot count must be between 1 and 32", ErrWorkerPoolInput)
 	}
 	if pool.Provider != "codex" && pool.Provider != "claude" && pool.Provider != "antigravity" {
 		return fmt.Errorf("%w: unsupported provider", ErrWorkerPoolInput)
@@ -134,17 +129,12 @@ func (s *Store) CreateWorkerPool(ctx context.Context, pool WorkerPool) (*WorkerP
 		return nil, err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO amux_worker_pools(id,server,project,directory,provider,os,command_json,slot_count,goal) VALUES(?,?,?,?,?,?,?,?,?)`, pool.ID, pool.Server, pool.Project, pool.Directory, pool.Provider, pool.OS, string(command), pool.SlotCount, nullableString(pool.Goal))
+	_, err = tx.ExecContext(ctx, `INSERT INTO amux_worker_pools(id,server,project,directory,provider,os,command_json,slot_count,goal) VALUES(?,?,?,?,?,?,?,1,?)`, pool.ID, pool.Server, pool.Project, pool.Directory, pool.Provider, pool.OS, string(command), nullableString(pool.Goal))
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UnixMilli()
-	for range pool.SlotCount {
-		owner := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: pool.Provider, OS: pool.OS}
-		ownerJSON, _ := json.Marshal(owner)
-		if _, err = tx.ExecContext(ctx, `INSERT INTO amux_worker_pool_slots(id,pool_id,owner_json,last_activity_at) VALUES(?,?,?,?)`, uuid.NewString(), pool.ID, string(ownerJSON), now); err != nil {
-			return nil, err
-		}
+	if _, err = insertWorkerPoolSlot(ctx, tx, pool); err != nil {
+		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
@@ -152,11 +142,61 @@ func (s *Store) CreateWorkerPool(ctx context.Context, pool WorkerPool) (*WorkerP
 	return readWorkerPool(ctx, s.db, pool.ID)
 }
 
+// insertWorkerPoolSlot saves an idle slot offering a session no task has used.
+func insertWorkerPoolSlot(ctx context.Context, tx *sql.Tx, pool WorkerPool) (*WorkerPoolSlot, error) {
+	slot := WorkerPoolSlot{ID: uuid.NewString(), PoolID: pool.ID, LastActivityAt: time.Now().UnixMilli(),
+		Owner: agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: pool.Provider, OS: pool.OS}}
+	owner, _ := json.Marshal(slot.Owner)
+	_, err := tx.ExecContext(ctx, `INSERT INTO amux_worker_pool_slots(id,pool_id,owner_json,last_activity_at) VALUES(?,?,?,?)`, slot.ID, slot.PoolID, string(owner), slot.LastActivityAt)
+	return &slot, err
+}
+
+// AddWorkerPoolSlot saves another idle slot. A pool creates one whenever its
+// idle slot takes work, so it always offers a new session.
+func (s *Store) AddWorkerPoolSlot(ctx context.Context, poolID string) (*WorkerPoolSlot, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	pool, err := readWorkerPool(ctx, tx, poolID)
+	if err != nil {
+		return nil, err
+	}
+	slot, err := insertWorkerPoolSlot(ctx, tx, *pool)
+	if err != nil {
+		return nil, err
+	}
+	return slot, tx.Commit()
+}
+
+// RemoveWorkerPoolSlot deletes a slot that has no attached run.
+func (s *Store) RemoveWorkerPoolSlot(ctx context.Context, poolID, slotID string) error {
+	result, err := s.db.ExecContext(ctx, "DELETE FROM amux_worker_pool_slots WHERE pool_id=? AND id=? AND run_id=''", poolID, slotID)
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err == nil && changed != 1 {
+		return ErrWorkerPoolConflict
+	}
+	return err
+}
+
+// ActiveWorkerPoolRuns counts the slots of every pool bound to this gateway
+// that have an attached run, leaving out one slot.
+func (s *Store) ActiveWorkerPoolRuns(ctx context.Context, endpoint, exceptSlotID string) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM amux_worker_pool_slots slot JOIN amux_worker_pools pool ON pool.id=slot.pool_id
+ WHERE pool.server=? AND slot.run_id!='' AND slot.id!=?`, endpoint, exceptSlotID).Scan(&count)
+	return count, err
+}
+
 func readWorkerPool(ctx context.Context, q queryer, id string) (*WorkerPool, error) {
 	var pool WorkerPool
 	var command string
 	var goal sql.NullString
-	err := q.QueryRowContext(ctx, `SELECT id,server,project,directory,provider,os,command_json,slot_count,goal FROM amux_worker_pools WHERE id=?`, id).Scan(&pool.ID, &pool.Server, &pool.Project, &pool.Directory, &pool.Provider, &pool.OS, &command, &pool.SlotCount, &goal)
+	err := q.QueryRowContext(ctx, `SELECT id,server,project,directory,provider,os,command_json,goal FROM amux_worker_pools WHERE id=?`, id).Scan(&pool.ID, &pool.Server, &pool.Project, &pool.Directory, &pool.Provider, &pool.OS, &command, &goal)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrWorkerPoolNotFound
 	}
@@ -204,13 +244,12 @@ func (s *Store) WorkerPool(ctx context.Context, id string) (*WorkerPool, error) 
 	return readWorkerPool(ctx, s.db, id)
 }
 
-const workerPoolSlotFields = `id,pool_id,owner_json,run_id,report_sequence,last_activity_at,
- (SELECT COUNT(*) FROM amux_worker_pool_slots preceding WHERE preceding.pool_id=slot.pool_id AND preceding.id<=slot.id)`
+const workerPoolSlotFields = "id,pool_id,owner_json,run_id,report_sequence,last_activity_at"
 
 func scanWorkerPoolSlot(row interface{ Scan(...any) error }) (*WorkerPoolSlot, error) {
 	var slot WorkerPoolSlot
 	var owner string
-	err := row.Scan(&slot.ID, &slot.PoolID, &owner, &slot.RunID, &slot.ReportSequence, &slot.LastActivityAt, &slot.Ordinal)
+	err := row.Scan(&slot.ID, &slot.PoolID, &owner, &slot.RunID, &slot.ReportSequence, &slot.LastActivityAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrWorkerPoolNotFound
 	}
@@ -245,8 +284,7 @@ func (s *Store) WorkerPoolSlots(ctx context.Context, poolID string) ([]WorkerPoo
 	return result, rows.Err()
 }
 
-// RotateInactiveWorkerSlot gives an idle slot a new session while preserving
-// its slot ordinal. It never replaces the session of an attached run.
+// RotateInactiveWorkerSlot gives an idle slot a new session. It never replaces the session of an attached run.
 func (s *Store) RotateInactiveWorkerSlot(ctx context.Context, poolID, slotID string, previous agent.Origin) error {
 	current := previous
 	current.SessionID, current.InstanceID = uuid.NewString(), uuid.NewString()

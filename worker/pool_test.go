@@ -195,7 +195,7 @@ func TestPoolPresenceRetriesOnePersistedSequenceAndUsesCurrentRunOwner(t *testin
 	if osName == "darwin" {
 		osName = "macos"
 	}
-	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "pool-test", Directory: t.TempDir(), Provider: "codex", OS: osName, SlotCount: 1})
+	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "pool-test", Directory: t.TempDir(), Provider: "codex", OS: osName})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func testRunPoolFollowUps(t *testing.T, streamed bool) {
 	if osName == "darwin" {
 		osName = "macos"
 	}
-	pool, err := local.CreateWorkerPool(setupCtx, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "pool-flow", Directory: t.TempDir(), Provider: "codex", OS: osName, SlotCount: 1})
+	pool, err := local.CreateWorkerPool(setupCtx, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "pool-flow", Directory: t.TempDir(), Provider: "codex", OS: osName})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -669,7 +669,7 @@ func TestPoolParksRunWhenProviderRejectsSavedConversation(t *testing.T) {
 	if osName == "darwin" {
 		osName = "macos"
 	}
-	pool, err := local.CreateWorkerPool(setup, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "limit", Directory: t.TempDir(), Provider: "claude", OS: osName, SlotCount: 1})
+	pool, err := local.CreateWorkerPool(setup, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "limit", Directory: t.TempDir(), Provider: "claude", OS: osName})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -884,7 +884,7 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 	if osName == "darwin" {
 		osName = "macos"
 	}
-	pool, err := local.CreateWorkerPool(setup, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "fixture", Directory: t.TempDir(), Provider: "codex", OS: osName, SlotCount: 1})
+	pool, err := local.CreateWorkerPool(setup, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "fixture", Directory: t.TempDir(), Provider: "codex", OS: osName})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1073,13 +1073,19 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startSequence := startSlots[0].ReportSequence
+	// The resumed agent runs beside the pool's new idle slot.
+	hosting, hosted := sessionSlot(startSlots, resumed.Owner.SessionID)
+	if !hosted || len(startSlots) != 2 {
+		t.Fatalf("resumed agent has no slot beside the idle one: %+v", startSlots)
+	}
+	startSequence := hosting.ReportSequence
 	wait("heartbeat reports", func() (bool, error) {
 		slots, e := local.WorkerPoolSlots(ctx, pool.ID)
 		if e != nil {
 			return false, e
 		}
-		return len(slots) == 1 && slots[0].ReportSequence >= startSequence+3, nil
+		current, found := sessionSlot(slots, resumed.Owner.SessionID)
+		return found && current.ReportSequence >= startSequence+3, nil
 	})
 	presence, err := taskAgentPresence(ctx, remote, pool.Project)
 	if err != nil {
@@ -2104,43 +2110,16 @@ func TestRunPoolCarriesSelectedGoalThroughAllocationAndSavedNativeRun(t *testing
 	}
 }
 
-type pauseFailedSlotOmission struct {
-	base             http.RoundTripper
-	source           string
-	entered, release chan struct{}
-	once             sync.Once
-}
-
-func (p *pauseFailedSlotOmission) RoundTrip(request *http.Request) (*http.Response, error) {
-	if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/worker-presence") {
-		forward, body, err := captureRequestBody(request)
-		if err != nil {
-			return nil, err
-		}
-		var report storage.PresenceReport
-		if err = json.Unmarshal(body, &report); err != nil {
-			return nil, err
-		}
-		if report.Source == p.source && len(report.Agents) == 0 {
-			p.once.Do(func() { close(p.entered); <-p.release })
-		}
-		request = forward
-	}
-	return p.base.RoundTrip(request)
-}
-
 func TestRunPoolIsolatesFailedSlot(t *testing.T) {
 	setupCtx := t.Context()
-	transport := &pauseFailedSlotOmission{base: http.DefaultTransport, entered: make(chan struct{}), release: make(chan struct{})}
-	remote, local, client, host, base, _ := poolRegistrationFixture(t, setupCtx, "", false, transport)
-	defer remote.Close()
-	defer local.Close()
-	defer host.Close()
-	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	remote, local, client, host, base, _ := poolRegistrationFixture(t, setupCtx, "", false, http.DefaultTransport)
 	config := *base
-	config.ID, config.SlotCount = uuid.NewString(), 2
+	config.ID = uuid.NewString()
 	pool, err := local.CreateWorkerPool(setupCtx, config)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = local.AddWorkerPoolSlot(setupCtx, pool.ID); err != nil {
 		t.Fatal(err)
 	}
 	slots, err := local.WorkerPoolSlots(setupCtx, pool.ID)
@@ -2168,89 +2147,78 @@ func TestRunPoolIsolatesFailedSlot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	transport.source = pool.ID + "/" + slots[1].ID
 	ctx, cancel := context.WithTimeout(t.Context(), poolFixtureWait)
 	defer cancel()
 	started := make(chan string, 2)
 	release := make(chan struct{})
-	failed := make(chan struct{})
-	failure := errors.New("fixture provider failed")
-	var successOpens atomic.Int32
+	var healthy atomic.Pointer[poolFixtureSession]
+	var failedOpens, healthyOpens atomic.Int32
 	open := func(openCtx context.Context, run storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
 		if run.Owner.SessionID == slots[1].Owner.SessionID {
-			select {
-			case <-started:
-			case <-openCtx.Done():
-				return nil, openCtx.Err()
-			}
-			close(failed)
-			return nil, failure
+			failedOpens.Add(1)
+			return nil, errors.New("fixture provider failed")
 		}
-		successOpens.Add(1)
+		healthyOpens.Add(1)
 		if err := sink(openCtx, conversation.Event{Kind: "session_ready", SessionID: "pool-native"}); err != nil {
 			return nil, err
 		}
-		return &poolFixtureSession{done: make(chan struct{}), sink: sink, started: started, release: release}, nil
+		session := &poolFixtureSession{done: make(chan struct{}), sink: sink, started: started, release: release}
+		healthy.Store(session)
+		return session, nil
 	}
 	poolCtx, stop := context.WithCancel(ctx)
+	defer stop()
 	done := make(chan error, 1)
 	go func() {
-		defer close(done)
 		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
 	}()
-	defer func() {
-		stop()
-		select {
-		case <-transport.release:
-		default:
-			close(transport.release)
+	wait := func(label string, check func() (bool, error)) {
+		t.Helper()
+		for {
+			ok, err := check()
+			if err != nil {
+				t.Fatalf("%s: %v", label, err)
+			}
+			if ok {
+				return
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("pool stopped during %s: %v", label, err)
+			case <-ctx.Done():
+				t.Fatalf("timed out waiting for %s", label)
+			case <-time.After(10 * time.Millisecond):
+			}
 		}
-		select {
-		case <-done:
-		case <-time.After(poolFixtureWait):
-			t.Error("pool did not stop")
-		}
-	}()
-	select {
-	case <-failed:
-	case <-ctx.Done():
-		t.Fatal("provider did not fail after healthy prompt started")
 	}
 	select {
-	case <-transport.entered:
-	case <-ctx.Done():
-		t.Fatal("failed slot did not reach cleanup")
-	}
-	select {
+	case <-started:
 	case err := <-done:
-		t.Fatalf("healthy slot stopped after sibling failure: %v", err)
-	default:
+		t.Fatalf("pool stopped before the healthy prompt started: %v", err)
+	case <-ctx.Done():
+		t.Fatal("healthy prompt did not start")
+	}
+	// The failed run is started again on its own slot while its sibling works.
+	wait("failed run retry", func() (bool, error) { return failedOpens.Load() >= 2, nil })
+	interrupted := healthy.Load().closeOnce.Load()
+	busyDuring, idleDuring, err := poolSlotCounts(ctx, local, pool.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
 	close(release)
-	for {
-		conversations, e := remote.TaskConversations(ctx, pool.Project, tasks[0].ID, "", 10)
-		if e != nil || len(conversations) != 1 {
-			t.Fatalf("healthy conversation: %+v %v", conversations, e)
+	wait("healthy turn", func() (bool, error) {
+		conversations, err := remote.TaskConversations(ctx, pool.Project, tasks[0].ID, "", 10)
+		if err != nil || len(conversations) != 1 {
+			return false, err
 		}
-		events, e := remote.ConversationEvents(ctx, pool.Project, conversations[0].ID, 0, 100)
-		if e != nil {
-			t.Fatal(e)
-		}
-		completed := false
+		events, err := remote.ConversationEvents(ctx, pool.Project, conversations[0].ID, 0, 100)
 		for _, event := range events {
-			completed = completed || event.Event.Kind == "turn_completed"
+			if event.Event.Kind == "turn_completed" {
+				return true, err
+			}
 		}
-		if completed {
-			break
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("pool stopped before healthy turn completed: %v", err)
-		case <-ctx.Done():
-			t.Fatal("healthy turn did not complete")
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
+		return false, err
+	})
 	review := "Review completed work"
 	detail, err := remote.Task(ctx, pool.Project, tasks[0].ID)
 	if err != nil {
@@ -2259,58 +2227,44 @@ func TestRunPoolIsolatesFailedSlot(t *testing.T) {
 	if _, err = remote.UpdateTaskWorkflow(ctx, pool.Project, tasks[0].ID, storage.TaskWorkflowUpdate{Status: "user_review", ReviewAction: &review, Changeset: json.RawMessage("null")}, detail.Task.OwnerOrigin); err != nil {
 		t.Fatal(err)
 	}
-	for {
-		fresh, e := local.WorkerPoolSlots(ctx, pool.ID)
-		if e != nil {
-			t.Fatal(e)
-		}
-		if fresh[0].RunID == "" {
-			break
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("pool stopped: %v", err)
-		case <-ctx.Done():
-			t.Fatal("healthy slot did not become available")
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-	third, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "subsequent", Reporter: "test"}, nil)
+	wait("healthy slot removal", func() (bool, error) {
+		busy, idle, err := poolSlotCounts(ctx, local, pool.ID)
+		return busy == 1 && idle == 1, err
+	})
+	remaining, err := local.WorkerPoolSlots(ctx, pool.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for successOpens.Load() < 2 {
-		if err := remote.ReconcileAssignments(ctx, time.Now().Add(31*time.Second)); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("pool stopped before next assignment: %v", err)
-		case <-ctx.Done():
-			t.Fatal("healthy slot did not receive next assignment")
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
-	select {
-	case <-started:
-	case <-ctx.Done():
-		t.Fatal("subsequent prompt did not execute")
-	}
-	task, err := remote.Task(ctx, pool.Project, third.ID)
-	current, slotErr := local.WorkerPoolSlots(ctx, pool.ID)
-	if err != nil || slotErr != nil || task.Task.OwnerOrigin == nil || task.Task.OwnerOrigin.SessionID == slots[0].Owner.SessionID ||
-		task.Task.OwnerOrigin.SessionID != current[0].Owner.SessionID {
-		t.Fatalf("subsequent task must run on the healthy slot's new session: %+v %v %v", task, err, slotErr)
+	failing, failingKept := sessionSlot(remaining, slots[1].Owner.SessionID)
+	failedTask, err := remote.Task(ctx, pool.Project, tasks[1].ID)
+	if err != nil {
+		t.Fatal(err)
 	}
 	stop()
-	close(transport.release)
+	var poolErr error
 	select {
-	case err := <-done:
-		if !errors.Is(err, failure) {
-			t.Fatalf("pool error = %v", err)
-		}
-	case <-ctx.Done():
+	case poolErr = <-done:
+	case <-time.After(poolFixtureWait):
 		t.Fatal("pool did not stop")
+	}
+	tests := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{name: "healthy run opens once", got: healthyOpens.Load(), want: int32(1)},
+		{name: "healthy run is not interrupted by the failure", got: interrupted, want: false},
+		{name: "both runs keep their slots beside an idle one", got: [2]int{busyDuring, idleDuring}, want: [2]int{2, 1}},
+		{name: "failed run keeps its slot", got: failingKept && failing.RunID != "", want: true},
+		{name: "failed task stays with its agent", got: failedTask.Task.Status == "in_progress" && failedTask.Task.OwnerOrigin != nil && failedTask.Task.OwnerOrigin.SessionID == slots[1].Owner.SessionID, want: true},
+		{name: "pool does not report the run failure", got: poolErr, want: error(nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Errorf("%s\n Recv: %#v\n Want %#v", tt.name, tt.got, tt.want)
+			}
+		})
 	}
 }
 
@@ -2949,7 +2903,7 @@ func poolRegistrationFixture(t *testing.T, ctx context.Context, boundRemote stri
 	}
 	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{
 		ID: uuid.NewString(), Server: host.URL, Project: project.Ident, Directory: directory,
-		Provider: "codex", OS: osName, SlotCount: 1,
+		Provider: "codex", OS: osName,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -3257,7 +3211,7 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 	if osName == "darwin" {
 		osName = "macos"
 	}
-	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "review-pool", Directory: t.TempDir(), Provider: "codex", OS: osName, SlotCount: 1})
+	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "review-pool", Directory: t.TempDir(), Provider: "codex", OS: osName})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3516,6 +3470,16 @@ func taskAgentPresence(ctx context.Context, remote *storage.Store, project strin
 	return agents, err
 }
 
+// sessionSlot returns the slot that runs a session.
+func sessionSlot(slots []storage.WorkerPoolSlot, session string) (storage.WorkerPoolSlot, bool) {
+	for _, slot := range slots {
+		if slot.Owner.SessionID == session {
+			return slot, true
+		}
+	}
+	return storage.WorkerPoolSlot{}, false
+}
+
 // slotOffersNewSession reports whether the pool's only slot is idle and
 // advertises a session other than the one that just ran on it.
 func slotOffersNewSession(ctx context.Context, local, remote *storage.Store, pool *storage.WorkerPool, previous string) (bool, error) {
@@ -3564,6 +3528,397 @@ func (t poolEnrollmentTransport) RoundTrip(r *http.Request) (*http.Response, err
 	return http.DefaultTransport.RoundTrip(r)
 }
 
+// enrolledPoolFixture serves a gateway that treats every request as one
+// enrolled machine, and saves a pool on that machine.
+func enrolledPoolFixture(t *testing.T, ctx context.Context) (*storage.Store, *storage.Store, *gatewayclient.Client, *storage.WorkerPool) {
+	t.Helper()
+	remote, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "remote.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = remote.Close() })
+	if err = remote.InsertProject(ctx, storage.Project{Ident: "fixture", ChannelName: "fixture", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	gateway, err := server.NewHandler(remote, "fixture-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := uuid.NewString()
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gateway.ServeHTTP(w, r.WithContext(auth.WithEnrolledMachine(r.Context(), machine)))
+	}))
+	t.Cleanup(host.Close)
+	t.Cleanup(func() {
+		_ = gateway.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	})
+	local, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "local.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = local.Close() })
+	var poolID atomic.Value
+	client, err := gatewayclient.New(host.URL, "fixture-key", &http.Client{Transport: poolEnrollmentTransport{chatSession: func() string {
+		id, _ := poolID.Load().(string)
+		chat, _ := local.WorkerPoolChat(context.Background(), id)
+		return chat.Owner.SessionID
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	osName := runtime.GOOS
+	if osName == "darwin" {
+		osName = "macos"
+	}
+	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "fixture", Directory: t.TempDir(), Provider: "codex", OS: osName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	poolID.Store(pool.ID)
+	return remote, local, client, pool
+}
+
+// poolSlotCounts reports how many of a pool's slots run a task and how many
+// are idle.
+func poolSlotCounts(ctx context.Context, local *storage.Store, poolID string) (int, int, error) {
+	slots, err := local.WorkerPoolSlots(ctx, poolID)
+	busy := 0
+	for _, slot := range slots {
+		if slot.RunID != "" {
+			busy++
+		}
+	}
+	return busy, len(slots) - busy, err
+}
+
+type poolOpening struct {
+	run     storage.WorkerRun
+	session *poolFixtureSession
+	release chan struct{}
+}
+
+func TestRunPoolRunsTaskAgentsConcurrentlyAndKeepsOneIdleSlot(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), poolFixtureWait)
+	defer cancel()
+	remote, local, client, pool := enrolledPoolFixture(t, ctx)
+	var tasks []*storage.Task
+	for _, title := range []string{"first", "second"} {
+		task, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: title, Reporter: "user"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tasks = append(tasks, task)
+	}
+	opened := make(chan poolOpening, 8)
+	open := func(ctx context.Context, run storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
+		if err := sink(ctx, conversation.Event{Kind: "session_ready", SessionID: "pool-native"}); err != nil {
+			return nil, err
+		}
+		opening := poolOpening{run: run, release: make(chan struct{})}
+		opening.session = &poolFixtureSession{done: make(chan struct{}), sink: sink, started: make(chan string, 1), release: opening.release}
+		opened <- opening
+		return opening.session, nil
+	}
+	poolCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+	}()
+	wait := func(label string, check func() (bool, error)) {
+		t.Helper()
+		for {
+			ok, err := check()
+			if err != nil {
+				t.Fatalf("%s: %v", label, err)
+			}
+			if ok {
+				return
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("pool stopped during %s: %v", label, err)
+			case <-ctx.Done():
+				t.Fatalf("timed out waiting for %s", label)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	slotCounts := func(busy, idle int) func() (bool, error) {
+		return func() (bool, error) {
+			gotBusy, gotIdle, err := poolSlotCounts(ctx, local, pool.ID)
+			return gotBusy == busy && gotIdle == idle, err
+		}
+	}
+	turnCompleted := func(conversationID string, turns int) func() (bool, error) {
+		return func() (bool, error) {
+			events, err := remote.ConversationEvents(ctx, pool.Project, conversationID, 0, 200)
+			for _, event := range events {
+				if event.Event.Kind == "turn_completed" {
+					turns--
+				}
+			}
+			return turns <= 0, err
+		}
+	}
+	var runs []poolOpening
+	// An agent is offered work once it has been idle for 30 seconds.
+	for len(runs) < len(tasks) {
+		if err := remote.ReconcileAssignments(ctx, time.Now().Add(31*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case opening := <-opened:
+			runs = append(runs, opening)
+		case err := <-done:
+			t.Fatalf("pool stopped before both tasks started: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("only %d of %d tasks started", len(runs), len(tasks))
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	// Neither turn is released, so both prompts run at the same time.
+	for _, opening := range runs {
+		select {
+		case <-opening.session.started:
+		case <-ctx.Done():
+			t.Fatal("both prompts did not run at the same time")
+		}
+	}
+	wait("two busy slots beside the idle one", slotCounts(2, 1))
+	owners := map[string]*agent.Origin{}
+	for _, opening := range runs {
+		conv, err := remote.Conversation(ctx, pool.Project, opening.run.ConversationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		detail, err := remote.Task(ctx, pool.Project, conv.TaskID)
+		if err != nil || detail.Task.OwnerOrigin == nil {
+			t.Fatalf("task owner %+v: %v", detail, err)
+		}
+		owners[opening.run.ID] = detail.Task.OwnerOrigin
+	}
+	// The first task asks a question and parks. Its slot is removed.
+	parked, running := runs[0], runs[1]
+	question, err := remote.AskTaskQuestion(ctx, pool.Project, parked.run.ConversationID, "Which branch?", nil, owners[parked.run.ID])
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(parked.release)
+	wait("parked task leaves its slot", slotCounts(1, 1))
+	// Its answer is picked up by the idle slot while the second task runs.
+	if _, err := remote.AnswerTaskQuestion(ctx, pool.Project, parked.run.ConversationID, question.ID, "Use main."); err != nil {
+		t.Fatal(err)
+	}
+	var resumed poolOpening
+	select {
+	case resumed = <-opened:
+	case err := <-done:
+		t.Fatalf("pool stopped before the parked run resumed: %v", err)
+	case <-ctx.Done():
+		t.Fatal("parked run did not resume while another task was running")
+	}
+	select {
+	case <-resumed.session.started:
+	case <-ctx.Done():
+		t.Fatal("resumed run did not receive the answer")
+	}
+	wait("resumed run beside the running task and an idle slot", slotCounts(2, 1))
+	siblingStopped := running.session.closeOnce.Load()
+	close(resumed.release)
+	close(running.release)
+	wait("resumed turn", turnCompleted(resumed.run.ConversationID, 2))
+	wait("second turn", turnCompleted(running.run.ConversationID, 1))
+	for _, opening := range []poolOpening{resumed, running} {
+		conv, err := remote.Conversation(ctx, pool.Project, opening.run.ConversationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		detail, err := remote.Task(ctx, pool.Project, conv.TaskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := remote.UpdateTaskWorkflow(ctx, pool.Project, conv.TaskID, storage.TaskWorkflowUpdate{Status: "done", Changeset: json.RawMessage("null")}, detail.Task.OwnerOrigin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait("one idle slot after both tasks finished", slotCounts(0, 1))
+	var remaining []storage.WorkerPoolSlot
+	wait("idle slot presence", func() (bool, error) {
+		var err error
+		if remaining, err = local.WorkerPoolSlots(ctx, pool.ID); err != nil || len(remaining) != 1 || remaining[0].RunID != "" {
+			return false, err
+		}
+		presence, err := taskAgentPresence(ctx, remote, pool.Project)
+		for _, entry := range presence {
+			if entry.Origin == remaining[0].Owner && entry.State == "idle" && entry.AutoAssign && !entry.Busy {
+				return true, err
+			}
+		}
+		return false, err
+	})
+	stop()
+	var poolErr error
+	select {
+	case poolErr = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("pool did not stop")
+	}
+	tests := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{name: "tasks run on different sessions", got: runs[0].run.Owner.SessionID == runs[1].run.Owner.SessionID, want: false},
+		{name: "parked run resumes as the same run", got: resumed.run.ID, want: parked.run.ID},
+		{name: "parked run resumes on its task agent's session", got: resumed.run.Owner.SessionID, want: parked.run.Owner.SessionID},
+		{name: "running task is not interrupted by the resume", got: siblingStopped, want: false},
+		{name: "no run opens more often than expected", got: len(opened), want: 0},
+		{name: "remaining slot offers a new session", got: remaining[0].Owner.SessionID == runs[0].run.Owner.SessionID || remaining[0].Owner.SessionID == runs[1].run.Owner.SessionID, want: false},
+		{name: "pool stops cleanly", got: poolErr, want: error(nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Errorf("%s\n Recv: %#v\n Want %#v", tt.name, tt.got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunPoolRequeuesTaskWhenProviderRefusesConcurrency(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), poolFixtureWait)
+	defer cancel()
+	remote, local, client, pool := enrolledPoolFixture(t, ctx)
+	var tasks []*storage.Task
+	for _, title := range []string{"first", "second"} {
+		task, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: title, Reporter: "user"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tasks = append(tasks, task)
+	}
+	opened := make(chan poolOpening, 8)
+	refused := make(chan storage.WorkerRun, 8)
+	var opens atomic.Int32
+	open := func(ctx context.Context, run storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
+		if opens.Add(1) == 2 {
+			refused <- run
+			return nil, errors.New("provider refused the session: Too many concurrent sessions for this account")
+		}
+		if err := sink(ctx, conversation.Event{Kind: "session_ready", SessionID: "pool-native"}); err != nil {
+			return nil, err
+		}
+		opening := poolOpening{run: run, release: make(chan struct{})}
+		opening.session = &poolFixtureSession{done: make(chan struct{}), sink: sink, started: make(chan string, 1), release: opening.release}
+		opened <- opening
+		return opening.session, nil
+	}
+	// The hook holds the refused task until the test stops assigning work, so
+	// the released task stays in the queue.
+	reduced := make(chan int, 8)
+	requeue := make(chan struct{})
+	poolCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond,
+			ReduceTaskAgentLimit: func(ctx context.Context, running int) error {
+				reduced <- running
+				select {
+				case <-requeue:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}})
+	}()
+	var healthy poolOpening
+	var limit int
+	for started, lowered := false, false; !started || !lowered; {
+		if err := remote.ReconcileAssignments(ctx, time.Now().Add(31*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case healthy = <-opened:
+			started = true
+			select {
+			case <-healthy.session.started:
+			case <-ctx.Done():
+				t.Fatal("first task did not start")
+			}
+		case limit = <-reduced:
+			lowered = true
+		case err := <-done:
+			t.Fatalf("pool stopped instead of lowering the limit: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("the task agent limit was not lowered: started=%v", started)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	refusedRun := <-refused
+	close(requeue)
+	conv, err := remote.Conversation(ctx, pool.Project, refusedRun.ConversationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requeued storage.Task
+	var busy, idle int
+	for {
+		detail, err := remote.Task(ctx, pool.Project, conv.TaskID)
+		if err != nil {
+			t.Fatalf("task was not requeued: status=%s owner=%+v busy=%d idle=%d opens=%d: %v", requeued.Status, requeued.OwnerOrigin, busy, idle, opens.Load(), err)
+		}
+		requeued = detail.Task
+		if busy, idle, err = poolSlotCounts(ctx, local, pool.ID); err != nil {
+			t.Fatal(err)
+		}
+		if requeued.Status == "todo" && busy == 1 && idle == 1 {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("pool stopped before the task returned to the queue: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("task was not requeued: status=%s owner=%+v busy=%d idle=%d", requeued.Status, requeued.OwnerOrigin, busy, idle)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	slots, err := local.WorkerPoolSlots(ctx, pool.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, healthyHasSlot := sessionSlot(slots, healthy.run.Owner.SessionID)
+	_, refusedHasSlot := sessionSlot(slots, refusedRun.Owner.SessionID)
+	poolRunning := true
+	select {
+	case <-done:
+		poolRunning = false
+	default:
+	}
+	tests := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{name: "limit is lowered to the runs still active", got: limit, want: 1},
+		{name: "limit is lowered once", got: len(reduced), want: 0},
+		{name: "refused task returns to the queue", got: requeued.Status, want: "todo"},
+		{name: "refused task has no owner", got: requeued.OwnerOrigin == nil, want: true},
+		{name: "running task keeps its slot", got: healthyHasSlot, want: true},
+		{name: "running task is not interrupted", got: healthy.session.closeOnce.Load(), want: false},
+		{name: "refused session leaves the pool", got: refusedHasSlot, want: false},
+		{name: "pool keeps running", got: poolRunning, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Errorf("%s\n Recv: %#v\n Want %#v", tt.name, tt.got, tt.want)
+			}
+		})
+	}
+}
+
 func TestRunPoolStartsEveryTaskOnANewAgentAndKeepsItsChatAgent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -3603,7 +3958,7 @@ func TestRunPoolStartsEveryTaskOnANewAgentAndKeepsItsChatAgent(t *testing.T) {
 	if osName == "darwin" {
 		osName = "macos"
 	}
-	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "fixture", Directory: t.TempDir(), Provider: "codex", OS: osName, SlotCount: 1})
+	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "fixture", Directory: t.TempDir(), Provider: "codex", OS: osName})
 	if err != nil {
 		t.Fatal(err)
 	}

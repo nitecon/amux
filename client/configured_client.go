@@ -580,5 +580,5 @@ func configuredPool(ctx context.Context, store *storage.Store, endpoint string, 
 		platform = "macos"
 	}
 	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(strings.Join([]string{"amux-config-worker", endpoint, key.project, key.provider, directory}, "\x00")))
-	return store.CreateWorkerPool(ctx, storage.WorkerPool{ID: id.String(), Server: endpoint, Project: key.project, Directory: directory, Provider: key.provider, OS: platform, SlotCount: 1})
+	return store.CreateWorkerPool(ctx, storage.WorkerPool{ID: id.String(), Server: endpoint, Project: key.project, Directory: directory, Provider: key.provider, OS: platform})
 }

@@ -80,15 +80,15 @@ task. A standalone conversation must supply a parent. Inspect both projects
 before retrying an uncertain cross-project delegation.
 
 For a same-project handoff, use `task_agents` to list machines and providers
-with free task slots, then
+with free task capacity, then
 call `task_reassign` with `id`, `machine_id`, and `provider` (and optional
 `instructions`) to preview the transfer. Confirm with the same `id` and the
 returned preview in `handoff`, setting `proof.confirmed` to `true`. Finish the
 current provider reply promptly after confirmation is accepted.
 
 Desktop assignment and exact task creation use the same machine and provider
-target. The gateway queues the task for that pool. When an eligible slot is
-idle, it adopts the task as a fresh task agent. Chat agents do not offer task
+target. The gateway queues the task for that pool. The pool's idle
+slot adopts the task as a fresh task agent. Chat agents do not offer task
 capacity. For exact creation, use routing mode `machine` with a `target` object
 containing `machine_id` and `provider`.
 
@@ -436,11 +436,14 @@ Workers need no change beyond the enrolled pool they already run.
 
 ## Worker pools
 
-Native worker pools consume ordinary and review assignments. A slot is a unit of
-capacity: the pool runs at most one task agent per slot. An idle slot advertises
-a session that no task has used, the server assigns it one task, and when that
-run ends the slot continues with a new session. Every task therefore starts on a
-new agent with a clean session, and the slot count bounds how many run at once.
+Native worker pools consume ordinary and review assignments. A slot runs one
+task agent, and a pool has no fixed number of slots. It always keeps one idle
+slot advertising a session that no task has used. When the server assigns that
+session a task, the pool adds another idle slot at once, so it runs any number
+of task agents side by side. When a run ends its slot is removed, unless it is
+the only idle one, in which case it continues with a new session. Every task
+therefore starts on a new agent with a clean session. The gateway bounds how
+many run at once: it stops assigning to a machine at its task agent limit.
 The server allocates eligible FIFO work on its 30-second tick; explicit native
 busy state keeps an active slot unavailable. Each assignment atomically creates
 one task conversation and initial prompt. Successful retries retain the run,
@@ -449,21 +452,27 @@ principal, only the same enrolled client can replay the assignment. Legacy
 conversations without a recorded principal can still be replayed by the exact
 owner origin.
 
+A provider that fails to start or stops is retried by its own slot after a
+growing delay, and the pool's other task agents keep running. When the provider
+reports that the account already runs too many concurrent sessions, the task
+returns to the queue and the machine asks for a lower task agent limit.
+
 The desktop and `amux headless` manage these pools from the configured projects,
 providers, fleet policy, device limits, and saved worker journal.
 
 A task agent keeps its identity and session for the life of its task. While the
 task waits for an answer from the user it holds no slot. When the answer
-arrives, or a prompt is queued in the task conversation, any idle slot of the
+arrives, or a prompt is queued in the task conversation, the idle slot of the
 same pool takes over that agent's session and uses its saved run to resume the
 original provider session in the same checkout. A follow-up prompt runs for one
 turn and leaves the task status as it was. A task returned to the queue from
 user review, by a user reply or **Return to queue**, is reserved for the task
-agent that ran it while its pool still reports task slots: an idle slot takes
+agent that ran it while its pool still reports task slots: the idle slot takes
 over that agent's session, receives the assignment, and resumes the same
 provider session and checkout. When the pool is gone the task is queued for a
-new task agent. Afterwards the slot continues with a
-new session. If the pool is stopped, restart `amux headless` with its original
+new task agent. The pool adds a new idle slot whenever its idle slot takes
+over an agent, so resumed work never waits for running tasks. If the pool is
+stopped, restart `amux headless` with its original
 `--state` journal so a slot can pick up the queued prompt. Follow-up discovery
 only resumes task conversations created by the same enrolled client (the same
 authenticated principal). Task conversations created before the gateway recorded
@@ -565,13 +574,13 @@ Cancelled tasks show their read-only report, including whether stopping the
 executor was confirmed; viewing it never sends a cancellation request.
 
 The **Native worker pool** panel starts workers for the selected project from an
-existing local checkout. Choose Antigravity, Codex or Claude, 1–32 slots, and an
+existing local checkout. Choose Antigravity, Codex or Claude and an
 optional goal. The shared Go pool engine validates the actual checkout when it
 registers with the server. **Resume saved pool** uses the saved pool ID and its
-original gateway, project, checkout, provider, slot count and goal; edits to the
+original gateway, project, checkout, provider and goal; edits to the
 new-pool form do not replace that configuration. **Stop pool** preserves active
 run journals for recovery, and closing the desktop cancels and joins its workers.
-Use **Resume saved pool** with the original journal to let the original slot
+Use **Resume saved pool** with the original journal to let the pool
 pick up queued task conversation prompts. The same-client and pre-upgrade
 limits of worker pool follow-up discovery described above apply.
 
@@ -591,9 +600,9 @@ The gateway issues two kinds of agent identity to an enrolled machine.
   preserves the agent. A chat agent is never offered, assigned, or handed a
   task, and cannot claim one.
 - A **task agent** is one UUID and display name per session. Pool slots
-  register with ordinals 1 through 32 and the standalone native worker with
-  ordinal 0; the ordinal records the capacity unit and does not identify the
-  agent. A new session on a slot is a new task agent, and an earlier task agent
+  all register with ordinal 1 and the standalone native worker with
+  ordinal 0; the gateway only records the ordinal, and it does not identify
+  the agent. A new session on a slot is a new task agent, and an earlier task agent
   keeps its identity for the task it still serves.
 
 A task queued by an amux agent is not reserved to its creator. It waits for a

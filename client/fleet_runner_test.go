@@ -179,7 +179,7 @@ func newFleetFixture(t *testing.T, ctx context.Context) fleetFixture {
 	if platform == "darwin" {
 		platform = "macos"
 	}
-	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{ID: uuid.NewString(), Server: client.Endpoint(), Project: "demo", Directory: directory, Provider: "codex", OS: platform, SlotCount: 2})
+	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{ID: uuid.NewString(), Server: client.Endpoint(), Project: "demo", Directory: directory, Provider: "codex", OS: platform})
 	if err != nil {
 		t.Fatal(err)
 	}

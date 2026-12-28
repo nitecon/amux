@@ -48,7 +48,7 @@ func CleanupHost(ctx context.Context, client CleanupClient, pools []storage.Work
 		checkout, configured := settings.Projects[pool.Project]
 		if configured && !settings.ExcludedProjects[pool.Project] &&
 			filepath.Clean(checkout) == filepath.Clean(pool.Directory) && slices.Contains(settings.Providers, pool.Provider) {
-			slots += pool.SlotCount
+			slots++
 		}
 	}
 	var errs []error

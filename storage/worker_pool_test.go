@@ -12,7 +12,7 @@ import (
 	"github.com/nitecon/amux/worker/conversation"
 )
 
-func workerPoolFixture(t *testing.T, slots int) (*Store, WorkerPool, string) {
+func workerPoolFixture(t *testing.T) (*Store, WorkerPool, string) {
 	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "worker-pool.db")
@@ -35,7 +35,7 @@ func workerPoolFixture(t *testing.T, slots int) (*Store, WorkerPool, string) {
 	pool := WorkerPool{
 		ID: uuid.NewString(), Server: "https://gateway.example", Project: "remote/project",
 		Directory: t.TempDir(), Provider: "codex", OS: localWorkerOS(),
-		Command: []string{"codex", "--full-auto"}, SlotCount: slots,
+		Command: []string{"codex", "--full-auto"},
 	}
 	return s, pool, path
 }
@@ -51,9 +51,12 @@ func createWorkerPool(t *testing.T, s *Store, pool WorkerPool) *WorkerPool {
 
 func TestWorkerPoolPersistsConfigurationSlotsAndReportsAcrossReopen(t *testing.T) {
 	ctx := context.Background()
-	s, pool, path := workerPoolFixture(t, 2)
+	s, pool, path := workerPoolFixture(t)
 	pool.Project = " Remote/Project "
 	created := createWorkerPool(t, s, pool)
+	if _, err := s.AddWorkerPoolSlot(ctx, pool.ID); err != nil {
+		t.Fatal(err)
+	}
 	if created.Project != "remote/project" {
 		t.Fatalf("project was not normalized: %q", created.Project)
 	}
@@ -77,7 +80,7 @@ func TestWorkerPoolPersistsConfigurationSlotsAndReportsAcrossReopen(t *testing.T
 	}
 	defer reopened.Close()
 	loaded, err := reopened.WorkerPool(ctx, created.ID)
-	if err != nil || loaded.Project != "remote/project" || loaded.SlotCount != 2 || len(loaded.Command) != len(pool.Command) {
+	if err != nil || loaded.Project != "remote/project" || len(loaded.Command) != len(pool.Command) {
 		t.Fatalf("reopened pool %+v: %v", loaded, err)
 	}
 	next, err := reopened.NextWorkerPoolReport(ctx, pool.ID, first.ID)
@@ -88,7 +91,7 @@ func TestWorkerPoolPersistsConfigurationSlotsAndReportsAcrossReopen(t *testing.T
 
 func TestWorkerPoolAttachRetryPreservesRunStateAndFinishKeepsReportHistory(t *testing.T) {
 	ctx := context.Background()
-	s, pool, _ := workerPoolFixture(t, 1)
+	s, pool, _ := workerPoolFixture(t)
 	createWorkerPool(t, s, pool)
 	slot := onlyPoolSlot(t, s, pool.ID)
 	run := WorkerRun{
@@ -183,8 +186,11 @@ func TestWorkerPoolAttachRetryPreservesRunStateAndFinishKeepsReportHistory(t *te
 
 func TestWorkerPoolRejectsInvalidAndConflictingAttachments(t *testing.T) {
 	ctx := context.Background()
-	s, pool, _ := workerPoolFixture(t, 2)
+	s, pool, _ := workerPoolFixture(t)
 	createWorkerPool(t, s, pool)
+	if _, err := s.AddWorkerPoolSlot(ctx, pool.ID); err != nil {
+		t.Fatal(err)
+	}
 	slots, err := s.WorkerPoolSlots(ctx, pool.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -232,11 +238,6 @@ func TestWorkerPoolRejectsInvalidAndConflictingAttachments(t *testing.T) {
 		t.Fatalf("invalid pool ID accepted: %v", err)
 	}
 	invalid = pool
-	invalid.SlotCount = 33
-	if _, err = s.CreateWorkerPool(ctx, invalid); !errors.Is(err, ErrWorkerPoolInput) {
-		t.Fatalf("unbounded slots accepted: %v", err)
-	}
-	invalid = pool
 	invalid.Server = "https://user:secret@gateway.example"
 	if _, err = s.CreateWorkerPool(ctx, invalid); !errors.Is(err, ErrWorkerPoolInput) {
 		t.Fatalf("credential-bearing server accepted: %v", err)
@@ -245,8 +246,11 @@ func TestWorkerPoolRejectsInvalidAndConflictingAttachments(t *testing.T) {
 
 func TestClearMissingWorkerPoolRunPreservesHistoryAndActiveRuns(t *testing.T) {
 	ctx := context.Background()
-	s, pool, _ := workerPoolFixture(t, 2)
+	s, pool, _ := workerPoolFixture(t)
 	createWorkerPool(t, s, pool)
+	if _, err := s.AddWorkerPoolSlot(ctx, pool.ID); err != nil {
+		t.Fatal(err)
+	}
 	slots, err := s.WorkerPoolSlots(ctx, pool.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +302,7 @@ func TestClearMissingWorkerPoolRunPreservesHistoryAndActiveRuns(t *testing.T) {
 
 func TestWorkerPoolReportSequenceIsMonotonicUnderConcurrency(t *testing.T) {
 	ctx := context.Background()
-	s, pool, _ := workerPoolFixture(t, 1)
+	s, pool, _ := workerPoolFixture(t)
 	createWorkerPool(t, s, pool)
 	slot := onlyPoolSlot(t, s, pool.ID)
 	const count = 24
@@ -327,6 +331,70 @@ func TestWorkerPoolReportSequenceIsMonotonicUnderConcurrency(t *testing.T) {
 	}
 	if len(seen) != count || !seen[1] || !seen[count] {
 		t.Fatalf("report sequences were not contiguous: %v", seen)
+	}
+}
+
+func TestWorkerPoolAddsAndRemovesSlots(t *testing.T) {
+	ctx := context.Background()
+	s, pool, _ := workerPoolFixture(t)
+	createWorkerPool(t, s, pool)
+	first := onlyPoolSlot(t, s, pool.ID)
+	run := WorkerRun{ID: uuid.NewString(), Server: pool.Server, Project: pool.Project, ConversationID: uuid.NewString(), Directory: pool.Directory, Command: pool.Command, Owner: first.Owner}
+	if err := s.AttachWorkerPoolRun(ctx, pool.ID, first.ID, run); err != nil {
+		t.Fatal(err)
+	}
+	added, err := s.AddWorkerPoolSlot(ctx, pool.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots, err := s.WorkerPoolSlots(ctx, pool.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running, err := s.ActiveWorkerPoolRuns(ctx, pool.Server, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutBusy, err := s.ActiveWorkerPoolRuns(ctx, pool.Server, first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherGateway, err := s.ActiveWorkerPoolRuns(ctx, "https://other.example", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, missingPool := s.AddWorkerPoolSlot(ctx, uuid.NewString())
+	busyRemoval := s.RemoveWorkerPoolSlot(ctx, pool.ID, first.ID)
+	idleRemoval := s.RemoveWorkerPoolSlot(ctx, pool.ID, added.ID)
+	repeatedRemoval := s.RemoveWorkerPoolSlot(ctx, pool.ID, added.ID)
+	remaining, err := s.WorkerPoolSlots(ctx, pool.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{name: "added slot is saved", got: len(slots), want: 2},
+		{name: "added slot is idle", got: added.RunID, want: ""},
+		{name: "added slot offers a new session", got: added.Owner.SessionID != "" && added.Owner.SessionID != first.Owner.SessionID, want: true},
+		{name: "added slot uses the pool provider", got: added.Owner.Provider, want: pool.Provider},
+		{name: "attached runs are counted", got: running, want: 1},
+		{name: "the named slot is left out", got: withoutBusy, want: 0},
+		{name: "another gateway's runs are not counted", got: otherGateway, want: 0},
+		{name: "unknown pool gets no slot", got: errors.Is(missingPool, ErrWorkerPoolNotFound), want: true},
+		{name: "busy slot is kept", got: errors.Is(busyRemoval, ErrWorkerPoolConflict), want: true},
+		{name: "idle slot is removed", got: idleRemoval, want: error(nil)},
+		{name: "removed slot is gone", got: errors.Is(repeatedRemoval, ErrWorkerPoolConflict), want: true},
+		{name: "busy slot remains", got: len(remaining) == 1 && remaining[0].ID == first.ID, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Errorf("%s\n Recv: %#v\n Want %#v", tt.name, tt.got, tt.want)
+			}
+		})
 	}
 }
 

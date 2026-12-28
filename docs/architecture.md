@@ -140,8 +140,8 @@ agent UUIDs and names of two kinds. A **chat agent** is the persistent agent of
 an enrolled machine, project, and provider: it answers in Chat, keeps its UUID
 and name across sessions, and never owns a task. A **task agent** is created
 for one task: every assignment starts a new session with its own UUID and name,
-and no session serves two tasks. A pool slot is a unit of capacity that runs
-one task agent at a time. The exact session and instance remain execution fences. The task and its primary conversation share
+and no session serves two tasks. A pool slot runs one task agent; a pool adds
+slots as tasks arrive and always keeps one idle. The exact session and instance remain execution fences. The task and its primary conversation share
 a UUID, and authorship stays with each recorded message or action when task
 ownership changes.
 
