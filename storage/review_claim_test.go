@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"github.com/nitecon/amux/auth"
 	"sync"
 	"testing"
 	"time"
@@ -462,11 +463,12 @@ func TestOnlyVoluntaryReviewReleaseAddsHardDecline(t *testing.T) {
 	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", &first); err != nil {
 		t.Fatal(err)
 	}
-	registered, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: second, Generation: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"}, now)
+	slot := 1
+	registered, err := s.RegisterTarget(auth.WithEnrolledMachine(ctx, second.InstanceID), "tasks", TargetRegistration{Origin: second, Generation: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", Slot: &slot}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ReassignTask(ctx, "tasks", task.ID, first, registered.Target, now); err != nil {
+	if _, err := s.ReassignTask(ctx, "tasks", task.ID, first, TaskMachineTarget{MachineID: registered.Agent.MachineID, Provider: second.Provider}, now); err != nil {
 		t.Fatalf("reassign review: %v", err)
 	}
 	if declined(first.SessionID) {
@@ -480,7 +482,13 @@ func TestOnlyVoluntaryReviewReleaseAddsHardDecline(t *testing.T) {
 		t.Fatal("a user requeue must not hard-exclude the owning reviewer")
 	}
 
-	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", &second); err != nil {
+	activity := now.UnixMilli()
+	if _, err := s.ReportPresence(ctx, PresenceReport{Source: "review-successor", Sequence: 1, Agents: []PresenceAgent{
+		{ProjectIdent: "tasks", Origin: second, AutoAssign: true, ExecutionIdle: true, ReviewContextClear: true, LastActivityAt: &activity},
+	}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReconcileAssignments(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "todo", &second); err != nil {

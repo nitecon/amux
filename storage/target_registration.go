@@ -53,8 +53,16 @@ type RegisteredTargetIdentity struct {
 
 // TargetDirectory is one coherent target snapshot and its canonical project binding.
 type TargetDirectory struct {
-	Targets         []RegisteredTarget `json:"targets"`
-	CanonicalRemote *string            `json:"canonical_remote"`
+	Targets         []RegisteredTarget    `json:"targets"`
+	Machines        []TaskMachineCapacity `json:"machines"`
+	CanonicalRemote *string               `json:"canonical_remote"`
+}
+
+type TaskMachineCapacity struct {
+	Target    TaskMachineTarget `json:"target"`
+	Hostname  *string           `json:"hostname,omitempty"`
+	OS        string            `json:"os"`
+	FreeSlots int               `json:"free_slots"`
 }
 
 // migrateTargetRegistration adds the retained Rust target directory without
@@ -273,6 +281,24 @@ func (s *Store) TargetDirectory(ctx context.Context, project string, now time.Ti
 	directory, err := readTargetDirectory(ctx, tx, project, now)
 	if err != nil {
 		return TargetDirectory{}, err
+	}
+	directory.Machines = []TaskMachineCapacity{}
+	slots, err := availableMachineSlots(ctx, tx, directory, &Task{ProjectIdent: project}, now)
+	if err != nil {
+		return TargetDirectory{}, err
+	}
+	index := make(map[TaskMachineTarget]int)
+	for _, slot := range slots {
+		target := TaskMachineTarget{MachineID: slot.Agent.MachineID, Provider: slot.Agent.Provider}
+		i, ok := index[target]
+		if !ok {
+			i = len(directory.Machines)
+			index[target] = i
+			directory.Machines = append(directory.Machines, TaskMachineCapacity{
+				Target: target, Hostname: slot.Hostname, OS: slot.Target.Origin.OS,
+			})
+		}
+		directory.Machines[i].FreeSlots++
 	}
 	return directory, tx.Commit()
 }

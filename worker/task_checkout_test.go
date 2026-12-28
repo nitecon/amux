@@ -40,10 +40,11 @@ func fixturePresenceCheckout(upstream string) presenceCheckoutResolver {
 // workerCheckoutFixture models the Git effects workers consume. It uses real
 // checkout directories and file leases so the provider observes their lifetimes.
 type workerCheckoutFixture struct {
-	mu      sync.Mutex
-	sources map[string]bool
-	managed map[string]worktrees.TaskCheckoutRequest
-	files   map[string]string
+	mu       sync.Mutex
+	sources  map[string]bool
+	managed  map[string]worktrees.TaskCheckoutRequest
+	files    map[string]string
+	revision string
 }
 
 func newWorkerCheckoutFixture(t *testing.T, files map[string]string, sources map[string]bool) *workerCheckoutFixture {
@@ -105,6 +106,9 @@ func (f *workerCheckoutFixture) Observe(ctx context.Context, directory string, a
 	}
 	switch strings.Join(args, " ") {
 	case "rev-parse HEAD":
+		if f.revision != "" {
+			return f.revision, nil
+		}
 		return strings.Repeat("a", 40), nil
 	case "remote get-url origin":
 		return "https://" + poolFixtureUpstream + ".git", nil
@@ -930,12 +934,13 @@ func testWorkerPromptContextUsesTaskWorktree(t *testing.T, recoverMissing bool) 
 	defer host.Close()
 	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
 	var checkouts taskCheckoutOps
-	var promptCheckout tools.CheckoutTools
+	// Capture the real worktree's Git metadata before the prompt. Process
+	// startup on Windows can consume the two-second prompt context budget.
+	promptGit := newWorkerCheckoutFixture(t, map[string]string{"fixture.txt": "fixture\n"}, map[string]bool{pool.Directory: false})
+	promptCheckout := tools.CheckoutTools{Git: promptGit}
 	isManaged := realManagedCheckout
 	if !realGit {
-		fixture := newWorkerCheckoutFixture(t, map[string]string{"fixture.txt": "fixture\n"}, map[string]bool{pool.Directory: false})
-		checkouts, isManaged = fixture.ops(), fixture.isManaged
-		promptCheckout.Git = fixture
+		checkouts, isManaged = promptGit.ops(), promptGit.isManaged
 	} else {
 		origin := t.TempDir()
 		runGit(t, origin, "init", "--bare", "--initial-branch=main")
@@ -993,6 +998,18 @@ func testWorkerPromptContextUsesTaskWorktree(t *testing.T, recoverMissing bool) 
 			}
 			if recoverMissing && actual.NativeSessionID == "old-native" {
 				return nil, codex.ErrMissingThread
+			}
+			if realGit {
+				checkout, err := projectid.ResolveCheckout(openCtx, actual.Directory)
+				if err != nil {
+					return nil, err
+				}
+				revision, err := projectid.ObserveGit(openCtx, checkout.Directory, "rev-parse", "HEAD")
+				if err != nil {
+					return nil, err
+				}
+				promptGit.sources[checkout.Directory] = false
+				promptGit.revision = revision
 			}
 			dir := filepath.Join(actual.Directory, ".agents", "knowledge")
 			if err := os.MkdirAll(dir, 0700); err != nil {

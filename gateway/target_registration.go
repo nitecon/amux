@@ -91,8 +91,9 @@ func (a *Gateway) registerTargetRoutes(mux *http.ServeMux) {
 			}
 		}
 		writeJSON(w, struct {
-			Targets         []targetListEntry `json:"targets"`
-			CanonicalRemote *string           `json:"canonical_remote"`
-		}{Targets: entries, CanonicalRemote: directory.CanonicalRemote})
+			Targets         []targetListEntry             `json:"targets"`
+			Machines        []storage.TaskMachineCapacity `json:"machines"`
+			CanonicalRemote *string                       `json:"canonical_remote"`
+		}{Targets: entries, Machines: directory.Machines, CanonicalRemote: directory.CanonicalRemote})
 	})
 }

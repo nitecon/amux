@@ -3,21 +3,26 @@ package client
 import (
 	"context"
 	"fmt"
-	"time"
 
-	"github.com/google/uuid"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 // TaskAgents returns the live targets for a checkout whose canonical remote
 // matches the gateway project. Discovery is read-only and makes one project
 // lookup and one target-directory lookup.
-func (c *Client) TaskAgents(ctx context.Context, project, checkoutRemote, requiredOS string) (storage.TargetDirectory, error) {
+func (c *Client) TaskAgents(ctx context.Context, project, checkoutRemote, requiredOS string) ([]storage.TaskMachineCapacity, error) {
 	if requiredOS != "" && requiredOS != "linux" && requiredOS != "windows" && requiredOS != "macos" {
-		return storage.TargetDirectory{}, fmt.Errorf("unsupported OS %q: use linux, windows or macos", requiredOS)
+		return nil, fmt.Errorf("unsupported OS %q: use linux, windows or macos", requiredOS)
 	}
+	directory, err := c.checkoutTaskTargetDirectory(ctx, project, checkoutRemote)
+	if err != nil {
+		return nil, err
+	}
+	return machineTaskTargets(directory, requiredOS), nil
+}
+
+func (c *Client) checkoutTaskTargetDirectory(ctx context.Context, project, checkoutRemote string) (storage.TargetDirectory, error) {
 	remote, err := projectid.CanonicalRemote(checkoutRemote)
 	if err != nil {
 		return storage.TargetDirectory{}, fmt.Errorf("current checkout has no canonical repository binding")
@@ -41,7 +46,7 @@ func (c *Client) TaskAgents(ctx context.Context, project, checkoutRemote, requir
 	if canonical != remote {
 		return storage.TargetDirectory{}, fmt.Errorf("current checkout is not bound to gateway project %q", project)
 	}
-	directory, err := c.taskTargetDirectory(ctx, project)
+	directory, err := c.TaskTargetDirectory(ctx, project)
 	if err != nil {
 		return storage.TargetDirectory{}, err
 	}
@@ -52,31 +57,23 @@ func (c *Client) TaskAgents(ctx context.Context, project, checkoutRemote, requir
 	if canonical != remote {
 		return storage.TargetDirectory{}, fmt.Errorf("task target directory does not match the current checkout repository")
 	}
-	directory.Targets, err = selectLiveTaskTargets(directory, requiredOS, time.Now().UnixMilli())
-	if err != nil {
-		return storage.TargetDirectory{}, err
-	}
 	return directory, nil
 }
 
-// selectLiveTaskTargets is shared by read-only discovery and reassignment so
-// both use the same origin, generation, lease, expiry and OS rules.
-func selectLiveTaskTargets(directory storage.TargetDirectory, requiredOS string, now int64) ([]storage.RegisteredTarget, error) {
-	if requiredOS != "" && requiredOS != "linux" && requiredOS != "windows" && requiredOS != "macos" {
-		return nil, fmt.Errorf("unsupported OS %q: use linux, windows or macos", requiredOS)
+func (c *Client) TaskMachineTargets(ctx context.Context, project string) ([]storage.TaskMachineCapacity, error) {
+	directory, err := c.TaskTargetDirectory(ctx, project)
+	if err != nil {
+		return nil, err
 	}
-	selected := make([]storage.RegisteredTarget, 0, len(directory.Targets))
-	for _, entry := range directory.Targets {
-		generation, generationErr := uuid.Parse(entry.Target.Generation)
-		origin, originErr := agent.NormalizeOrigin(&entry.Target.Origin)
-		if generationErr != nil || generation == uuid.Nil || generation.String() != entry.Target.Generation || originErr != nil || origin == nil || *origin != entry.Target.Origin || entry.SeenAt <= 0 || entry.ExpiresAt <= entry.SeenAt || entry.ExpiresAt-entry.SeenAt > 120000 {
-			return nil, fmt.Errorf("invalid gateway target directory response")
+	return machineTaskTargets(directory, ""), nil
+}
+
+func machineTaskTargets(directory storage.TargetDirectory, requiredOS string) []storage.TaskMachineCapacity {
+	selected := []storage.TaskMachineCapacity{}
+	for _, entry := range directory.Machines {
+		if entry.Target.Valid() && entry.FreeSlots > 0 && (requiredOS == "" || entry.OS == requiredOS) {
+			selected = append(selected, entry)
 		}
-		// A chat agent is never a task recipient.
-		if entry.ExpiresAt <= now || (requiredOS != "" && entry.Target.Origin.OS != requiredOS) || (entry.Agent != nil && entry.Agent.Chat) {
-			continue
-		}
-		selected = append(selected, entry)
 	}
-	return selected, nil
+	return selected
 }

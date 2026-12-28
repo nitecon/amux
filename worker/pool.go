@@ -785,7 +785,7 @@ func settleFinishedPoolRun(ctx context.Context, config PoolConfig, runID, taskID
 	if err != nil {
 		return err
 	}
-	if conv.Owner != run.Owner || (task.OwnerOrigin == nil && task.Handoff != nil && task.Handoff.Previous == run.Owner) {
+	if conv.Revoked || conv.Owner != run.Owner || (task.OwnerOrigin == nil && task.Handoff != nil && task.Handoff.Previous == run.Owner) {
 		return config.Store.DiscardFencedWorkerOutbox(ctx, runID, run.Owner)
 	}
 	return retry(ctx, func() error { return Flush(ctx, config.Store, config.Client, runID) })

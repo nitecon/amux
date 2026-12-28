@@ -3121,13 +3121,7 @@ func TestBrowserDirectoryCallbackSurvivesClosingPeerWorkspace(t *testing.T) {
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	var hold atomic.Bool
 	var targetReads atomic.Int32
-	now := time.Now().UnixMilli()
-	target := storage.RegisteredTarget{
-		Target: storage.RegisteredTargetIdentity{Origin: agent.Origin{
-			SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux",
-		}, Generation: uuid.NewString()},
-		SeenAt: now, ExpiresAt: now + 60000,
-	}
+	target := storage.TaskMachineCapacity{Target: storage.TaskMachineTarget{MachineID: "machine", Provider: "codex"}, OS: "linux", FreeSlots: 1}
 	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodGet && r.URL.Path == "/v1/projects/demo/task-targets" && hold.Load() {
@@ -3143,7 +3137,7 @@ func TestBrowserDirectoryCallbackSurvivesClosingPeerWorkspace(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(storage.TargetDirectory{Targets: []storage.RegisteredTarget{target}})
+				_ = json.NewEncoder(w).Encode(storage.TargetDirectory{Machines: []storage.TaskMachineCapacity{target}})
 				return
 			}
 			next.ServeHTTP(w, r)

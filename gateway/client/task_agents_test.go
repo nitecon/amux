@@ -3,31 +3,17 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"github.com/nitecon/amux/storage"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
-
-	"github.com/google/uuid"
-	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestTaskAgentsChecksCheckoutBindingAndFiltersDirectoryOnce(t *testing.T) {
-	now := time.Now().UnixMilli()
 	remote := "github.com/example/project"
-	makeTarget := func(os string, expires int64, display string) storage.RegisteredTarget {
-		return storage.RegisteredTarget{
-			Target: storage.RegisteredTargetIdentity{Origin: agent.Origin{
-				SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: os,
-			}, Generation: uuid.NewString()},
-			SeenAt: now - 1000, ExpiresAt: expires,
-			DisplayName: &display, Hostname: ptrString("remote host"),
-		}
-	}
-	windows := makeTarget("windows", now+60000, "Windows agent")
-	linux := makeTarget("linux", now+60000, "Linux agent")
-	expired := makeTarget("windows", now-1, "Expired agent")
+	windows := storage.TaskMachineCapacity{Target: storage.TaskMachineTarget{MachineID: "windows-machine", Provider: "codex"}, OS: "windows", Hostname: ptrString("remote host"), FreeSlots: 2}
+	linux := storage.TaskMachineCapacity{Target: storage.TaskMachineTarget{MachineID: "linux-machine", Provider: "codex"}, OS: "linux", FreeSlots: 1}
+	busy := storage.TaskMachineCapacity{Target: storage.TaskMachineTarget{MachineID: "busy-machine", Provider: "codex"}, OS: "windows"}
 	var projectsCalls, targetsCalls int
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -39,7 +25,7 @@ func TestTaskAgentsChecksCheckoutBindingAndFiltersDirectoryOnce(t *testing.T) {
 			_ = json.NewEncoder(w).Encode([]storage.ProjectOverview{{Project: storage.Project{Ident: "demo", CanonicalRemote: &remote}}})
 		case "/v1/projects/demo/task-targets":
 			targetsCalls++
-			_ = json.NewEncoder(w).Encode(storage.TargetDirectory{CanonicalRemote: &remote, Targets: []storage.RegisteredTarget{windows, linux, expired}})
+			_ = json.NewEncoder(w).Encode(storage.TargetDirectory{CanonicalRemote: &remote, Machines: []storage.TaskMachineCapacity{windows, linux, busy}})
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
 			http.NotFound(w, r)
@@ -54,11 +40,11 @@ func TestTaskAgentsChecksCheckoutBindingAndFiltersDirectoryOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if projectsCalls != 1 || targetsCalls != 1 || len(got.Targets) != 1 {
-		t.Fatalf("requests projects=%d targets=%d; targets=%+v", projectsCalls, targetsCalls, got.Targets)
+	if projectsCalls != 1 || targetsCalls != 1 || len(got) != 1 {
+		t.Fatalf("requests projects=%d targets=%d; targets=%+v", projectsCalls, targetsCalls, got)
 	}
-	if got.Targets[0].Target != windows.Target || got.Targets[0].DisplayName == nil || *got.Targets[0].DisplayName != "Windows agent" || got.Targets[0].Hostname == nil || *got.Targets[0].Hostname != "remote host" {
-		t.Fatalf("remote target metadata was not preserved: %+v", got.Targets[0])
+	if got[0].Target != windows.Target || got[0].FreeSlots != 2 || got[0].Hostname == nil || *got[0].Hostname != "remote host" {
+		t.Fatalf("remote target metadata was not preserved: %+v", got[0])
 	}
 }
 

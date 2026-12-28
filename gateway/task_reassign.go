@@ -58,8 +58,8 @@ func (a *Gateway) assignTask(w http.ResponseWriter, r *http.Request) {
 
 func (a *Gateway) assignTaskHTTP(w http.ResponseWriter, r *http.Request, actor *agent.Origin) {
 	var request *struct {
-		Target *storage.RegisteredTargetIdentity `json:"target"`
-		Proof  *storage.TaskHandoffProof         `json:"proof,omitempty"`
+		Target *storage.TaskMachineTarget `json:"target"`
+		Proof  *storage.TaskHandoffProof  `json:"proof,omitempty"`
 	}
 	if !readTaskRequest(w, r, &request) {
 		return
@@ -68,8 +68,8 @@ func (a *Gateway) assignTaskHTTP(w http.ResponseWriter, r *http.Request, actor *
 		writeError(w, http.StatusBadRequest, "target is required")
 		return
 	}
-	if _, err := agent.NormalizeOrigin(&request.Target.Origin); err != nil {
-		writeError(w, http.StatusBadRequest, "target requires a complete execution origin")
+	if !request.Target.Valid() {
+		writeError(w, http.StatusBadRequest, "target requires a machine and provider")
 		return
 	}
 	var task *storage.Task

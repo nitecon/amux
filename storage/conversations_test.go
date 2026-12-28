@@ -360,11 +360,15 @@ func TestResumeConversationRecoversExactTaskOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	display := "Routing identity fixture"
-	target, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: *previous, Generation: previous.InstanceID, DisplayName: &display}, time.Now())
+	_, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: *previous, Generation: previous.InstanceID, DisplayName: &display}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AssignTaskFromUser(ctx, "tasks", task.ID, target.Target, time.Now()); err != nil {
+	routeJSON, err := json.Marshal(sessionTaskRouting{Mode: "session", Target: &RegisteredTargetIdentity{Origin: *previous, Generation: previous.InstanceID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET routing_json=? WHERE id=?", string(routeJSON), task.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", previous); err != nil {
@@ -389,7 +393,7 @@ func TestResumeConversationRecoversExactTaskOwner(t *testing.T) {
 	if err != nil || recovered.Task.OwnerOrigin == nil || *recovered.Task.OwnerOrigin != next {
 		t.Fatalf("recovered task owner %+v: %v", recovered, err)
 	}
-	var route TaskRouting
+	var route sessionTaskRouting
 	if err := json.Unmarshal(recovered.Task.Routing, &route); err != nil || route.Target == nil || route.Target.Origin != next || route.Target.Generation != next.InstanceID {
 		t.Fatalf("recovered routing does not match task owner: %s, %v", recovered.Task.Routing, err)
 	}

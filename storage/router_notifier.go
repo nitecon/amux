@@ -260,7 +260,7 @@ func routerNotifierRecipient(kind string, taskRaw, actorRaw json.RawMessage, age
 		statusValue == "user_review" || unassignedCreation || (ownerlessTodo && !broadcastCreation) {
 		return false
 	}
-	if kind == "task_created" && notifierRoutingMode(routing) == "session" {
+	if kind == "task_created" && routingMode == "session" {
 		var target struct {
 			Origin     json.RawMessage `json:"origin"`
 			Generation *string         `json:"generation"`

@@ -79,11 +79,18 @@ when called in a task conversation, `parent` defaults to that conversation's
 task. A standalone conversation must supply a parent. Inspect both projects
 before retrying an uncertain cross-project delegation.
 
-For a same-project handoff, use `task_agents` to list eligible live agents, then
-call `task_reassign` with `id` and `recipient_session_id` (and optional
+For a same-project handoff, use `task_agents` to list machines and providers
+with free task slots, then
+call `task_reassign` with `id`, `machine_id`, and `provider` (and optional
 `instructions`) to preview the transfer. Confirm with the same `id` and the
 returned preview in `handoff`, setting `proof.confirmed` to `true`. Finish the
 current provider reply promptly after confirmation is accepted.
+
+Desktop assignment and exact task creation use the same machine and provider
+target. The gateway queues the task for that pool. When an eligible slot is
+idle, it adopts the task as a fresh task agent. Chat agents do not offer task
+capacity. For exact creation, use routing mode `machine` with a `target` object
+containing `machine_id` and `provider`.
 
 Result subscriptions are available through `notify_results` on task creation
 and delegation or through `task_set_requester` with `id` and optional `clear`.
@@ -607,7 +614,7 @@ slots.
 
 The same-project handoff keeps the task UUID, branch, comments, and server
 transcript. Use `task_agents` to find an eligible recipient and call
-`task_reassign` with `id` and `recipient_session_id` to preview the branch,
+`task_reassign` with `id`, `machine_id`, and `provider` to preview the branch,
 remote, and published commit. Confirm by passing the same `id` and the returned
 preview as `handoff`, with `proof.confirmed` set to `true`. Run confirmation
 from the sender's bound task conversation on the machine that owns the active

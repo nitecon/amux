@@ -145,7 +145,7 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 			}
 			var claimed *Task
 			if registry == nil {
-				claimed, err = transitionActiveTask(ctx, tx, task.ProjectIdent, task.ID, "in_progress", &origin, TaskTransitionPolicy{})
+				claimed, err = transitionActiveTask(ctx, tx, task.ProjectIdent, task.ID, "in_progress", &origin, TaskTransitionPolicy{automaticAssignment: true})
 			} else {
 				claimed, err = reserveAssignment(ctx, tx, task, origin, encoded)
 			}
@@ -341,6 +341,12 @@ func queuedAssignmentTasks(ctx context.Context, q queryer, project string, revie
 }
 
 func assignmentEligible(ctx context.Context, q queryer, task Task, candidate assignmentCandidate) (bool, error) {
+	if err := requireCurrentTaskExecution(ctx, q, &task, &candidate.origin); err != nil {
+		if errors.Is(err, ErrTaskOwnership) {
+			return false, nil
+		}
+		return false, err
+	}
 	if hasLabel(task.Labels, "review-declined:"+candidate.origin.SessionID) {
 		return false, nil
 	}
@@ -367,6 +373,11 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	case "session":
 		if routing.Target == nil || routing.Target.Origin != candidate.origin {
 			return false, nil
+		}
+	case "machine":
+		matches, err := matchesTaskMachineRoute(ctx, q, task, &candidate.origin)
+		if err != nil || !matches {
+			return false, err
 		}
 	default:
 		return false, nil

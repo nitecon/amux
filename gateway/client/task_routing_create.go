@@ -17,7 +17,7 @@ const (
 	TaskRoutingAuto       = "auto"
 	TaskRoutingUnassigned = "unassigned"
 	TaskRoutingBroadcast  = "broadcast"
-	TaskRoutingSession    = "session"
+	TaskRoutingMachine    = "machine"
 )
 
 // CreateRoutedTask creates a human-authored task with source-compatible routing
@@ -38,11 +38,11 @@ func (c *Client) validateCreateRouting(ctx context.Context, project string, inpu
 	switch routing.Mode {
 	case TaskRoutingAuto, TaskRoutingUnassigned, TaskRoutingBroadcast:
 		if routing.Target != nil {
-			return fmt.Errorf("%s task routing must not include a session target", routing.Mode)
+			return fmt.Errorf("%s task routing must not include a machine target", routing.Mode)
 		}
-	case TaskRoutingSession:
-		if routing.Target == nil || validateRequesterTarget(routing.Target, nil) != nil {
-			return fmt.Errorf("session task routing requires a complete canonical target")
+	case TaskRoutingMachine:
+		if routing.Target == nil || !routing.Target.Valid() {
+			return fmt.Errorf("machine task routing requires a machine and provider")
 		}
 	default:
 		return fmt.Errorf("unsupported task routing mode")
@@ -119,8 +119,8 @@ func routedTaskAcknowledgement(task *storage.Task, requested TaskRouting) error 
 		if acknowledged.Target != nil || task.OwnerOrigin != nil {
 			return fmt.Errorf("task routing or owner unconfirmed; inspect the task before retrying")
 		}
-	case TaskRoutingSession:
-		if requested.Target == nil || acknowledged.Target == nil || *acknowledged.Target != *requested.Target || task.OwnerOrigin == nil || *task.OwnerOrigin != requested.Target.Origin {
+	case TaskRoutingMachine:
+		if requested.Target == nil || acknowledged.Target == nil || *acknowledged.Target != *requested.Target {
 			return fmt.Errorf("task recipient unconfirmed; inspect the task before retrying")
 		}
 	default:

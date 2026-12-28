@@ -192,7 +192,7 @@ func (a *Gateway) createTask(w http.ResponseWriter, r *http.Request) {
 	if req.Specification != nil {
 		req.Details = req.Specification
 	}
-	if req.Routing != nil && req.Routing.Mode != "auto" && req.Routing.Mode != "unassigned" && req.Routing.Mode != "broadcast" && req.Routing.Mode != "session" {
+	if req.Routing != nil && req.Routing.Mode != "auto" && req.Routing.Mode != "unassigned" && req.Routing.Mode != "broadcast" && req.Routing.Mode != "machine" {
 		writeError(w, http.StatusUnprocessableEntity, "unsupported task routing mode")
 		return
 	}

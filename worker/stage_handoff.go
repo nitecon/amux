@@ -105,7 +105,7 @@ func stageTaskHandoff(ctx context.Context, client *gatewayclient.Client, binding
 	if err != nil {
 		return nil, err
 	}
-	preview, err := client.PreviewTaskHandoff(ctx, run.Project, taskID, request.Target.Origin.SessionID,
+	preview, err := client.PreviewTaskHandoff(ctx, run.Project, taskID, request.Target,
 		checkout.Directory, request.Proof.Instructions, binding.Owner)
 	if err != nil {
 		return nil, err

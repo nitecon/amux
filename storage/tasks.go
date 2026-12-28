@@ -362,13 +362,14 @@ func hasLabel(labels []string, needle string) bool {
 // TransitionTask currently handles ordinary active claims and releases. Closing,
 // parking, dispatch and delegated transitions require their full workflows.
 type TaskTransitionPolicy struct {
-	completedWork      bool
-	HumanRequest       bool
-	Abandon            bool
-	RequireChangeset   bool
-	ConfirmedNoChanges bool
-	CheckGoal          bool
-	SelectedGoal       string
+	automaticAssignment bool
+	completedWork       bool
+	HumanRequest        bool
+	Abandon             bool
+	RequireChangeset    bool
+	ConfirmedNoChanges  bool
+	CheckGoal           bool
+	SelectedGoal        string
 }
 
 func (s *Store) TransitionTask(ctx context.Context, project, id, status string, origin *agent.Origin) (*Task, error) {
@@ -408,6 +409,12 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 	if status == "in_progress" {
 		if err := rejectChatOwner(ctx, tx, actor); err != nil {
 			return nil, err
+		}
+		if t.OwnerOrigin == nil && !policy.automaticAssignment {
+			var route TaskRouting
+			if json.Unmarshal(t.Routing, &route) == nil && route.Mode == "machine" {
+				return nil, ErrTaskOwnership
+			}
 		}
 	}
 	if policy.HumanRequest && actor != nil {

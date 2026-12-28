@@ -48,7 +48,7 @@ type taskCreateDraft struct {
 	submittedRevision          uint64
 	operationGeneration        uint64
 	routing                    gatewayclient.TaskRouting
-	targets                    []storage.RegisteredTarget
+	targets                    []storage.TaskMachineCapacity
 	targetsLoaded              bool
 	targetsLoading             bool
 	targetsCheckedAt           time.Time
@@ -71,22 +71,22 @@ type taskCommentDraft struct {
 type taskComposer struct {
 	browser *Browser
 
-	createTitle, createGoal             *widget.Entry
-	createSpec                          *pasteEntry
-	createSubmit                        *widget.Button
-	releasePrepare                      *widget.Button
-	createStatus                        *widget.Label
-	createdLabel                        *widget.Label
-	createdNotice                       *fyne.Container
-	submitAnother                       *widget.Button
-	onCreated                           func()
-	routingSelect                       *widget.Select
-	routingRefresh                      *widget.Button
-	routingStatus                       *widget.Label
-	commentEntry                        *pasteEntry
-	commentSubmit                       *widget.Button
-	commentRefresh                      *widget.Button
-	commentStatus                       *widget.Label
+	createTitle, createGoal *widget.Entry
+	createSpec              *pasteEntry
+	createSubmit            *widget.Button
+	releasePrepare          *widget.Button
+	createStatus            *widget.Label
+	createdLabel            *widget.Label
+	createdNotice           *fyne.Container
+	submitAnother           *widget.Button
+	onCreated               func()
+	routingSelect           *widget.Select
+	routingRefresh          *widget.Button
+	routingStatus           *widget.Label
+	commentEntry            *pasteEntry
+	commentSubmit           *widget.Button
+	commentRefresh          *widget.Button
+	commentStatus           *widget.Label
 
 	createDrafts      map[string]*taskCreateDraft
 	workspaceReceipts map[string]string
@@ -305,16 +305,16 @@ func taskRoutingLabel(draft *taskCreateDraft) string {
 		return "Queue unassigned"
 	case gatewayclient.TaskRoutingBroadcast:
 		return "Broadcast to workspace agents"
-	case gatewayclient.TaskRoutingSession:
+	case gatewayclient.TaskRoutingMachine:
 		if routing.Target != nil {
 			for _, entry := range draft.targets {
 				if entry.Target == *routing.Target {
-					return registeredTargetLabel(entry)
+					return machineTargetLabel(entry)
 				}
 			}
-			return "Unavailable execution · " + routing.Target.Origin.Provider + " · " + routing.Target.Origin.SessionID + " · " + routing.Target.Generation
+			return "Unavailable machine " + routing.Target.MachineID + " / " + routing.Target.Provider
 		}
-		return "Unavailable execution"
+		return "Unavailable machine"
 	default:
 		return "Automatic project routing"
 	}
@@ -352,8 +352,7 @@ func (c *taskComposer) loadRoutingTargets() {
 	b.mu.Unlock()
 	c.refreshRoutingWidgets()
 	if !b.launch(func(ctx context.Context) {
-		targets, err := b.client.Targets(ctx, project)
-		targets = taskAgentTargets(targets)
+		targets, err := b.client.TaskMachineTargets(ctx, project)
 		b.dispatch(func() {
 			c.finishRoutingTargets(workspaceID, project, bindingGeneration, readGeneration, remote, targets, err)
 		})
@@ -362,7 +361,7 @@ func (c *taskComposer) loadRoutingTargets() {
 	}
 }
 
-func (c *taskComposer) finishRoutingTargets(workspaceID, project string, bindingGeneration, readGeneration uint64, remote *string, targets []storage.RegisteredTarget, err error) {
+func (c *taskComposer) finishRoutingTargets(workspaceID, project string, bindingGeneration, readGeneration uint64, remote *string, targets []storage.TaskMachineCapacity, err error) {
 	b := c.browser
 	b.mu.Lock()
 	closed := b.closing
@@ -413,18 +412,18 @@ func (c *taskComposer) routingFresh(draft *taskCreateDraft) bool {
 	return draft != nil && draft.targetsLoaded && time.Since(draft.targetsCheckedAt) < taskRoutingFreshness
 }
 
-func (c *taskComposer) routingAvailable(draft *taskCreateDraft, now time.Time) bool {
+func (c *taskComposer) routingAvailable(draft *taskCreateDraft) bool {
 	if draft.routing.Mode == "" || draft.routing.Mode == gatewayclient.TaskRoutingAuto {
 		return true
 	}
 	if draft.targetsLoading || !c.routingFresh(draft) {
 		return false
 	}
-	if draft.routing.Mode != gatewayclient.TaskRoutingSession || draft.routing.Target == nil {
+	if draft.routing.Mode != gatewayclient.TaskRoutingMachine || draft.routing.Target == nil {
 		return draft.routing.Mode == gatewayclient.TaskRoutingUnassigned || draft.routing.Mode == gatewayclient.TaskRoutingBroadcast
 	}
 	for _, entry := range draft.targets {
-		if entry.Target == *draft.routing.Target && entry.SeenAt > 0 && entry.ExpiresAt > now.UnixMilli() && entry.ExpiresAt > entry.SeenAt {
+		if entry.Target == *draft.routing.Target {
 			return true
 		}
 	}
@@ -445,13 +444,9 @@ func (c *taskComposer) refreshRoutingWidgets() {
 			addTaskRoutingChoice(c.routingChoices, "Queue unassigned", gatewayclient.TaskRouting{Mode: gatewayclient.TaskRoutingUnassigned}),
 			addTaskRoutingChoice(c.routingChoices, "Broadcast to workspace agents", gatewayclient.TaskRouting{Mode: gatewayclient.TaskRoutingBroadcast}),
 		)
-		now := time.Now().UnixMilli()
 		for _, entry := range draft.targets {
-			if entry.SeenAt <= 0 || entry.ExpiresAt <= now || entry.ExpiresAt <= entry.SeenAt {
-				continue
-			}
-			routing := gatewayclient.TaskRouting{Mode: gatewayclient.TaskRoutingSession, Target: &entry.Target}
-			label := registeredTargetLabel(entry)
+			routing := gatewayclient.TaskRouting{Mode: gatewayclient.TaskRoutingMachine, Target: &entry.Target}
+			label := machineTargetLabel(entry)
 			options = append(options, addTaskRoutingChoice(c.routingChoices, label, routing))
 		}
 	}
@@ -470,8 +465,8 @@ func (c *taskComposer) refreshRoutingWidgets() {
 		c.routingSelect.Enable()
 	}
 	status := draft.targetsStatus
-	if draft.routing.Mode == gatewayclient.TaskRoutingSession && !c.routingAvailable(draft, time.Now()) {
-		status = "Selected execution is no longer live; refresh recipients or choose another route."
+	if draft.routing.Mode == gatewayclient.TaskRoutingMachine && !c.routingAvailable(draft) {
+		status = "Selected machine has no listed task capacity; refresh recipients or choose another route."
 	} else if draft.routing.Mode != gatewayclient.TaskRoutingAuto && !c.routingFresh(draft) {
 		status = "Refresh recipients before submitting an explicit route."
 	}
@@ -479,7 +474,7 @@ func (c *taskComposer) refreshRoutingWidgets() {
 	if c.createSubmit != nil {
 		receipt := c.receiptDraft(c.workspaceID())
 		if receipt == nil || receipt.state == taskCreateReady {
-			if draft.inFlight || (draft.state == taskCreateReady && !c.routingAvailable(draft, time.Now())) {
+			if draft.inFlight || (draft.state == taskCreateReady && !c.routingAvailable(draft)) {
 				c.createSubmit.Disable()
 			}
 		}
@@ -756,7 +751,7 @@ func (c *taskComposer) submitCreate() {
 	if routing.Mode == "" {
 		routing.Mode = gatewayclient.TaskRoutingAuto
 	}
-	if !c.routingAvailable(draft, time.Now()) {
+	if !c.routingAvailable(draft) {
 		draft.status = "Not submitted: refresh recipients or choose an available route."
 		c.refreshWidgets()
 		return

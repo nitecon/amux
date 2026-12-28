@@ -71,9 +71,9 @@ which transfers the existing task and conversation.
 
 ## Project agents and OS routing
 
-`task_agents` lists current project agents and accepts optional `os` (`linux`,
+`task_agents` lists machines and providers with free task slots in the project and accepts optional `os` (`linux`,
 `macos`, or `windows`). `task_reassign` previews a handoff with `id`,
-`recipient_session_id`, and optional `instructions`. Confirm with the same `id`
+`machine_id`, `provider`, and optional `instructions`. Confirm with the same `id`
 and the returned preview in `handoff`, setting `proof.confirmed` to `true`.
 Confirmation is accepted pending completion of the current provider turn; finish
 the reply promptly. This is project-agent routing, not local CMUX

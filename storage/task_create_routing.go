@@ -2,24 +2,36 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nitecon/amux/tasks/platform"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
 
-// TaskRouting selects how newly created work is exposed to agents. A session
-// route carries the exact registered execution identity from the task-targets
-// directory.
+// TaskMachineTarget selects a worker pool independently of its slot sessions.
+type TaskMachineTarget struct {
+	MachineID string `json:"machine_id"`
+	Provider  string `json:"provider"`
+}
+
+// TaskRouting selects how newly created work is exposed to agents.
 type TaskRouting struct {
+	Mode   string             `json:"mode"`
+	Target *TaskMachineTarget `json:"target,omitempty"`
+}
+
+// sessionTaskRouting is an internal reservation for an existing execution.
+type sessionTaskRouting struct {
 	Mode   string                    `json:"mode"`
 	Target *RegisteredTargetIdentity `json:"target,omitempty"`
 }
 
-func taskCreationRouting(ctx context.Context, tx queryer, project *Project, canonicalRemote *string, requiredOS string, requested *TaskRouting, actor *agent.Origin) (json.RawMessage, *agent.Origin, error) {
+func taskCreationRouting(ctx context.Context, tx *sql.Tx, project *Project, canonicalRemote *string, requiredOS string, requested *TaskRouting, actor *agent.Origin) (json.RawMessage, *agent.Origin, error) {
 	var routing TaskRouting
 	var requestedMode *string
 	if requested != nil {
@@ -29,7 +41,7 @@ func taskCreationRouting(ctx context.Context, tx queryer, project *Project, cano
 	var readTarget func() (*agent.Origin, error)
 	if routing.Target != nil {
 		readTarget = func() (*agent.Origin, error) {
-			return validateRegisteredTaskTarget(ctx, tx, project.Ident, routing.Target, nil, time.Now())
+			return registeredMachineOrigin(ctx, tx, project.Ident, *routing.Target, requiredOS, time.Now())
 		}
 	}
 	var checkRemote func() error
@@ -74,4 +86,41 @@ func taskCreationRouting(ctx context.Context, tx queryer, project *Project, cano
 		return nil, nil, err
 	}
 	return encoded, owner, nil
+}
+
+func (target TaskMachineTarget) Matches(identity *agent.Registered) bool {
+	return identity != nil && !identity.Chat && identity.MachineID == target.MachineID && identity.Provider == target.Provider
+}
+
+func (target TaskMachineTarget) Valid() bool {
+	return strings.TrimSpace(target.MachineID) == target.MachineID && target.MachineID != "" &&
+		strings.TrimSpace(target.Provider) == target.Provider && target.Provider != ""
+}
+
+func registeredMachineOrigin(ctx context.Context, tx *sql.Tx, project string, target TaskMachineTarget, requiredOS string, now time.Time) (*agent.Origin, error) {
+	if !target.Valid() {
+		return nil, fmt.Errorf("%w: machine and provider are required", ErrTaskMetadataInput)
+	}
+	directory, err := readTargetDirectory(ctx, tx, project, now)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range directory.Targets {
+		if target.Matches(entry.Agent) && (requiredOS == "" || requiredOS == entry.Target.Origin.OS) {
+			return &entry.Target.Origin, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: machine and provider are unavailable for this project and OS", ErrTaskConflict)
+}
+
+func matchesTaskMachineRoute(ctx context.Context, q queryer, task Task, origin *agent.Origin) (bool, error) {
+	var routing TaskRouting
+	if err := json.Unmarshal(task.Routing, &routing); err != nil || routing.Mode != "machine" {
+		return true, nil
+	}
+	if origin == nil || routing.Target == nil || origin.Provider != routing.Target.Provider {
+		return false, nil
+	}
+	identity, err := readRegisteredAgentForSession(ctx, q, task.ProjectIdent, *origin)
+	return routing.Target.Matches(identity), err
 }

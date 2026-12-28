@@ -7,10 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
 
-func reassignmentFixture(t *testing.T, labels []string, now time.Time) (*Store, *Task, agent.Origin, RegisteredTargetIdentity) {
+func reassignmentFixture(t *testing.T, labels []string, now time.Time) (*Store, *Task, agent.Origin, TaskMachineTarget) {
 	t.Helper()
 	ctx := context.Background()
 	s := taskStore(t)
@@ -28,11 +29,12 @@ func reassignmentFixture(t *testing.T, labels []string, now time.Time) (*Store, 
 		}
 	}
 	target := agent.Origin{SessionID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", InstanceID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", Provider: "codex", OS: "linux"}
-	registered, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: target, Generation: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"}, now)
+	slot := 1
+	registered, err := s.RegisterTarget(auth.WithEnrolledMachine(ctx, target.InstanceID), "tasks", TargetRegistration{Origin: target, Generation: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", Slot: &slot}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s, task, actor, registered.Target
+	return s, task, actor, TaskMachineTarget{MachineID: registered.Agent.MachineID, Provider: target.Provider}
 }
 
 func TestReassignTaskRequiresExactOwnerAndLiveCompatibleTarget(t *testing.T) {
@@ -47,8 +49,61 @@ func TestReassignTaskRequiresExactOwnerAndLiveCompatibleTarget(t *testing.T) {
 	if _, err := s.ReassignTask(ctx, "tasks", task.ID, actor, target, now.Add(time.Duration(targetRegistrationLease)*time.Millisecond+time.Millisecond)); !errors.Is(err, ErrTaskConflict) {
 		t.Fatalf("stale target reassignment error=%v", err)
 	}
-	if _, err := s.ReassignTask(ctx, "tasks", task.ID, actor, target, now); err != nil {
+	if _, err := s.CreateConversation(ctx, "tasks", task.ID, &actor); err != nil {
+		t.Fatal(err)
+	}
+	directory, err := s.TargetDirectory(ctx, "tasks", now)
+	if err != nil || len(directory.Targets) != 1 {
+		t.Fatalf("initial target directory: %+v, %v", directory, err)
+	}
+	old := directory.Targets[0]
+	report := func(origin agent.Origin, sequence int64, at time.Time) {
+		t.Helper()
+		activity := at.UnixMilli()
+		if _, err := s.ReportPresence(ctx, PresenceReport{Source: "target/1", Sequence: sequence,
+			Agents: []PresenceAgent{{ProjectIdent: "tasks", Origin: origin, AutoAssign: true, ExecutionIdle: true, LastActivityAt: &activity}}},
+			at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report(old.Target.Origin, 1, now)
+	directory, err = s.TargetDirectory(ctx, "tasks", now)
+	if err != nil || len(directory.Machines) != 1 || directory.Machines[0].Target != target || directory.Machines[0].FreeSlots != 1 {
+		t.Fatalf("machine capacity: %+v, %v", directory.Machines, err)
+	}
+
+	next := enrolledOrigin()
+	next.Provider, next.OS = target.Provider, old.Target.Origin.OS
+	nextTime := now.Add(time.Second)
+	slot := old.Agent.Slot
+	registered, err := s.RegisterTarget(auth.WithEnrolledMachine(ctx, target.MachineID), "tasks",
+		TargetRegistration{Origin: next, Generation: next.InstanceID, Slot: &slot}, nextTime)
+	if err != nil || registered.Agent.ID == old.Agent.ID {
+		t.Fatalf("replacement slot: %+v, %v", registered, err)
+	}
+	assigned, err := s.ReassignTask(ctx, "tasks", task.ID, actor, target, nextTime)
+	if err != nil || assigned.OwnerOrigin != nil {
 		t.Fatalf("exact owner reassignment: %v", err)
+	}
+	var routing TaskRouting
+	if err := json.Unmarshal(assigned.Routing, &routing); err != nil || routing.Mode != "machine" || routing.Target == nil || *routing.Target != target {
+		t.Fatalf("reservation route: %+v, %v", routing, err)
+	}
+	thread, err := s.Conversation(ctx, "tasks", task.ID)
+	if err != nil || !thread.Revoked {
+		t.Fatalf("previous conversation must be fenced while queued: %+v, %v", thread, err)
+	}
+	report(next, 2, nextTime)
+	if err := s.ReconcileAssignments(ctx, nextTime); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := s.Task(ctx, "tasks", task.ID)
+	if err != nil || detail.Task.OwnerOrigin == nil || *detail.Task.OwnerOrigin != next {
+		t.Fatalf("replacement owner: %+v, %v", detail, err)
+	}
+	run, err := s.AdoptWorkerTask(auth.WithEnrolledMachine(ctx, target.MachineID), "tasks", task.ID, &next, nil, target.MachineID)
+	if err != nil || run == nil || run.Conversation.Revoked || run.Conversation.Owner != next || run.Conversation.ID != thread.ID {
+		t.Fatalf("replacement adoption: %+v, %v", run, err)
 	}
 }
 
@@ -109,7 +164,7 @@ func TestUserReviewCommentRequeuesForLivePreviousAgent(t *testing.T) {
 			if err != nil || detail.Task.Status != "todo" || detail.Task.ReviewAction != nil || detail.Task.StartedAt != nil {
 				t.Fatalf("user reply did not requeue task: %+v, %v", detail, err)
 			}
-			var routing TaskRouting
+			var routing sessionTaskRouting
 			if err := json.Unmarshal(detail.Task.Routing, &routing); err != nil {
 				t.Fatal(err)
 			}
@@ -185,7 +240,7 @@ func TestUserReviewResumeReturnsToParkedTaskAgent(t *testing.T) {
 			if err != nil || detail.Task.Status != "todo" {
 				t.Fatalf("task was not queued again: %+v, %v", detail, err)
 			}
-			var routing TaskRouting
+			var routing sessionTaskRouting
 			if err := json.Unmarshal(detail.Task.Routing, &routing); err != nil {
 				t.Fatal(err)
 			}
@@ -194,44 +249,5 @@ func TestUserReviewResumeReturnsToParkedTaskAgent(t *testing.T) {
 				t.Errorf("reserved for parked task agent\n Recv: %#v %s\n Want %#v", detail.Task.OwnerOrigin, detail.Task.Routing, tt.want)
 			}
 		})
-	}
-}
-
-func TestOperatorSelectingCurrentExecutionPreservesActiveTask(t *testing.T) {
-	ctx := t.Context()
-	now := time.Now()
-	s, task, actor, _ := reassignmentFixture(t, nil, now)
-	target, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: actor, Generation: actor.InstanceID}, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	thread, err := s.CreateConversation(ctx, "tasks", task.ID, &actor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.BindThreadSession(ctx, "tasks", task.ID, "working", thread.Generation, &actor, ""); err != nil {
-		t.Fatal(err)
-	}
-	var revision int64
-	for i := 0; i < 2; i++ {
-		assigned, err := s.AssignTaskFromUser(ctx, "tasks", task.ID, target.Target, now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var routing TaskRouting
-		if err := json.Unmarshal(assigned.Routing, &routing); err != nil {
-			t.Fatal(err)
-		}
-		if assigned.Status != "in_progress" || assigned.OwnerOrigin == nil || *assigned.OwnerOrigin != actor || routing.Target == nil || *routing.Target != target.Target {
-			t.Fatalf("incorrect assignment: %+v", assigned)
-		}
-		if i > 0 && assigned.Revision != revision {
-			t.Fatalf("repeating selection changed revision from %d to %d", revision, assigned.Revision)
-		}
-		revision = assigned.Revision
-	}
-	current, err := s.Conversation(ctx, "tasks", task.ID)
-	if err != nil || current.NativeSessionID != "working" || current.Generation != thread.Generation {
-		t.Fatalf("provider session changed: %+v %v", current, err)
 	}
 }

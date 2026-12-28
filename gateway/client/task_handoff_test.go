@@ -57,12 +57,14 @@ func TestPublishedTaskHandoffRoundTripWithLargeHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	slot := 1
 	for _, owner := range []agent.Origin{linux, windows} {
-		if _, err := client.RegisterTarget(ctx, "portable", storage.TargetRegistration{Origin: owner, Generation: owner.InstanceID, CanonicalRemote: &repository}); err != nil {
+		if _, err := store.RegisterTarget(auth.WithEnrolledMachine(ctx, owner.SessionID), "portable", storage.TargetRegistration{Origin: owner, Generation: owner.InstanceID, CanonicalRemote: &repository, Slot: &slot}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
+		activity := time.Now().UnixMilli()
 		if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: owner.SessionID, Sequence: restarts + 1, Agents: []storage.PresenceAgent{
-			{ProjectIdent: "portable", Origin: owner, AutoAssign: true, ExecutionIdle: true, ReviewContextClear: true, Generation: &owner.InstanceID},
+			{ProjectIdent: "portable", Origin: owner, AutoAssign: true, ExecutionIdle: true, ReviewContextClear: true, Generation: &owner.InstanceID, LastActivityAt: &activity},
 		}}); err != nil {
 			t.Fatal(err)
 		}
@@ -147,7 +149,7 @@ func TestPublishedTaskHandoffRoundTripWithLargeHistory(t *testing.T) {
 		t.Fatalf("full task history error = %v; want %v", err, ErrResponseTooLarge)
 	}
 
-	preview, err := client.PreviewTaskHandoff(ctx, "portable", task.ID, windows.SessionID, checkout, "Run on Windows.", linux)
+	preview, err := client.PreviewTaskHandoff(ctx, "portable", task.ID, storage.TaskMachineTarget{MachineID: windows.SessionID, Provider: windows.Provider}, checkout, "Run on Windows.", linux)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,13 +171,13 @@ func TestPublishedTaskHandoffRoundTripWithLargeHistory(t *testing.T) {
 	if _, err := client.ConfirmTaskHandoff(ctx, "portable", task.ID, checkout, *preview, linux); err == nil || !strings.Contains(err.Error(), "request a fresh handoff preview") {
 		t.Fatalf("changed task revision confirmation = %v, want fresh preview error", err)
 	}
-	preview, err = client.PreviewTaskHandoff(ctx, "portable", task.ID, windows.SessionID, checkout, "Run on Windows.", linux)
+	preview, err = client.PreviewTaskHandoff(ctx, "portable", task.ID, storage.TaskMachineTarget{MachineID: windows.SessionID, Provider: windows.Provider}, checkout, "Run on Windows.", linux)
 	if err != nil {
 		t.Fatal(err)
 	}
 	preview.Proof.Confirmed = true
 	first, err := client.ConfirmTaskHandoff(ctx, "portable", task.ID, checkout, *preview, linux)
-	if err != nil || first.OwnerOrigin == nil || *first.OwnerOrigin != windows || first.Handoff == nil || first.Handoff.Instructions != "Run on Windows." {
+	if err != nil || first.OwnerOrigin != nil || first.Handoff == nil || first.Handoff.Instructions != "Run on Windows." {
 		t.Fatalf("Windows handoff: %+v %v", first, err)
 	}
 	if _, err := store.AppendConversationEvent(bearer, "portable", thread.ID, uuid.NewString(), original, &linux); !errors.Is(err, storage.ErrTaskOwnership) {
@@ -189,6 +191,9 @@ func TestPublishedTaskHandoffRoundTripWithLargeHistory(t *testing.T) {
 	if checkoutReads[checkout] != readsBeforeReplay {
 		t.Error("receipt replay rechecked the retired owner's checkout")
 	}
+	if err := store.ReconcileAssignments(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	adopted, err := client.AdoptWorkerTask(ctx, "portable", task.ID, windows, nil)
 	if err != nil || adopted == nil || adopted.Conversation.ID != thread.ID {
 		t.Fatalf("Windows could not adopt existing task thread: %+v %v", adopted, err)
@@ -196,23 +201,28 @@ func TestPublishedTaskHandoffRoundTripWithLargeHistory(t *testing.T) {
 
 	linuxReturn := linux
 	linuxReturn.InstanceID = uuid.NewString()
-	if _, err := client.RegisterTarget(ctx, "portable", storage.TargetRegistration{Origin: linuxReturn, Generation: linuxReturn.InstanceID, CanonicalRemote: &repository}); err != nil {
+	linuxReturn.SessionID = uuid.NewString()
+	if _, err := store.RegisterTarget(auth.WithEnrolledMachine(ctx, linux.SessionID), "portable", storage.TargetRegistration{Origin: linuxReturn, Generation: linuxReturn.InstanceID, CanonicalRemote: &repository, Slot: &slot}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	activity := time.Now().UnixMilli()
 	if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: linux.SessionID, Sequence: restarts + 2, Agents: []storage.PresenceAgent{
-		{ProjectIdent: "portable", Origin: linuxReturn, AutoAssign: true, ExecutionIdle: true, Generation: &linuxReturn.InstanceID},
+		{ProjectIdent: "portable", Origin: linuxReturn, AutoAssign: true, ExecutionIdle: true, Generation: &linuxReturn.InstanceID, LastActivityAt: &activity},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	returnTrip, err := client.PreviewTaskHandoff(ctx, "portable", task.ID, linuxReturn.SessionID, other, "Checks passed.", windows)
+	returnTrip, err := client.PreviewTaskHandoff(ctx, "portable", task.ID, storage.TaskMachineTarget{MachineID: linux.SessionID, Provider: linux.Provider}, other, "Checks passed.", windows)
 	if err != nil {
 		t.Fatal(err)
 	}
 	returnTrip.Proof.Confirmed = true
 	final, err := client.ConfirmTaskHandoff(ctx, "portable", task.ID, other, *returnTrip, windows)
-	if err != nil || final.ID != task.ID || final.OwnerOrigin == nil || *final.OwnerOrigin != linuxReturn ||
+	if err != nil || final.ID != task.ID || final.OwnerOrigin != nil ||
 		final.Handoff.PublishedCommit != first.Handoff.PublishedCommit {
 		t.Fatalf("Linux return handoff: %+v %v", final, err)
+	}
+	if err := store.ReconcileAssignments(ctx, time.Now()); err != nil {
+		t.Fatal(err)
 	}
 	returnRun, err := client.AdoptWorkerTask(ctx, "portable", task.ID, linuxReturn, nil)
 	if err != nil || returnRun == nil || returnRun.RunID == originalRun.RunID || returnRun.Conversation.ID != thread.ID {
@@ -227,7 +237,7 @@ func TestPublishedTaskHandoffRoundTripWithLargeHistory(t *testing.T) {
 	}
 }
 
-func TestHandoffPreviewReportsPresenceFacts(t *testing.T) {
+func TestHandoffPreviewRejectsUnregisteredMachine(t *testing.T) {
 	ctx := t.Context()
 	store, err := openGatewayClientFixture(ctx, filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
@@ -253,8 +263,7 @@ func TestHandoffPreviewReportsPresenceFacts(t *testing.T) {
 	if _, err := client.RegisterTarget(ctx, "portable", storage.TargetRegistration{Origin: recipient, Generation: recipient.InstanceID, CanonicalRemote: &repository}); err != nil {
 		t.Fatal(err)
 	}
-	taskGoal, otherGoal := "goal-a", "goal-b"
-	task, err := store.InsertTask(ctx, storage.TaskInsert{Project: "portable", Title: "Task", Reporter: "test", Goal: &taskGoal}, nil)
+	task, err := store.InsertTask(ctx, storage.TaskInsert{Project: "portable", Title: "Task", Reporter: "test"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,28 +274,9 @@ func TestHandoffPreviewReportsPresenceFacts(t *testing.T) {
 	if _, err := store.BindTaskCheckout(ctx, "portable", task.ID, binding, &owner); err != nil {
 		t.Fatal(err)
 	}
-	preview := func(recipientID string, want ...string) {
-		t.Helper()
-		_, err := client.PreviewTaskHandoff(ctx, "portable", task.ID, recipientID, t.TempDir(), "", owner)
-		if err == nil {
-			t.Fatal("unexpected successful preview")
-		}
-		for _, part := range want {
-			if !strings.Contains(err.Error(), part) {
-				t.Fatalf("error %q lacks %q", err, part)
-			}
-		}
+	_, err = client.PreviewTaskHandoff(ctx, "portable", task.ID,
+		storage.TaskMachineTarget{MachineID: recipient.SessionID, Provider: recipient.Provider}, t.TempDir(), "", owner)
+	if err == nil || !strings.Contains(err.Error(), "machine and provider are unavailable") {
+		t.Fatalf("preview error = %v", err)
 	}
-	preview(recipient.SessionID, recipient.SessionID, recipient.InstanceID, "no matching presence")
-	report := func(seq int64, p storage.PresenceAgent) {
-		t.Helper()
-		if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: recipient.SessionID, Sequence: seq, Agents: []storage.PresenceAgent{p}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	report(1, storage.PresenceAgent{ProjectIdent: "portable", Origin: recipient, Busy: true})
-	preview(recipient.SessionID, "state=busy", "busy=true", "draft=false", "auto_assign=false", `task_goal="goal-a"`, `presence_goal=<none>`)
-	report(2, storage.PresenceAgent{ProjectIdent: "portable", Origin: recipient, AutoAssign: true, ExecutionIdle: true, Goal: &otherGoal})
-	preview(recipient.SessionID, "state=idle", "busy=false", "auto_assign=true", `task_goal="goal-a"`, `presence_goal="goal-b"`)
-	preview(uuid.NewString(), "recipient is unavailable, incompatible, or not registered for the project")
 }

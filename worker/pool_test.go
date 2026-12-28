@@ -2388,7 +2388,12 @@ func testPoolReassignedTaskResumesExistingNativeSession(t *testing.T, repository
 		sessions <- session
 		return session, nil
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	timeout := 30 * time.Second
+	if realGit {
+		// The initial checkout and resumed checkout both invoke Git on Windows.
+		timeout = 90 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	poolCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)

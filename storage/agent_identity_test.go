@@ -151,13 +151,10 @@ func TestEnrolledAgentIdentityAndAttributionSurviveJournalReplacement(t *testing
 	if _, err := store.TransitionTask(enrolled, "team", task.ID, "in_progress", &nextChatSession); !errors.Is(err, ErrTaskConflict) {
 		t.Fatalf("chat agent claimed a task: %v", err)
 	}
-	if _, err := store.AssignTaskFromUser(ctx, "team", task.ID, nextChat.Target, now.Add(5*time.Second)); !errors.Is(err, ErrTaskConflict) {
-		t.Fatalf("task assigned to a chat agent: %v", err)
-	}
 	if identity, err := store.AgentByID(ctx, "other", one.Agent.ID); err != nil || identity != nil {
 		t.Fatalf("agent escaped its project scope: %+v, %v", identity, err)
 	}
-	if _, err := store.AssignTaskFromUser(ctx, "team", task.ID, two.Target, now.Add(time.Second)); err != nil {
+	if _, err := store.TransitionTask(enrolled, "team", task.ID, "in_progress", &second); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.AddTaskComment(enrolled, "team", task.ID, "", "agent", "next owner", nil, &second); err != nil {
@@ -167,7 +164,7 @@ func TestEnrolledAgentIdentityAndAttributionSurviveJournalReplacement(t *testing
 		t.Fatal(err)
 	}
 	detail, err := store.Task(ctx, "team", task.ID)
-	if err != nil || len(detail.Comments) != 3 || detail.Comments[0].Attribution == nil || *detail.Comments[0].Attribution != *comment.Attribution || detail.Comments[2].Attribution == nil || detail.Comments[2].Attribution.AgentID != two.Agent.ID {
+	if err != nil || len(detail.Comments) != 2 || detail.Comments[0].Attribution == nil || *detail.Comments[0].Attribution != *comment.Attribution || detail.Comments[1].Attribution == nil || detail.Comments[1].Attribution.AgentID != two.Agent.ID {
 		t.Fatalf("authorship changed after replacement or rename: %+v, %v", detail, err)
 	}
 	events, err := store.TaskEvents(ctx, EventQuery{TaskID: &task.ID})
@@ -215,7 +212,7 @@ func TestTaskAgentCutoverKeepsOneChatAgentAndRequeuesSlotWork(t *testing.T) {
 	slotTask, routedTask, externalTask := insert("Owned by a slot session"), insert("Routed to a slot session"), insert("Owned by an external execution")
 	own(slotTask, slotOne)
 	own(externalTask, external)
-	route, _ := json.Marshal(TaskRouting{Mode: "session", Target: &RegisteredTargetIdentity{Origin: slotTwo, Generation: slotTwo.InstanceID}})
+	route, _ := json.Marshal(sessionTaskRouting{Mode: "session", Target: &RegisteredTargetIdentity{Origin: slotTwo, Generation: slotTwo.InstanceID}})
 	if _, err := store.db.ExecContext(ctx, "UPDATE tasks SET routing_json=? WHERE id=?", string(route), routedTask.ID); err != nil {
 		t.Fatal(err)
 	}

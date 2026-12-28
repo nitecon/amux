@@ -188,7 +188,7 @@ func finishStagedHandoff(ctx context.Context, config Config, run *storage.Worker
 			}
 			return true, nil
 		}
-		if latest.OwnerOrigin != nil && *latest.OwnerOrigin != run.Owner {
+		if latest.OwnerOrigin == nil || *latest.OwnerOrigin != run.Owner {
 			// Another transfer won. This old execution is fenced; keep it from
 			// resuming even though the staged operation itself did not commit.
 			if err = config.Store.CancelWorkerHandoff(ctx, run.ID, staged.Owner, staged.Generation, staged.OperationID); err != nil {

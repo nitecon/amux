@@ -57,7 +57,7 @@ func (c *Client) RegisterTarget(ctx context.Context, project string, request sto
 
 // Targets lists the live, explicitly registered targets for a project.
 func (c *Client) Targets(ctx context.Context, project string) ([]storage.RegisteredTarget, error) {
-	directory, err := c.taskTargetDirectory(ctx, project)
+	directory, err := c.TaskTargetDirectory(ctx, project)
 	if err != nil {
 		return nil, err
 	}
@@ -67,4 +67,13 @@ func (c *Client) Targets(ctx context.Context, project string) ([]storage.Registe
 		}
 	}
 	return directory.Targets, nil
+}
+
+// TaskTargetDirectory returns the live registrations and available task capacity.
+func (c *Client) TaskTargetDirectory(ctx context.Context, project string) (storage.TargetDirectory, error) {
+	var directory storage.TargetDirectory
+	if err := c.do(ctx, http.MethodGet, taskTargetsPath(project), nil, nil, &directory); err != nil {
+		return directory, err
+	}
+	return directory, nil
 }

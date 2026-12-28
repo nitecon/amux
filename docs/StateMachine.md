@@ -26,6 +26,13 @@ controllers reconcile those inputs against current state. Terminal outcomes and
 WebSocket publications stay available. The legacy scheduler is outside the
 gateway startup path. See the [state machine upgrade plan](goals/statemachine-upgrade.md).
 
+Explicit assignment, handoff, and exact task creation persist routing mode
+`machine` with a `target` containing `machine_id` and `provider`. The pending
+reservation has no execution owner. The assignment controller matches eligible
+idle task slots in that pool and offers the task to one slot. Its session
+becomes the execution owner when the offer is reserved. A replaced idle slot
+session leaves the pool reservation intact. A chat agent cannot receive the offer.
+
 ## Historical design proposal
 
 The sections below describe the original server event router and plugin design.
@@ -354,7 +361,7 @@ Rules carried over from the desktop:
   Ordinary queued work prefers Codex when an available Codex report matches
   the project, OS, goal and routing requirements. Busy, occupied, drafting and
   refusing Codex agents do not block an available Claude agent. Explicit
-  ownership and session routing retain precedence. Within each provider,
+  ownership and explicit routing retain precedence. Within each provider,
   sessions are considered oldest terminal output first, then session ID. The
   sweep fills every eligible free session while work remains; empty or blocked
   projects do not stop other workspaces. Fresh Presence state is authoritative,

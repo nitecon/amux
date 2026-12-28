@@ -43,6 +43,7 @@ type Conversation struct {
 	CreatedAt        int64              `json:"created_at"`
 	Generation       int64              `json:"generation"`
 	Watermark        int64              `json:"watermark"`
+	Revoked          bool               `json:"revoked,omitempty"`
 }
 type ConversationEvent struct {
 	ID             string             `json:"id"`
@@ -75,7 +76,8 @@ const threadColumns = `c.id,c.project_ident,c.task_id,c.provider,c.native_sessio
  COALESCE((SELECT MAX(e.sequence) FROM amux_thread_events e WHERE e.conversation_id=c.id),0),
  (SELECT json_object('agent_id',a.id,'display_name',a.display_name,'origin',json(c.owner_json))
  FROM amux_agent_sessions s JOIN amux_agents a ON a.id=s.agent_id
- WHERE s.project_ident=c.project_ident AND s.session_id=json_extract(c.owner_json,'$.session_id') AND a.provider=c.provider)`
+ WHERE s.project_ident=c.project_ident AND s.session_id=json_extract(c.owner_json,'$.session_id') AND a.provider=c.provider),
+ EXISTS(SELECT 1 FROM thread_revoked r WHERE r.conversation_id=c.id)`
 
 func readConversation(ctx context.Context, q queryer, project, id string) (*Conversation, error) {
 	return scanConversation(q.QueryRowContext(ctx, "SELECT "+threadColumns+" FROM amux_threads c WHERE c.project_ident=? AND c.id=?", project, id), false)
@@ -85,7 +87,7 @@ func scanConversation(row interface{ Scan(...any) error }, withTitle bool, extra
 	var owner string
 	var taskID sql.NullString
 	var ownerAttribution *string
-	fields := []any{&c.ID, &c.ProjectIdent, &taskID, &c.Provider, &c.NativeSessionID, &owner, &c.CreatedAt, &c.Generation, &c.Watermark, &ownerAttribution}
+	fields := []any{&c.ID, &c.ProjectIdent, &taskID, &c.Provider, &c.NativeSessionID, &owner, &c.CreatedAt, &c.Generation, &c.Watermark, &ownerAttribution, &c.Revoked}
 	if withTitle {
 		fields = append(fields, &c.TaskTitle, &c.UpdatedAt)
 	}
@@ -283,11 +285,7 @@ func (s *Store) mutateConversation(ctx context.Context, project, id string, orig
 	if principal != "" && principal != auth.PrincipalID(ctx) {
 		return nil, ErrTaskOwnership
 	}
-	revoked, err := conversationRevoked(ctx, tx, id)
-	if err != nil || revoked {
-		if err != nil {
-			return nil, err
-		}
+	if c.Revoked {
 		return nil, ErrTaskOwnership
 	}
 	if err = change(tx, c, *actor); err != nil {
@@ -460,7 +458,7 @@ func (s *Store) ResumeThread(ctx context.Context, project, id, previousInstance 
 				return err
 			}
 			routing := task.Routing
-			var route TaskRouting
+			var route sessionTaskRouting
 			if err := json.Unmarshal(routing, &route); err == nil && route.Mode == "session" && route.Target != nil && route.Target.Origin == c.Owner {
 				route.Target = &RegisteredTargetIdentity{Origin: actor, Generation: actor.InstanceID}
 				routing, err = json.Marshal(route)
