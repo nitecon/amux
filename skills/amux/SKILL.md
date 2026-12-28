@@ -35,9 +35,13 @@ The `amux tools` CLI accepts `--directory PATH`. Its `index` and `search`
 commands work from a fresh local snapshot when `--project` is omitted; pass a
 gateway project ID to use the gateway index. `knowledge get` and
 `knowledge graph` resolve the project like memory does (`--project`, the bound
-worker, then the Amux-owned checkout containing the current directory) and use
-the gateway whenever that succeeds; they use a local snapshot only when no
-project resolves. `--directory` selects the checkout to read, not the project.
+worker, then the Amux-owned checkout containing the current directory). Their
+composed view (no `--import-directory`) uses the gateway whenever that
+succeeds and a local snapshot only when no project resolves. With
+`--import-directory` they read only that local import and never contact the
+gateway; a resolved project, including one inferred from the worker or the
+current directory, only checks the import's recorded scope.
+`--directory` selects the checkout to read, not the project.
 File and document
 commands can operate on the selected checkout without gateway access. For
 standalone pattern catalog operations, `amux tools patterns publish`, `check`,

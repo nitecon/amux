@@ -137,15 +137,21 @@ amux tools knowledge get RESOURCE_URI
 amux tools knowledge graph RESOURCE_URI
 ```
 
-When a project resolves, `knowledge get` and `knowledge graph` read through the
-gateway; when none resolves they read a fresh local snapshot of the selected
-checkout.
+These two commands omit `--import-directory` and so read the composed view.
+In that view, when a project resolves, `knowledge get` and `knowledge graph`
+read through the gateway; when none resolves they read a fresh local snapshot
+of the selected checkout.
 
 Without `--import-directory`, these commands compose the selected checkout's
 authored `.agents/knowledge` bundle, tracked imports, Markdown, synthesized
 concepts, and indexed code resources, using the gateway checkout binding when a
 project resolves.
-Explicit imported mode remains available without gateway access and preserves
+With `--import-directory`, they read only that local import and never contact
+the gateway. A resolved project, whether passed with `--project` or inferred
+from the bound worker or the current working directory, is used only to check
+the import's recorded scope; a mismatch fails. When no project resolves, the
+import's recorded scope is read as local data.
+Explicit imported mode therefore remains available without gateway access and preserves
 original URI/title/alias/external-ID lookup, body and metadata. Null-current
 rows remain available for lookup and graph references; they have no readable
 document or searchable current segments.
