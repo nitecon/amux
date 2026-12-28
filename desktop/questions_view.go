@@ -13,6 +13,8 @@ import (
 
 const waitingOnUserLabel = "Waiting on you"
 
+const blockedLabel = "Blocked"
+
 // questionsView holds the cross-project list of agent questions that need a
 // user answer. Each question closes when the user answers it here.
 type questionsView struct {

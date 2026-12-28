@@ -701,6 +701,11 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 				return err
 			}
 		}
+		if questionID == "" && authorType == "user" && actor == nil && t.CheckoutBlock != nil && IsActiveTaskStatus(t.Status) && strings.TrimSpace(content) != "" {
+			if err := clearBlockOnUserComment(ctx, tx, t, result); err != nil {
+				return err
+			}
+		}
 		if delegation, err := delegationBySource(ctx, tx, project, id); err != nil {
 			return err
 		} else if delegation != nil {

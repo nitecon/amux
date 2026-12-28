@@ -17,7 +17,7 @@ import (
 
 func TestAgentTaskToolsCatalogSchemas(t *testing.T) {
 	tools := AgentTaskTools()
-	want := []string{"task_get", "project_message_thread", "task_list", "task_create", "task_delegate", "task_update_delegation", "task_set_requester", "task_claim", "task_started", "task_comment", "task_ask", "task_release", "task_user_review", "task_done", "task_finish_review", "task_confirm_mutation", "task_set_changeset"}
+	want := []string{"task_get", "project_message_thread", "task_list", "task_create", "task_delegate", "task_update_delegation", "task_set_requester", "task_claim", "task_started", "task_comment", "task_block", "task_ask", "task_release", "task_user_review", "task_done", "task_finish_review", "task_confirm_mutation", "task_set_changeset"}
 	if len(tools) != len(want) {
 		t.Fatalf("catalog length %d", len(tools))
 	}

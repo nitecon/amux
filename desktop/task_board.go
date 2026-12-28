@@ -93,6 +93,8 @@ func newTaskBoard(b *Browser) *taskBoard {
 			caption := browserStatusLabel(task.Status)
 			if task.WaitingOnUser {
 				caption = waitingOnUserLabel + " · " + caption
+			} else if task.CheckoutBlock != nil {
+				caption = blockedLabel + ": " + *task.CheckoutBlock + " · " + caption
 			}
 			if task.Parent != nil {
 				caption += " · Subtask of " + task.Parent.Title

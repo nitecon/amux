@@ -28,6 +28,7 @@ var agentTaskTools = []storage.TaskTool{
 	{Name: "task_claim", Description: "Claim a task before working on it.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"}},"required":["id"],"additionalProperties":false}`)},
 	{Name: "task_started", Description: "Report that work on a claimed task has started.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"}},"required":["id"],"additionalProperties":false}`)},
 	{Name: "task_comment", Description: "Add a progress, evidence or question comment to a task.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"body":{"type":"string","description":"Comment text"}},"required":["id","body"],"additionalProperties":false}`)},
+	{Name: "task_block", Description: "Record that an owned task is blocked on a condition outside the agent (for example a missing host toolchain or an external system). The task keeps its owner and stays in_progress, the stall monitor pauses and your slot is free for other work. It resumes when the user comments on the task (the comment is sent to you), when you call task_block with an empty reason, or when the task is reassigned. Use task_ask instead when you need a user decision.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"reason":{"type":"string","description":"What the task is waiting for; empty clears the blocker"}},"required":["id","reason"],"additionalProperties":false}`)},
 	{Name: "task_ask", Description: "Ask the user a question you need answered to continue an owned task. The task keeps its owner and shows it is waiting on the user; the answer arrives as a user comment on the task. Use this, not only task_comment, whenever you need a user decision.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"question":{"type":"string","description":"The decision you need, with enough context to answer without opening the conversation"},"options":{"type":"array","items":{"type":"string"},"maxItems":8,"description":"Optional suggested answers, one line each"}},"required":["id","question"],"additionalProperties":false}`)},
 	{Name: "task_release", Description: "Release an owned task. To decline a review, give a reason.", InputSchema: schema(`{"type":"object","properties":{"reason":{"type":"string","description":"Why you cannot review this submission."},"id":{"type":"string","description":"Task ID"},"changeset":{"description":"Every file mutated by this task, or null if no files were mutated.","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}]}},"required":["id"],"additionalProperties":false}`)},
 	{Name: "task_user_review", Description: "Park an owned task for a user decision. Supply the specific action the user must take.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"action":{"type":"string","description":"Specific decision or action required from the user"},"changeset":{"description":"Every file mutated by this task, or null if no files were mutated.","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}]}},"required":["id","action"],"additionalProperties":false}`)},
@@ -111,7 +112,7 @@ func (a *Gateway) callTaskTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, found := taskToolByName(req.Name); !found {
-		writeJSON(w, taskToolResult("Unknown task tool. Supported tools: task_get, project_message_thread, task_list, task_create, task_delegate, task_update_delegation, task_set_requester, task_claim, task_started, task_comment, task_ask, task_release, task_user_review, task_done, task_finish_review, task_confirm_mutation, task_set_changeset.", true))
+		writeJSON(w, taskToolResult("Unknown task tool. Supported tools: task_get, project_message_thread, task_list, task_create, task_delegate, task_update_delegation, task_set_requester, task_claim, task_started, task_comment, task_ask, task_block, task_release, task_user_review, task_done, task_finish_review, task_confirm_mutation, task_set_changeset.", true))
 		return
 	}
 	selectedGoal, err := selectedTaskGoal(r.Header)
@@ -536,6 +537,23 @@ func (a *Gateway) executeTaskTool(ctx context.Context, project string, actor *ag
 			return nil, "", err
 		}
 		value, e := a.store.AddTaskComment(ctx, project, id, actor.SessionID, "agent", body, nil, actor)
+		return value, "", e
+	case "task_block":
+		fields, err := decodeTaskToolArgs(raw, "id", "reason")
+		if err != nil {
+			return nil, "", err
+		}
+		var id, reason string
+		if err := decodeField(fields, "id", &id, true); err != nil {
+			return nil, "", err
+		}
+		if err := decodeField(fields, "reason", &reason, true); err != nil {
+			return nil, "", err
+		}
+		if e := a.store.SetTaskCheckoutBlock(ctx, project, id, *actor, reason); e != nil {
+			return nil, "", e
+		}
+		value, e := a.store.Task(ctx, project, id)
 		return value, "", e
 	case "task_ask":
 		fields, err := decodeTaskToolArgs(raw, "id", "question", "options")

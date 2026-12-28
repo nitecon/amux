@@ -32,6 +32,8 @@ type TaskSummary struct {
 	DelegatedToTaskID       *string         `json:"delegated_to_task_id"`
 	DelegationReady         bool            `json:"delegation_ready"`
 	WaitingOnUser           bool            `json:"waiting_on_user"`
+	// CheckoutBlock is the external blocker reason recorded with task_block.
+	CheckoutBlock *string `json:"checkout_block,omitempty"`
 }
 
 func (s *Store) Tasks(ctx context.Context, project string, statuses []string, includeStale bool) ([]TaskSummary, error) {
@@ -69,7 +71,7 @@ func (s *Store) Tasks(ctx context.Context, project string, statuses []string, in
 			rows.Close()
 			return nil, err
 		}
-		result = append(result, TaskSummary{TaskType: t.TaskType, Parent: t.Parent, Routing: t.Routing, Requester: t.Requester, ID: t.ID, Title: t.Title, Goal: t.Goal, Status: t.Status, Rank: t.Rank, Labels: t.Labels, OwnerAgentID: t.OwnerAgentID, Hostname: t.Hostname, Reporter: t.Reporter, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Kind: t.Kind, DelegatedToProjectIdent: t.DelegatedToProjectIdent, DelegatedToTaskID: t.DelegatedToTaskID, DelegationReady: t.DelegationReady, WaitingOnUser: t.WaitingOnUser})
+		result = append(result, TaskSummary{TaskType: t.TaskType, Parent: t.Parent, Routing: t.Routing, Requester: t.Requester, ID: t.ID, Title: t.Title, Goal: t.Goal, Status: t.Status, Rank: t.Rank, Labels: t.Labels, OwnerAgentID: t.OwnerAgentID, Hostname: t.Hostname, Reporter: t.Reporter, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Kind: t.Kind, DelegatedToProjectIdent: t.DelegatedToProjectIdent, DelegatedToTaskID: t.DelegatedToTaskID, DelegationReady: t.DelegationReady, WaitingOnUser: t.WaitingOnUser, CheckoutBlock: t.CheckoutBlock})
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()

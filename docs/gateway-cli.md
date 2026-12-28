@@ -48,7 +48,7 @@ checks.
 
 In a bound native MCP conversation, task tools include `task_list`, `task_get`,
 `task_create`, `task_delegate`, `task_update_delegation`, `task_set_requester`,
-`task_claim`, `task_started`, `task_comment`, `task_ask`, `task_release`,
+`task_claim`, `task_started`, `task_comment`, `task_ask`, `task_block`, `task_release`,
 `task_user_review`, `task_done`, `task_finish_review`, `task_confirm_mutation`,
 and `task_set_changeset`. Tool arguments use `id` for an existing task. For
 example, `task_create` accepts `title`, optional `parent`, `root_reason`,
