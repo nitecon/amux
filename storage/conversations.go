@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -577,7 +578,20 @@ func (s *Store) ConversationEvents(ctx context.Context, project, id string, afte
 
 // ConversationEventsAt rejects pages from a superseded standalone generation.
 func (s *Store) ConversationEventsAt(ctx context.Context, project, id string, generation, after int64, limit int) ([]ConversationEvent, error) {
-	if after < 0 || limit < 1 || limit > 1000 {
+	return s.conversationEventPage(ctx, project, id, generation, after, limit, false)
+}
+
+// ConversationEventsBefore returns the events immediately before a sequence in
+// ascending order, so a reader can open a transcript at its tail and page back.
+func (s *Store) ConversationEventsBefore(ctx context.Context, project, id string, generation, before int64, limit int) ([]ConversationEvent, error) {
+	if before < 1 {
+		return nil, fmt.Errorf("%w: invalid conversation replay range", ErrConversationInput)
+	}
+	return s.conversationEventPage(ctx, project, id, generation, before, limit, true)
+}
+
+func (s *Store) conversationEventPage(ctx context.Context, project, id string, generation, cursor int64, limit int, backward bool) ([]ConversationEvent, error) {
+	if cursor < 0 || limit < 1 || limit > 1000 {
 		return nil, fmt.Errorf("%w: invalid conversation replay range", ErrConversationInput)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -589,10 +603,14 @@ func (s *Store) ConversationEventsAt(ctx context.Context, project, id string, ge
 	if err != nil {
 		return nil, err
 	}
-	if (generation != 0 && generation != c.Generation) || after > c.Watermark {
+	query, last := "sequence>? ORDER BY sequence", c.Watermark
+	if backward {
+		query, last = "sequence<? ORDER BY sequence DESC", c.Watermark+1
+	}
+	if (generation != 0 && generation != c.Generation) || cursor > last {
 		return nil, ErrConversationConflict
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT sequence,event_id,event_json,created_at,author_json FROM amux_thread_events WHERE conversation_id=? AND sequence>? ORDER BY sequence LIMIT ?", id, after, limit)
+	rows, err := tx.QueryContext(ctx, "SELECT sequence,event_id,event_json,created_at,author_json FROM amux_thread_events WHERE conversation_id=? AND "+query+" LIMIT ?", id, cursor, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -607,7 +625,8 @@ func (s *Store) ConversationEventsAt(ctx context.Context, project, id string, ge
 			return nil, err
 		}
 		// Bound a replay page by bytes as well as count. Resume from the last
-		// returned sequence; an event is never split across pages.
+		// returned sequence (the first when paging back); an event is never
+		// split across pages.
 		if bytes+len(raw) > 4<<20 && len(result) > 0 {
 			break
 		}
@@ -621,6 +640,9 @@ func (s *Store) ConversationEventsAt(ctx context.Context, project, id string, ge
 			}
 		}
 		result = append(result, e)
+	}
+	if backward {
+		slices.Reverse(result)
 	}
 	return result, rows.Err()
 }

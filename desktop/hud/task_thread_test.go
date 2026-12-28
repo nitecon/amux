@@ -62,7 +62,7 @@ func buttonLabels(buttons []*widget.Button) []string {
 	return labels
 }
 
-func TestTaskThreadHeaderLabelsAndOrderStayPinnedOnClick(t *testing.T) {
+func TestTaskOutputRunsStayOrderedAndPinnedOnClick(t *testing.T) {
 	fixture := startEditorBrowser(t, withoutComposerNavigationStream)
 	b := fixture.browser
 
@@ -110,10 +110,9 @@ func TestTaskThreadHeaderLabelsAndOrderStayPinnedOnClick(t *testing.T) {
 		CreatedAt:    created - 60_000,
 	}
 
-	// Put them in an unsorted order and omit them from b.conversationItems to
-	// simulate going directly to the Conversations tab.
-	b.conversationItems = nil
-	b.conversationHistory = []storage.Conversation{oldestNoHost, tieBeta, newest, tieAlpha}
+	// The task's runs arrive unsorted, and the user is looking at another view.
+	b.conversationItems = []storage.Conversation{oldestNoHost, tieBeta, newest, tieAlpha}
+	b.setMainView("Chat")
 
 	wantLabels := []string{
 		conversationLabel(newest),
@@ -122,52 +121,38 @@ func TestTaskThreadHeaderLabelsAndOrderStayPinnedOnClick(t *testing.T) {
 		conversationLabel(oldestNoHost),
 	}
 
-	// Opening a non-leftmost thread must NOT snap it to the left.
-	b.openStandaloneConversation(tieBeta)
-	buttons := taskThreadButtons(b.standaloneChatHost.Objects[0])
+	// Opening a non-leftmost run must NOT snap it to the left.
+	b.openTaskOutput(tieBeta)
+	if b.mainView != "Tasks" || !b.taskChatPage.Visible() || b.selectedConversation != tieBeta.ID {
+		t.Fatalf("task output opened in view %q, selected %q", b.mainView, b.selectedConversation)
+	}
+	if b.selection.ProjectConversation != "" {
+		t.Fatalf("task output became the selected chat %q", b.selection.ProjectConversation)
+	}
+	buttons := taskThreadButtons(b.taskChatPage)
 	if got := buttonLabels(buttons); !reflect.DeepEqual(got, wantLabels) {
-		t.Fatalf("initial task thread labels = %#v, want %#v", got, wantLabels)
+		t.Fatalf("initial run labels\n Recv: %#v\n Want %#v", got, wantLabels)
 	}
 	if buttons[0].Importance == widget.HighImportance || buttons[2].Importance != widget.HighImportance {
 		t.Fatalf("expected index 2 (%q) to be active without snapping left", buttons[2].Text)
 	}
 
-	// Clicking the rightmost thread must highlight it in place while keeping the
+	// Clicking the rightmost run must highlight it in place while keeping the
 	// most recently updated agent pinned to the left.
 	fynetest.Tap(buttons[3])
-	if b.selection.ProjectConversation != oldestNoHost.ID {
-		t.Fatalf("selected conversation = %q, want %q", b.selection.ProjectConversation, oldestNoHost.ID)
+	if b.selectedConversation != oldestNoHost.ID || b.mainView != "Tasks" {
+		t.Fatalf("selected run = %q in %q, want %q in Tasks", b.selectedConversation, b.mainView, oldestNoHost.ID)
 	}
-	buttons = taskThreadButtons(b.standaloneChatHost.Objects[0])
+	buttons = taskThreadButtons(b.taskChatPage)
 	if got := buttonLabels(buttons); !reflect.DeepEqual(got, wantLabels) {
-		t.Fatalf("after click task thread labels = %#v, want %#v", got, wantLabels)
+		t.Fatalf("after click run labels\n Recv: %#v\n Want %#v", got, wantLabels)
 	}
 	if buttons[0].Importance == widget.HighImportance || buttons[3].Importance != widget.HighImportance {
 		t.Fatalf("expected index 3 (%q) to be active without snapping left", buttons[3].Text)
 	}
-
-	// Switching tasks in Tasks view must not lose sibling threads on the active
-	// task thread in Conversations view.
-	b.conversationItems = []storage.Conversation{{
-		ID:           uuid.NewString(),
-		ProjectIdent: "demo",
-		TaskID:       fixture.second.ID,
-		Provider:     "claude",
-		Owner:        agent.Origin{SessionID: "other-task-agent", Provider: "claude"},
-		CreatedAt:    created,
-	}}
-	b.conversationHistory = nil
-	fynetest.Tap(buttons[1])
-	buttons = taskThreadButtons(b.standaloneChatHost.Objects[0])
-	if got := buttonLabels(buttons); !reflect.DeepEqual(got, wantLabels) {
-		t.Fatalf("after selecting another task, labels = %#v, want %#v", got, wantLabels)
-	}
-	if buttons[1].Importance != widget.HighImportance {
-		t.Fatalf("expected index 1 (%q) to be active", buttons[1].Text)
-	}
 }
 
-func TestDirectConversationsTabShowsTaskThreadNamesAndOrder(t *testing.T) {
+func TestTaskOutputOpensWithItsTaskAndStaysOutOfChat(t *testing.T) {
 	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler {
 		return withoutComposerNavigationStream(next)
 	})
@@ -212,17 +197,21 @@ func TestDirectConversationsTabShowsTaskThreadNamesAndOrder(t *testing.T) {
 		t.Fatalf("handoff did not keep the task thread: %+v %v", reopened, err)
 	}
 	b := fixture.browser
-	b.conversationItems = nil
-	b.taskThreadItems = nil
-	b.selection.ProjectConversation = reopened.ID
-	b.setMainView("Chat")
+	if b.mainView != "Chat" {
+		t.Fatalf("default view = %q, want Chat", b.mainView)
+	}
+	b.refreshTaskDetail()
+	waitBrowser(t, fixture.callbacks, func() bool { return len(b.conversationItems) == 1 })
+	b.conversations.Select(0)
 	waitBrowser(t, fixture.callbacks, func() bool {
 		chat := b.chats[chatKey("demo", reopened.ID)]
-		return !b.projectConversationsLoading && chat != nil && chat.model.Sequence() >= reopened.Watermark
+		return chat != nil && chat.model.Sequence() >= reopened.Watermark
 	})
-	buttons := taskThreadButtons(b.standaloneChatHost.Objects[0])
-	if len(buttons) != 1 || buttons[0].Importance != widget.HighImportance {
-		t.Fatalf("task view has %d threads after handoff", len(buttons))
+	if b.mainView != "Tasks" || !b.taskChatPage.Visible() || b.selectedConversation != reopened.ID {
+		t.Fatalf("task output opened in view %q, selected %q", b.mainView, b.selectedConversation)
+	}
+	if buttons := taskThreadButtons(b.taskChatPage); len(buttons) != 0 {
+		t.Fatalf("a task with one run offers %d run buttons", len(buttons))
 	}
 	var found bool
 	for _, item := range b.chats[chatKey("demo", reopened.ID)].Snapshot().Items {
@@ -230,5 +219,18 @@ func TestDirectConversationsTabShowsTaskThreadNamesAndOrder(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("prior agent transcript was lost during handoff")
+	}
+	chatThread := registeredDesktopConversation(t, fixture.store, "demo")
+	b.setMainView("Chat")
+	waitBrowser(t, fixture.callbacks, func() bool { return !b.projectConversationsLoading && len(b.conversationHistory) > 0 })
+	if len(b.conversationHistory) != 1 || b.conversationHistory[0].ID != chatThread.ID || b.conversationHistory[0].TaskID != "" {
+		t.Fatalf("Chat history must list chat threads only: %+v", b.conversationHistory)
+	}
+	if b.selection.ProjectConversation == reopened.ID {
+		t.Fatal("task output became the selected chat")
+	}
+	b.openStandaloneConversation(*reopened)
+	if b.selection.ProjectConversation == reopened.ID {
+		t.Fatal("task output opened as a chat")
 	}
 }

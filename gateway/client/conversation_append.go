@@ -82,3 +82,15 @@ func (c *Client) ResetConversation(ctx context.Context, project, id string, gene
 	err := c.do(ctx, http.MethodPost, conversationPath(project, id)+"/reset", map[string]int64{"generation": generation}, &origin, &result)
 	return &result, err
 }
+
+// ConversationEventsBefore returns the page that ends just before a sequence,
+// in ascending order. Start at the watermark plus one to read the tail.
+func (c *Client) ConversationEventsBefore(ctx context.Context, project, id string, generation, before int64, limit int) ([]storage.ConversationEvent, error) {
+	values := url.Values{"before": {fmt.Sprint(before)}, "limit": {fmt.Sprint(limit)}}
+	if generation > 0 {
+		values.Set("generation", fmt.Sprint(generation))
+	}
+	var result []storage.ConversationEvent
+	err := c.do(ctx, http.MethodGet, conversationPath(project, id)+"/events?"+values.Encode(), nil, nil, &result)
+	return result, err
+}

@@ -1198,29 +1198,24 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 	}
 	standalone := registeredDesktopConversation(t, s, "demo")
 	rail, offset := b.root.Leading, b.root.Offset
+	// A run link opens Task output with its task, whichever view is showing.
+	b.backToTaskDetail()
+	b.setMainView("Chat")
 	for i, conversation := range b.conversationItems {
 		if conversation.ID == c1.ID {
 			b.conversations.Select(i)
 			break
 		}
 	}
-	if b.mainView != "Chat" || b.selection.ProjectConversation != c1.ID {
-		t.Fatal("task conversation link did not open Task Thread")
+	if b.mainView != "Tasks" || !b.taskChatPage.Visible() || b.selectedConversation != c1.ID || b.selection.ProjectConversation == c1.ID {
+		t.Fatal("task run link did not open Task output with its task")
 	}
-	wait("list task conversations and discover the default chat", func() bool {
-		return len(b.projectConversationItems) == 3
+	b.setMainView("Chat")
+	wait("list chat threads without task output", func() bool {
+		return !b.projectConversationsLoading && len(b.projectConversationItems) == 1 && b.projectConversationItems[0].ID == standalone.ID
 	})
 	if b.root.Leading != rail || b.root.Offset != offset {
 		t.Fatal("Conversations changed the Projects rail or its width")
-	}
-	for index, chat := range b.conversationHistory {
-		if chat.ID == c1.ID {
-			b.projectConversationList.Select(index)
-			break
-		}
-	}
-	if b.mainView != "Chat" || b.standaloneChatHost.Objects[0] == firstChat.Content() {
-		t.Fatal("linked chat must stay in Conversations with a task link")
 	}
 	for i, chat := range b.conversationHistory {
 		if chat.ID == standalone.ID {

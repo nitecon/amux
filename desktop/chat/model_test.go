@@ -2,11 +2,13 @@ package chat
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/nitecon/amux/storage"
@@ -279,5 +281,167 @@ func TestSnapshotAndDraftSurviveReplayAndNewEvents(t *testing.T) {
 	options[0] = conversation.PermissionOption{ID: "changed"}
 	if m.Snapshot().Permissions[0].Options[0].ID != "accept" {
 		t.Fatal("permission options share backing storage")
+	}
+}
+
+// twoTurnTranscript stores one event per streaming delta, as the gateway does,
+// so a page boundary can fall inside a message or a tool call.
+func twoTurnTranscript() []storage.ConversationEvent {
+	kinds := []conversation.Event{
+		{Kind: "user_message", MessageID: "u1", Text: "first prompt"},
+		{Kind: "turn_started"},
+		{Kind: "text_delta", MessageID: "a1", Text: "one\n"},
+		{Kind: "text_delta", MessageID: "a1", Text: "two\n"},
+		{Kind: "text_delta", MessageID: "a1", Text: "three\n"},
+		{Kind: "text_delta", MessageID: "a1", Text: "four"},
+		{Kind: "tool_call", ToolCallID: "t1", Title: "Run tests", Status: "pending", Data: json.RawMessage(`{"command":"go test ./..."}`)},
+		{Kind: "tool_output_delta", ToolCallID: "t1", Text: "ok storage\n"},
+		{Kind: "tool_output_delta", ToolCallID: "t1", Text: "ok gateway\n"},
+		{Kind: "tool_update", ToolCallID: "t1", Status: "completed"},
+		{Kind: "text_delta", MessageID: "a2", Text: "tests pass"},
+		{Kind: "turn_completed"},
+		{Kind: "user_message", MessageID: "u2", Text: "second prompt"},
+		{Kind: "turn_started"},
+		{Kind: "text_delta", MessageID: "a3", Text: "five\n"},
+		{Kind: "text_delta", MessageID: "a3", Text: "six\n"},
+		{Kind: "text_delta", MessageID: "a3", Text: "seven"},
+		{Kind: "tool_call", ToolCallID: "t2", Title: "Build", Status: "pending", Data: json.RawMessage(`{"command":"go build ./..."}`)},
+		{Kind: "tool_output_delta", ToolCallID: "t2", Text: "building\n"},
+		{Kind: "tool_update", ToolCallID: "t2", Status: "completed"},
+		{Kind: "text_delta", MessageID: "a4", Text: "done"},
+		{Kind: "turn_completed"},
+	}
+	events := make([]storage.ConversationEvent, len(kinds))
+	for i, event := range kinds {
+		event.SessionID = "native"
+		events[i] = storage.ConversationEvent{ID: fmt.Sprintf("event-%d", i+1), ConversationID: "conversation", Sequence: int64(i + 1), Event: event}
+	}
+	return events
+}
+
+func TestPrependRejoinsItemsCutByPageBoundary(t *testing.T) {
+	events := twoTurnTranscript()
+	full := New()
+	applyAll(t, full, events)
+	want := full.Snapshot()
+	tests := []struct {
+		name string
+		// first is the sequence the tail page starts at.
+		first int64
+	}{
+		{name: "cut mid-message", first: 5},
+		{name: "cut mid-tool-call", first: 9},
+		{name: "cut at tool result", first: 10},
+		{name: "cut mid-message in the last turn", first: 16},
+		{name: "cut mid-tool-call in the last turn", first: 19},
+		{name: "cut at a turn start", first: 13},
+		{name: "whole transcript", first: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := New()
+			// The tail page ends before the last two events, which arrive live.
+			if err := m.Prepend(events[tt.first-1 : 20]); err != nil {
+				t.Fatal(err)
+			}
+			applyAll(t, m, events[20:])
+			if got := m.First(); got != tt.first {
+				t.Errorf("First() after tail\n Recv: %#v\n Want %#v", got, tt.first)
+			}
+			if err := m.Prepend(events[:tt.first-1]); err != nil {
+				t.Fatal(err)
+			}
+			if got := m.Snapshot(); !reflect.DeepEqual(got, want) {
+				t.Errorf("Prepend(before %d)\n Recv: %#v\n Want %#v", tt.first, got, want)
+			}
+			if got := m.First(); got != 1 {
+				t.Errorf("First() after older page\n Recv: %#v\n Want %#v", got, int64(1))
+			}
+		})
+	}
+}
+
+func TestPrependRejectsGapAndKeepsLoadedTranscript(t *testing.T) {
+	events := twoTurnTranscript()
+	m := New()
+	if err := m.Prepend(events[12:]); err != nil {
+		t.Fatal(err)
+	}
+	want := m.Snapshot()
+	if err := m.Prepend(events[:10]); !errors.Is(err, ErrSequenceGap) {
+		t.Fatalf("gap error = %v", err)
+	}
+	if got := m.Snapshot(); !reflect.DeepEqual(got, want) || m.First() != 13 {
+		t.Fatalf("rejected page changed the transcript\n Recv: %#v\n Want %#v", got, want)
+	}
+}
+
+func TestPrependDoesNotReviveClearedPermissions(t *testing.T) {
+	events := twoTurnTranscript()[:5]
+	events = append(events, storage.ConversationEvent{ID: "event-6", ConversationID: "conversation", Sequence: 6, Event: conversation.Event{
+		Kind: "permission", SessionID: "native", RequestID: "request", Options: []conversation.PermissionOption{{ID: "allow", Kind: "allow_once"}},
+	}})
+	m := New()
+	if err := m.Prepend(events[3:]); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(m.Snapshot().Permissions); got != 1 {
+		t.Fatalf("pending permissions = %d, want 1", got)
+	}
+	m.ClearPermissions()
+	if err := m.Prepend(events[:3]); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(m.Snapshot().Permissions); got != 0 {
+		t.Fatalf("older page revived %d cleared permissions", got)
+	}
+}
+
+func TestLoadOlderOpensAtTailOnWholeTurns(t *testing.T) {
+	events := twoTurnTranscript()
+	full := New()
+	applyAll(t, full, events)
+	all := full.Snapshot().Items
+	watermark := int64(len(events))
+	tests := []struct {
+		name     string
+		pageSize int
+		lines    int
+		calls    int
+		want     int64
+	}{
+		{name: "tail page cut mid-tool-call extends to the turn start", pageSize: 4, lines: 1, calls: 1, want: 13},
+		{name: "tail page cut mid-message extends to the turn start", pageSize: 7, lines: 1, calls: 1, want: 13},
+		{name: "tail page holding a turn start drops the partial turn before it", pageSize: 14, lines: 1, calls: 1, want: 13},
+		{name: "one page holds the transcript", pageSize: 100, lines: 1, calls: 1, want: 1},
+		{name: "more lines are loaded until the budget is met", pageSize: 4, lines: 8, calls: 1, want: 1},
+		{name: "a met line budget loads nothing more", pageSize: 4, lines: 1, calls: 2, want: 13},
+		{name: "empty line budget loads nothing more", pageSize: 4, lines: 0, calls: 1, want: 0},
+		{name: "a turn longer than the bound starts mid-turn", pageSize: 1, lines: 1, calls: 1, want: 15},
+		{name: "a later call completes the long turn", pageSize: 1, lines: 1000, calls: 3, want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			page := func(_ context.Context, before int64) ([]storage.ConversationEvent, error) {
+				return events[max(0, before-1-int64(tt.pageSize)) : before-1], nil
+			}
+			m := New()
+			for range tt.calls {
+				if err := m.LoadOlder(t.Context(), watermark, tt.lines, page); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := m.First(); got != tt.want {
+				t.Errorf("LoadOlder(page %d, lines %d) first sequence\n Recv: %#v\n Want %#v", tt.pageSize, tt.lines, got, tt.want)
+			}
+			got := m.Snapshot().Items
+			if tt.want == 15 {
+				// Mid-turn items are partial but present; only whole turns must match.
+				return
+			}
+			if want := all[len(all)-len(got):]; !reflect.DeepEqual(got, want) {
+				t.Errorf("LoadOlder(page %d, lines %d) items\n Recv: %#v\n Want %#v", tt.pageSize, tt.lines, got, want)
+			}
+		})
 	}
 }

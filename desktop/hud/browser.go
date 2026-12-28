@@ -105,6 +105,9 @@ type Browser struct {
 	conversationHistory                                      []storage.Conversation
 	projectConversationItems                                 []storage.Conversation
 	conversationSelection                                    uint64
+	// conversationOpening is the conversationSelection of a fleet chat that is
+	// still opening, or 0.
+	conversationOpening uint64
 
 	projectConversationsLoading   bool
 	projectConversationGeneration uint64
@@ -157,7 +160,7 @@ type Browser struct {
 	taskItems                                           []storage.TaskSummary
 	visibleTasks                                        []storage.TaskSummary
 	conversationItems                                   []storage.Conversation
-	taskThreadItems                                     []storage.Conversation
+	taskOutputRunTabs                                   *fyne.Container
 	conversationAfter                                   string
 	conversationsMore, conversationsLoading             bool
 	selectedProject, selectedTask, selectedConversation string
@@ -722,14 +725,14 @@ func (b *Browser) buildUI() {
 		c := b.conversationItems[i]
 		obj.(*widget.Label).SetText(conversationLabel(c))
 	})
-	b.loadMoreConversations = widget.NewButton("Load more conversations", b.loadMore)
+	b.loadMoreConversations = widget.NewButton("Load more runs", b.loadMore)
 	b.loadMoreConversations.Hide()
 	b.conversations.OnSelected = func(id widget.ListItemID) {
-		if id < 0 || id >= len(b.conversationItems) {
+		// Opening a run selects its row, which reports the selection again.
+		if id < 0 || id >= len(b.conversationItems) || b.conversationItems[id].ID == b.selectedConversation {
 			return
 		}
-		b.conversations.UnselectAll()
-		b.openTaskThread(b.conversationItems[id])
+		b.openTaskOutput(b.conversationItems[id])
 	}
 	b.projectSearch.OnChanged = func(value string) {
 		if b.updatingNavigationWidgets {
@@ -748,14 +751,7 @@ func (b *Browser) buildUI() {
 			return
 		}
 		chat := b.conversationHistory[i]
-		title := chat.TaskTitle
-		if title == "" {
-			title = providerConversationLabel(chat.Provider)
-			if chat.TaskID != "" {
-				title += " · Task"
-			}
-		}
-		obj.(*widget.Label).SetText(title + " · " + time.UnixMilli(chat.CreatedAt).Format("Jan 2, 15:04"))
+		obj.(*widget.Label).SetText(providerConversationLabel(chat.Provider) + " · " + time.UnixMilli(chat.CreatedAt).Format("Jan 2, 15:04"))
 	})
 	b.projectConversationList.OnSelected = func(i widget.ListItemID) {
 		if i < 0 || i >= len(b.conversationHistory) {
@@ -878,8 +874,8 @@ func (b *Browser) buildUI() {
 	b.taskHeaderActions = container.NewThemeOverride(container.NewBorder(nil, nil, nil, copyTask, b.taskWorkflow.actions()), controls)
 	detailsBody := container.NewVBox(container.NewThemeOverride(b.taskWorkflow.panel(), controls), b.taskParent, b.taskSubtasks, widget.NewSeparator(), browserSectionHeading("SPECIFICATION"), b.taskSpec, settings, widget.NewSeparator(), browserSectionHeading("COMMENTS"), b.taskComments)
 	b.taskDetailScroll = container.NewVScroll(detailsBody)
-	b.chatHost = container.NewMax(widget.NewLabel("Select an existing conversation to open its live chat."))
-	conversationHeading := browserSectionHeading("CONVERSATIONS")
+	b.chatHost = container.NewMax(widget.NewLabel("Select a run under Task output to open it."))
+	conversationHeading := browserSectionHeading("TASK OUTPUT")
 	conversationPanel := container.NewBorder(conversationHeading, b.loadMoreConversations, nil, nil, b.conversations)
 	b.taskDetailSplit = container.NewVSplit(b.taskDetailScroll, conversationPanel)
 	b.taskDetailSplit.Offset = .81
@@ -895,7 +891,10 @@ func (b *Browser) buildUI() {
 	refresh.Importance = widget.LowImportance
 	b.taskDetailPage = container.NewPadded(container.NewBorder(container.NewVBox(container.NewBorder(nil, nil, detailHeading, container.NewThemeOverride(refresh, controls), b.projectLabel), b.taskTitle, b.taskMeta, b.taskHeaderActions), container.NewVBox(widget.NewSeparator(), b.browserStatus), nil, nil, detailContent))
 	back := widget.NewButton("Back to task details", b.backToTaskDetail)
-	b.taskChatPage = container.NewBorder(container.NewThemeOverride(container.NewHBox(back, copyTaskIDButton(func() string { return b.selectedTask })), controls), nil, nil, nil, b.chatHost)
+	b.taskOutputRunTabs = container.NewHBox()
+	outputHeading := widget.NewLabelWithStyle("Task output", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	outputHeader := container.NewHBox(back, outputHeading, layout.NewSpacer(), copyTaskIDButton(func() string { return b.selectedTask }))
+	b.taskChatPage = container.NewBorder(container.NewVBox(container.NewThemeOverride(outputHeader, controls), container.NewHScroll(b.taskOutputRunTabs)), nil, nil, nil, b.chatHost)
 	b.taskChatPage.Hide()
 	right := container.NewStack(b.taskDetailPage, b.taskChatPage)
 	b.taskPane = right
@@ -1358,7 +1357,6 @@ func (b *Browser) selectProject(project string) {
 	b.selectedConversation = ""
 	b.selectedTaskDetail = nil
 	b.conversationItems = nil
-	b.taskThreadItems = nil
 	b.conversationAfter = ""
 	b.conversationsMore = false
 	b.conversationsLoading = false
@@ -1423,7 +1421,7 @@ func (b *Browser) selectProject(project string) {
 	b.conversations.Refresh()
 	b.syncConversationSelection()
 	b.loadMoreConversations.Hide()
-	b.showEmptyChat("Select an existing conversation to open its live chat.")
+	b.showEmptyChat("Select a run under Task output to open it.")
 	b.persist()
 	b.syncWorkspaceFiles()
 	b.refreshWorktreeStatus()
@@ -1868,7 +1866,7 @@ func (b *Browser) selectTask(task string) {
 	b.taskParent.RemoveAll()
 	b.taskSubtasks.RemoveAll()
 	b.taskDetailScroll.ScrollToTop()
-	b.showEmptyChat("Select an existing conversation to open its live chat.")
+	b.showEmptyChat("Select a run under Task output to open it.")
 	b.persist()
 	if task == "" || project == "" {
 		b.taskTitle.SetText("Select a task")
@@ -2037,10 +2035,10 @@ func (b *Browser) applyTaskDetail(project, task string, generation uint64, detai
 		b.loadMoreConversations.Hide()
 	}
 	if len(b.conversationItems) == 0 && !b.conversationsMore {
-		b.browserStatus.SetText("This task has no existing conversations.")
+		b.browserStatus.SetText("This task has no output yet.")
 		b.selectedConversation = ""
 		b.selection.Conversation = ""
-		b.showEmptyChat("No conversations exist for this task yet.")
+		b.showEmptyChat("This task has no output yet.")
 		b.persist()
 		return
 	}
@@ -2055,12 +2053,12 @@ func (b *Browser) applyTaskDetail(project, task string, generation uint64, detai
 	if b.conversationsMore {
 		if !b.showCachedChat(project, b.selection.Conversation) {
 			b.selectedConversation = ""
-			b.showEmptyChat("Load more conversations to locate the previously selected session.")
+			b.showEmptyChat("Load more runs to locate the previously selected one.")
 		}
 	} else {
 		b.selectedConversation = ""
 		b.selection.Conversation = ""
-		b.showEmptyChat("Select an existing conversation to open its live chat.")
+		b.showEmptyChat("Select a run under Task output to open it.")
 		b.persist()
 	}
 }
@@ -2111,7 +2109,7 @@ func (b *Browser) applyMoreConversations(project, task string, generation uint64
 	}
 	b.loadMoreConversations.Enable()
 	if err != nil {
-		b.browserStatus.SetText("More conversations unavailable: " + err.Error())
+		b.browserStatus.SetText("More runs unavailable: " + err.Error())
 		return
 	}
 	if len(items) > 0 {
@@ -2145,7 +2143,7 @@ func (b *Browser) applyMoreConversations(project, task string, generation uint64
 			b.selectedConversation = ""
 			b.selection.Conversation = ""
 			b.persist()
-			b.showEmptyChat("The previously selected conversation is no longer available.")
+			b.showEmptyChat("The previously selected run is no longer available.")
 		}
 	}
 }
@@ -2161,6 +2159,7 @@ func (b *Browser) openConversation(c storage.Conversation) {
 	if child != nil {
 		b.chatHost.Objects = []fyne.CanvasObject{child.Content()}
 		b.chatHost.Refresh()
+		b.refreshTaskOutputRuns(c)
 		b.showTaskChat()
 		b.syncConversationSelection()
 	}
@@ -2191,7 +2190,11 @@ func (b *Browser) chatForConversation(c storage.Conversation) *UI {
 			}
 		}
 		var err error
-		child, err = New(Config{Client: b.client, Project: c.ProjectIdent, ConversationID: c.ID, TaskTitle: title, Dispatch: b.dispatch, ToolApprovalsPath: approvalsPath, ToolApprovalDirectory: approvalDirectory})
+		empty := ""
+		if c.TaskID != "" {
+			empty = "No task output yet."
+		}
+		child, err = New(Config{Client: b.client, Project: c.ProjectIdent, ConversationID: c.ID, TaskTitle: title, Empty: empty, Dispatch: b.dispatch, ToolApprovalsPath: approvalsPath, ToolApprovalDirectory: approvalDirectory})
 		if err != nil {
 			b.browserStatus.SetText("Conversation could not be opened: " + err.Error())
 			return nil
@@ -2237,6 +2240,7 @@ func (b *Browser) showCachedChat(project, conversation string) bool {
 		return false
 	}
 	b.selectedConversation = conversation
+	b.taskOutputRunTabs.RemoveAll()
 	b.chatHost.Objects = []fyne.CanvasObject{child.Content()}
 	b.chatHost.Refresh()
 	b.showTaskChat()
@@ -2292,7 +2296,7 @@ func (b *Browser) changeStatus(status string) {
 	b.conversations.UnselectAll()
 	b.loadMoreConversations.Enable()
 	b.loadMoreConversations.Hide()
-	b.showEmptyChat("Select an existing conversation to open its live chat.")
+	b.showEmptyChat("Select a run under Task output to open it.")
 	b.refreshTasks()
 }
 
@@ -2444,7 +2448,7 @@ func (b *Browser) backToTaskDetail() {
 	b.selectedConversation = ""
 	b.selection.Conversation = ""
 	b.conversations.UnselectAll()
-	b.showEmptyChat("Select an existing conversation to open its live chat.")
+	b.showEmptyChat("Select a run under Task output to open it.")
 	b.syncTaskSelection()
 	b.persist()
 }

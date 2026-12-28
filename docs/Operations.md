@@ -554,7 +554,7 @@ MCP input frames are limited to 4 MiB. Ordinary trusted local tool results are
 serialized in full for source-compatible output, without a 5 MiB cap.
 
 The Fyne desktop can browse gateway projects, task status lanes, task details,
-existing task conversations and the cross-project **Questions** view. The Board
+task output and the cross-project **Questions** view. The Board
 tab groups tasks by status and shows the parent task on each subtask card. Tasks
 with an open `task_ask` question show **Waiting on you** in the task list, board
 and task details, and appear newest first in **Questions** (with a
@@ -738,16 +738,39 @@ from `~/.amux/config.yaml`, and machine settings come from
 has been saved.
 
 **Chat** is the first navigation tab and the startup view. Select a project to
-see automatic tabs for its available local chat agents, one per provider. Task
-agents are not listed. Choose an agent tab to chat;
-when no conversation is selected, the first local agent tab opens automatically.
+see one tab per provider for this machine's chat agents, in the order Codex,
+Claude, Agy. A provider without a local chat agent for the project has no tab.
+Task agents are not listed. Choose a tab to chat; when no conversation is
+selected and none is opening, the first tab opens automatically.
 Saved conversation selection is restored, but the desktop starts in Chat even
 when a different view was previously selected.
 
-Use **Other agents…** to choose an agent on another machine. Selecting one opens
-its chat and adds an orange tab labeled **External**, with the hostname when
-available. Use **History** to show or hide the project's conversation history
-and select a previous conversation.
+Use **Other agents…** to drop in on a chat agent on another machine. Entries
+read `hostname / provider`. Selecting one opens its chat and adds an orange tab
+with the same label. Use **History** to show or hide the project's chat
+history and select a previous chat. History lists chat threads only.
+
+### Task output
+
+A task agent's transcript is the task's output, not a chat. In **Tasks**, select
+a task and choose a run under **Task output**; it opens in the task pane, with
+one button per run when the task has several. Approval notices and the list
+open it the same way from any view. The prompt box sends a message to the
+task's agent. Task output never appears in Chat tabs or History.
+
+### Reading a transcript
+
+Chats and task output open on about the last 50 lines of text. **Read more**
+reveals 50 more lines above, fetching older events from the gateway when the
+loaded ones run out, and **Jump to latest** returns to the newest lines. The
+view follows new output until you choose **Read more** or scroll up.
+
+The desktop reads the conversation's watermark, fetches the page that ends
+there, and streams from the watermark. It no longer replays a transcript from
+its first event. `GET /v1/projects/PROJECT/conversations/ID/events` accepts
+`before=SEQUENCE` for the page immediately before a sequence, returned in
+ascending order, with the same `limit`, `generation` and size bounds as
+`after`. A request names `after` or `before`, not both.
 
 ### Tool approval rules
 

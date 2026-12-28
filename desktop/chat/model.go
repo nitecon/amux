@@ -3,9 +3,11 @@ package chat
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -65,6 +67,8 @@ type Model struct {
 	hasAnonymous   bool
 	anonymousKey   string
 	anonymousIdx   int
+	// permissionsCleared is the sequence at which ClearPermissions last ran.
+	permissionsCleared int64
 }
 
 func New() *Model {
@@ -74,6 +78,10 @@ func New() *Model {
 func (m *Model) Apply(e storage.ConversationEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.apply(e)
+}
+
+func (m *Model) apply(e storage.ConversationEvent) error {
 	if e.Sequence < 1 || e.ID == "" {
 		return fmt.Errorf("invalid conversation event identity")
 	}
@@ -115,42 +123,165 @@ func (m *Model) Apply(e storage.ConversationEvent) error {
 	m.bySequence[e.Sequence] = e
 	m.byID[e.ID] = e.Sequence
 	m.sequence = e.Sequence
+	if e.Sequence == m.permissionsCleared {
+		// Reducing loaded events again must not revive approvals that a live
+		// owner frame already dropped.
+		m.permissions = nil
+	}
 	return nil
 }
 
 func (m *Model) ResetTranscript() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.permissionsCleared = 0
+	clear(m.expanded)
+	_ = m.rebuild(nil)
+}
+
+// rebuild reduces events, a contiguous run, in place of the loaded transcript.
+func (m *Model) rebuild(events []storage.ConversationEvent) error {
 	m.sequence, m.conversationID, m.sessionID = 0, "", ""
 	m.items, m.permissions = nil, nil
 	m.hasAnonymous = false
 	clear(m.bySequence)
 	clear(m.byID)
 	clear(m.itemByID)
-	clear(m.expanded)
 	clear(m.pendingUser)
+	if len(events) > 0 {
+		m.sequence = events[0].Sequence - 1
+	}
+	for _, event := range events {
+		if err := m.apply(event); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func (m *Model) Snapshot() Snapshot {
-	snapshot, _, _ := m.TranscriptWindow(-1, -1)
-	return snapshot
+// loaded returns the retained events in sequence order.
+func (m *Model) loaded() []storage.ConversationEvent {
+	events := make([]storage.ConversationEvent, 0, len(m.bySequence))
+	for sequence := m.first(); len(events) < len(m.bySequence); sequence++ {
+		events = append(events, m.bySequence[sequence])
+	}
+	return events
 }
 
-// TranscriptWindow returns at most limit items before end, plus their starting
-// index and the total item count. A negative bound selects the full history.
-func (m *Model) TranscriptWindow(end, limit int) (Snapshot, int, int) {
+// First is the earliest loaded sequence, or 0 when nothing is loaded. A
+// transcript opened at its tail starts above 1 until older pages are prepended.
+func (m *Model) First() int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	count := len(m.items)
-	if end < 0 || end > count {
-		end = count
+	return m.first()
+}
+
+func (m *Model) first() int64 {
+	if len(m.bySequence) == 0 {
+		return 0
 	}
-	start := 0
-	if limit >= 0 {
-		start = max(0, end-limit)
+	return m.sequence - int64(len(m.bySequence)) + 1
+}
+
+// Prepend places older events in front of the loaded transcript and reduces
+// the whole loaded run again. Events are stored one per streaming delta, so a
+// page may begin inside a message or tool call; reducing from the new earliest
+// event joins those halves. An empty model accepts a run that starts at any
+// sequence, which is how a transcript opens at its tail.
+func (m *Model) Prepend(older []storage.ConversationEvent) error {
+	if len(older) == 0 {
+		return nil
 	}
-	s := Snapshot{Sequence: m.sequence, Draft: m.draft, Items: make([]Item, end-start), Permissions: make([]Permission, len(m.permissions))}
-	for i, item := range m.items[start:end] {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if older[0].Sequence < 1 {
+		return fmt.Errorf("invalid conversation event identity")
+	}
+	current := m.loaded()
+	if err := m.rebuild(append(append([]storage.ConversationEvent(nil), older...), current...)); err != nil {
+		_ = m.rebuild(current)
+		return err
+	}
+	return nil
+}
+
+// Page returns the events immediately before a sequence, in ascending order.
+type Page func(ctx context.Context, before int64) ([]storage.ConversationEvent, error)
+
+// olderPages bounds one LoadOlder call, so a very long turn cannot pull an
+// entire transcript.
+const olderPages = 8
+
+// LoadOlder pages backwards until the loaded transcript holds at least lines
+// lines of text or reaches its first event. An empty model starts at the
+// watermark. Each prepended run starts where a turn does when one is found
+// within the bound, so the reduced items are whole; otherwise it starts
+// mid-turn and a later call completes it.
+func (m *Model) LoadOlder(ctx context.Context, watermark int64, lines int, page Page) error {
+	var held []storage.ConversationEvent
+	for i := 0; i < olderPages; i++ {
+		m.mu.Lock()
+		before, have := m.first(), Lines(m.items)
+		m.mu.Unlock()
+		if before == 0 {
+			before = watermark + 1
+		}
+		if len(held) > 0 {
+			before = held[0].Sequence
+		} else if have >= lines {
+			break
+		}
+		if before <= 1 {
+			break
+		}
+		events, err := page(ctx, before)
+		if err != nil {
+			return err
+		}
+		if len(events) == 0 {
+			break
+		}
+		held = append(events, held...)
+		start := slices.IndexFunc(held, func(e storage.ConversationEvent) bool {
+			return e.Sequence == 1 || e.Event.Kind == "turn_started" || e.Event.Kind == "user_message"
+		})
+		if start < 0 {
+			continue
+		}
+		if err := m.Prepend(held[start:]); err != nil {
+			return err
+		}
+		held = nil
+	}
+	return m.Prepend(held)
+}
+
+// Snapshot copies the loaded transcript.
+func (m *Model) Snapshot() Snapshot {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.snapshot(m.items)
+}
+
+// Tail copies only the newest items that fit a budget of lines, and reports
+// whether loaded text remains above them.
+func (m *Model) Tail(lines int) (Snapshot, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	window := TailLines(m.items, lines)
+	return m.snapshot(window.Items), window.More
+}
+
+// Lines counts the lines of text in the loaded transcript.
+func (m *Model) Lines() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return Lines(m.items)
+}
+
+func (m *Model) snapshot(items []Item) Snapshot {
+	s := Snapshot{Sequence: m.sequence, Draft: m.draft, Items: make([]Item, len(items)), Permissions: make([]Permission, len(m.permissions))}
+	for i, item := range items {
 		s.Items[i] = item
 		s.Items[i].Details = append(json.RawMessage(nil), item.Details...)
 		s.Items[i].Expanded = item.Kind == "tool" && m.expanded[item.ToolCallID]
@@ -164,7 +295,7 @@ func (m *Model) TranscriptWindow(end, limit int) (Snapshot, int, int) {
 		s.Permissions[i].Options = append([]conversation.PermissionOption(nil), permission.Options...)
 		s.Permissions[i].Details = cloneRaw(permission.Details)
 	}
-	return s, start, count
+	return s
 }
 
 func (m *Model) Draft() string {
@@ -201,6 +332,7 @@ func (m *Model) SetDraft(text string) {
 func (m *Model) ClearPermissions() {
 	m.mu.Lock()
 	m.permissions = nil
+	m.permissionsCleared = m.sequence
 	m.mu.Unlock()
 }
 

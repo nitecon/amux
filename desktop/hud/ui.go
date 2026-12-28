@@ -30,6 +30,7 @@ type conversationClient interface {
 	Stream(context.Context, string, string, gatewayclient.Cursor, func(gatewayclient.Frame) error) error
 	Enqueue(context.Context, string, string, string, conversation.Command) error
 	UploadAttachment(context.Context, []byte) (string, error)
+	ConversationEventsBefore(context.Context, string, string, int64, int64, int) ([]storage.ConversationEvent, error)
 }
 
 type Config struct {
@@ -37,9 +38,11 @@ type Config struct {
 	Project        string
 	ConversationID string
 	TaskTitle      string
-	ReadOnly       bool
-	Model          *chat.Model
-	Dispatch       func(func())
+	// Empty replaces the text shown while the transcript has no content.
+	Empty    string
+	ReadOnly bool
+	Model    *chat.Model
+	Dispatch func(func())
 	// ToolApprovalsPath is the shared preferences file that stores
 	// "Always allow" rules. Empty hides the option.
 	ToolApprovalsPath     string
@@ -57,6 +60,7 @@ type UI struct {
 	model             *chat.Model
 	dispatch          func(func())
 	commandRetryDelay time.Duration
+	pageEvents        int
 
 	root                    *fyne.Container
 	transcript              *fyne.Container
@@ -74,8 +78,15 @@ type UI struct {
 	toolApprovalsPath       string
 	toolApprovalDirectory   string
 	approvalRuleDrafts      map[string]approvalRuleDraft
-	transcriptEnd           int
-	refreshPending          atomic.Bool
+	empty                   string
+	// lines is the line budget of the transcript window: one page while the
+	// view follows live output, more after "Read more".
+	lines int
+	// total is the line count of the loaded transcript at the last render.
+	total          int
+	loadingOlder   bool
+	rendered       map[string]renderedItem
+	refreshPending atomic.Bool
 
 	ctx           context.Context
 	cancel        context.CancelFunc
@@ -102,7 +113,7 @@ func New(config Config) (*UI, error) {
 	}
 	u := &UI{
 		client: config.Client, project: config.Project, conversationID: config.ConversationID,
-		model: config.Model, dispatch: dispatch, commandRetryDelay: 200 * time.Millisecond, transcriptEnd: -1, toolButtons: map[string]*widget.Button{}, permissionButtons: map[string]*widget.Button{}, permissionDetailButtons: map[string]*widget.Button{}, expandedPermissions: map[string]bool{},
+		model: config.Model, dispatch: dispatch, commandRetryDelay: 200 * time.Millisecond, pageEvents: conversationPageEvents, lines: chat.WindowLines, empty: config.Empty, rendered: map[string]renderedItem{}, toolButtons: map[string]*widget.Button{}, permissionButtons: map[string]*widget.Button{}, permissionDetailButtons: map[string]*widget.Button{}, expandedPermissions: map[string]bool{},
 		toolApprovalsPath: config.ToolApprovalsPath, toolApprovalDirectory: config.ToolApprovalDirectory, approvalRuleDrafts: map[string]approvalRuleDraft{},
 		heading: selectableLabel(config.TaskTitle), connection: widget.NewLabel("Ready to connect"),
 		transcript: container.NewVBox(), status: wrappedLabel(""),
@@ -124,7 +135,9 @@ func New(config Config) (*UI, error) {
 	u.sendButton = widget.NewButton("Send", u.Submit)
 	u.cancelButton = widget.NewButton("Stop", u.CancelPrompt)
 	u.sendButton.Importance = widget.HighImportance
-	u.transcript.Add(widget.NewLabel("Send a message to start the conversation."))
+	if u.empty == "" {
+		u.empty = "No messages yet. Start with a prompt below."
+	}
 	u.scroll = container.NewVScroll(u.transcript)
 	composerRow := container.NewBorder(nil, nil, nil, container.NewHBox(u.cancelButton, u.sendButton), u.composer)
 	footer := container.NewVBox(u.status)
@@ -236,13 +249,16 @@ func (u *UI) loadConversation(ctx context.Context) {
 func (u *UI) stream(ctx context.Context) {
 	delay := 200 * time.Millisecond
 	for ctx.Err() == nil {
+		u.setConnection("Connecting…")
+		err := u.openTail(ctx)
 		sequence := u.model.Sequence()
 		u.mu.Lock()
 		cursor := u.cursor
 		cursor.Events = sequence
 		u.mu.Unlock()
-		u.setConnection("Connecting…")
-		err := u.client.Stream(ctx, u.project, u.conversationID, cursor, u.consume)
+		if err == nil {
+			err = u.client.Stream(ctx, u.project, u.conversationID, cursor, u.consume)
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -273,6 +289,39 @@ func (u *UI) stream(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// conversationPageEvents is the gateway's largest page. Each streamed delta is
+// one event, so a page can hold only a few lines of text.
+const conversationPageEvents = 1000
+
+// openTail loads the newest lines of a transcript that has nothing loaded, so
+// the stream starts at the watermark instead of replaying the whole history.
+func (u *UI) openTail(ctx context.Context) error {
+	if u.model.Sequence() != 0 {
+		return nil
+	}
+	info, err := u.client.Conversation(ctx, u.project, u.conversationID)
+	if err != nil {
+		return err
+	}
+	u.mu.Lock()
+	u.cursor.Generation = info.Generation
+	u.mu.Unlock()
+	if err := u.loadOlder(ctx, info.Watermark, chat.WindowLines); err != nil {
+		return err
+	}
+	u.queueTranscriptRefresh()
+	return nil
+}
+
+func (u *UI) loadOlder(ctx context.Context, watermark int64, lines int) error {
+	u.mu.Lock()
+	generation := u.cursor.Generation
+	u.mu.Unlock()
+	return u.model.LoadOlder(ctx, watermark, lines, func(ctx context.Context, before int64) ([]storage.ConversationEvent, error) {
+		return u.client.ConversationEventsBefore(ctx, u.project, u.conversationID, generation, before, u.pageEvents)
+	})
 }
 
 func (u *UI) consume(frame gatewayclient.Frame) error {
@@ -336,6 +385,7 @@ func (u *UI) resetTranscript(generation int64) {
 	u.mu.Unlock()
 	u.dispatch(func() {
 		clear(u.expandedPermissions)
+		u.lines, u.total = chat.WindowLines, 0
 		u.refresh()
 		u.updateButtons()
 	})
@@ -501,56 +551,117 @@ func (u *UI) queueTranscriptRefresh() {
 	})
 }
 
-const conversationPageSize = 40
-
-func (u *UI) refresh() {
-	u.refreshTranscript(true)
+// renderedItem keeps an item's widgets so a refresh rebuilds only the items
+// that changed, which while streaming is the last one.
+type renderedItem struct {
+	key    itemKey
+	object fyne.CanvasObject
+	tool   *widget.Button
 }
 
-func (u *UI) refreshTranscript(follow bool) {
-	snapshot, start, total := u.model.TranscriptWindow(u.transcriptEnd, conversationPageSize)
+type itemKey struct {
+	role, text, title, command, status, author string
+	expanded                                   bool
+	details                                    int
+}
+
+func (u *UI) refresh() {
+	u.refreshTranscript()
+}
+
+func (u *UI) refreshTranscript() {
+	if total := u.model.Lines(); !u.loadingOlder {
+		if u.lines > chat.WindowLines && total > u.total {
+			// New output must not push the lines the user is reading out of an
+			// expanded window.
+			u.lines += total - u.total
+		}
+		u.total = total
+	}
+	// Follow new output unless the user expanded the window or scrolled up. A
+	// view that has not been laid out yet has no scroll position to keep.
+	viewport := u.scroll.Size().Height
+	follow := u.lines == chat.WindowLines && (viewport == 0 || u.scroll.Offset.Y >= u.scroll.Content.MinSize().Height-viewport-1)
+	snapshot, more := u.model.Tail(u.lines)
 	u.toolButtons = map[string]*widget.Button{}
 	u.permissionButtons = map[string]*widget.Button{}
 	u.permissionDetailButtons = map[string]*widget.Button{}
-	objects := make([]fyne.CanvasObject, 0, len(snapshot.Items)+len(snapshot.Permissions)+1)
-	if start > 0 {
-		objects = append(objects, widget.NewButton("Older messages", func() {
-			u.transcriptEnd = start
-			u.refreshTranscript(false)
-			u.scroll.ScrollToTop()
-		}))
+	rendered := make(map[string]renderedItem, len(snapshot.Items))
+	objects := make([]fyne.CanvasObject, 0, len(snapshot.Items)+len(snapshot.Permissions)+2)
+	if more || u.model.First() > 1 {
+		objects = append(objects, widget.NewButton("Read more", u.readMore))
 	}
 	for _, item := range snapshot.Items {
-		if rendered := u.renderItem(item); rendered != nil {
-			objects = append(objects, rendered)
+		id := item.Kind + "\x00" + item.ID
+		key := itemKey{role: item.Role, text: item.Text, title: item.Title, command: item.Command, status: item.Status, expanded: item.Expanded, details: len(item.Details)}
+		if item.Author != nil {
+			key.author = item.Author.DisplayName
+		}
+		entry, cached := u.rendered[id]
+		if _, repeated := rendered[id]; !cached || repeated || entry.key != key {
+			entry = renderedItem{key: key, object: u.renderItem(item)}
+			if item.Kind == "tool" {
+				entry.tool = u.toolButtons[item.ToolCallID]
+			}
+		}
+		if _, repeated := rendered[id]; !repeated {
+			rendered[id] = entry
+		}
+		if entry.tool != nil {
+			u.toolButtons[item.ToolCallID] = entry.tool
+		}
+		if entry.object != nil {
+			objects = append(objects, entry.object)
 		}
 	}
-	if end := start + len(snapshot.Items); end < total {
-		objects = append(objects, widget.NewButton("Newer messages", func() {
-			u.transcriptEnd = end + conversationPageSize
-			if u.transcriptEnd >= u.modelItemCount() {
-				u.transcriptEnd = -1
-			}
-			u.refreshTranscript(true)
+	u.rendered = rendered
+	if u.lines > chat.WindowLines {
+		objects = append(objects, widget.NewButton("Jump to latest", func() {
+			u.lines = chat.WindowLines
+			u.refreshTranscript()
+			u.scroll.ScrollToBottom()
 		}))
 	}
 	for _, permission := range snapshot.Permissions {
 		objects = append(objects, u.renderPermission(permission))
 	}
 	if len(objects) == 0 {
-		objects = append(objects, widget.NewLabel("No messages yet. Start with a prompt below."))
+		objects = append(objects, widget.NewLabel(u.empty))
 	}
 	u.transcript.Objects = objects
 	u.transcript.Refresh()
 	u.scroll.Refresh()
-	if follow && u.transcriptEnd < 0 {
+	if follow {
 		u.scroll.ScrollToBottom()
 	}
 }
 
-func (u *UI) modelItemCount() int {
-	_, _, total := u.model.TranscriptWindow(0, 0)
-	return total
+// readMore reveals one more page of lines above the window, fetching older
+// events when the loaded transcript does not cover them.
+func (u *UI) readMore() {
+	if u.loadingOlder {
+		return
+	}
+	u.lines += chat.WindowLines
+	if u.total >= u.lines || u.model.First() <= 1 {
+		u.refreshTranscript()
+		u.scroll.ScrollToTop()
+		return
+	}
+	u.loadingOlder = true
+	lines := u.lines
+	u.launch(func(ctx context.Context) {
+		err := u.loadOlder(ctx, 0, lines)
+		u.dispatch(func() {
+			u.loadingOlder = false
+			if err != nil && ctx.Err() == nil {
+				u.status.SetText("Older output unavailable: " + err.Error())
+			}
+			u.total = u.model.Lines()
+			u.refreshTranscript()
+			u.scroll.ScrollToTop()
+		})
+	})
 }
 
 func (u *UI) renderItem(item chat.Item) fyne.CanvasObject {
@@ -573,7 +684,7 @@ func (u *UI) renderItem(item chat.Item) fyne.CanvasObject {
 		}
 		button := widget.NewButton(caption, func() {
 			_ = u.model.SetExpanded(item.ToolCallID, !item.Expanded)
-			u.dispatch(func() { u.refreshTranscript(false) })
+			u.dispatch(u.refreshTranscript)
 		})
 		button.Importance = widget.LowImportance
 		u.toolButtons[item.ToolCallID] = button

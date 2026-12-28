@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -35,17 +36,54 @@ func (t externalChatTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVar
 	}
 }
 
-func (b *Browser) refreshConversationAgentTabs() {
-	b.conversationAgents.RemoveAll()
-	for _, tab := range b.conversationAgentTabs {
-		label := tab.name
-		if tab.external {
-			label += " · External"
-			if tab.agent.Hostname != nil {
-				label += " · " + *tab.agent.Hostname
+// chatProviderOrder is the fixed order of this machine's chat tabs.
+var chatProviderOrder = []string{"codex", "claude", "antigravity"}
+
+// orderConversationAgentTabs keeps one tab per provider for this machine, in
+// the fixed provider order, followed by the chats opened on other machines.
+func orderConversationAgentTabs(tabs []conversationAgentTab) []conversationAgentTab {
+	ordered := make([]conversationAgentTab, 0, len(tabs))
+	order := append([]string(nil), chatProviderOrder...)
+	for _, tab := range tabs {
+		if !tab.external && !slices.Contains(order, tab.agent.Origin.Provider) {
+			order = append(order, tab.agent.Origin.Provider)
+		}
+	}
+	for _, provider := range order {
+		for _, tab := range tabs {
+			if !tab.external && tab.agent.Origin.Provider == provider {
+				ordered = append(ordered, tab)
+				break
 			}
 		}
-		button := widget.NewButton(label, func() { b.openFleetAgentConversation(tab.agent) })
+	}
+	for _, tab := range tabs {
+		if tab.external {
+			ordered = append(ordered, tab)
+		}
+	}
+	return ordered
+}
+
+// conversationAgentLabel names a local chat by its provider and a chat on
+// another machine as "hostname / provider".
+func conversationAgentLabel(tab conversationAgentTab) string {
+	provider := providerConversationLabel(tab.agent.Origin.Provider)
+	if !tab.external {
+		return provider
+	}
+	host := "unknown machine"
+	if tab.agent.Hostname != nil && strings.TrimSpace(*tab.agent.Hostname) != "" {
+		host = strings.TrimSpace(*tab.agent.Hostname)
+	}
+	return host + " / " + provider
+}
+
+func (b *Browser) refreshConversationAgentTabs() {
+	b.conversationAgents.RemoveAll()
+	b.conversationAgentTabs = orderConversationAgentTabs(b.conversationAgentTabs)
+	for _, tab := range b.conversationAgentTabs {
+		button := widget.NewButton(conversationAgentLabel(tab), func() { b.openFleetAgentConversation(tab.agent) })
 		if *tab.agent.AgentID == b.selection.ProjectConversation {
 			button.Importance = widget.HighImportance
 		}
@@ -139,11 +177,10 @@ func (b *Browser) loadConversationAgents(project string, generation uint64) {
 				if local {
 					b.conversationAgentTabs = append(b.conversationAgentTabs, tab)
 				} else {
-					location := "unknown machine"
-					if agent.Hostname != nil {
-						location = *agent.Hostname
+					option := conversationAgentLabel(tab)
+					if _, taken := b.externalConversationAgents[option]; taken {
+						option += " · " + shortID(*agent.AgentID)
 					}
-					option := name + " · External · " + location + " · " + agent.Origin.OS + " · " + shortID(*agent.AgentID)
 					options = append(options, option)
 					b.externalConversationAgents[option] = tab
 					if *agent.AgentID == b.selection.ProjectConversation {
@@ -179,7 +216,10 @@ func (b *Browser) loadConversationAgents(project string, generation uint64) {
 			}
 			b.externalAgentSelect.Refresh()
 			b.refreshConversationAgentTabs()
-			if b.selection.ProjectConversation == "" {
+			// A refresh that lands while the user's own choice is still opening
+			// must not replace it with the first local agent.
+			opening := b.conversationOpening != 0 && b.conversationOpening == b.conversationSelection
+			if b.selection.ProjectConversation == "" && !opening {
 				for _, tab := range b.conversationAgentTabs {
 					if !tab.external {
 						b.openFleetAgentConversation(tab.agent)
@@ -198,10 +238,14 @@ func (b *Browser) openFleetAgentConversation(agent storage.AgentPresence) {
 	}
 	b.conversationSelection++
 	selection := b.conversationSelection
+	b.conversationOpening = selection
 	b.newConversationStatus.SetText("Opening chat…")
 	b.launch(func(ctx context.Context) {
 		chat, err := b.client.OpenFleetConversation(ctx, project, *agent.AgentID)
 		b.dispatch(func() {
+			if b.conversationOpening == selection {
+				b.conversationOpening = 0
+			}
 			if b.closing || b.selectedProject != project || b.mainView != "Chat" || b.conversationSelection != selection {
 				return
 			}

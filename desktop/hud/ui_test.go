@@ -45,6 +45,10 @@ type fakeGateway struct {
 	commands      []receivedCommand
 	firstPromptID string
 	firstPrompt   bool
+	// events is the stored transcript; pages and streamAfter record how a view read it.
+	events      []storage.ConversationEvent
+	pages       []string
+	streamAfter []string
 }
 
 type uiCallbacks struct{ pending chan func() }
@@ -104,7 +108,18 @@ func (g *fakeGateway) handle(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch {
 	case path == "/v1/projects/"+testProject+"/conversations/"+testConv:
-		_ = json.NewEncoder(w).Encode(storage.Conversation{ID: testConv, ProjectIdent: testProject, TaskID: testTask})
+		_ = json.NewEncoder(w).Encode(storage.Conversation{ID: testConv, ProjectIdent: testProject, TaskID: testTask, Watermark: int64(len(g.events))})
+	case path == "/v1/projects/"+testProject+"/conversations/"+testConv+"/events":
+		before, _ := strconv.Atoi(r.URL.Query().Get("before"))
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if before < 1 || before > len(g.events)+1 || limit < 1 {
+			http.Error(w, "transcripts are read from the tail", http.StatusBadRequest)
+			return
+		}
+		g.mu.Lock()
+		g.pages = append(g.pages, r.URL.RawQuery)
+		g.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(g.events[max(0, before-1-limit) : before-1])
 	case path == "/v1/projects/"+testProject+"/tasks/"+testTask:
 		_ = json.NewEncoder(w).Encode(storage.Task{ID: testTask, ProjectIdent: testProject, Title: "Desktop chat task"})
 	case path == "/v1/projects/"+testProject+"/conversations/"+testConv+"/stream":
@@ -133,6 +148,9 @@ func (g *fakeGateway) handle(w http.ResponseWriter, r *http.Request) {
 
 func (g *fakeGateway) stream(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	g.mu.Lock()
+	g.streamAfter = append(g.streamAfter, r.URL.Query().Get("after"))
+	g.mu.Unlock()
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -394,10 +412,19 @@ func waitForUI(t *testing.T, callbacks *uiCallbacks, timeout time.Duration, cond
 	}
 }
 
-func TestTranscriptReplayCoalescesUpdatesAndKeepsHistoryPageable(t *testing.T) {
+func TestTranscriptOpensAtTailAndReadsMore(t *testing.T) {
 	app := fynetest.NewApp()
 	defer app.Quit()
 	gateway := newFakeGateway(t)
+	line := func(i int) storage.ConversationEvent {
+		return storage.ConversationEvent{
+			ID: strconv.Itoa(i), ConversationID: testConv, Sequence: int64(i),
+			Event: conversation.Event{Kind: "user_message", SessionID: testSession, Text: "line " + strconv.Itoa(i)},
+		}
+	}
+	for i := 1; i <= 120; i++ {
+		gateway.events = append(gateway.events, line(i))
+	}
 	client, err := gatewayclient.New(gateway.server.URL, "fixture-token", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -407,29 +434,170 @@ func TestTranscriptReplayCoalescesUpdatesAndKeepsHistoryPageable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 1; i <= conversationPageSize*3; i++ {
+	view.pageEvents = 30
+	view.Start(t.Context())
+	defer func() {
+		view.Close()
+		view.Wait()
+		queue.pump()
+	}()
+	// shown lists the rendered message bodies and the navigation buttons around them.
+	shown := func() (lines, buttons []string) {
+		for _, object := range view.transcript.Objects {
+			switch node := object.(type) {
+			case *widget.Button:
+				buttons = append(buttons, node.Text)
+			case *fyne.Container:
+				lines = append(lines, node.Objects[1].(*widget.Label).Text)
+			}
+		}
+		return lines, buttons
+	}
+	steps := []struct {
+		name        string
+		act         func()
+		wantFirst   string
+		wantLines   int
+		wantButtons []string
+		wantLoaded  int64
+	}{
+		{name: "opens on the last fifty lines", act: func() {}, wantFirst: "line 71", wantLines: 50, wantButtons: []string{"Read more"}, wantLoaded: 61},
+		{name: "read more reveals loaded lines then fetches", act: func() { view.readMore() }, wantFirst: "line 21", wantLines: 100, wantButtons: []string{"Read more", "Jump to latest"}, wantLoaded: 1},
+		{name: "read more reaches the start", act: func() { view.readMore() }, wantFirst: "line 1", wantLines: 120, wantButtons: []string{"Jump to latest"}, wantLoaded: 1},
+		{name: "live output does not move an expanded window", act: func() {
+			for i := 121; i <= 123; i++ {
+				event := line(i)
+				if err := view.consume(gatewayclient.Frame{Type: "event", Event: &event}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := len(queue.pending); got != 1 {
+				t.Fatalf("streamed events scheduled %d UI refreshes, want one", got)
+			}
+		}, wantFirst: "line 1", wantLines: 123, wantButtons: []string{"Jump to latest"}, wantLoaded: 1},
+		{name: "jump to latest restores the window", act: func() {
+			view.transcript.Objects[len(view.transcript.Objects)-1].(*widget.Button).OnTapped()
+		}, wantFirst: "line 74", wantLines: 50, wantButtons: []string{"Read more"}, wantLoaded: 1},
+	}
+	for _, step := range steps {
+		step.act()
+		ready := queue.wait(5*time.Second, func() bool {
+			lines, _ := shown()
+			return len(lines) == step.wantLines && lines[0] == step.wantFirst
+		})
+		lines, buttons := shown()
+		if !ready {
+			t.Fatalf("%s: transcript\n Recv: %#v\n Want %d lines from %#v", step.name, lines, step.wantLines, step.wantFirst)
+		}
+		if strings.Join(buttons, ",") != strings.Join(step.wantButtons, ",") {
+			t.Fatalf("%s: buttons\n Recv: %#v\n Want %#v", step.name, buttons, step.wantButtons)
+		}
+		if got := view.model.First(); got != step.wantLoaded {
+			t.Fatalf("%s: earliest loaded sequence\n Recv: %#v\n Want %#v", step.name, got, step.wantLoaded)
+		}
+	}
+	gateway.mu.Lock()
+	pages, streamAfter := strings.Join(gateway.pages, " "), strings.Join(gateway.streamAfter, " ")
+	gateway.mu.Unlock()
+	if want := "before=121&limit=30 before=91&limit=30 before=61&limit=30 before=31&limit=30"; pages != want {
+		t.Fatalf("event pages\n Recv: %#v\n Want %#v", pages, want)
+	}
+	if streamAfter != "120" {
+		t.Fatalf("live stream cursor\n Recv: %#v\n Want %#v", streamAfter, "120")
+	}
+}
+
+func TestTranscriptRefreshRebuildsOnlyChangedItems(t *testing.T) {
+	app := fynetest.NewApp()
+	defer app.Quit()
+	client, err := gatewayclient.New("http://127.0.0.1:1", "fixture-token", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := New(Config{Client: client, Project: testProject, ConversationID: testConv, Model: newFixtureModel(t), Dispatch: func(f func()) { f() }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := append([]fyne.CanvasObject(nil), view.transcript.Objects...)
+	toolButton := view.toolButtons["tool-1"]
+	delta := storage.ConversationEvent{ID: "delta", ConversationID: testConv, Sequence: 7, Event: conversation.Event{Kind: "text_delta", SessionID: testSession, MessageID: "assistant-1", Text: " Streaming more."}}
+	if err := view.consume(gatewayclient.Frame{Type: "event", Event: &delta}); err != nil {
+		t.Fatal(err)
+	}
+	after := view.transcript.Objects
+	if len(after) != len(before) {
+		t.Fatalf("rendered objects\n Recv: %#v\n Want %#v", len(after), len(before))
+	}
+	// Items: user message, tool call, assistant message, then the permission card.
+	tests := []struct {
+		name   string
+		index  int
+		reused bool
+	}{
+		{name: "untouched user message", index: 0, reused: true},
+		{name: "untouched tool call", index: 1, reused: true},
+		{name: "streamed assistant message", index: 2, reused: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := after[tt.index] == before[tt.index]; got != tt.reused {
+				t.Errorf("object %d reused\n Recv: %#v\n Want %#v", tt.index, got, tt.reused)
+			}
+		})
+	}
+	if view.toolButtons["tool-1"] != toolButton {
+		t.Fatal("a reused tool row lost its details button")
+	}
+	if body := after[2].(*fyne.Container).Objects[1].(*widget.Label).Text; body != "I will inspect the repository. Streaming more." {
+		t.Fatalf("streamed text\n Recv: %#v\n Want %#v", body, "I will inspect the repository. Streaming more.")
+	}
+}
+
+func TestTranscriptFollowsLiveOutputUntilScrolledUp(t *testing.T) {
+	app := fynetest.NewApp()
+	defer app.Quit()
+	client, err := gatewayclient.New("http://127.0.0.1:1", "fixture-token", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := New(Config{Client: client, Project: testProject, ConversationID: testConv, Dispatch: func(f func()) { f() }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := fynetest.NewWindow(view.Content())
+	defer window.Close()
+	window.Resize(fyne.NewSize(600, 400))
+	sequence := int64(0)
+	emit := func() {
+		sequence++
 		event := storage.ConversationEvent{
-			ID: strconv.Itoa(i), ConversationID: testConv, Sequence: int64(i),
-			Event: conversation.Event{Kind: "user_message", SessionID: testSession, Text: strconv.Itoa(i)},
+			ID: strconv.FormatInt(sequence, 10), ConversationID: testConv, Sequence: sequence,
+			Event: conversation.Event{Kind: "user_message", SessionID: testSession, Text: "line"},
 		}
 		if err := view.consume(gatewayclient.Frame{Type: "event", Event: &event}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := len(queue.pending); got != 1 {
-		t.Fatalf("replay scheduled %d UI refreshes, want one", got)
+	bottom := func() float32 { return view.scroll.Content.MinSize().Height - view.scroll.Size().Height }
+	for range 30 {
+		emit()
 	}
-	queue.pump()
-	if got := len(view.transcript.Objects); got != conversationPageSize+1 {
-		t.Fatalf("rendered %d transcript objects, want one page and navigation", got)
+	tests := []struct {
+		name string
+		act  func()
+		want func() float32
+	}{
+		{name: "new output keeps the newest lines in view", act: emit, want: bottom},
+		{name: "scrolling up stops following", act: func() { view.scroll.ScrollToTop(); emit() }, want: func() float32 { return 0 }},
+		{name: "returning to the bottom follows again", act: func() { view.scroll.ScrollToBottom(); emit() }, want: bottom},
 	}
-	view.transcript.Objects[0].(*widget.Button).OnTapped()
-	if view.transcriptEnd != 2*conversationPageSize {
-		t.Fatal("older message page was not selected")
-	}
-	view.transcript.Objects[len(view.transcript.Objects)-1].(*widget.Button).OnTapped()
-	if view.transcriptEnd != -1 || len(view.Snapshot().Items) != 3*conversationPageSize {
-		t.Fatal("returning to the latest page lost history")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.act()
+			if got, want := view.scroll.Offset.Y, tt.want(); got != want {
+				t.Errorf("scroll offset\n Recv: %#v\n Want %#v", got, want)
+			}
+		})
 	}
 }
 
