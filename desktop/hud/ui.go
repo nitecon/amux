@@ -72,15 +72,16 @@ type UI struct {
 	connection *widget.Label
 	heading    *widget.Label
 	composer   *conversationComposer
-	// header holds the identity, the connection state and the tools toggle. It
+	// header holds the identity, the connection state and the expand toggle. It
 	// is laid out again whenever one of them changes size.
 	header                  *fyne.Container
 	identity                *fyne.Container
-	toolsToggle             *widget.Button
+	expandToggle            *widget.Button
 	sendButton              *widget.Button
 	cancelButton            *widget.Button
 	status                  *widget.Label
 	toolButtons             map[string]*widget.Button
+	systemButtons           map[string]*widget.Button
 	permissionButtons       map[string]*widget.Button
 	permissionDetailButtons map[string]*widget.Button
 	expandedPermissions     map[string]bool
@@ -122,7 +123,7 @@ func New(config Config) (*UI, error) {
 	}
 	u := &UI{
 		client: config.Client, project: config.Project, conversationID: config.ConversationID,
-		model: config.Model, dispatch: dispatch, commandRetryDelay: 200 * time.Millisecond, pageEvents: conversationPageEvents, lines: chat.WindowLines, empty: config.Empty, rendered: map[string]renderedItem{}, toolButtons: map[string]*widget.Button{}, permissionButtons: map[string]*widget.Button{}, permissionDetailButtons: map[string]*widget.Button{}, expandedPermissions: map[string]bool{},
+		model: config.Model, dispatch: dispatch, commandRetryDelay: 200 * time.Millisecond, pageEvents: conversationPageEvents, lines: chat.WindowLines, empty: config.Empty, rendered: map[string]renderedItem{}, toolButtons: map[string]*widget.Button{}, systemButtons: map[string]*widget.Button{}, permissionButtons: map[string]*widget.Button{}, permissionDetailButtons: map[string]*widget.Button{}, expandedPermissions: map[string]bool{},
 		toolApprovalsPath: config.ToolApprovalsPath, toolApprovalDirectory: config.ToolApprovalDirectory, approvalRuleDrafts: map[string]approvalRuleDraft{},
 		heading: selectableLabel(config.TaskTitle), connection: widget.NewLabel("Ready to connect"),
 		transcript: container.New(layout.NewCustomPaddedVBoxLayout(10)), status: wrappedLabel(""),
@@ -151,10 +152,10 @@ func New(config Config) (*UI, error) {
 	u.scroll = container.NewVScroll(container.New(layout.NewCustomPaddedLayout(12, 12, 16, 16), u.transcript))
 	u.connection.Importance = widget.LowImportance
 	u.identity = container.NewStack(u.heading)
-	u.toolsToggle = widget.NewButton("Expand all tools", u.toggleAllTools)
-	u.toolsToggle.Hide()
+	u.expandToggle = widget.NewButton("Expand all", u.toggleAllBlocks)
+	u.expandToggle.Hide()
 	u.header = container.NewStack(canvas.NewRectangle(chatPanel), container.New(layout.NewCustomPaddedLayout(2, 2, 12, 8),
-		container.NewBorder(nil, nil, nil, container.NewHBox(u.connection, container.NewCenter(u.toolsToggle)), u.identity)))
+		container.NewBorder(nil, nil, nil, container.NewHBox(u.connection, container.NewCenter(u.expandToggle)), u.identity)))
 	footer := container.NewVBox(u.status)
 	if !config.ReadOnly {
 		footer.Add(u.composerBox())
@@ -196,10 +197,10 @@ func (u *UI) setIdentity(identity fyne.CanvasObject) {
 	u.header.Refresh()
 }
 
-// toggleAllTools expands every loaded tool call, or collapses them when all
-// are already expanded.
-func (u *UI) toggleAllTools() {
-	total, expanded := u.model.Tools()
+// toggleAllBlocks expands every loaded tool call and system block, or
+// collapses them when all are already expanded.
+func (u *UI) toggleAllBlocks() {
+	total, expanded := u.model.Blocks()
 	u.model.ExpandAll(expanded < total)
 	u.refreshTranscript()
 }
@@ -623,13 +624,17 @@ func (u *UI) queueTranscriptRefresh() {
 type renderedItem struct {
 	key    itemKey
 	object fyne.CanvasObject
-	tool   *widget.Button
+	button *widget.Button
 }
 
 type itemKey struct {
 	role, text, title, command, status, author string
 	expanded, amux                             bool
 	details, input                             int
+	// steps, notes, failed and current describe a system block. current marks a
+	// failure that is still the newest item.
+	steps, notes    string
+	failed, current bool
 }
 
 func (u *UI) refresh() {
@@ -651,6 +656,7 @@ func (u *UI) refreshTranscript() {
 	follow := u.lines == chat.WindowLines && (viewport == 0 || u.scroll.Offset.Y >= u.scroll.Content.MinSize().Height-viewport-1)
 	snapshot, more := u.model.Tail(u.lines)
 	u.toolButtons = map[string]*widget.Button{}
+	u.systemButtons = map[string]*widget.Button{}
 	u.permissionButtons = map[string]*widget.Button{}
 	u.permissionDetailButtons = map[string]*widget.Button{}
 	rendered := make(map[string]renderedItem, len(snapshot.Items))
@@ -658,24 +664,32 @@ func (u *UI) refreshTranscript() {
 	if more || u.model.First() > 1 {
 		objects = append(objects, widget.NewButton("Read more", u.readMore))
 	}
-	for _, item := range snapshot.Items {
+	for i, item := range snapshot.Items {
 		id := item.Kind + "\x00" + item.ID
-		key := itemKey{role: item.Role, text: item.Text, title: item.Title, command: item.Command, status: item.Status, expanded: item.Expanded, amux: item.Amux, details: len(item.Details), input: len(item.Input)}
+		key := itemKey{role: item.Role, text: item.Text, title: item.Title, command: item.Command, status: item.Status, expanded: item.Expanded, amux: item.Amux, details: len(item.Details), input: len(item.Input),
+			steps: strings.Join(item.Steps, "\n"), notes: strings.Join(item.Notes, "\n"), failed: item.Failed, current: item.Failed && i == len(snapshot.Items)-1}
 		if item.Author != nil {
 			key.author = item.Author.DisplayName
 		}
 		entry, cached := u.rendered[id]
 		if _, repeated := rendered[id]; !cached || repeated || entry.key != key {
-			entry = renderedItem{key: key, object: u.renderItem(item)}
-			if item.Kind == "tool" {
-				entry.tool = u.toolButtons[item.ToolCallID]
+			entry = renderedItem{key: key, object: u.renderItem(item, key.current)}
+			switch item.Kind {
+			case "tool":
+				entry.button = u.toolButtons[item.ToolCallID]
+			case "system":
+				entry.button = u.systemButtons[item.ID]
 			}
 		}
 		if _, repeated := rendered[id]; !repeated {
 			rendered[id] = entry
 		}
-		if entry.tool != nil {
-			u.toolButtons[item.ToolCallID] = entry.tool
+		switch {
+		case entry.button == nil:
+		case item.Kind == "tool":
+			u.toolButtons[item.ToolCallID] = entry.button
+		case item.Kind == "system":
+			u.systemButtons[item.ID] = entry.button
 		}
 		if entry.object != nil {
 			objects = append(objects, entry.object)
@@ -695,14 +709,14 @@ func (u *UI) refreshTranscript() {
 	if len(objects) == 0 {
 		objects = append(objects, widget.NewLabel(u.empty))
 	}
-	total, expanded := u.model.Tools()
-	caption := "Expand all tools"
+	total, expanded := u.model.Blocks()
+	caption := "Expand all"
 	if total > 0 && expanded == total {
-		caption = "Collapse all tools"
+		caption = "Collapse all"
 	}
-	if u.toolsToggle.Text != caption || u.toolsToggle.Visible() != (total > 0) {
-		u.toolsToggle.Text = caption
-		u.toolsToggle.Hidden = total == 0
+	if u.expandToggle.Text != caption || u.expandToggle.Visible() != (total > 0) {
+		u.expandToggle.Text = caption
+		u.expandToggle.Hidden = total == 0
 		u.header.Refresh()
 	}
 	u.transcript.Objects = objects
@@ -741,29 +755,14 @@ func (u *UI) readMore() {
 	})
 }
 
-func (u *UI) renderItem(item chat.Item) fyne.CanvasObject {
+// renderItem draws one transcript item. current marks a failure that is still
+// the newest item, which stands out while it stays collapsed.
+func (u *UI) renderItem(item chat.Item, current bool) fyne.CanvasObject {
 	switch item.Kind {
 	case "tool":
 		return u.renderTool(item)
-	case "state":
-		if item.Text == "" && item.Title == "" &&
-			!strings.Contains(strings.ToLower(item.Status), "error") &&
-			!strings.Contains(strings.ToLower(item.Status), "failed") {
-			return nil
-		}
-		text := item.Text
-		if text == "" {
-			text = item.Title
-		}
-		if text == "" {
-			text = item.Status
-		}
-		if strings.TrimSpace(text) == "" {
-			return nil
-		}
-		state := wrappedLabel("•  " + text)
-		state.Importance = widget.LowImportance
-		return state
+	case "system":
+		return u.renderSystem(item, current)
 	default:
 		if strings.TrimSpace(item.Text) == "" {
 			return nil
@@ -855,42 +854,67 @@ func codeBlock(title, text string) fyne.CanvasObject {
 		container.NewStack(chatSurface(chatInset, chatBorder, 4), code))
 }
 
-// renderTool draws a tool call as a block that is collapsed to one line until
-// opened: emerald for the amux MCP server's tools, orange for every other tool.
-func (u *UI) renderTool(item chat.Item) fyne.CanvasObject {
-	accent, accentText, badge, iconColor := chatOrange, chatOrangeText, "EXT", theme.ColorNameWarning
-	if item.Amux {
-		accent, accentText, badge, iconColor = chatEmerald, chatEmeraldText, "MCP", theme.ColorNameSuccess
+// blockStyle is the accent of a collapsible block: its colours, its badge and
+// the theme colour of its chevron.
+type blockStyle struct {
+	accent, text color.NRGBA
+	badge        string
+	icon         fyne.ThemeColorName
+}
+
+var (
+	amuxToolStyle     = blockStyle{chatEmerald, chatEmeraldText, "MCP", theme.ColorNameSuccess}
+	externalToolStyle = blockStyle{chatOrange, chatOrangeText, "EXT", theme.ColorNameWarning}
+	systemStyle       = blockStyle{chatSlate, chatSlateText, "SYS", theme.ColorNamePlaceHolder}
+	errorStyle        = blockStyle{chatRose, chatRoseText, "ERR", theme.ColorNameError}
+)
+
+// renderBlock draws a block that is collapsed to one line until opened: a
+// badge, an optional name, a one-line summary and a status. A prominent block
+// has a heavier border and a stronger fill. The drawer is the expanded body.
+func renderBlock(style blockStyle, name, summary, status string, expanded, prominent bool, toggle func(), drawer fyne.CanvasObject) (fyne.CanvasObject, *widget.Button) {
+	caption, chevron, fill, stroke := "Inspect", theme.NavigateNextIcon(), tint(style.accent, 17), tint(style.accent, 74)
+	if expanded {
+		caption, chevron, fill, stroke = "Hide", theme.MenuDropDownIcon(), tint(style.accent, 22), tint(style.accent, 130)
 	}
-	toggle := func() {
-		_ = u.model.SetExpanded(item.ToolCallID, !item.Expanded)
-		u.dispatch(u.refreshTranscript)
-	}
-	caption, chevron, fill, stroke := "Inspect", theme.NavigateNextIcon(), tint(accent, 17), tint(accent, 74)
-	if item.Expanded {
-		caption, chevron, fill, stroke = "Hide", theme.MenuDropDownIcon(), tint(accent, 22), tint(accent, 130)
+	surface := chatSurface(fill, stroke, 6)
+	if prominent {
+		surface.FillColor, surface.StrokeColor, surface.StrokeWidth = tint(style.accent, 40), tint(style.accent, 220), 2
 	}
 	button := widget.NewButton(caption, toggle)
 	button.Importance = widget.LowImportance
-	u.toolButtons[item.ToolCallID] = button
-	name, summary := toolSummary(item)
 	preview := widget.NewLabel(summary)
 	preview.Truncation = fyne.TextTruncateEllipsis
 	preview.TextStyle = fyne.TextStyle{Monospace: true}
 	lead := container.New(layout.NewCustomPaddedHBoxLayout(8),
-		container.NewCenter(chatIcon(theme.NewColoredResource(chevron, iconColor), 14)),
-		container.NewCenter(chatChip(nil, badge, accentText, tint(accent, 38), tint(accent, 90))),
-		container.NewCenter(chatText(shorten(name, 48), 12, accentText, fyne.TextStyle{Monospace: true})))
+		container.NewCenter(chatIcon(theme.NewColoredResource(chevron, style.icon), 14)),
+		container.NewCenter(chatChip(nil, style.badge, style.text, tint(style.accent, 38), tint(style.accent, 90))))
+	if name != "" {
+		lead.Add(container.NewCenter(chatText(shorten(name, 48), 12, style.text, fyne.TextStyle{Monospace: true})))
+	}
 	trail := container.New(layout.NewCustomPaddedHBoxLayout(4))
-	if item.Status != "" {
-		trail.Add(container.NewCenter(chatText(item.Status, 11, accentText, fyne.TextStyle{Monospace: true})))
+	if status != "" {
+		trail.Add(container.NewCenter(chatText(status, 11, style.text, fyne.TextStyle{Monospace: true})))
 	}
 	trail.Add(button)
 	row := newTapSurface(canvas.NewRectangle(color.Transparent),
 		container.New(layout.NewCustomPaddedLayout(0, 0, 8, 4), container.NewBorder(nil, nil, lead, trail, preview)), toggle)
 	block := container.New(layout.NewCustomPaddedVBoxLayout(0), row)
+	if expanded {
+		block.Add(container.New(layout.NewCustomPaddedLayout(2, 10, 12, 12), drawer))
+	}
+	return container.NewStack(surface, block), button
+}
+
+// renderTool draws a tool call as a block: emerald for the amux MCP server's
+// tools, orange for every other tool.
+func (u *UI) renderTool(item chat.Item) fyne.CanvasObject {
+	style := externalToolStyle
+	if item.Amux {
+		style = amuxToolStyle
+	}
+	drawer := container.New(layout.NewCustomPaddedVBoxLayout(8))
 	if item.Expanded {
-		drawer := container.New(layout.NewCustomPaddedVBoxLayout(8))
 		if input := item.Command; input != "" {
 			drawer.Add(codeBlock("COMMAND", input))
 		} else if len(item.Input) > 0 {
@@ -902,9 +926,42 @@ func (u *UI) renderTool(item chat.Item) fyne.CanvasObject {
 		detail := wrappedLabel(prettyJSON(item.Details))
 		detail.TextStyle = fyne.TextStyle{Monospace: true}
 		drawer.Add(widget.NewAccordion(widget.NewAccordionItem("Provider details", detail)))
-		block.Add(container.New(layout.NewCustomPaddedLayout(2, 10, 12, 12), drawer))
 	}
-	return container.NewStack(chatSurface(fill, stroke, 6), block)
+	name, summary := toolSummary(item)
+	block, button := renderBlock(style, name, summary, item.Status, item.Expanded, false, func() {
+		_ = u.model.SetExpanded(item.ToolCallID, !item.Expanded)
+		u.dispatch(u.refreshTranscript)
+	}, drawer)
+	u.toolButtons[item.ToolCallID] = button
+	return block
+}
+
+// renderSystem draws grouped lifecycle events as a block: slate for normal
+// steps, rose for a failure. Its drawer lists the steps of the latest attempt,
+// the full error and the retry delays announced so far.
+func (u *UI) renderSystem(item chat.Item, current bool) fyne.CanvasObject {
+	style := systemStyle
+	if item.Failed {
+		style = errorStyle
+	}
+	drawer := container.New(layout.NewCustomPaddedVBoxLayout(8))
+	if item.Expanded {
+		if len(item.Steps) > 0 {
+			drawer.Add(codeBlock("STEPS", strings.Join(item.Steps, "\n")))
+		}
+		if item.Text != "" {
+			drawer.Add(codeBlock("ERROR", item.Text))
+		}
+		if len(item.Notes) > 0 {
+			drawer.Add(codeBlock("RETRIES", strings.Join(item.Notes, "\n")))
+		}
+	}
+	block, button := renderBlock(style, "", item.Title, item.Status, item.Expanded, current, func() {
+		u.model.SetSystemExpanded(item.ID, !item.Expanded)
+		u.dispatch(u.refreshTranscript)
+	}, drawer)
+	u.systemButtons[item.ID] = button
+	return block
 }
 
 func toolPreview(text string) string {

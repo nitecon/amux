@@ -105,7 +105,8 @@ func (t cardListTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant
 }
 
 // The Chat view's palette: obsidian surfaces with a cyan accent, emerald for
-// amux tools, orange for external tools and indigo for other machines.
+// amux tools, orange for external tools, slate for lifecycle events, rose for
+// failures and indigo for other machines.
 var (
 	chatInset        = color.NRGBA{R: 7, G: 10, B: 15, A: 255}
 	chatBackground   = color.NRGBA{R: 10, G: 14, B: 20, A: 255}
@@ -125,6 +126,10 @@ var (
 	chatOrange       = color.NRGBA{R: 251, G: 146, B: 60, A: 255}
 	chatOrangeText   = color.NRGBA{R: 253, G: 186, B: 116, A: 255}
 	chatAmber        = color.NRGBA{R: 251, G: 191, B: 36, A: 255}
+	chatSlate        = color.NRGBA{R: 120, G: 144, B: 172, A: 255}
+	chatSlateText    = color.NRGBA{R: 186, G: 200, B: 220, A: 255}
+	chatRose         = color.NRGBA{R: 251, G: 113, B: 133, A: 255}
+	chatRoseText     = color.NRGBA{R: 253, G: 164, B: 175, A: 255}
 	chatIndigo       = color.NRGBA{R: 129, G: 140, B: 248, A: 255}
 	chatIndigoText   = color.NRGBA{R: 199, G: 210, B: 254, A: 255}
 )

@@ -23,10 +23,10 @@ func Lines(items []Item) int {
 	return total
 }
 
-// itemLines counts a tool call as one line because it renders collapsed, and
-// an item without text as none.
+// itemLines counts a tool call or a system block as one line because it renders
+// collapsed, and an item without text as none.
 func itemLines(item Item) int {
-	if item.Kind == "tool" {
+	if item.Kind == "tool" || item.Kind == "system" {
 		return 1
 	}
 	text := strings.TrimRight(item.Text, "\n")

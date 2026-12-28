@@ -478,9 +478,11 @@ func TestToolCallsClassifyAmuxAndKeepInput(t *testing.T) {
 	}
 }
 
-func TestExpandAllCoversEveryLoadedToolCall(t *testing.T) {
+func TestExpandAllCoversEveryLoadedToolCallAndSystemBlock(t *testing.T) {
 	model := New()
 	for i, event := range []conversation.Event{
+		{Kind: "state", Status: "worker_starting", Text: "Agent starting: connect"},
+		{Kind: "state", Status: "worker_connected", Text: "Agent process connected"},
 		{Kind: "user_message", MessageID: "user", Text: "Run both"},
 		{Kind: "tool_call", ToolCallID: "first", Title: "Bash"},
 		{Kind: "tool_call", ToolCallID: "second", Title: "mcp__amux__task_get"},
@@ -495,23 +497,25 @@ func TestExpandAllCoversEveryLoadedToolCall(t *testing.T) {
 		act                     func()
 		wantTotal, wantExpanded int
 	}{
-		{name: "tool calls start collapsed", act: func() {}, wantTotal: 2},
-		{name: "one tool call expanded", act: func() { _ = model.SetExpanded("first", true) }, wantTotal: 2, wantExpanded: 1},
-		{name: "expand all", act: func() { model.ExpandAll(true) }, wantTotal: 2, wantExpanded: 2},
-		{name: "collapse all", act: func() { model.ExpandAll(false) }, wantTotal: 2},
-		{name: "a reset forgets expanded tool calls", act: func() { model.ExpandAll(true); model.ResetTranscript() }},
+		{name: "blocks start collapsed", act: func() {}, wantTotal: 3},
+		{name: "one tool call expanded", act: func() { _ = model.SetExpanded("first", true) }, wantTotal: 3, wantExpanded: 1},
+		{name: "system block expanded", act: func() { model.SetSystemExpanded("event-0", true) }, wantTotal: 3, wantExpanded: 2},
+		{name: "expand all", act: func() { model.ExpandAll(true) }, wantTotal: 3, wantExpanded: 3},
+		{name: "collapse all", act: func() { model.ExpandAll(false) }, wantTotal: 3},
+		{name: "a reset forgets expanded blocks", act: func() { model.ExpandAll(true); model.ResetTranscript() }},
 	}
 	for _, step := range steps {
 		step.act()
-		total, expanded := model.Tools()
+		total, expanded := model.Blocks()
 		shown := 0
-		for _, item := range model.Snapshot().Items {
+		tail, _ := model.Tail(WindowLines)
+		for _, item := range tail.Items {
 			if item.Expanded {
 				shown++
 			}
 		}
 		if total != step.wantTotal || expanded != step.wantExpanded || shown != step.wantExpanded {
-			t.Fatalf("%s\n Recv: %#v tools, %#v expanded, %#v shown expanded\n Want %#v tools, %#v expanded", step.name, total, expanded, shown, step.wantTotal, step.wantExpanded)
+			t.Fatalf("%s\n Recv: %#v blocks, %#v expanded, %#v shown expanded\n Want %#v blocks, %#v expanded", step.name, total, expanded, shown, step.wantTotal, step.wantExpanded)
 		}
 	}
 }

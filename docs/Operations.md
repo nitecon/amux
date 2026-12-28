@@ -806,10 +806,21 @@ view follows new output until you choose **Read more** or scroll up.
 A tool call is one collapsed line: green for a tool of the amux MCP server,
 orange for every other tool, such as a shell command, a file edit or a tool
 of another MCP server. Click the line to see its command or arguments and its
-output. **Expand all tools** in the transcript header opens every tool call,
-and **Collapse all tools** closes them. A call is green when its tool is named
+output. A call is green when its tool is named
 `mcp__amux__…` or `amux_…`, or when Codex reports `amux` as its MCP server; a
 call that carries neither is orange.
+
+Agent lifecycle events are grouped the same way. Consecutive events such as
+the startup steps are one grey **SYS** line, for example `Agent started` with
+its step count; opening it lists each step. A failed attempt is one red
+**ERR** line that shows the first line of the error, and opening it shows the
+steps, the full error text and the retry delays announced so far. Attempts
+that fail the same way, apart from the retry delay, stay one line that counts
+them, such as `failed 4 times · next retry in 15m0s`. An interrupted gateway
+connection is an **ERR** line. A failure that is still the newest item has a
+heavier border. Every block starts collapsed and counts as one line of the
+window. **Expand all** in the transcript header opens every tool call and
+lifecycle block, and **Collapse all** closes them.
 
 The desktop reads the conversation's watermark, fetches the page that ends
 there, and streams from the watermark. It no longer replays a transcript from

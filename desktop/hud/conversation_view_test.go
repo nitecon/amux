@@ -98,11 +98,17 @@ func TestChatViewShowsTabsRosterAndToolBlocks(t *testing.T) {
 
 	author := &agent.Attribution{AgentID: claude.id, DisplayName: claude.name, Origin: claude.origin}
 	session := claude.origin.SessionID
-	var transcript []storage.ConversationEvent
-	for i, entry := range []struct {
+	const missing = "initialize Claude stream protocol: Claude native session is missing: 1c5858c8-1fda-487f-8721-0a4138f9a597"
+	type entry struct {
 		event  conversation.Event
 		author *agent.Attribution
-	}{
+	}
+	starting := func(phase string) entry {
+		return entry{event: conversation.Event{Kind: "state", Status: "worker_starting", Text: "Agent starting: " + phase}}
+	}
+	entries := []entry{
+		starting("connect"), starting("checkout"), starting("preload"), starting("provider_start"),
+		{event: conversation.Event{Kind: "state", Status: "worker_connected", Text: "Agent process connected"}},
 		{event: conversation.Event{Kind: "user_message", SessionID: session, MessageID: "user-1", Text: "Check that the release task covers the gateway ranking change, then run the gateway tests."}},
 		{event: conversation.Event{Kind: "text_delta", SessionID: session, MessageID: "assistant-1", Text: "I will read the release task first and then run the tests."}, author: author},
 		{event: conversation.Event{Kind: "tool_call", SessionID: session, ToolCallID: "tool-1", Title: "mcp__amux__task_get", Data: json.RawMessage(`{"content":[{"type":"tool_use","id":"tool-1","input":{"task_id":"0b6f2a1e","include_comments":true}}]}`)}, author: author},
@@ -110,7 +116,15 @@ func TestChatViewShowsTabsRosterAndToolBlocks(t *testing.T) {
 		{event: conversation.Event{Kind: "tool_call", SessionID: session, ToolCallID: "tool-2", Title: "Bash", Data: json.RawMessage(`{"content":[{"type":"tool_use","id":"tool-2","input":{"command":"go test -count=1 ./gateway/..."}}]}`)}, author: author},
 		{event: conversation.Event{Kind: "tool_update", SessionID: session, ToolCallID: "tool-2", Status: "completed", Data: json.RawMessage(`"ok  \tgithub.com/nitecon/amux/gateway\t4.812s\nok  \tgithub.com/nitecon/amux/gateway/client\t2.107s"`)}, author: author},
 		{event: conversation.Event{Kind: "text_delta", SessionID: session, MessageID: "assistant-2", Text: "The release task lists the ranking change and the gateway tests pass."}, author: author},
-	} {
+	}
+	firstFailure := "event-" + strconv.Itoa(len(entries)+1)
+	for _, delay := range []string{"2m0s", "4m0s", "8m0s", "15m0s"} {
+		entries = append(entries, starting("connect"), starting("checkout"), starting("preload"), starting("provider_start"),
+			entry{event: conversation.Event{Kind: "local_error", Status: "worker_failed", Text: "Agent provider_start failed: " + missing + "\nprovider stderr: No conversation found with session ID: 1c5858c8-1fda-487f-8721-0a4138f9a597"}},
+			entry{event: conversation.Event{Kind: "local_error", SessionID: session, Text: "Fleet conversation stopped: " + missing + ". Retry in " + delay + ". Use amux fleet close --project demo --conversation " + claude.id + " to stop this agent chat."}})
+	}
+	var transcript []storage.ConversationEvent
+	for i, entry := range entries {
 		transcript = append(transcript, storage.ConversationEvent{ID: "event-" + strconv.Itoa(i+1), ConversationID: claude.id, Sequence: int64(i + 1), Event: entry.event, Author: entry.author})
 	}
 
@@ -183,7 +197,7 @@ func TestChatViewShowsTabsRosterAndToolBlocks(t *testing.T) {
 	var view *UI
 	waitBrowser(t, fixture.callbacks, func() bool {
 		view = b.chats[chatKey("demo", claude.id)]
-		return b.selection.ProjectConversation == claude.id && view != nil && len(view.toolButtons) == 2 && view.connection.Text == "Gateway connected"
+		return b.selection.ProjectConversation == claude.id && view != nil && len(view.toolButtons) == 2 && len(view.systemButtons) == 2 && view.connection.Text == "Gateway connected"
 	})
 	captureChatView(t, "chat-default", window.Canvas())
 
@@ -195,20 +209,24 @@ func TestChatViewShowsTabsRosterAndToolBlocks(t *testing.T) {
 		wantCaption  string
 		wantRoster   bool
 	}{
-		{name: "tool blocks start collapsed", act: func() {}, wantCaption: "Expand all tools", wantRoster: true},
-		{name: "one tool block expands", snapshot: "chat-tool-expanded", act: func() { fynetest.Tap(view.toolButtons["tool-2"]) }, wantExpanded: 1, wantCaption: "Expand all tools", wantRoster: true},
-		{name: "expand all opens the rest", snapshot: "chat-tools-expanded-all", act: func() { fynetest.Tap(view.toolsToggle) }, wantExpanded: 2, wantCaption: "Collapse all tools", wantRoster: true},
-		{name: "collapse all closes them", act: func() { fynetest.Tap(view.toolsToggle) }, wantCaption: "Expand all tools", wantRoster: true},
-		{name: "the toolbar button hides the roster", snapshot: "chat-roster-hidden", act: func() { fynetest.Tap(b.roster.toggle) }, wantCaption: "Expand all tools"},
-		{name: "the toolbar button shows the roster again", act: func() { fynetest.Tap(b.roster.toggle) }, wantCaption: "Expand all tools", wantRoster: true},
+		{name: "blocks start collapsed", snapshot: "chat-system-collapsed", act: func() {}, wantCaption: "Expand all", wantRoster: true},
+		{name: "the startup block expands", snapshot: "chat-system-startup-expanded", act: func() { fynetest.Tap(view.systemButtons["event-1"]) }, wantExpanded: 1, wantCaption: "Expand all", wantRoster: true},
+		{name: "the startup block collapses", act: func() { fynetest.Tap(view.systemButtons["event-1"]) }, wantCaption: "Expand all", wantRoster: true},
+		{name: "the repeated failure expands", snapshot: "chat-system-error-expanded", act: func() { fynetest.Tap(view.systemButtons[firstFailure]) }, wantExpanded: 1, wantCaption: "Expand all", wantRoster: true},
+		{name: "the repeated failure collapses", act: func() { fynetest.Tap(view.systemButtons[firstFailure]) }, wantCaption: "Expand all", wantRoster: true},
+		{name: "one tool block expands", snapshot: "chat-tool-expanded", act: func() { fynetest.Tap(view.toolButtons["tool-2"]) }, wantExpanded: 1, wantCaption: "Expand all", wantRoster: true},
+		{name: "expand all opens the rest", snapshot: "chat-expanded-all", act: func() { fynetest.Tap(view.expandToggle) }, wantExpanded: 4, wantCaption: "Collapse all", wantRoster: true},
+		{name: "collapse all closes them", act: func() { fynetest.Tap(view.expandToggle) }, wantCaption: "Expand all", wantRoster: true},
+		{name: "the toolbar button hides the roster", snapshot: "chat-roster-hidden", act: func() { fynetest.Tap(b.roster.toggle) }, wantCaption: "Expand all"},
+		{name: "the toolbar button shows the roster again", act: func() { fynetest.Tap(b.roster.toggle) }, wantCaption: "Expand all", wantRoster: true},
 	}
 	for _, step := range steps {
 		step.act()
 		fixture.callbacks.pump()
-		_, expanded := view.model.Tools()
-		if expanded != step.wantExpanded || view.toolsToggle.Text != step.wantCaption || b.roster.pane.Visible() != step.wantRoster {
+		_, expanded := view.model.Blocks()
+		if expanded != step.wantExpanded || view.expandToggle.Text != step.wantCaption || b.roster.pane.Visible() != step.wantRoster {
 			t.Fatalf("%s\n Recv: %#v expanded, caption %#v, roster shown %#v\n Want %#v expanded, caption %#v, roster shown %#v",
-				step.name, expanded, view.toolsToggle.Text, b.roster.pane.Visible(), step.wantExpanded, step.wantCaption, step.wantRoster)
+				step.name, expanded, view.expandToggle.Text, b.roster.pane.Visible(), step.wantExpanded, step.wantCaption, step.wantRoster)
 		}
 		if step.snapshot != "" {
 			captureChatView(t, step.snapshot, window.Canvas())

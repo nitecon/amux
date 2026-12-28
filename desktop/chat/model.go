@@ -44,6 +44,13 @@ type Item struct {
 	Input   json.RawMessage
 	Details json.RawMessage
 	Author  *agent.Attribution
+	// Failed, Steps and Notes describe a "system" block, which Group builds from
+	// lifecycle and error items: whether it reports a failure, the steps of its
+	// latest attempt and the distinct retry delays it announced. Title is its
+	// one-line summary, Status the count beside it and Text the full error.
+	Failed bool
+	Steps  []string
+	Notes  []string
 }
 
 type Permission struct {
@@ -225,7 +232,7 @@ func (m *Model) LoadOlder(ctx context.Context, watermark int64, lines int, page 
 	var held []storage.ConversationEvent
 	for i := 0; i < olderPages; i++ {
 		m.mu.Lock()
-		before, have := m.first(), Lines(m.items)
+		before, have := m.first(), Lines(Group(m.items))
 		m.mu.Unlock()
 		if before == 0 {
 			before = watermark + 1
@@ -267,20 +274,21 @@ func (m *Model) Snapshot() Snapshot {
 	return m.snapshot(m.items)
 }
 
-// Tail copies only the newest items that fit a budget of lines, and reports
-// whether loaded text remains above them.
+// Tail copies only the newest items that fit a budget of lines, with lifecycle
+// and error items grouped into system blocks, and reports whether loaded text
+// remains above them.
 func (m *Model) Tail(lines int) (Snapshot, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	window := TailLines(m.items, lines)
+	window := TailLines(Group(m.items), lines)
 	return m.snapshot(window.Items), window.More
 }
 
-// Lines counts the lines of text in the loaded transcript.
+// Lines counts the lines of text in the loaded transcript as Tail shows it.
 func (m *Model) Lines() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return Lines(m.items)
+	return Lines(Group(m.items))
 }
 
 func (m *Model) snapshot(items []Item) Snapshot {
@@ -289,7 +297,7 @@ func (m *Model) snapshot(items []Item) Snapshot {
 		s.Items[i] = item
 		s.Items[i].Details = append(json.RawMessage(nil), item.Details...)
 		s.Items[i].Input = cloneRaw(item.Input)
-		s.Items[i].Expanded = item.Kind == "tool" && m.expanded[item.ToolCallID]
+		s.Items[i].Expanded = m.expanded[blockKey(item)]
 		if item.Author != nil {
 			author := *item.Author
 			s.Items[i].Author = &author
@@ -326,27 +334,48 @@ func (m *Model) SetExpanded(toolID string, expanded bool) error {
 	return nil
 }
 
-// ExpandAll expands or collapses every loaded tool call.
+// SetSystemExpanded expands or collapses the system block with an ID.
+func (m *Model) SetSystemExpanded(id string, expanded bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.expanded[blockKey(Item{Kind: "system", ID: id})] = expanded
+}
+
+// blockKey is the key a collapsible item keeps its expanded state under, or ""
+// for an item that does not collapse.
+func blockKey(item Item) string {
+	switch item.Kind {
+	case "tool":
+		return item.ToolCallID
+	case "system":
+		return "system\x00" + item.ID
+	}
+	return ""
+}
+
+// ExpandAll expands or collapses every loaded tool call and system block.
 func (m *Model) ExpandAll(expanded bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, item := range m.items {
-		if item.Kind == "tool" {
-			m.expanded[item.ToolCallID] = expanded
+	for _, item := range Group(m.items) {
+		if key := blockKey(item); key != "" {
+			m.expanded[key] = expanded
 		}
 	}
 }
 
-// Tools counts the loaded tool calls and how many of them are expanded.
-func (m *Model) Tools() (total, expanded int) {
+// Blocks counts the loaded tool calls and system blocks, and how many of them
+// are expanded.
+func (m *Model) Blocks() (total, expanded int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, item := range m.items {
-		if item.Kind != "tool" {
+	for _, item := range Group(m.items) {
+		key := blockKey(item)
+		if key == "" {
 			continue
 		}
 		total++
-		if m.expanded[item.ToolCallID] {
+		if m.expanded[key] {
 			expanded++
 		}
 	}
@@ -417,6 +446,8 @@ func (m *Model) reduce(e storage.ConversationEvent) error {
 		m.permissions = nil
 	case "state", "session_ready", "turn_started", "unsupported_request":
 		m.appendStandalone(e, "state", "")
+	case "local_error":
+		m.appendStandalone(e, "error", "")
 	default:
 		// Unknown provider-neutral events remain inspectable without blocking replay.
 		m.appendStandalone(e, "state", "")

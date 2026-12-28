@@ -39,6 +39,7 @@ func TestTailLines(t *testing.T) {
 		{name: "read more to the start", items: []Item{message("a", 120)}, lines: 3 * WindowLines, wantIDs: []string{"a"}, wantFirst: "a-1", wantLines: 120},
 		{name: "read more crosses items", items: []Item{message("a", 40), message("b", 40), message("c", 40)}, lines: 2 * WindowLines, wantIDs: []string{"a", "b", "c"}, wantFirst: "a-21", wantLines: 100, wantMore: true},
 		{name: "tool call is one line", items: []Item{message("a", 49), tool, message("b", 1)}, lines: WindowLines, wantIDs: []string{"a", "tool", "b"}, wantFirst: "a-2", wantLines: 50, wantMore: true},
+		{name: "system block is one line", items: []Item{message("a", 49), {ID: "system", Kind: "system", Failed: true, Text: numberedLines("error-", 40), Steps: []string{"one", "two"}}, message("b", 1)}, lines: WindowLines, wantIDs: []string{"a", "system", "b"}, wantFirst: "a-2", wantLines: 50, wantMore: true},
 		{name: "items without text are free", items: []Item{silent, message("a", 50), silent}, lines: WindowLines, wantIDs: []string{"state", "a", "state"}, wantLines: 50},
 		{name: "trailing newline is not a line", items: []Item{{ID: "a", Kind: "message", Text: numberedLines("a-", 51) + "\n"}}, lines: WindowLines, wantIDs: []string{"a"}, wantFirst: "a-2", wantLines: 50, wantMore: true},
 	}

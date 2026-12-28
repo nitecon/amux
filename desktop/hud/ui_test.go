@@ -629,8 +629,8 @@ func TestTranscriptTextWrapsInsteadOfWideningThread(t *testing.T) {
 	}
 	long := strings.Repeat("unwrapped conversation text ", 40)
 	objects := []fyne.CanvasObject{
-		view.renderItem(chat.Item{Kind: "state", Text: long}),
-		view.renderItem(chat.Item{Kind: "message", Role: "assistant", Text: long, Status: long}),
+		view.renderItem(chat.Item{ID: "system", Kind: "system", Failed: true, Expanded: true, Title: long, Text: long, Steps: []string{long}}, true),
+		view.renderItem(chat.Item{Kind: "message", Role: "assistant", Text: long, Status: long}, false),
 		view.renderPermission(chat.Permission{EventID: "p1", Title: long}),
 		view.Content(),
 	}
@@ -660,6 +660,52 @@ func TestToolSummaryNamesTheToolAndItsOneLine(t *testing.T) {
 			name, summary := toolSummary(tt.item)
 			if name != tt.wantName || summary != tt.wantSummary {
 				t.Errorf("toolSummary()\n Recv: %#v, %#v\n Want %#v, %#v", name, summary, tt.wantName, tt.wantSummary)
+			}
+		})
+	}
+}
+
+func TestSystemBlockUpdatesInPlaceWhileStreaming(t *testing.T) {
+	app := fynetest.NewApp()
+	defer app.Quit()
+	client, err := gatewayclient.New("http://127.0.0.1:1", "fixture-token", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := New(Config{Client: client, Project: testProject, ConversationID: testConv, Dispatch: func(f func()) { f() }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name        string
+		event       conversation.Event
+		wantObjects int
+		wantBlocks  int
+		wantKept    bool
+		wantCaption string
+	}{
+		{name: "message", event: conversation.Event{Kind: "user_message", SessionID: testSession, MessageID: "user", Text: "Start"}, wantObjects: 1, wantCaption: "Expand all"},
+		{name: "first step opens a block", event: conversation.Event{Kind: "state", Status: "worker_starting", Text: "Agent starting: connect"}, wantObjects: 2, wantBlocks: 1, wantKept: true, wantCaption: "Expand all"},
+		{name: "next step updates the block", event: conversation.Event{Kind: "state", Status: "worker_starting", Text: "Agent starting: checkout"}, wantObjects: 2, wantBlocks: 1, wantKept: true, wantCaption: "Expand all"},
+		{name: "failure joins the block", event: conversation.Event{Kind: "local_error", Status: "worker_failed", Text: "Agent checkout failed: locked"}, wantObjects: 2, wantBlocks: 1, wantKept: true, wantCaption: "Expand all"},
+		{name: "another error joins the same block", event: conversation.Event{Kind: "local_error", Status: "worker_failed", Text: "Agent checkout failed: locked"}, wantObjects: 2, wantBlocks: 1, wantKept: true, wantCaption: "Expand all"},
+		{name: "silent event adds nothing", event: conversation.Event{Kind: "turn_started", SessionID: testSession}, wantObjects: 2, wantBlocks: 1, wantKept: true, wantCaption: "Expand all"},
+	}
+	var first fyne.CanvasObject
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := view.model.Apply(storage.ConversationEvent{ID: "event-" + strconv.Itoa(i+1), ConversationID: testConv, Sequence: int64(i + 1), Event: tt.event}); err != nil {
+				t.Fatal(err)
+			}
+			view.refresh()
+			objects := view.transcript.Objects
+			kept := first != nil && len(objects) > 0 && objects[0] == first
+			if len(objects) != tt.wantObjects || len(view.systemButtons) != tt.wantBlocks || kept != tt.wantKept || view.expandToggle.Text != tt.wantCaption {
+				t.Errorf("transcript\n Recv: %#v objects, %#v system blocks, first kept %#v, caption %#v\n Want %#v objects, %#v system blocks, first kept %#v, caption %#v",
+					len(objects), len(view.systemButtons), kept, view.expandToggle.Text, tt.wantObjects, tt.wantBlocks, tt.wantKept, tt.wantCaption)
+			}
+			if len(objects) > 0 {
+				first = objects[0]
 			}
 		})
 	}

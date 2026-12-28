@@ -22,7 +22,7 @@ func TestRenderedConversationTextIsSelectable(t *testing.T) {
 	app := fynetest.NewApp()
 	defer app.Quit()
 	view := &UI{}
-	row := view.renderItem(chat.Item{Kind: "message", Role: "assistant", Text: "Copy part of this message"})
+	row := view.renderItem(chat.Item{Kind: "message", Role: "assistant", Text: "Copy part of this message"}, false)
 	if !messageLabel(row).Selectable {
 		t.Fatal("conversation text cannot be selected")
 	}
