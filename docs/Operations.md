@@ -189,8 +189,12 @@ amux tools comms confirm 81
 Project selection uses, in order: an explicit `comms --project ID`; the bound
 worker's `AMUX_GATEWAY_PROJECT`; the Amux-owned checkout containing the working
 directory (a managed task worktree, a checkout listed under `projects` in the
-device settings, or a checkout bound by the running client). From any other
-directory the command fails and names these options. `list` needs a resolved
+device settings, or a checkout bound by the running client). If none of these
+sources supplies a project, `list`, `recv`, and all write commands fail and name
+the project selection options. `whoami` can report an unresolved project or a
+missing worker binding without contacting the gateway.
+
+`list` needs a resolved
 project but no worker identity, so it also runs from an Amux-owned checkout in a
 plain terminal. `recv` and every write (`send`, `reply`, `action`, `confirm`,
 `resolve`) require the bound native worker identity; checkout resolution never

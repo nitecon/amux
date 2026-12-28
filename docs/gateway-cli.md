@@ -120,8 +120,9 @@ configured gateway connection supplies credentials. The gateway project is
 selected in this order: an explicit `comms --project ID`; the bound worker's
 `AMUX_GATEWAY_PROJECT`; the Amux-owned checkout containing the working
 directory, meaning a managed task worktree, a checkout listed under `projects`
-in the device settings, or a checkout bound by the running client. From any
-other directory the command fails and names these options.
+in the device settings, or a checkout bound by the running client. If none of
+these sources supplies a project, `list`, `recv`, and all write commands fail
+and name the project selection options.
 
 `recv` and every write (`send`, `reply`, `action`, `confirm`, `resolve`)
 require a bound native worker origin, and the selected project must be the
@@ -146,9 +147,9 @@ amux tools comms confirm 81
 
 Message IDs are positive gateway-local integers, not task UUIDs. A send, reply,
 or action can have an uncertain outcome if its response is lost; inspect the
-thread list before deciding whether to retry. `whoami` reports local bound
-identity and configured gateway information; it does not perform a gateway
-identity lookup.
+thread list before deciding whether to retry. `whoami` reports configured gateway information
+and can show an unresolved project or a missing worker binding without contacting
+the gateway.
 
 ## Finishing work
 
