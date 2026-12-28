@@ -175,6 +175,7 @@ func mcpToolsWithCheckout(ctx context.Context, client *gatewayclient.Client, bin
 			}
 			tools = append(tools, tool)
 		}
+		tools = append(tools, logsTool)
 	}
 	tools = append(tools, indexedQueryTools...)
 	tools = append(tools, knowledgeRefsTool, memoryProjectsTool, memoryForgetQueryTool)
@@ -313,6 +314,9 @@ func mcpToolsWithCheckout(ctx context.Context, client *gatewayclient.Client, bin
 			}
 			if isProjectMessageMCP(name) {
 				return callProjectMessageMCP(callCtx, client, binding, name, args), nil
+			}
+			if name == logsTool.Name {
+				return callLogsTool(callCtx, client, args), nil
 			}
 			if name == "agent_identity" || name == "task_agents" || (!standalone && name == "task_reassign") {
 				return callTaskRoutingMCP(callCtx, client, binding, name, args), nil

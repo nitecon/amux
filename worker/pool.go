@@ -643,7 +643,10 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		if hosted, err := host(saved.Owner); err != nil || !hosted {
 			return err
 		}
-		if err := report(ctx, slot, true); err != nil {
+		// An earlier follow-up may have registered a newer execution of this task
+		// agent. The run below prepares its own, so the saved one being retired
+		// is no reason to give up the slot.
+		if err := report(ctx, slot, true); err != nil && !gatewayErrorCode(err, "agent_instance_retired") {
 			return err
 		}
 		runCtx, stop := context.WithCancel(ctx)
@@ -768,7 +771,9 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 				if ctx.Err() != nil {
 					return nil
 				}
-				if slot.RunID != "" && gatewayErrorCode(err, "agent_instance_retired") {
+				// A running task or follow-up registers its own execution, which
+				// retires the one the slot was saved with.
+				if (slot.RunID != "" || followUpDone != nil) && gatewayErrorCode(err, "agent_instance_retired") {
 					continue
 				}
 				return err

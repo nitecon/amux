@@ -37,10 +37,14 @@ type HTTPError struct {
 }
 
 func (e *HTTPError) Error() string {
-	if e.Request == "" {
-		return fmt.Sprintf("gateway request failed (HTTP %d)", e.Status)
+	text := fmt.Sprintf("gateway request failed (HTTP %d)", e.Status)
+	if e.Request != "" {
+		text += " " + e.Request
 	}
-	return fmt.Sprintf("gateway request failed (HTTP %d) %s", e.Status, e.Request)
+	if e.Code != "" {
+		text += ": " + e.Code
+	}
+	return text
 }
 func Retryable(err error) bool {
 	if errors.Is(err, ErrUnavailable) {

@@ -167,6 +167,7 @@ func New(store *storage.Store, apiKey string, config HandlerConfig) (*Gateway, e
 	api.registerPluginRoutes(mux)
 	api.registerProviderRoutes(mux)
 	api.registerMachineRoutes(mux)
+	api.registerLogRoutes(mux)
 	api.registerSkillRoutes(mux)
 	api.registerArtifactReadRoutes(mux)
 	api.registerArtifactWriteRoutes(mux)
@@ -231,13 +232,13 @@ func New(store *storage.Store, apiKey string, config HandlerConfig) (*Gateway, e
 		})
 	}
 	authenticatedMux := api.withGatewayAuthentication(mux)
-	api.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	api.handler = logRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if api.securityEnrollment != nil {
 			api.serveSecure(w, r, authenticatedMux)
 			return
 		}
 		authenticatedMux.ServeHTTP(w, r)
-	})
+	}))
 	return api, nil
 }
 
@@ -316,6 +317,7 @@ const (
 // error, once an update has replaced the running binary, so that the service
 // manager restarts the server on the installed version.
 func Start(ctx context.Context, stdout, stderr io.Writer) error {
+	keepRecentLogs(stderr)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	var replaced atomic.Bool

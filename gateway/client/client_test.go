@@ -220,3 +220,22 @@ func syntheticEnrolledClientCertificate(t *testing.T) tls.Certificate {
 	}
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
+
+func TestHTTPErrorNamesTheRequestAndTheGatewayCode(t *testing.T) {
+	tests := []struct {
+		name string
+		err  HTTPError
+		want string
+	}{
+		{name: "status only", err: HTTPError{Status: 502}, want: "gateway request failed (HTTP 502)"},
+		{name: "request", err: HTTPError{Status: 409, Request: "POST /v1/projects/amux/task-targets"}, want: "gateway request failed (HTTP 409) POST /v1/projects/amux/task-targets"},
+		{name: "request and code", err: HTTPError{Status: 409, Request: "POST /v1/projects/amux/task-targets", Code: "agent_instance_retired"}, want: "gateway request failed (HTTP 409) POST /v1/projects/amux/task-targets: agent_instance_retired"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.err.Error(); got != tt.want {
+				t.Errorf("Error()\n Recv: %#v\n Want %#v", got, tt.want)
+			}
+		})
+	}
+}

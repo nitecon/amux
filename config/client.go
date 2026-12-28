@@ -48,6 +48,15 @@ func DefaultClientPath() (string, error) {
 	return filepath.Join(home, ".amux", clientConfigName), nil
 }
 
+// ClientLogPath is where the headless client of this machine writes its log.
+func ClientLogPath() (string, error) {
+	path, err := DefaultClientPath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(path), "client.log"), nil
+}
+
 func ReadClient(path string) (Client, error) {
 	if filepath.Base(path) == clientConfigName {
 		return readClientFiles(path)
