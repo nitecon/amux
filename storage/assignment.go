@@ -112,7 +112,7 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 		if err := tx.QueryRowContext(ctx, "SELECT review_next FROM assignment_turns WHERE project=?", candidate.presence.ProjectIdent).Scan(&reviewNext); err != nil && err != sql.ErrNoRows {
 			return err
 		}
-		queued, err := queuedAssignmentTasks(ctx, tx, candidate.presence.ProjectIdent, origin.SessionID, reviewNext)
+		queued, err := queuedAssignmentTasks(ctx, tx, candidate.presence.ProjectIdent, reviewNext)
 		if err != nil {
 			return err
 		}
@@ -161,15 +161,6 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 			}
 			if registry != nil {
 				comment := "Automatically assigned by amux to an idle agent. Evaluate whether this task is still required. Decide what you can yourself and settle open points with the project's agents; ask the user with task_ask only as a last resort. Close obsolete work with a reason; otherwise start execution. Respect platform requirements."
-				var reviewID, stage string
-				err := tx.QueryRowContext(ctx, `SELECT review_task_id,stage FROM task_reviews
-					WHERE source_task_id=? ORDER BY source_done_at DESC LIMIT 1`, task.ID).Scan(&reviewID, &stage)
-				if err != nil && !errors.Is(err, sql.ErrNoRows) {
-					return err
-				}
-				if stage == "changes_requested" {
-					comment = fmt.Sprintf("Automatically assigned by amux to address review decision changes_requested from review task %s. Read the review summary in that task's comments (also copied to this task) for the required corrections. Make the corrections and publish with submit_work. Respect platform requirements.", reviewID)
-				}
 				if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", comment, nil, nil); err != nil {
 					return err
 				}
@@ -327,15 +318,13 @@ func readProjectIdents(ctx context.Context, q queryer) ([]string, error) {
 	return result, rows.Err()
 }
 
-func queuedAssignmentTasks(ctx context.Context, q queryer, project, session string, reviewNext bool) ([]Task, error) {
+func queuedAssignmentTasks(ctx context.Context, q queryer, project string, reviewNext bool) ([]Task, error) {
 	rows, err := q.QueryContext(ctx, "SELECT "+taskSelect+` FROM tasks t
-		LEFT JOIN amux_review_rework r ON r.source_task_id=t.id
 		WHERE t.project_ident=? AND t.status='todo'
 		ORDER BY CASE
-			WHEN r.session_id=? THEN 0
 			WHEN ? AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(t.labels) THEN t.labels ELSE '[]' END) WHERE value='task-review') THEN 1
 			ELSE 2
-		END,t.created_at,t.id`, project, session, reviewNext)
+		END,t.created_at,t.id`, project, reviewNext)
 	if err != nil {
 		return nil, err
 	}
@@ -403,28 +392,6 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
  JOIN amux_agent_sessions current ON current.agent_id=previous.agent_id
  WHERE previous.session_id=? AND current.session_id=?)`, task.Handoff.Previous.SessionID, candidate.origin.SessionID).Scan(&sameAgent); err != nil || sameAgent {
 			return false, err
-		}
-	}
-	var reworkSession sql.NullString
-	err := q.QueryRowContext(ctx, `SELECT session_id FROM amux_review_rework WHERE source_task_id=?`, task.ID).Scan(&reworkSession)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return false, err
-	}
-	if reworkSession.Valid && reworkSession.String != candidate.origin.SessionID {
-		if !task.MergePending {
-			return false, nil
-		}
-		peers, err := assignmentReadyCandidates(ctx, q, time.Now().UnixMilli())
-		if err != nil {
-			return false, err
-		}
-		for _, peer := range peers {
-			if peer.origin.SessionID == reworkSession.String {
-				eligible, err := assignmentEligible(ctx, q, task, peer)
-				if err != nil || eligible {
-					return false, err
-				}
-			}
 		}
 	}
 	var released bool

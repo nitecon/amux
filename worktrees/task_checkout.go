@@ -21,7 +21,6 @@ const managedWorktreeMarker = "amux-managed-worktree"
 
 type TaskCheckoutRequest struct {
 	Path, Branch, BaseBranch, BaseCommit string
-	IntegrationCommit, IntegrationTarget string
 	Published, LargeRepository           bool
 	// OwnedFollowUp is set only after verifying a saved conversation's owner,
 	// generation and native session. It does not authorize adopting another
@@ -31,7 +30,7 @@ type TaskCheckoutRequest struct {
 	ExactBase                      bool
 	BaseFallback                   string
 	RecoveryBranch, RecoveryCommit string
-	// DeferPublication keeps a new branch local until work submission pushes
+	// DeferPublication keeps a new branch local until the agent pushes
 	// its first commit, because the checkout starts at a commit origin has.
 	DeferPublication bool
 }
@@ -278,11 +277,6 @@ func (w *Worktrees) EnsureTaskCheckout(ctx context.Context, request TaskCheckout
 			return nil, fmt.Errorf("invalid checkout recovery binding")
 		}
 	}
-	if request.IntegrationCommit != "" {
-		if _, err := w.gitValue(ctx, w.directory, "check-ref-format", "refs/heads/"+request.IntegrationTarget); err != nil || !validCommit(request.IntegrationCommit) {
-			return nil, fmt.Errorf("invalid approved integration binding")
-		}
-	}
 	if request.LargeRepository {
 		request.Path = w.directory
 	} else if err := os.MkdirAll(filepath.Dir(request.Path), 0700); err != nil {
@@ -432,9 +426,6 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 	if recovered != "" {
 		publishedTip = recovered
 	}
-	if request.IntegrationCommit != "" && publishedTip != request.IntegrationCommit {
-		return fmt.Errorf("published branch %q moved since submission", branch)
-	}
 	if request.LargeRepository && request.ExactBase && request.BaseCommit != "" && publishedTip != request.BaseCommit {
 		return fmt.Errorf("review requires commit %s, but the large repository must stay on the current default branch %q at %s", request.BaseCommit, branch, publishedTip)
 	}
@@ -544,12 +535,6 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 	}
 	if head != base {
 		if _, err := w.gitValue(ctx, path, "merge-base", "--is-ancestor", head, base); err != nil {
-			if request.IntegrationCommit != "" && base == request.IntegrationCommit {
-				target, err := w.remoteBranchTip(ctx, directory, request.IntegrationTarget)
-				if err == nil && target != "" && w.at(path).VerifyIntegrationHead(ctx, base, target, head) == nil {
-					return nil
-				}
-			}
 			return fmt.Errorf("checkout at %s has unpublished or divergent commits", path)
 		}
 		if _, err := w.gitValue(ctx, path, "merge", "--ff-only", base); err != nil {
@@ -634,34 +619,6 @@ func finishHandoff(marker string) error {
 		return err
 	}
 	return os.WriteFile(marker, []byte("applied\n"), 0600)
-}
-
-// VerifyIntegrationHead accepts the approved submission and first-parent merge
-// commits that integrate only ancestors of the current target branch.
-func (w *Worktrees) VerifyIntegrationHead(ctx context.Context, submitted, target, head string) error {
-	directory := w.directory
-	if head == submitted {
-		return nil
-	}
-	history, err := w.gitValue(ctx, directory, "rev-list", "--first-parent", "--parents", submitted+".."+head)
-	if err != nil {
-		return err
-	}
-	anchor := head
-	for _, line := range strings.Split(history, "\n") {
-		commit := strings.Fields(line)
-		if len(commit) != 3 || commit[0] != anchor {
-			return errors.New("integration checkout contains local changes outside the approved submission and target merges")
-		}
-		if _, err := w.gitValue(ctx, directory, "merge-base", "--is-ancestor", commit[2], target); err != nil {
-			return errors.New("integration checkout contains local changes outside the approved submission and target merges")
-		}
-		anchor = commit[1]
-	}
-	if anchor != submitted {
-		return errors.New("integration checkout does not descend from the approved submission")
-	}
-	return nil
 }
 
 func (w *Worktrees) validateTaskCheckout(ctx context.Context, directory, path, branch string, allowUnmarked, allowDirty bool) (string, bool, error) {

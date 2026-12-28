@@ -354,7 +354,7 @@ func TestNativeMemorySearchWithoutHelperUsesBoundGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	directory := t.TempDir()
-	catalog := mcpTools(t.Context(), api, worker.HandoffBinding{Project: "stable-project", Directory: directory, Owner: agent.Origin{Provider: "codex"}}, directory, "", nil, false)
+	catalog := mcpTools(t.Context(), api, worker.HandoffBinding{Project: "stable-project", Directory: directory, Owner: agent.Origin{Provider: "codex"}}, directory, nil, false)
 	found := false
 	for _, tool := range catalog.tools {
 		found = found || tool.Name == "memory_search"

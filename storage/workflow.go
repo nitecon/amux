@@ -26,16 +26,13 @@ func (e *TaskGuidedQuestion) Unwrap() error { return ErrTaskGuidedQuestion }
 
 type TaskWorkflowUpdate struct {
 	TaskMetadataUpdate
-	Status              string               `json:"status,omitempty"`
-	ExpectedStatus      *string              `json:"expected_status,omitempty"`
-	ReviewAction        *string              `json:"review_action,omitempty"`
-	ReleaseReason       *string              `json:"release_reason,omitempty"`
-	Changeset           json.RawMessage      `json:"changeset,omitempty"`
-	SubmissionCommentID string               `json:"submission_comment_id,omitempty"`
-	Submission          *TaskSubmission      `json:"submission,omitempty"`
-	MergeResult         *TaskMergeResult     `json:"merge_result,omitempty"`
-	ConfirmationToken   *string              `json:"confirmation_token,omitempty"`
-	Policy              TaskTransitionPolicy `json:"-"`
+	Status            string               `json:"status,omitempty"`
+	ExpectedStatus    *string              `json:"expected_status,omitempty"`
+	ReviewAction      *string              `json:"review_action,omitempty"`
+	ReleaseReason     *string              `json:"release_reason,omitempty"`
+	Changeset         json.RawMessage      `json:"changeset,omitempty"`
+	ConfirmationToken *string              `json:"confirmation_token,omitempty"`
+	Policy            TaskTransitionPolicy `json:"-"`
 }
 type TaskWorkflowConfirmation struct {
 	TaskType  *string
@@ -128,10 +125,9 @@ func ordinaryWorkflowTask(ctx context.Context, q queryer, t *Task) error {
 
 func (s *Store) UpdateTaskWorkflow(ctx context.Context, project, id string, update TaskWorkflowUpdate, origin *agent.Origin) (*Task, error) {
 	if update.Policy.Abandon && (origin != nil || !update.Policy.HumanRequest || update.Status != "done" ||
-		update.MergeResult != nil || update.Submission != nil || update.SubmissionCommentID != "" ||
 		update.ConfirmationToken != nil || update.Changeset != nil || update.ReleaseReason != nil ||
 		update.ReviewAction != nil || metadataPresent(update.TaskMetadataUpdate)) {
-		return nil, fmt.Errorf("%w: closing without integration requires a separate human request", ErrTaskConflict)
+		return nil, fmt.Errorf("%w: closing a task requires a separate human request", ErrTaskConflict)
 	}
 	if update.Status != "" && update.Status != "todo" && update.Status != "in_progress" && update.Status != "user_review" && update.Status != "done" {
 		return nil, fmt.Errorf("%w: invalid task status", ErrTaskConflict)
@@ -163,16 +159,6 @@ func (s *Store) UpdateTaskWorkflow(ctx context.Context, project, id string, upda
 		if err := ordinaryWorkflowTask(ctx, tx, t); err != nil {
 			return err
 		}
-		if update.MergeResult != nil {
-			if update.ReleaseReason != nil || update.Status != "" || update.Submission != nil || update.SubmissionCommentID != "" || metadataPresent(update.TaskMetadataUpdate) || update.ReviewAction != nil || update.Changeset != nil || update.ConfirmationToken != nil {
-				return fmt.Errorf("%w: record merge results as a separate operation", ErrTaskConflict)
-			}
-			if update.Policy.CheckGoal && t.Goal != nil && strings.TrimSpace(update.Policy.SelectedGoal) != *t.Goal {
-				return fmt.Errorf("%w: selected goal does not match the task", ErrTaskConflict)
-			}
-			result, err = settleTaskMerge(ctx, tx, t, update.MergeResult, actor, s.routerReviews.Load())
-			return err
-		}
 		if update.ConfirmationToken != nil {
 			pending, err := pendingTaskConfirmation(ctx, tx, t, actor)
 			if err != nil {
@@ -187,7 +173,7 @@ func (s *Store) UpdateTaskWorkflow(ctx context.Context, project, id string, upda
 			}
 		}
 		confirming := update.Status != "" && update.Status != "in_progress" && (t.Status != update.Status || (update.Status == "todo" && t.OwnerOrigin != nil))
-		missing := actor != nil && confirming && update.Changeset == nil && update.SubmissionCommentID == ""
+		missing := actor != nil && confirming && update.Changeset == nil
 		if missing {
 			// Preview the complete transition in a savepoint. Ownership and review-action
 			// validation happen normally; no speculative mutation/event escapes it.
@@ -276,9 +262,6 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 		return nil, fmt.Errorf("%w: cancelled tasks are terminal", ErrTaskConflict)
 	}
 	if status == "user_review" && (requestedStatus == "user_review" || update.ReviewAction != nil) {
-		if t.MergePending {
-			return nil, fmt.Errorf("%w: record the verified integration before moving to user review", ErrTaskConflict)
-		}
 		if update.ReviewAction == nil || len(strings.TrimSpace(*update.ReviewAction)) == 0 || len(strings.TrimSpace(*update.ReviewAction)) > 4096 {
 			return nil, fmt.Errorf("%w: user review requires a specific review_action (1 to 4096 bytes)", ErrTaskConflict)
 		}
@@ -317,38 +300,10 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 	}
 	confirming := requestedStatus != "" && update.Status != "in_progress" && (t.Status != update.Status || (update.Status == "todo" && t.OwnerOrigin != nil))
 	nextType := t.TaskType
-	if update.SubmissionCommentID != "" {
-		if (requestedStatus != "user_review" && !(t.IntegrationEvaluation && requestedStatus == "")) || !IsActiveTaskStatus(t.Status) || actor == nil ||
-			t.OwnerOrigin == nil || *t.OwnerOrigin != *actor {
-			return nil, fmt.Errorf("%w: a submission comment requires an owned task entering user review", ErrTaskConflict)
-		}
-		origin, err := json.Marshal(actor)
-		if err != nil {
-			return nil, err
-		}
-		var proof bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_comments
-			WHERE id=? AND task_id=? AND author_type='agent' AND origin_json=? AND content LIKE 'Work submitted: %')`,
-			update.SubmissionCommentID, t.ID, string(origin)).Scan(&proof); err != nil {
-			return nil, err
-		}
-		if !proof {
-			return nil, fmt.Errorf("%w: missing submission comment for this task and execution", ErrTaskConflict)
-		}
-		if !hasLabel(t.Labels, "task-review") {
-			nextType = "software"
-		}
-	}
-	if err := recordTaskSubmission(ctx, tx, t, update); err != nil {
-		return nil, err
-	}
 	if confirming && update.Changeset != nil {
 		paths, err := ValidateChangeset(update.Changeset)
 		if err != nil {
 			return nil, err
-		}
-		if update.SubmissionCommentID != "" && len(paths) == 0 {
-			return nil, fmt.Errorf("%w: a software submission must include changed files or reference its published result", ErrTaskConflict)
 		}
 		files := append([]string(nil), t.Changeset...)
 		for _, path := range paths {
@@ -382,12 +337,6 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 	switch requestedStatus {
 	case "todo", "in_progress":
 		if t.Status == "user_review" {
-			if t.MergedCommit != "" {
-				return nil, fmt.Errorf("%w: this task is awaiting evaluation of the published merge", ErrTaskConflict)
-			}
-			if err := discardTaskSubmission(ctx, tx, t); err != nil {
-				return nil, err
-			}
 			if !human || update.Status != "todo" {
 				return nil, fmt.Errorf("%w: tasks in user review require a user decision", ErrTaskConflict)
 			}
@@ -408,11 +357,6 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 		} else if t.Status == "done" {
 			if !human {
 				return nil, ErrTaskUnsupported
-			}
-			if t.Submission != nil {
-				if err := discardTaskSubmission(ctx, tx, t); err != nil {
-					return nil, err
-				}
 			}
 			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status='todo',done_at=NULL,review_action=NULL,updated_at=? WHERE id=?", now, t.ID); err != nil {
 				return nil, err
@@ -436,59 +380,14 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 		if actor != nil && t.Kind == "delegated" && t.Status != "done" && !t.DelegationReady {
 			return nil, fmt.Errorf("%w: delegated target must be complete before source inspection", ErrTaskConflict)
 		}
-		if t.Status != "done" && !update.Policy.Abandon && !update.Policy.integrationEvaluated && !update.Policy.submissionReviewVerdict {
-			if t.Submission != nil {
-				if actor != nil && IsActiveTaskStatus(t.Status) && (t.OwnerOrigin == nil || *t.OwnerOrigin != *actor) {
-					return nil, ErrTaskOwnership
-				}
-				return requestTaskMerge(ctx, tx, t)
-			}
-			if !human && nextType == "software" && !hasLabel(t.Labels, "task-review") && !(t.Kind == "delegated" && t.DelegationReady) {
-				binding, err := readTaskCheckoutBinding(ctx, tx, t.ProjectIdent, t.ID)
-				if err != nil {
-					return nil, err
-				}
-				if binding != nil {
-					return nil, fmt.Errorf("%w: publish the managed software changes with submit_work before completing the task", ErrTaskConflict)
-				}
-			}
-		}
-		if actor != nil && IsActiveTaskStatus(t.Status) && nextType == "software" &&
-			t.Kind != "delegated" && !hasLabel(t.Labels, "task-review") {
-			var assigned bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_runs WHERE task_id=?)`, t.ID).Scan(&assigned); err != nil {
-				return nil, err
-			}
-			enabled, err := automaticReviewsEnabled(ctx, tx)
+		if !human && actor != nil && t.Status != "done" && nextType == "software" && !update.Policy.completedWork &&
+			!hasLabel(t.Labels, "task-review") && !(t.Kind == "delegated" && t.DelegationReady) {
+			binding, err := readTaskCheckoutBinding(ctx, tx, t.ProjectIdent, t.ID)
 			if err != nil {
 				return nil, err
 			}
-			if assigned && enabled {
-				return nil, fmt.Errorf("%w: publish software changes with submit_work to start code review", ErrTaskConflict)
-			}
-		}
-		if hasLabel(t.Labels, "task-review") && !update.Policy.submissionReviewVerdict {
-			if !update.Policy.Abandon {
-				evaluation, err := integrationEvaluationSource(ctx, tx, t.ProjectIdent, t.ID)
-				if err != nil {
-					return nil, err
-				}
-				if evaluation != nil {
-					return nil, fmt.Errorf("%w: finish the independent evaluation using task_finish_review, or decline using task_release", ErrTaskConflict)
-				}
-				source, err := currentSubmissionReviewSource(ctx, tx, t.ProjectIdent, t.ID)
-				if err != nil {
-					return nil, err
-				}
-				if source != nil && source.Status == "user_review" && source.CompletionOwner != nil {
-					return nil, fmt.Errorf("%w: finish this code review using task_finish_review, or release it with task_release if you cannot review it", ErrTaskConflict)
-				}
-			}
-			// Preserve the obsolete review without letting a later source completion
-			// reuse its ordinary closure as a code-review verdict.
-			if _, err := tx.ExecContext(ctx, `UPDATE task_reviews SET stage='obsolete'
-				WHERE review_task_id=? AND stage='submission'`, t.ID); err != nil {
-				return nil, err
+			if binding != nil {
+				return nil, fmt.Errorf("%w: commit and push the changes, then finish the task with complete_work and the commit hash", ErrTaskConflict)
 			}
 		}
 		var done any = t.DoneAt
@@ -498,11 +397,6 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 		owner := t.OwnerOrigin
 		ownerID := t.OwnerAgentID
 		if t.Status == "user_review" {
-			if !update.Policy.Abandon {
-				if err := finalizeSubmissionReview(ctx, tx, t.ID, now); err != nil {
-					return nil, err
-				}
-			}
 			prior := t.CompletionOwner
 			if prior == nil || (actor != nil && prior.SessionID == actor.SessionID) {
 				owner = actor
@@ -522,18 +416,8 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status='done',done_at=?,review_action=NULL,owner_origin_json=?,owner_agent_id=?,updated_at=? WHERE id=?", done, raw, ownerID, now, t.ID); err != nil {
 			return nil, err
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM amux_review_rework WHERE source_task_id=?", t.ID); err != nil {
-			return nil, err
-		}
 	}
 	if requestedStatus == "done" && t.Status != "done" {
-		retire := retireSubmissionReviews
-		if update.Policy.Abandon && t.Submission != nil && t.MergedCommit == "" {
-			retire = discardTaskSubmission
-		}
-		if err := retire(ctx, tx, t); err != nil {
-			return nil, err
-		}
 		if update.Policy.Abandon {
 			// Keep the durable completion event for other subscribers.
 			if _, err := tx.ExecContext(ctx, `UPDATE router_task_outbox
@@ -556,25 +440,6 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 	result, err := readTask(ctx, tx, t.ProjectIdent, t.ID)
 	if err != nil {
 		return nil, err
-	}
-	if update.SubmissionCommentID != "" && !t.IntegrationEvaluation {
-		enabled, err := automaticReviewsEnabled(ctx, tx)
-		if err != nil {
-			return nil, err
-		}
-		if enabled {
-			reviews, err := enqueueReviewStages(ctx, tx, result, result.UpdatedAt, []string{"submission"})
-			if err != nil {
-				return nil, err
-			}
-			if result.Submission != nil {
-				for _, review := range reviews {
-					if err := pinTaskCheckout(ctx, tx, review.ID, result.Submission.Commit, result.Submission.Branch); err != nil {
-						return nil, err
-					}
-				}
-			}
-		}
 	}
 	if result != nil && requestedStatus != "" && !update.Policy.Abandon {
 		if err := completeTaskDelegation(ctx, tx, t, result, actor); err != nil {
@@ -705,6 +570,47 @@ func (s *Store) ConfirmTaskWorkflow(ctx context.Context, project, id string, inp
 			return err
 		}
 		_, err = tx.ExecContext(ctx, "DELETE FROM task_confirmations WHERE task_id=?", id)
+		return err
+	})
+	return result, err
+}
+
+// CompleteTaskWork closes an owned active task and records the commit that
+// holds its work, so reviews and follow-up tasks can check that commit out.
+func (s *Store) CompleteTaskWork(ctx context.Context, project, id, commit string, origin *agent.Origin) (*Task, error) {
+	if !gitCommitSHA.MatchString(commit) {
+		return nil, fmt.Errorf("%w: commit must be the full hash of the commit that holds the work", ErrTaskConflict)
+	}
+	var result *Task
+	err := s.taskMutation(ctx, origin, func(tx *sql.Tx, actor *agent.Origin) error {
+		t, err := readTask(ctx, tx, project, id)
+		if err != nil {
+			return err
+		}
+		if t == nil {
+			return ErrTaskNotFound
+		}
+		if err := ordinaryWorkflowTask(ctx, tx, t); err != nil {
+			return err
+		}
+		if actor == nil || t.OwnerOrigin == nil || *t.OwnerOrigin != *actor || !IsActiveTaskStatus(t.Status) {
+			return ErrTaskOwnership
+		}
+		if _, err := insertTaskComment(ctx, tx, id, actor.SessionID, "agent", completedWorkComment+commit, nil, actor); err != nil {
+			return err
+		}
+		if t.TaskType != "software" && !hasLabel(t.Labels, "task-review") {
+			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET task_type='software' WHERE id=?", id); err != nil {
+				return err
+			}
+			if _, err := insertTaskComment(ctx, tx, id, "amux", "system", fmt.Sprintf("Task type changed from %s to software.", t.TaskType), nil, actor); err != nil {
+				return err
+			}
+		}
+		if t, err = readTask(ctx, tx, project, id); err != nil {
+			return err
+		}
+		result, err = applyTaskWorkflow(ctx, tx, t, TaskWorkflowUpdate{Status: "done", Policy: TaskTransitionPolicy{completedWork: true}}, actor, s.routerReviews.Load())
 		return err
 	})
 	return result, err

@@ -84,9 +84,6 @@ func ensureReviewer(ctx context.Context, q queryer, task *Task, origin *agent.Or
 	if err != nil {
 		return err
 	}
-	if task.IntegrationEvaluation && selected.Contributor {
-		return fmt.Errorf("%w: the merged result requires an independent evaluator", ErrTaskConflict)
-	}
 	if selected == (reviewPreference{}) {
 		return nil
 	}

@@ -69,7 +69,7 @@ documented in [gateway-cli.md](gateway-cli.md). Task tools include
 `task_list`, `task_get`, `task_create`, `task_delegate`,
 `task_update_delegation`, `task_set_requester`, `task_claim`, `task_started`,
 `task_comment`, `task_ask`, `task_release`, `task_user_review`, `task_done`,
-`task_finish_review`, `task_confirm_mutation`, and `task_set_changeset`.
+`complete_work`, `task_confirm_mutation`, and `task_set_changeset`.
 Routing tools include `task_agents` and managed-run `task_reassign`.
 
 Task creation accepts `title`, optional `parent`, `root_reason`,
@@ -183,34 +183,22 @@ send/reply/action response is uncertain; inspect the thread list before manually
 retrying. Other CLI subcommands include `reply`, `action`, `resolve`, and
 `whoami`; run `amux tools comms --help` for their exact arguments.
 
-Work submission runs on the bound agent's checkout. The MCP `submit_work` tool
-accepts `task_id`, `message`, and `paths` (an array of changed paths); optional
-`resume_commit` recovers publication of an existing task commit. The tool checks
-the task owner and project binding, commits only the listed changes, publishes
-according to work-submission settings, and posts an agent-authored comment. It
-does not complete the task. There is no public standalone submit-work CLI.
+An agent finishes file-changing work itself: it commits without attribution
+lines, brings the commit onto the project's latest default branch and pushes
+it. Where the project has CI the machine can see, it waits for a green run on
+the pushed commit; otherwise it runs the project's tests. It then calls the MCP
+`complete_work` tool with `commit` (the full hash) and optionally `id`. The
+tool checks that the caller owns the task, records a `Work completed: <hash>`
+comment and moves the task from In Progress to Done. Reviews and follow-up
+tasks check out that recorded commit. A task that changed no files is finished
+with `task_done` and a null changeset.
 
-The default mode is `commit_and_push`. A managed task checkout commits and
-publishes its task branch; PR policy is applied at integration. For a checkout
-without a managed task binding, PR mode uses a branch with the full task UUID
-and a temporary index so the caller's checkout stays unchanged. That unbound
-`commit-tree` path does not run commit hooks. Settings live in
+The task branch prefix and tool approvals live in
 `amux/work-preferences.json` under the OS configuration directory. Set
 `work_preferences` in `~/.amux/device.yaml` or use
-`AMUX_WORK_SUBMISSION_PREFERENCES` to choose another file. Updates preserve unrelated fields in a
-Rust-compatible preferences file. Native workers pass the pinned checkout and
-configured preference path to their MCP child. The managed settings contain no
-credentials; Git and `gh` use the host's configured noninteractive authentication.
-The Fyne browser's **Work submission settings** section edits this same file
-with explicit Save and Cancel.
-
-If publication fails after committing, follow the recovery instructions and
-verify the commit and exact paths before calling `submit_work` again with
-`resume_commit`. Work-submission preferences are edited in the desktop settings
-or configured with `work_preferences` in `~/.amux/device.yaml` or
-`AMUX_WORK_SUBMISSION_PREFERENCES`; there is no `amux work-submission` CLI.
-An unconfirmed result comment is not automatically retried. Git publication
-and the gateway comment are separate effects, not one transaction.
+`AMUX_WORK_SUBMISSION_PREFERENCES` to choose another file. The Fyne browser's
+**Work submission settings** section edits this same file with explicit Save
+and Cancel.
 
 Task cancellation reports preserve the prior claimant, start time and history.
 The report carries `executor_stop_confirmed:false`; recording cancellation does
@@ -228,15 +216,6 @@ are also available. Task snapshots publish transactionally, and durable review
 deliveries preserve obligations without blocking task completion. Streaming
 uses `github.com/coder/websocket` with durable cursors and connection fences.
 Plugins now have a shared channel bus with independent bounded subscriptions.
-
-Submission-review cards that became obsolete after their source was reopened or
-resubmitted can be closed without a verdict on updated servers. The source stays
-unchanged and no approval is recorded. Current submission reviews still require
-`task_finish_review`. Obsolete submission mappings remain in history but are
-excluded from later review selection and promotion. If an old review rejects
-both verdict and ordinary closure, upgrade the server containing the stale-review
-closure fix; do not reopen the source or manufacture an approval to retire its
-obsolete review.
 
 The server publishes 30-second ticks for reconciliation; plugins read
 committed state through owned subscriptions. Slow subscribers must resubscribe and
@@ -392,7 +371,7 @@ its one-second clock, so no host crontab or wrapper script is involved. Each
 started task is ordinary queued work: it is unowned and auto-routed, an
 enrolled worker pool for the project picks it up through normal assignment, and
 the worker runs it in its own task conversation with its own execution identity
-and session-scoped MCP tools (`task_get`, `task_comment`, `submit_work`,
+and session-scoped MCP tools (`task_get`, `task_comment`, `complete_work`,
 `task_done`, and the rest).
 
 Manage schedules from any machine with a configured client profile
@@ -493,24 +472,14 @@ CLI workers register an `amux` MCP stdio server with their native provider. The
 available native and helper-backed tools depend on configuration and bundled
 helper availability; see [native-capabilities.md](native-capabilities.md) for
 the current inventory and remaining gaps. `project_message_thread` reads a
-message thread, and `submit_work` runs Git on the worker checkout. Tool
+message thread. Tool
 mutations recheck the current conversation instance inside the SQLite
 transaction. Credentials remain in the inherited environment; helper launch
 arguments contain the credential variable name.
 
-Managed submissions record an exact published commit. Review approval, or a
-Done request when automatic review is disabled, queues integration for the
-last contributor when available. The integration assignment invokes MCP
-`submit_work` with `task_id` and `integrate: true`. A stale target requires a
-new fetch and verification. Pull request mode uses GitHub for managed
-integration, and a remotely rejected direct push can fall back to a pull
-request. Large repositories always publish directly to the default branch.
-
-The source stays in User Review after integration until an independent agent
-approves the published result. If the evaluator finds a failure, they submit
-and integrate the correction under the evaluation task before approving it.
-The source moves to Done after approval. See
-[Integrating an approved submission](gateway-cli.md#integrating-an-approved-submission).
+An agent commits and pushes its own work and then calls MCP `complete_work`
+with the commit hash. The task stays In Progress until that call and then moves
+to Done. See [Finishing work](gateway-cli.md#finishing-work).
 
 The transport supports the MCP lifecycle through revision `2025-11-25`; newer
 protocol revisions and broader native approval policy parity remain incomplete.

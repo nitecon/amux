@@ -382,18 +382,12 @@ Rules carried over from the desktop:
   A rejected batch rolls back all rows and transition side effects together.
 - **Completion:** users and agents may close ordinary tasks in any state,
   regardless of ownership, through PATCH or desktop Done transitions. File-change
-  confirmation still applies to agents. Claim, release and submission retain
+  confirmation still applies to agents. Claim and release retain
   their ownership rules; credential-bound dispatch tasks use their dedicated API.
   Closing an unfinished delegation tracker leaves its target open and unaccepted.
-  The gateway refuses `task_done` for an independent evaluation or a current
-  submission review whose source awaits code review. Use `task_finish_review`
-  to record a verdict or `task_release` with a reason to decline.
-  An obsolete child can close through Done
-  when its source has left that state or a newer submission review supersedes it.
-  Closing that child neither approves nor changes the source. The closure guard
-  and verdict handler resolve the current submission through the same lookup.
-  Its historical submission mapping becomes `obsolete`, so later source
-  completion cannot reuse ordinary closure as a code-review verdict.
+  An agent that changed files in a managed checkout finishes with
+  `complete_work` and the pushed commit hash; the task moves from In Progress
+  straight to Done and the commit is recorded in a task comment.
 - **Review generation:** an agent leaving active work confirms its mutated files
   in the transition request, using `changeset: [paths]` or explicit null. Missing
   confirmation returns a question and rolls back the task mutation. Completion
