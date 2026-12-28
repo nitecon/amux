@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -79,5 +80,52 @@ func TestTargetRegistrationUsesNativeHeadersAndRustWireShape(t *testing.T) {
 	}
 	if requests != 2 {
 		t.Fatalf("unexpected retry behavior: sent %d requests", requests)
+	}
+}
+
+func TestRegisterTargetSendsAndVerifiesChatAgent(t *testing.T) {
+	origin := agent.Origin{
+		SessionID:  "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		InstanceID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+		Provider:   "codex", OS: "linux",
+	}
+	tests := []struct {
+		name     string
+		chat     bool
+		answered bool
+		wantSent string
+		wantErr  bool
+	}{
+		{name: "task agent omits the flag", chat: false, answered: false, wantSent: ""},
+		{name: "chat agent sends the flag", chat: true, answered: true, wantSent: "true"},
+		{name: "gateway answering with a task agent is rejected", chat: true, answered: false, wantSent: "true", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sent string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]json.RawMessage
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				sent = string(body["chat"])
+				registered := storage.RegisteredTarget{
+					Agent:  &agent.Registered{ID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", DisplayName: "Ada Lovelace - Codex", MachineID: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", Project: "local", Provider: "codex", Chat: tt.answered},
+					Target: storage.RegisteredTargetIdentity{Origin: origin, Generation: origin.InstanceID}, SeenAt: 1800000000000, ExpiresAt: 1800000120000,
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(registered)
+			}))
+			defer server.Close()
+			client, err := New(server.URL, "test-key", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			slot := 0
+			_, err = client.RegisterTarget(context.Background(), "local", storage.TargetRegistration{Origin: origin, Generation: origin.InstanceID, Slot: &slot, Chat: tt.chat})
+			if sent != tt.wantSent || (err != nil) != tt.wantErr {
+				t.Errorf("RegisterTarget(chat %v)\n Recv: %#v\n Want %#v", tt.chat, fmt.Sprint(sent, " ", err), fmt.Sprint(tt.wantSent, " error ", tt.wantErr))
+			}
+		})
 	}
 }

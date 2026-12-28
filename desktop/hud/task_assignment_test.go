@@ -17,6 +17,7 @@ import (
 
 	fynetest "fyne.io/fyne/v2/test"
 	"github.com/google/uuid"
+	"github.com/nitecon/amux/auth"
 	server "github.com/nitecon/amux/gateway"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
@@ -175,11 +176,19 @@ func prepareAssignmentFixture(t *testing.T, wrap func(http.Handler) http.Handler
 	}
 	origin := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}
 	identity := storage.RegisteredTargetIdentity{Origin: origin, Generation: uuid.NewString()}
-	if _, err := client.RegisterTarget(ctx, "demo", storage.TargetRegistration{Origin: origin, Generation: identity.Generation, CanonicalRemote: &remote, DisplayName: stringPtrDesktop("Fixture Agent"), Hostname: stringPtrDesktop("worker-host")}); err != nil {
+	slot := 1
+	if _, err := store.RegisterTarget(auth.WithEnrolledMachine(ctx, origin.SessionID), "demo", storage.TargetRegistration{Slot: &slot, Origin: origin, Generation: identity.Generation, CanonicalRemote: &remote, DisplayName: stringPtrDesktop("Fixture Agent"), Hostname: stringPtrDesktop("worker-host")}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	wrongOS := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "windows"}
-	if _, err := client.RegisterTarget(ctx, "demo", storage.TargetRegistration{Origin: wrongOS, Generation: uuid.NewString(), CanonicalRemote: &remote}); err != nil {
+	if _, err := store.RegisterTarget(auth.WithEnrolledMachine(ctx, wrongOS.SessionID), "demo", storage.TargetRegistration{Slot: &slot, Origin: wrongOS, Generation: uuid.NewString(), CanonicalRemote: &remote}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReportPresence(ctx, storage.PresenceReport{Source: "assignment-fixture", Sequence: 1,
+		Agents: []storage.PresenceAgent{
+			{ProjectIdent: "demo", Origin: origin, AutoAssign: true, ExecutionIdle: true},
+			{ProjectIdent: "demo", Origin: wrongOS, AutoAssign: true, ExecutionIdle: true},
+		}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	callbacks := newUICallbacks()
@@ -263,10 +272,10 @@ func TestBrowserAssignmentFencesOSAndCompletesAfterReturningDuringFlight(t *test
 	})
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
 	b, a := fixture.browser, fixture.browser.taskAssignment
-	if len(a.target.Options) != 1 || !strings.Contains(a.target.Options[0], identity.Origin.SessionID) {
-		t.Fatalf("eligible target choices=%v", a.target.Options)
+	if len(a.machine.Options) != 1 || !strings.Contains(a.machine.Options[0], identity.Origin.SessionID) {
+		t.Fatalf("eligible target choices=%v", a.machine.Options)
 	}
-	a.target.SetSelected(a.target.Options[0])
+	a.machine.SetSelected(a.machine.Options[0])
 	fynetest.Tap(a.assign)
 	select {
 	case <-entered:
@@ -287,13 +296,13 @@ func TestBrowserAssignmentFencesOSAndCompletesAfterReturningDuringFlight(t *test
 	}
 	releaseOnce.Do(func() { close(release) })
 	waitBrowser(t, fixture.callbacks, func() bool {
-		return !draft.inFlight && draft.task.OwnerOrigin != nil && *draft.task.OwnerOrigin == identity.Origin
+		return !draft.inFlight && gatewayclient.TaskAssignedTo(&draft.task, storage.TaskMachineTarget{MachineID: identity.Origin.SessionID, Provider: identity.Origin.Provider})
 	})
 	if draft.unknown || writes.Load() != 1 {
 		t.Fatalf("assignment completion state unknown=%t writes=%d", draft.unknown, writes.Load())
 	}
 	stored, err := fixture.store.Task(context.Background(), "demo", fixture.first.ID)
-	if err != nil || stored.Task.OwnerOrigin == nil || *stored.Task.OwnerOrigin != identity.Origin {
+	if err != nil || !gatewayclient.TaskAssignedTo(&stored.Task, storage.TaskMachineTarget{MachineID: identity.Origin.SessionID, Provider: identity.Origin.Provider}) {
 		t.Fatalf("stored assignment=%+v err=%v", stored, err)
 	}
 }
@@ -313,7 +322,7 @@ func TestBrowserUnknownAssignmentPersistsAcrossNavigationUntilRefresh(t *testing
 		})
 	})
 	b, a := fixture.browser, fixture.browser.taskAssignment
-	a.target.SetSelected(a.target.Options[0])
+	a.machine.SetSelected(a.machine.Options[0])
 	fynetest.Tap(a.assign)
 	draft := a.drafts[taskEditorKey("demo", fixture.first.ID)]
 	waitBrowser(t, fixture.callbacks, func() bool { return draft.unknown && !draft.inFlight })
@@ -330,7 +339,7 @@ func TestBrowserUnknownAssignmentPersistsAcrossNavigationUntilRefresh(t *testing
 	}
 	fynetest.Tap(a.refresh)
 	waitBrowser(t, fixture.callbacks, func() bool { return !draft.unknown && !draft.resolving })
-	if draft.task.OwnerOrigin == nil || *draft.task.OwnerOrigin != identity.Origin || writes.Load() != 1 {
+	if !gatewayclient.TaskAssignedTo(&draft.task, storage.TaskMachineTarget{MachineID: identity.Origin.SessionID, Provider: identity.Origin.Provider}) || writes.Load() != 1 {
 		t.Fatalf("refresh did not reconcile assignment: owner=%+v writes=%d", draft.task.OwnerOrigin, writes.Load())
 	}
 }

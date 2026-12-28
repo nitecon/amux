@@ -133,10 +133,6 @@ func (a *Gateway) registerTaskRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/reorder", a.reorderTasks)
 	mux.HandleFunc("GET /v1/projects/{ident}/tasks/{id}/checkout-binding", a.taskCheckoutBinding)
 	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/checkout-binding", a.taskCheckoutBinding)
-	mux.HandleFunc("GET /v1/projects/{ident}/task-branch-retirements", a.pendingTaskBranchRetirements)
-	mux.HandleFunc("GET /v1/projects/{ident}/integration-candidates", a.integrationCandidates)
-	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/external-integration", a.recordExternalIntegration)
-	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/branch-retirement", a.taskBranchRetirement)
 	mux.HandleFunc("PUT /v1/projects/{ident}/tasks/{id}/checkout-block", a.taskCheckoutBlock)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/reassign", a.reassignTask)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/assign", a.assignTask)
@@ -196,7 +192,7 @@ func (a *Gateway) createTask(w http.ResponseWriter, r *http.Request) {
 	if req.Specification != nil {
 		req.Details = req.Specification
 	}
-	if req.Routing != nil && req.Routing.Mode != "auto" && req.Routing.Mode != "unassigned" && req.Routing.Mode != "broadcast" && req.Routing.Mode != "session" {
+	if req.Routing != nil && req.Routing.Mode != "auto" && req.Routing.Mode != "unassigned" && req.Routing.Mode != "broadcast" && req.Routing.Mode != "machine" {
 		writeError(w, http.StatusUnprocessableEntity, "unsupported task routing mode")
 		return
 	}

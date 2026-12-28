@@ -730,7 +730,7 @@ func connectCheckoutMCP(t *testing.T, api *gatewayclient.Client, directory strin
 	}
 	serverTransport, clientTransport := sdk.NewInMemoryTransports()
 	done := make(chan error, 1)
-	catalog := mcpToolsWithCheckout(ctx, api, binding, directory, "", nil, false, tools.CheckoutTools{Git: git})
+	catalog := mcpToolsWithCheckout(ctx, api, binding, directory, nil, false, tools.CheckoutTools{Git: git})
 	go func() { done <- serveCatalog(ctx, serverTransport, catalog) }()
 	t.Cleanup(func() {
 		if err := <-done; err != nil {

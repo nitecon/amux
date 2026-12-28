@@ -10,11 +10,14 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tasks/platform"
 )
 
 type taskAssignmentDraft struct {
+	machines         []storage.TaskMachineCapacity
+	machine          *storage.TaskMachineTarget
 	task             storage.Task
 	hasTask          bool
 	targets          []storage.RegisteredTarget
@@ -42,6 +45,8 @@ const (
 )
 
 type taskAssignment struct {
+	machine         *widget.Select
+	machineChoices  map[string]storage.TaskMachineTarget
 	browser         *Browser
 	section         *fyne.Container
 	target          *widget.Select
@@ -62,7 +67,23 @@ type taskAssignment struct {
 func newTaskAssignment(browser *Browser) *taskAssignment {
 	a := &taskAssignment{browser: browser, drafts: make(map[string]*taskAssignmentDraft), choices: make(map[string]storage.RegisteredTargetIdentity)}
 	a.target = widget.NewSelect(nil, a.selectTarget)
-	a.target.PlaceHolder = "Select a live agent"
+	a.target.PlaceHolder = "Select a result recipient"
+	a.machine = widget.NewSelect(nil, func(label string) {
+		if a.updating {
+			return
+		}
+		d := a.currentDraft()
+		if d == nil || d.inFlight || d.unknown || d.resolving {
+			return
+		}
+		d.machine = nil
+		if target, ok := a.machineChoices[label]; ok {
+			d.machine = &target
+		}
+		d.err = ""
+		a.refreshWidgets()
+	})
+	a.machine.PlaceHolder = "Select a machine and provider"
 	a.assign = widget.NewButton("Assign task", a.submit)
 	a.refresh = widget.NewButton("Refresh agents", a.refreshState)
 	a.watch = widget.NewButton("Save result recipient", a.saveRequester)
@@ -75,8 +96,9 @@ func newTaskAssignment(browser *Browser) *taskAssignment {
 	a.requesterStatus.Wrapping = fyne.TextWrapWord
 	a.section = container.NewVBox(
 		widget.NewLabelWithStyle("Task assignment and result recipient", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		container.NewHBox(a.machine, a.assign),
 		a.target,
-		container.NewHBox(a.assign, a.watch, a.clearWatch, a.refresh),
+		container.NewHBox(a.watch, a.clearWatch, a.refresh),
 		a.status,
 		a.ownerStatus,
 		a.requesterStatus,
@@ -159,6 +181,14 @@ func (a *taskAssignment) selectTarget(label string) {
 	a.refreshWidgets()
 }
 
+func machineTargetLabel(entry storage.TaskMachineCapacity) string {
+	name := entry.Target.MachineID
+	if entry.Hostname != nil && *entry.Hostname != "" {
+		name = fmt.Sprintf("%s (%s)", *entry.Hostname, entry.Target.MachineID)
+	}
+	return fmt.Sprintf("%s / %s (%d free)", name, entry.Target.Provider, entry.FreeSlots)
+}
+
 func registeredTargetLabel(entry storage.RegisteredTarget) string {
 	name := entry.Target.Origin.Provider
 	if entry.DisplayName != nil && strings.TrimSpace(*entry.DisplayName) != "" {
@@ -208,6 +238,7 @@ func (a *taskAssignment) refreshWidgets() {
 	d := a.currentDraft()
 	if d == nil || !d.hasTask {
 		a.section.Hide()
+		a.machine.Disable()
 		a.target.Disable()
 		a.assign.Disable()
 		a.watch.Disable()
@@ -231,6 +262,23 @@ func (a *taskAssignment) refreshWidgets() {
 	}
 	a.choices = choices
 	a.updating = true
+	a.machineChoices = make(map[string]storage.TaskMachineTarget)
+	machineLabels := make([]string, 0, len(d.machines))
+	machineLabel := ""
+	for _, entry := range d.machines {
+		if osErr != nil || (requiredOS != "" && entry.OS != requiredOS) {
+			continue
+		}
+		label := machineTargetLabel(entry)
+		a.machineChoices[label] = entry.Target
+		machineLabels = append(machineLabels, label)
+		if d.machine != nil && entry.Target == *d.machine {
+			machineLabel = label
+		}
+	}
+	a.machine.Options = machineLabels
+	a.machine.SetSelected(machineLabel)
+	a.machine.Disable()
 	a.target.Options = labels
 	selectedLabel := ""
 	if d.selected != nil {
@@ -282,12 +330,12 @@ func (a *taskAssignment) refreshWidgets() {
 		a.status.SetText(d.err)
 		a.refresh.SetText("Refresh agents")
 		a.refresh.Enable()
-	case len(labels) == 0:
+	case len(labels) == 0 && len(machineLabels) == 0:
 		a.status.SetText("No live agents are available for this task and project.")
 		a.refresh.SetText("Refresh agents")
 		a.refresh.Enable()
 	default:
-		a.status.SetText("Choose a live agent for this project.")
+		a.status.SetText("Choose a machine and provider or a result recipient.")
 		a.refresh.SetText("Refresh agents")
 		a.refresh.Enable()
 	}
@@ -301,6 +349,12 @@ func (a *taskAssignment) refreshWidgets() {
 			if d.requester == nil || *d.requester != *d.selected {
 				a.watch.Enable()
 			}
+		}
+	}
+	if !mutationBlocked && !d.loading && assignmentActive(d) && len(machineLabels) > 0 {
+		a.machine.Enable()
+		if machineLabel != "" {
+			a.assign.Enable()
 		}
 	}
 	if mutationBlocked {
@@ -343,14 +397,26 @@ func (a *taskAssignment) loadTargets(reconcile bool) {
 			b.dispatch(func() { a.finishReconcile(project, task, op, detail, err) })
 			return
 		}
-		targets, err := b.client.Targets(ctx, project)
-		b.dispatch(func() { a.finishTargets(project, task, op, targets, err) })
+		directory, err := b.client.TaskTargetDirectory(ctx, project)
+		targets := taskAgentTargets(directory.Targets)
+		b.dispatch(func() { a.finishTargets(project, task, op, targets, directory.Machines, err) })
 	}) {
-		a.finishTargets(project, task, op, nil, fmt.Errorf("browser is closed"))
+		a.finishTargets(project, task, op, nil, nil, fmt.Errorf("browser is closed"))
 	}
 }
 
-func (a *taskAssignment) finishTargets(project, task string, op uint64, targets []storage.RegisteredTarget, err error) {
+// taskAgentTargets drops chat agents, which never take a task.
+func taskAgentTargets(targets []storage.RegisteredTarget) []storage.RegisteredTarget {
+	var result []storage.RegisteredTarget
+	for _, target := range targets {
+		if target.Agent == nil || !target.Agent.Chat {
+			result = append(result, target)
+		}
+	}
+	return result
+}
+
+func (a *taskAssignment) finishTargets(project, task string, op uint64, targets []storage.RegisteredTarget, machines []storage.TaskMachineCapacity, err error) {
 	b := a.browser
 	b.mu.Lock()
 	d := a.drafts[taskEditorKey(project, task)]
@@ -361,7 +427,7 @@ func (a *taskAssignment) finishTargets(project, task string, op uint64, targets 
 			d.targetsCheckedAt = time.Time{}
 			d.err = "Live agents unavailable: " + err.Error()
 		} else {
-			d.targets, d.targetsLoaded, d.err = targets, true, ""
+			d.targets, d.machines, d.targetsLoaded, d.err = targets, machines, true, ""
 			d.targetsCheckedAt = time.Now()
 		}
 		if b.selectedProject == project && b.selectedTask == task && a.selectedKey == taskEditorKey(project, task) {
@@ -606,28 +672,11 @@ func (a *taskAssignment) submit() {
 	b.mu.Lock()
 	project, task := b.selectedProject, b.selectedTask
 	d := a.drafts[taskEditorKey(project, task)]
-	if b.closing || b.ctx == nil || project == "" || task == "" || b.selectedTaskDetail == nil || b.selectedTaskDetail.Task.ID != task || a.selectedKey != taskEditorKey(project, task) || !assignmentActive(d) || d.selected == nil || d.inFlight || d.unknown || d.resolving {
+	if b.closing || b.ctx == nil || project == "" || task == "" || b.selectedTaskDetail == nil || b.selectedTaskDetail.Task.ID != task || a.selectedKey != taskEditorKey(project, task) || !assignmentActive(d) || d.machine == nil || d.inFlight || d.unknown || d.resolving {
 		b.mu.Unlock()
 		return
 	}
-	selected := *d.selected
-	now := time.Now().UnixMilli()
-	requiredOS, osErr := platform.RequiredOS(d.task.Labels)
-	exact := false
-	for _, entry := range d.targets {
-		if entry.Target == selected && entry.SeenAt > 0 && entry.ExpiresAt > now && entry.ExpiresAt > entry.SeenAt && osErr == nil && (requiredOS == "" || entry.Target.Origin.OS == requiredOS) {
-			exact = true
-			break
-		}
-	}
-	if !exact {
-		d.selected = nil
-		d.targetsLoaded = false
-		d.err = "That agent is no longer available or eligible. Refresh agents and choose again."
-		a.refreshWidgets()
-		b.mu.Unlock()
-		return
-	}
+	selected := *d.machine
 	d.inFlight = true
 	d.operationKind = assignmentOperationAssign
 	d.err = ""
@@ -643,7 +692,7 @@ func (a *taskAssignment) submit() {
 	}
 }
 
-func (a *taskAssignment) finishAssignment(project, task string, op uint64, target storage.RegisteredTargetIdentity, result *storage.Task, err error) {
+func (a *taskAssignment) finishAssignment(project, task string, op uint64, target storage.TaskMachineTarget, result *storage.Task, err error) {
 	b := a.browser
 	b.mu.Lock()
 	d := a.drafts[taskEditorKey(project, task)]
@@ -667,9 +716,9 @@ func (a *taskAssignment) finishAssignment(project, task string, op uint64, targe
 		b.mu.Unlock()
 		return
 	}
-	if result == nil || result.ID != task || result.ProjectIdent != project || result.Status != "todo" || result.OwnerOrigin == nil || *result.OwnerOrigin != target.Origin {
+	if result == nil || result.ID != task || result.ProjectIdent != project || !gatewayclient.TaskAssignedTo(result, target) {
 		d.unknown = true
-		d.err = "Gateway receipt did not confirm the selected agent."
+		d.err = "Gateway receipt did not confirm the selected machine and provider."
 		if selectedNow {
 			a.refreshWidgets()
 		}
@@ -678,9 +727,9 @@ func (a *taskAssignment) finishAssignment(project, task string, op uint64, targe
 	}
 	d.task, d.hasTask = *result, true
 	d.requester = requesterFromTask(*result)
-	d.unknown, d.err = false, "Task assigned to "+target.Origin.SessionID
+	d.unknown, d.err = false, "Task reserved for "+target.MachineID+" / "+target.Provider
 	d.operationKind = assignmentOperationNone
-	d.selected, d.targetsLoaded = nil, false
+	d.machine, d.targetsLoaded = nil, false
 	if selectedNow {
 		a.refreshWidgets()
 	}

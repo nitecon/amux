@@ -38,14 +38,7 @@ func validateConversationOwner(ctx context.Context, q queryer, origin *agent.Ori
 		}
 		return err
 	}
-	if conversation.Owner != *origin {
-		return ErrTaskOwnership
-	}
-	revoked, err := conversationRevoked(ctx, q, conversation.ID)
-	if err != nil {
-		return err
-	}
-	if revoked {
+	if conversation.Owner != *origin || conversation.Revoked {
 		return ErrTaskOwnership
 	}
 	return nil

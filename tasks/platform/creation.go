@@ -30,11 +30,11 @@ func ResolveCreationRoute(requestedMode *string, requiredOS string, actor *agent
 	switch mode {
 	case "auto", "unassigned", "broadcast":
 		if readTarget != nil {
-			return "", nil, &CreationRouteInputError{"target is only valid for session routing"}
+			return "", nil, &CreationRouteInputError{"target is only valid for machine routing"}
 		}
-	case "session":
+	case "machine":
 		if readTarget == nil {
-			return "", nil, &CreationRouteInputError{"session routing requires a target"}
+			return "", nil, &CreationRouteInputError{"machine routing requires a target"}
 		}
 		target, err := readTarget()
 		if err != nil {
@@ -43,7 +43,6 @@ func ResolveCreationRoute(requestedMode *string, requiredOS string, actor *agent
 		if requiredOS != "" && requiredOS != target.OS {
 			return "", nil, ErrCreationTargetOS
 		}
-		owner = target
 	default:
 		return "", nil, &CreationRouteInputError{fmt.Sprintf("unsupported task routing mode %q", mode)}
 	}

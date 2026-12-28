@@ -114,7 +114,8 @@ func MachineMetadata() (string, *string) {
 	return machineOS, hostname
 }
 
-// Registered identifies one durable worker slot issued by the gateway.
+// Registered identifies one agent issued by the gateway: the persistent chat
+// agent of a machine, project and provider, or the task agent of one session.
 type Registered struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name"`
@@ -122,6 +123,7 @@ type Registered struct {
 	Project     string `json:"project"`
 	Provider    string `json:"provider"`
 	Slot        int    `json:"slot"`
+	Chat        bool   `json:"chat,omitempty"`
 }
 
 // Attribution snapshots a durable author's identity and exact execution.

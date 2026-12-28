@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
 
@@ -53,20 +54,21 @@ func TestInsertTaskPersistsCreationRoutingAndAuditAtomically(t *testing.T) {
 	}
 
 	targetOrigin := agent.Origin{SessionID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", InstanceID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", Provider: "claude", OS: "windows"}
+	slot := 1
 	const generation = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
-	if _, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: targetOrigin, Generation: generation}, time.Now()); err != nil {
+	if _, err := s.RegisterTarget(auth.WithEnrolledMachine(ctx, generation), "tasks", TargetRegistration{Origin: targetOrigin, Generation: generation, Slot: &slot}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	target := RegisteredTargetIdentity{Origin: targetOrigin, Generation: generation}
-	routed, err := s.InsertTask(ctx, TaskInsert{Project: "tasks", Title: "Exact route", Reporter: "user", Routing: &TaskRouting{Mode: "session", Target: &target}}, nil)
+	target := TaskMachineTarget{MachineID: generation, Provider: targetOrigin.Provider}
+	routed, err := s.InsertTask(ctx, TaskInsert{Project: "tasks", Title: "Exact route", Reporter: "user", Routing: &TaskRouting{Mode: "machine", Target: &target}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if routed.Status != "todo" || routed.StartedAt != nil || routed.OwnerAgentID == nil || *routed.OwnerAgentID != targetOrigin.SessionID || routed.OwnerOrigin == nil || *routed.OwnerOrigin != targetOrigin {
+	if routed.Status != "todo" || routed.StartedAt != nil || routed.OwnerAgentID != nil || routed.OwnerOrigin != nil {
 		t.Fatalf("exact route owner/status=%+v", routed)
 	}
 	var route TaskRouting
-	if err := json.Unmarshal(routed.Routing, &route); err != nil || route.Mode != "session" || route.Target == nil || *route.Target != target {
+	if err := json.Unmarshal(routed.Routing, &route); err != nil || route.Mode != "machine" || route.Target == nil || *route.Target != target {
 		t.Fatalf("exact route=%s parsed=%+v err=%v", routed.Routing, route, err)
 	}
 	routedID := routed.ID
@@ -75,7 +77,7 @@ func TestInsertTaskPersistsCreationRoutingAndAuditAtomically(t *testing.T) {
 		t.Fatalf("routed human create event=%+v err=%v", events, err)
 	}
 	var snapshot Task
-	if err := json.Unmarshal(events[0].Task, &snapshot); err != nil || snapshot.OwnerOrigin == nil || *snapshot.OwnerOrigin != targetOrigin || string(snapshot.Routing) != string(routed.Routing) {
+	if err := json.Unmarshal(events[0].Task, &snapshot); err != nil || snapshot.OwnerOrigin != nil || string(snapshot.Routing) != string(routed.Routing) {
 		t.Fatalf("routed create event snapshot=%+v err=%v", snapshot, err)
 	}
 }
@@ -87,8 +89,9 @@ func TestInsertTaskRejectsInvalidCreationRoutingWithoutPartialTaskOrEvent(t *tes
 		t.Fatal(err)
 	}
 	targetOrigin := agent.Origin{SessionID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", InstanceID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", Provider: "claude", OS: "linux"}
+	slot := 1
 	const generation = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
-	if _, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: targetOrigin, Generation: generation}, time.Now()); err != nil {
+	if _, err := s.RegisterTarget(auth.WithEnrolledMachine(ctx, generation), "tasks", TargetRegistration{Origin: targetOrigin, Generation: generation, Slot: &slot}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	otherProject := fixtureProject("other")
@@ -97,12 +100,12 @@ func TestInsertTaskRejectsInvalidCreationRoutingWithoutPartialTaskOrEvent(t *tes
 		t.Fatal(err)
 	}
 	wrongProjectOrigin := agent.Origin{SessionID: "99999999-9999-4999-8999-999999999999", InstanceID: "88888888-8888-4888-8888-888888888888", Provider: "codex", OS: "linux"}
-	if _, err := s.RegisterTarget(ctx, "other", TargetRegistration{Origin: wrongProjectOrigin, Generation: generation}, time.Now()); err != nil {
+	if _, err := s.RegisterTarget(auth.WithEnrolledMachine(ctx, generation), "other", TargetRegistration{Origin: wrongProjectOrigin, Generation: generation, Slot: &slot}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	stale := RegisteredTargetIdentity{Origin: targetOrigin, Generation: "ffffffff-ffff-4fff-8fff-ffffffffffff"}
-	wrongOS := RegisteredTargetIdentity{Origin: targetOrigin, Generation: generation}
-	wrongProject := RegisteredTargetIdentity{Origin: wrongProjectOrigin, Generation: generation}
+	stale := TaskMachineTarget{MachineID: "ffffffff-ffff-4fff-8fff-ffffffffffff", Provider: targetOrigin.Provider}
+	wrongOS := TaskMachineTarget{MachineID: generation, Provider: targetOrigin.Provider}
+	wrongProject := TaskMachineTarget{MachineID: generation, Provider: wrongProjectOrigin.Provider}
 	for _, test := range []struct {
 		name    string
 		routing *TaskRouting
@@ -110,17 +113,17 @@ func TestInsertTaskRejectsInvalidCreationRoutingWithoutPartialTaskOrEvent(t *tes
 	}{
 		{name: "unknown mode", routing: &TaskRouting{Mode: "manual"}},
 		{name: "unassigned cannot carry target", routing: &TaskRouting{Mode: "unassigned", Target: &stale}},
-		{name: "session requires target", routing: &TaskRouting{Mode: "session"}},
-		{name: "stale target generation", routing: &TaskRouting{Mode: "session", Target: &stale}},
-		{name: "target registered to another project", routing: &TaskRouting{Mode: "session", Target: &wrongProject}},
-		{name: "target OS mismatch", routing: &TaskRouting{Mode: "session", Target: &wrongOS}, labels: []string{"os:windows"}},
+		{name: "machine requires target", routing: &TaskRouting{Mode: "machine"}},
+		{name: "unknown machine", routing: &TaskRouting{Mode: "machine", Target: &stale}},
+		{name: "target registered to another project", routing: &TaskRouting{Mode: "machine", Target: &wrongProject}},
+		{name: "target OS mismatch", routing: &TaskRouting{Mode: "machine", Target: &wrongOS}, labels: []string{"os:windows"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := s.InsertTask(ctx, TaskInsert{Project: "tasks", Title: test.name, Reporter: "user", Labels: test.labels, Routing: test.routing}, nil)
 			if err == nil {
 				t.Fatal("invalid routed task was accepted")
 			}
-			if test.name == "stale target generation" || test.name == "target OS mismatch" {
+			if test.name == "unknown machine" || test.name == "target OS mismatch" {
 				if !errors.Is(err, ErrTaskConflict) {
 					t.Fatalf("target validation error=%v, want conflict", err)
 				}

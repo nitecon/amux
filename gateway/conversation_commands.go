@@ -48,8 +48,12 @@ func (a *Gateway) enqueueConversationCommand(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, c)
 }
 func (a *Gateway) conversationCommands(w http.ResponseWriter, r *http.Request) {
-	_, after, limit, ok := replayRange(w, r)
+	_, after, before, limit, ok := replayRange(w, r)
 	if !ok {
+		return
+	}
+	if before != 0 {
+		writeError(w, 400, "invalid replay query")
 		return
 	}
 	commands, err := a.store.ConversationCommands(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), after, limit)
@@ -60,8 +64,12 @@ func (a *Gateway) conversationCommands(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, commands)
 }
 func (a *Gateway) conversationCommandChanges(w http.ResponseWriter, r *http.Request) {
-	_, after, limit, ok := replayRange(w, r)
+	_, after, before, limit, ok := replayRange(w, r)
 	if !ok {
+		return
+	}
+	if before != 0 {
+		writeError(w, 400, "invalid replay query")
 		return
 	}
 	changes, err := a.store.ConversationCommandChanges(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), after, limit)

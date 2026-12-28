@@ -119,8 +119,7 @@ func (b *Browser) openApprovalConversation(notice approvalNotice) {
 			b.selectProject(chat.ProjectIdent)
 		}
 		if chat.TaskID != "" {
-			b.selectTask(chat.TaskID)
-			b.openTaskThread(chat)
+			b.openTaskOutput(chat)
 			return
 		}
 		b.setMainView("Chat")

@@ -10,16 +10,24 @@ For assigned work, read the assignment with `task_get`, use `task_comment` for
 progress, and treat `task_ask` as the last resort: do what you can yourself,
 settle open points with the other agents on the project, and reassign a task you
 cannot complete. Ask the user only when no agent on the project can do or decide it.
-Use `task_agents` and `task_reassign` for an authorized handoff, and
-`submit_work` for the bound worker's submission when available. Check the
-registered tool schemas for arguments and availability.
+You may comment with `task_comment` on any task of the project, including one
+another agent works on; the comment is delivered to that agent. Set `reopen` to
+true when the comment reports a problem the task's agent must fix: a finished
+task returns to work and its original agent is started again with its history.
+`task_agents` lists every machine of the project with its OS, providers, rank,
+task agent limit, running task agents, free capacity and whether it has a
+checkout. Use `task_agents` and `task_reassign` for an authorized handoff, and
+`complete_work` to finish a task whose changes are committed and pushed. Check
+the registered tool schemas for arguments and availability.
 
-Finishing depends on the CI this machine can see. When the project has visible CI,
-such as GitHub Actions workflows in the checkout or runs visible through `gh`,
-the task is complete only after a clean handoff: the work is reviewed and its CI
-run is green before it merges to main. With no visible CI, treat the project as
-offline: run its tests if it has any, merge to main once the work is complete,
-and close the task.
+Commit task changes yourself, without attribution lines, bring them onto the
+project's latest default branch and push. Finishing depends on the CI this
+machine can see. When the project has visible CI, such as GitHub Actions
+workflows in the checkout or runs visible through `gh`, wait for the run on your
+pushed commit and fix the work until it is green. With no visible CI, treat the
+project as offline and run its tests if it has any. Then call `complete_work`
+with the full hash of the pushed commit. The task stays in progress until then.
+A task that changed no files is finished with `task_done` and a null changeset.
 
 For checkout work, use `code_read`, `code_symbols`, `code_symbol`, `doc_outline`,
 and `doc_section`. A gateway-bound `code_symbol` can search the selected
@@ -33,9 +41,13 @@ The `amux tools` CLI accepts `--directory PATH`. Its `index` and `search`
 commands work from a fresh local snapshot when `--project` is omitted; pass a
 gateway project ID to use the gateway index. `knowledge get` and
 `knowledge graph` resolve the project like memory does (`--project`, the bound
-worker, then the Amux-owned checkout containing the current directory) and use
-the gateway whenever that succeeds; they use a local snapshot only when no
-project resolves. `--directory` selects the checkout to read, not the project.
+worker, then the Amux-owned checkout containing the current directory). Their
+composed view (no `--import-directory`) uses the gateway whenever that
+succeeds and a local snapshot only when no project resolves. With
+`--import-directory` they read only that local import and never contact the
+gateway; a resolved project, including one inferred from the worker or the
+current directory, only checks the import's recorded scope.
+`--directory` selects the checkout to read, not the project.
 File and document
 commands can operate on the selected checkout without gateway access. For
 standalone pattern catalog operations, `amux tools patterns publish`, `check`,

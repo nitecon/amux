@@ -209,8 +209,13 @@ func TestPresenceRejectsInvalidReportsAndArchivedProjects(t *testing.T) {
 	agent := presenceAgent("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
 	future := start.Add(time.Second).UnixMilli()
 	agent.LastActivityAt = &future
+	if clamped, err := validatePresenceReport(PresenceReport{Source: "worker:a", Sequence: 1, Agents: []PresenceAgent{agent}}, start); err != nil || *clamped.Agents[0].LastActivityAt != start.UnixMilli() {
+		t.Fatalf("activity from a fast client clock\n Recv: %+v, %v\n Want %d", clamped.Agents, err, start.UnixMilli())
+	}
+	negative := int64(-1)
+	agent.LastActivityAt = &negative
 	if _, err := s.ReportPresence(ctx, PresenceReport{Source: "worker:a", Sequence: 1, Agents: []PresenceAgent{agent}}, start); !errors.Is(err, ErrPresenceInput) {
-		t.Fatalf("future activity error = %v", err)
+		t.Fatalf("negative activity error = %v", err)
 	}
 	agent.LastActivityAt = nil
 	if _, err := s.ReportPresence(ctx, PresenceReport{Source: "worker:a", Sequence: 1, Agents: []PresenceAgent{agent, agent}}, start); !errors.Is(err, ErrPresenceInput) {

@@ -26,11 +26,15 @@ conversation on any machine, read what the agent is doing, and type to it.
   machine from the Agents list and message it mid-task. Your prompt queues
   behind the running turn instead of interrupting it.
 - **One queue, many machines.** Idle agents pick up queued tasks automatically.
+  Rank your machines and cap the task agents each one runs under
+  **Settings > Automation > Machines**; work goes to the preferred machine
+  first and spills to the next when it is full.
   Pin a task to `linux`, `windows`, or `macos` and it runs on a machine of that
   OS, so platform-specific work is built and tested where it belongs.
 - **Agents review each other.** Finished work with file changes can queue
   separate code and documentation reviews, preferring an independent reviewer
-  on the other provider. Agents settle open points between themselves and
+  on the other provider. A reviewer that finds a defect sends the task back to
+  the agent that wrote it with one comment. Agents settle open points between themselves and
   reassign work they cannot finish. As a last resort, an agent
   asks with `task_ask` and the question appears in the desktop **Questions**
   view while the agent keeps the task.
@@ -46,8 +50,7 @@ conversation on any machine, read what the agent is doing, and type to it.
   minutes, then connect over mutual TLS with certificates that renew
   themselves.
 - **Agents arrive equipped.** Each agent gets an MCP server with task tools,
-  code and knowledge-graph search, and durable memory. Task workers also get
-  work submission. Nothing extra to install.
+  code and knowledge-graph search, and durable memory. Nothing extra to install.
 
 ## Get started
 
@@ -110,16 +113,19 @@ Linux). Your settings and data are kept.
 
 1. **Choose a mode.** On first launch pick **Server** to host everything on
    this machine. That is all a single machine needs.
-2. **Add a project.** Point amux at a folder of repositories, attach an
-   existing checkout, or clone one from its Git URL.
+2. **Add a project.** Click **+** beside **Projects** to open **Add project**.
+   Choose **Add Existing Checkout**, or enter a **Git repository URL** and
+   choose **Clone at Location**. To enable **Clone in Projects Directory**,
+   set the projects directory in **Settings → Workspace**.
 3. **Queue work.** Choose **New task**, write a title and specification, and
-   create it. amux starts an agent for each provider CLI it finds, and an idle
-   one claims the task.
+   create it. An idle worker pool slot starts a dedicated task agent with a
+   fresh provider session. Your persistent Chat agent stays available.
 4. **Drop in.** Open the task's conversation to watch, answer permission
    requests, or send the agent a message.
 
 Want more agents on a project? Open the **Native worker pool** panel, pick a
-provider and a number of slots, and choose **Start pool**.
+provider, and choose **Start pool**. A pool runs as many task agents as the
+gateway assigns it.
 
 ### Add another machine
 
@@ -151,7 +157,7 @@ To run the server itself without a desktop, see the
 | Update amux | **Settings → Updates**. See [updates](docs/updates.md). |
 | Enroll another machine | **Generate peering key** in Settings. |
 | Stop approving the same command | Choose **Always allow…** on a permission card. See [tool approval rules](docs/Operations.md#tool-approval-rules). |
-| Choose how agents publish work | Direct commit and push, or a pull request per task, under **Work submission settings**. |
+| Set the task branch prefix and tool approvals | Under **Work submission settings**. |
 | Turn automatic reviews on or off | **Server plugin settings** in the desktop app. |
 | Run a saved task on a cron schedule | `amux schedule add`. See [scheduled tasks](docs/Operations.md#scheduled-tasks). |
 | Create, list, answer, park, or close tasks from a shell | `amux tasks`. See [tasks from the command line](docs/gateway-cli.md#tasks-from-the-command-line). |

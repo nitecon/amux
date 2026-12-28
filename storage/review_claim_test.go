@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"github.com/nitecon/amux/auth"
 	"sync"
 	"testing"
 	"time"
@@ -462,11 +463,12 @@ func TestOnlyVoluntaryReviewReleaseAddsHardDecline(t *testing.T) {
 	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", &first); err != nil {
 		t.Fatal(err)
 	}
-	registered, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: second, Generation: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"}, now)
+	slot := 1
+	registered, err := s.RegisterTarget(auth.WithEnrolledMachine(ctx, second.InstanceID), "tasks", TargetRegistration{Origin: second, Generation: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", Slot: &slot}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ReassignTask(ctx, "tasks", task.ID, first, registered.Target, now); err != nil {
+	if _, err := s.ReassignTask(ctx, "tasks", task.ID, first, TaskMachineTarget{MachineID: registered.Agent.MachineID, Provider: second.Provider}, now); err != nil {
 		t.Fatalf("reassign review: %v", err)
 	}
 	if declined(first.SessionID) {
@@ -480,7 +482,13 @@ func TestOnlyVoluntaryReviewReleaseAddsHardDecline(t *testing.T) {
 		t.Fatal("a user requeue must not hard-exclude the owning reviewer")
 	}
 
-	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", &second); err != nil {
+	activity := now.UnixMilli()
+	if _, err := s.ReportPresence(ctx, PresenceReport{Source: "review-successor", Sequence: 1, Agents: []PresenceAgent{
+		{ProjectIdent: "tasks", Origin: second, AutoAssign: true, ExecutionIdle: true, ReviewContextClear: true, LastActivityAt: &activity},
+	}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReconcileAssignments(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "todo", &second); err != nil {
@@ -488,5 +496,44 @@ func TestOnlyVoluntaryReviewReleaseAddsHardDecline(t *testing.T) {
 	}
 	if !declined(second.SessionID) || declined(first.SessionID) {
 		t.Fatal("only the reviewer's own release should add the hard decline")
+	}
+}
+
+func TestReviewFallbackIgnoresChatAgentOfPreferredProvider(t *testing.T) {
+	tests := []struct {
+		name string
+		chat bool
+		want error
+	}{
+		{name: "preferred task agent keeps the review", chat: false, want: ErrTaskConflict},
+		{name: "preferred chat agent is not a reviewer", chat: true, want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := taskStore(t)
+			ctx := context.Background()
+			now := time.UnixMilli(1_800_000_000_000)
+			source := reviewProviderSource(t, s, "codex")
+			task := reviewTask(t, s, []string{"task-review", "review-of:" + source.ID, "review-provider:claude"})
+			owner := taskActor()
+			preferred := assignmentOrigin("33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444", "claude", "linux")
+			tx, err := s.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := resolveAgent(ctx, tx, "tasks", "review-host", preferred, 0, tt.chat); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			reportAssignmentPresence(t, s, now, "candidate", 1, reviewPresence(*owner, "tasks", now))
+			reportAssignmentPresence(t, s, now, "preferred", 1, reviewPresence(preferred, "tasks", now))
+			_, got := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", owner)
+			if !errors.Is(got, tt.want) {
+				t.Errorf("fallback claim beside a preferred peer (chat %v)\n Recv: %#v\n Want %#v", tt.chat, got, tt.want)
+			}
+		})
 	}
 }

@@ -76,7 +76,7 @@ func (b *Browser) settingsView() fyne.CanvasObject {
 	sections = append(sections,
 		section{"Workspace", theme.FolderIcon(), settingsCard(workspace)},
 		section{"Automation", theme.SettingsIcon(), settingsCard(
-			container.NewVBox(b.pluginSettings.accordion, b.providerSettings.accordion, container.NewHScroll(b.workSubmissionSettings.accordion)))},
+			container.NewVBox(b.pluginSettings.accordion, b.providerSettings.accordion, b.machineSettings.accordion, container.NewHScroll(b.workSubmissionSettings.accordion)))},
 	)
 	if b.appControls != nil {
 		sections = append(sections, section{"Updates", theme.ViewRefreshIcon(), settingsCard(b.appControls)})

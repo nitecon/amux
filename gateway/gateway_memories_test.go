@@ -448,9 +448,9 @@ func TestEnrolledMemoryReadsKeepTheirAuthorization(t *testing.T) {
 func TestGatewayMemoryWritesRecordTheCaller(t *testing.T) {
 	store, _ := taskAPI(t)
 	actor, now := apiActor(), time.Now()
-	slot := 1
+	slot := 0
 	target, err := store.RegisterTarget(auth.WithEnrolledMachine(t.Context(), "owner-node"), "tasks",
-		storage.TargetRegistration{Origin: *actor, Generation: actor.InstanceID, Slot: &slot}, now)
+		storage.TargetRegistration{Origin: *actor, Generation: actor.InstanceID, Slot: &slot, Chat: true}, now)
 	if err != nil || target.Agent == nil {
 		t.Fatalf("register agent: %+v %v", target, err)
 	}

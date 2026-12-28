@@ -24,6 +24,7 @@ import (
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/update"
 	"github.com/nitecon/amux/worker"
+	"github.com/rs/zerolog/log"
 )
 
 type configuredPoolKey struct {
@@ -39,6 +40,24 @@ type configuredPoolRun struct {
 type configuredPoolExit struct {
 	key configuredPoolKey
 	err error
+}
+
+// retryUnavailable repeats a startup gateway request until the gateway
+// answers. Any other failure, such as rejected credentials or invalid
+// settings, is returned at once.
+func retryUnavailable(ctx context.Context, wait func(context.Context, time.Duration) error, request func() error) error {
+	delay := time.Second
+	for {
+		err := request()
+		if err == nil || !gatewayclient.Retryable(err) {
+			return err
+		}
+		log.Warn().Err(err).Dur("retry_in", delay).Msg("gateway is not answering; client startup is waiting")
+		if err := wait(ctx, delay); err != nil {
+			return err
+		}
+		delay = min(2*delay, 30*time.Second)
+	}
 }
 
 func runConfiguredClient(parent context.Context, path, state string, desktop bool, stdout, stderr io.Writer) error {
@@ -92,7 +111,15 @@ func runConfiguredClient(parent context.Context, path, state string, desktop boo
 	if err != nil {
 		return err
 	}
-	if err := config.LoadClientFleet(ctx, path, client); err != nil {
+	// The gateway may be restarting, for example for the same update.
+	if err := retryUnavailable(ctx, func(ctx context.Context, delay time.Duration) error {
+		select {
+		case <-time.After(delay):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}, func() error { return config.LoadClientFleet(ctx, path, client) }); err != nil {
 		return err
 	}
 	settings = config.Get()
@@ -101,7 +128,7 @@ func runConfiguredClient(parent context.Context, path, state string, desktop boo
 		return err
 	}
 	defer store.Close()
-	stopWorktreeReconciliation := startWorktreeReconciliation(ctx, store, client)
+	stopWorktreeReconciliation := startWorktreeReconciliation(ctx, client)
 	defer stopWorktreeReconciliation()
 	if settings.HostedGateway != nil && client.Endpoint() == config.LocalGatewayEndpoint {
 		if err := store.UpgradeLoopbackWorkerOrigins(ctx); err != nil {
@@ -311,8 +338,9 @@ func runConfiguredClient(parent context.Context, path, state string, desktop boo
 				go func() {
 					err := worker.RunPool(ctx, worker.PoolConfig{
 						Store: store, Client: client, PoolID: pool.ID, Open: open,
-						Maintenance: worktreeMaintenance(store, client), Drain: run.drain,
+						Maintenance: worktreeMaintenance(client), Drain: run.drain,
 						StreamAssignments: true, PresenceChanged: wakeFleet,
+						ReduceTaskAgentLimit: client.ReduceTaskAgentLimit,
 					})
 					exits <- configuredPoolExit{key, err}
 				}()
@@ -580,5 +608,5 @@ func configuredPool(ctx context.Context, store *storage.Store, endpoint string, 
 		platform = "macos"
 	}
 	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(strings.Join([]string{"amux-config-worker", endpoint, key.project, key.provider, directory}, "\x00")))
-	return store.CreateWorkerPool(ctx, storage.WorkerPool{ID: id.String(), Server: endpoint, Project: key.project, Directory: directory, Provider: key.provider, OS: platform, SlotCount: 1})
+	return store.CreateWorkerPool(ctx, storage.WorkerPool{ID: id.String(), Server: endpoint, Project: key.project, Directory: directory, Provider: key.provider, OS: platform})
 }

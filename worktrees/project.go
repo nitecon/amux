@@ -17,6 +17,9 @@ import (
 // ErrNoProject reports that no gateway project could be selected.
 var ErrNoProject = errors.New("no gateway project selected: pass --project, run inside a bound Amux worker (AMUX_GATEWAY_PROJECT), or run from an Amux-owned project checkout or task worktree")
 
+// ErrCheckoutInUse reports a checkout another run holds. It frees itself when that run ends.
+var ErrCheckoutInUse = errors.New("checkout is in use")
+
 // ResolveProject selects the gateway project for a command. An explicit
 // project wins, then the bound worker environment, then the Amux-owned
 // checkout containing the working directory.

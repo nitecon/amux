@@ -100,7 +100,9 @@ func (s *Store) announceRouterTask(ctx context.Context, tx *sql.Tx, registry *fi
 	}
 	kind := routerNotifierKinds[event.ID]
 	var answerQueued bool
-	if kind == "task_commented" && userComment(payload.Comment) {
+	// A comment already queued as a prompt in the task conversation reaches the
+	// owner there: a user answer, or a comment from another agent.
+	if kind == "task_commented" {
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_commands WHERE conversation_id=json_extract(?, '$.id') AND id=json_extract(?, '$.id'))`, string(payload.Task), string(payload.Comment)).Scan(&answerQueued)
 		if err != nil {
 			return false, err
@@ -260,7 +262,7 @@ func routerNotifierRecipient(kind string, taskRaw, actorRaw json.RawMessage, age
 		statusValue == "user_review" || unassignedCreation || (ownerlessTodo && !broadcastCreation) {
 		return false
 	}
-	if kind == "task_created" && notifierRoutingMode(routing) == "session" {
+	if kind == "task_created" && routingMode == "session" {
 		var target struct {
 			Origin     json.RawMessage `json:"origin"`
 			Generation *string         `json:"generation"`

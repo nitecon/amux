@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,8 @@ import (
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/user"
 	"github.com/nitecon/amux/providers"
+	"github.com/nitecon/amux/providers/claude"
+	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/testfixture"
 	"github.com/nitecon/amux/worker/conversation"
@@ -87,11 +90,10 @@ type fleetFixture struct {
 	chat          *storage.Conversation
 	pool          string
 	principal     string
-	spare         agent.Origin
 }
 
-// report publishes live native presence for an agent, as a worker pool slot
-// ("<pool>/<slot>") does.
+// report publishes live native presence for an agent, as a worker pool does
+// for its chat agent ("<pool>/chat").
 func (f fleetFixture) report(t *testing.T, ctx context.Context, source, principal string, origin agent.Origin) {
 	t.Helper()
 	host := source + "-host"
@@ -180,19 +182,20 @@ func newFleetFixture(t *testing.T, ctx context.Context) fleetFixture {
 	if platform == "darwin" {
 		platform = "macos"
 	}
-	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{ID: uuid.NewString(), Server: client.Endpoint(), Project: "demo", Directory: directory, Provider: "codex", OS: platform, SlotCount: 2})
+	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{ID: uuid.NewString(), Server: client.Endpoint(), Project: "demo", Directory: directory, Provider: "codex", OS: platform})
 	if err != nil {
 		t.Fatal(err)
 	}
-	slots, err := local.WorkerPoolSlots(ctx, pool.ID)
+	// Chats run on the pool's saved chat session, never on a task slot.
+	saved, err := local.NextWorkerPoolChatReport(ctx, pool.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := fleetFixture{principal: principal, remote: remote, local: local, client: client, snapshots: snapshots, failovers: failovers, directory: directory, pool: pool.ID, spare: slots[1].Owner}
-	f.report(t, ctx, pool.ID+"/0", principal, slots[0].Owner)
-	slot := 1
+	f := fleetFixture{principal: principal, remote: remote, local: local, client: client, snapshots: snapshots, failovers: failovers, directory: directory, pool: pool.ID}
+	f.report(t, ctx, pool.ID+"/chat", principal, saved.Owner)
+	slot := 0
 	target, err := remote.RegisterTarget(auth.WithEnrolledMachine(ctx, principal), "demo", storage.TargetRegistration{
-		Slot: &slot, Origin: slots[0].Owner, Generation: slots[0].Owner.InstanceID,
+		Slot: &slot, Chat: true, Origin: saved.Owner, Generation: saved.Owner.InstanceID,
 	}, time.Now())
 	if err != nil || target.Agent == nil {
 		t.Fatalf("register fleet agent: %+v %v", target, err)
@@ -206,6 +209,23 @@ func newFleetFixture(t *testing.T, ctx context.Context) fleetFixture {
 }
 
 func TestFleetMissingProviderThreadRestartsSameAgent(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "codex rollout text", err: errors.New("provider RPC error -32600: no rollout found for thread id missing-rollout")},
+		{name: "codex missing thread", err: fmt.Errorf("open: %w", codex.ErrMissingThread)},
+		{name: "claude missing session", err: fmt.Errorf("initialize Claude stream protocol: %w: missing-rollout", claude.ErrMissingSession)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testFleetMissingProviderThread(t, tt.err)
+		})
+	}
+}
+
+func testFleetMissingProviderThread(t *testing.T, missing error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	f := newFleetFixture(t, ctx)
@@ -224,7 +244,7 @@ func TestFleetMissingProviderThreadRestartsSameAgent(t *testing.T) {
 	open := func(_ context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
 		started <- run
 		if run.NativeSessionID == "missing-rollout" {
-			return nil, errors.New("provider RPC error -32600: no rollout found for thread id missing-rollout")
+			return nil, missing
 		}
 		return &blockingCloseSession{done: make(chan struct{}), release: release}, nil
 	}
@@ -258,6 +278,18 @@ func TestFleetMissingProviderThreadRestartsSameAgent(t *testing.T) {
 	events, err := f.remote.ConversationEvents(ctx, "demo", chat.ID, 0, 100)
 	if err != nil || len(events) == 0 || events[0].Event.SessionID != "missing-rollout" {
 		t.Fatalf("provider restart lost server history: %+v %v", events, err)
+	}
+	notices := 0
+	for _, entry := range events {
+		if entry.Event.Kind == "local_error" && strings.Contains(entry.Event.Text, "continues in a new session") {
+			notices++
+		}
+	}
+	if notices != 1 {
+		t.Errorf("new session notices\n Recv: %#v\n Want %#v", notices, 1)
+	}
+	if got := len(f.failovers); got != 1 {
+		t.Errorf("provider restarts\n Recv: %#v\n Want %#v", got, 1)
 	}
 }
 

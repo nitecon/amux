@@ -276,46 +276,64 @@ func (a *Gateway) conversationAppendStream(w http.ResponseWriter, r *http.Reques
 		}
 	})
 }
-func replayRange(w http.ResponseWriter, r *http.Request) (int64, int64, int, bool) {
+
+// replayRange reads a page cursor: `after` pages forward and `before` pages
+// back. A request names at most one of them; before is 0 when absent.
+func replayRange(w http.ResponseWriter, r *http.Request) (generation, after, before int64, limit int, ok bool) {
 	values := r.URL.Query()
-	after := int64(0)
-	generation := int64(0)
-	limit := 100
+	limit = 100
 	for key, entries := range values {
-		if (key != "after" && key != "limit" && key != "generation") || len(entries) != 1 {
+		if (key != "after" && key != "before" && key != "limit" && key != "generation") || len(entries) != 1 {
 			writeError(w, 400, "invalid replay query")
-			return 0, 0, 0, false
+			return 0, 0, 0, 0, false
 		}
 		n, err := strconv.ParseInt(entries[0], 10, 64)
 		if err != nil || n < 0 {
 			writeError(w, 400, "invalid replay range")
-			return 0, 0, 0, false
+			return 0, 0, 0, 0, false
 		}
 		switch key {
 		case "after":
 			after = n
+		case "before":
+			if n < 1 {
+				writeError(w, 400, "invalid replay range")
+				return 0, 0, 0, 0, false
+			}
+			before = n
 		case "generation":
 			if n < 1 {
 				writeError(w, 400, "invalid conversation generation")
-				return 0, 0, 0, false
+				return 0, 0, 0, 0, false
 			}
 			generation = n
 		case "limit":
 			if n < 1 || n > 1000 {
 				writeError(w, 400, "invalid replay limit")
-				return 0, 0, 0, false
+				return 0, 0, 0, 0, false
 			}
 			limit = int(n)
 		}
 	}
-	return generation, after, limit, true
+	if before != 0 && values.Has("after") {
+		writeError(w, 400, "invalid replay range")
+		return 0, 0, 0, 0, false
+	}
+	return generation, after, before, limit, true
 }
 func (a *Gateway) conversationEvents(w http.ResponseWriter, r *http.Request) {
-	generation, after, limit, ok := replayRange(w, r)
+	generation, after, before, limit, ok := replayRange(w, r)
 	if !ok {
 		return
 	}
-	events, err := a.store.ConversationEventsAt(r.Context(), r.PathValue("ident"), r.PathValue("conversation"), generation, after, limit)
+	project, id := r.PathValue("ident"), r.PathValue("conversation")
+	var events []storage.ConversationEvent
+	var err error
+	if before != 0 {
+		events, err = a.store.ConversationEventsBefore(r.Context(), project, id, generation, before, limit)
+	} else {
+		events, err = a.store.ConversationEventsAt(r.Context(), project, id, generation, after, limit)
+	}
 	if err != nil {
 		conversationError(w, err)
 		return

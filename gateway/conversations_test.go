@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -314,5 +315,68 @@ func TestRestartMissingThreadRequiresOwningPrincipalAndExecution(t *testing.T) {
 	}
 	if w := request("owner", actor.InstanceID); w.Code != http.StatusOK {
 		t.Fatalf("owner restart: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestConversationEventsRoutePagesBackward(t *testing.T) {
+	ctx := context.Background()
+	s, h := taskAPI(t)
+	task, err := s.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Chat task", Reporter: "user"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := apiActor()
+	c, err := s.CreateConversation(ctx, "tasks", task.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.BindConversationSession(ctx, "tasks", c.ID, "native", actor); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		if _, err = s.AppendConversationEvent(ctx, "tasks", c.ID, uuid.NewString(), conversation.Event{Kind: "text_delta", SessionID: "native", Text: "delta"}, actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "/v1/projects/tasks/conversations/" + c.ID
+	tests := []struct {
+		name  string
+		query string
+		code  int
+		want  []int64
+	}{
+		{name: "tail page", query: "/events?before=6&limit=2", code: 200, want: []int64{4, 5}},
+		{name: "older page with generation", query: "/events?before=4&limit=2&generation=1", code: 200, want: []int64{2, 3}},
+		{name: "start of transcript", query: "/events?before=1", code: 200, want: []int64{}},
+		{name: "no cursor keeps forward paging", query: "/events?limit=2", code: 200, want: []int64{1, 2}},
+		{name: "forward paging unchanged", query: "/events?after=3", code: 200, want: []int64{4, 5}},
+		{name: "zero before", query: "/events?before=0", code: 400},
+		{name: "both cursors", query: "/events?after=0&before=3", code: 400},
+		{name: "limit over cap", query: "/events?before=6&limit=1001", code: 400},
+		{name: "beyond the watermark", query: "/events?before=7", code: 409},
+		{name: "superseded generation", query: "/events?before=6&generation=2", code: 409},
+		{name: "commands do not page backward", query: "/commands?before=2", code: 400},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := taskRequest(h, http.MethodGet, path+tt.query, "", nil)
+			if res.Code != tt.code {
+				t.Fatalf("GET %s status\n Recv: %#v\n Want %#v", tt.query, res.Code, tt.code)
+			}
+			if tt.code != 200 {
+				return
+			}
+			var events []storage.ConversationEvent
+			if err := json.Unmarshal(res.Body.Bytes(), &events); err != nil {
+				t.Fatal(err)
+			}
+			got := []int64{}
+			for _, event := range events {
+				got = append(got, event.Sequence)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("GET %s\n Recv: %#v\n Want %#v", tt.query, got, tt.want)
+			}
+		})
 	}
 }

@@ -48,7 +48,7 @@ type taskCreateDraft struct {
 	submittedRevision          uint64
 	operationGeneration        uint64
 	routing                    gatewayclient.TaskRouting
-	targets                    []storage.RegisteredTarget
+	targets                    []storage.TaskMachineCapacity
 	targetsLoaded              bool
 	targetsLoading             bool
 	targetsCheckedAt           time.Time
@@ -71,21 +71,22 @@ type taskCommentDraft struct {
 type taskComposer struct {
 	browser *Browser
 
-	createTitle, createSpec, createGoal *widget.Entry
-	createSubmit                        *widget.Button
-	releasePrepare                      *widget.Button
-	createStatus                        *widget.Label
-	createdLabel                        *widget.Label
-	createdNotice                       *fyne.Container
-	submitAnother                       *widget.Button
-	onCreated                           func()
-	routingSelect                       *widget.Select
-	routingRefresh                      *widget.Button
-	routingStatus                       *widget.Label
-	commentEntry                        *widget.Entry
-	commentSubmit                       *widget.Button
-	commentRefresh                      *widget.Button
-	commentStatus                       *widget.Label
+	createTitle, createGoal *widget.Entry
+	createSpec              *pasteEntry
+	createSubmit            *widget.Button
+	releasePrepare          *widget.Button
+	createStatus            *widget.Label
+	createdLabel            *widget.Label
+	createdNotice           *fyne.Container
+	submitAnother           *widget.Button
+	onCreated               func()
+	routingSelect           *widget.Select
+	routingRefresh          *widget.Button
+	routingStatus           *widget.Label
+	commentEntry            *pasteEntry
+	commentSubmit           *widget.Button
+	commentRefresh          *widget.Button
+	commentStatus           *widget.Label
 
 	createDrafts      map[string]*taskCreateDraft
 	workspaceReceipts map[string]string
@@ -108,9 +109,8 @@ func newTaskComposer(browser *Browser) *taskComposer {
 func (c *taskComposer) buildNewTaskAccordion() *widget.Accordion {
 	c.createTitle = widget.NewEntry()
 	c.createTitle.SetPlaceHolder("Task title")
-	c.createSpec = widget.NewMultiLineEntry()
+	c.createSpec = newPasteEntry(c.attachSpecImage)
 	c.createSpec.SetPlaceHolder("Specification")
-	c.createSpec.Wrapping = fyne.TextWrapWord
 	c.createGoal = widget.NewEntry()
 	c.createGoal.SetPlaceHolder("Optional goal")
 	c.createStatus = widget.NewLabel("")
@@ -128,7 +128,7 @@ func (c *taskComposer) buildNewTaskAccordion() *widget.Accordion {
 	c.createdNotice = container.NewVBox(c.createdLabel, c.submitAnother)
 	c.createdNotice.Hide()
 	c.createTitle.OnChanged = c.captureCreateTitle
-	for _, entry := range []*widget.Entry{c.createSpec, c.createGoal} {
+	for _, entry := range []*widget.Entry{&c.createSpec.Entry, c.createGoal} {
 		entry.OnChanged = func(string) { c.captureCreateDraft() }
 	}
 	form := container.NewVBox(
@@ -143,9 +143,8 @@ func (c *taskComposer) buildNewTaskAccordion() *widget.Accordion {
 }
 
 func (c *taskComposer) buildCommentComposer() fyne.CanvasObject {
-	c.commentEntry = widget.NewMultiLineEntry()
+	c.commentEntry = newPasteEntry(c.attachCommentImage)
 	c.commentEntry.SetPlaceHolder("Write a task comment")
-	c.commentEntry.Wrapping = fyne.TextWrapWord
 	c.commentEntry.SetMinRowsVisible(2)
 	c.commentStatus = widget.NewLabel("")
 	c.commentStatus.Wrapping = fyne.TextWrapWord
@@ -156,6 +155,44 @@ func (c *taskComposer) buildCommentComposer() fyne.CanvasObject {
 	c.commentEntry.OnChanged = func(string) { c.captureCommentDraft() }
 	c.refreshWidgets()
 	return container.NewVBox(container.NewBorder(nil, nil, nil, container.NewVBox(c.commentSubmit, c.commentRefresh), c.commentEntry), c.commentStatus)
+}
+
+// attachSpecImage uploads a pasted image for the specification being edited.
+func (c *taskComposer) attachSpecImage(image []byte) {
+	project := c.activeProject
+	c.attachImage(image, c.createSpec, func() bool { return c.activeProject == project }, func(status string) {
+		c.createDraft(project).status = status
+	})
+}
+
+// attachCommentImage uploads a pasted image for the comment being edited.
+func (c *taskComposer) attachCommentImage(image []byte) {
+	project, task := c.activeProject, c.activeTask
+	c.attachImage(image, c.commentEntry, func() bool { return c.activeProject == project && c.activeTask == task }, func(status string) {
+		c.commentDraft(project, task).status = status
+	})
+}
+
+// attachImage inserts the placeholder only while the draft that received the
+// paste is still shown.
+func (c *taskComposer) attachImage(image []byte, entry *pasteEntry, current func() bool, setStatus func(string)) {
+	b := c.browser
+	setStatus("Attaching pasted image…")
+	c.refreshWidgets()
+	b.launch(func(ctx context.Context) {
+		id, err := uploadPastedImage(ctx, b.client, image)
+		b.dispatch(func() {
+			if err != nil {
+				setStatus("Pasted image was not attached: " + err.Error())
+			} else {
+				setStatus("")
+				if current() {
+					entry.insertAttachment(id)
+				}
+			}
+			c.refreshWidgets()
+		})
+	})
 }
 
 func (c *taskComposer) createDraft(project string) *taskCreateDraft {
@@ -268,16 +305,16 @@ func taskRoutingLabel(draft *taskCreateDraft) string {
 		return "Queue unassigned"
 	case gatewayclient.TaskRoutingBroadcast:
 		return "Broadcast to workspace agents"
-	case gatewayclient.TaskRoutingSession:
+	case gatewayclient.TaskRoutingMachine:
 		if routing.Target != nil {
 			for _, entry := range draft.targets {
 				if entry.Target == *routing.Target {
-					return registeredTargetLabel(entry)
+					return machineTargetLabel(entry)
 				}
 			}
-			return "Unavailable execution · " + routing.Target.Origin.Provider + " · " + routing.Target.Origin.SessionID + " · " + routing.Target.Generation
+			return "Unavailable machine " + routing.Target.MachineID + " / " + routing.Target.Provider
 		}
-		return "Unavailable execution"
+		return "Unavailable machine"
 	default:
 		return "Automatic project routing"
 	}
@@ -315,7 +352,7 @@ func (c *taskComposer) loadRoutingTargets() {
 	b.mu.Unlock()
 	c.refreshRoutingWidgets()
 	if !b.launch(func(ctx context.Context) {
-		targets, err := b.client.Targets(ctx, project)
+		targets, err := b.client.TaskMachineTargets(ctx, project)
 		b.dispatch(func() {
 			c.finishRoutingTargets(workspaceID, project, bindingGeneration, readGeneration, remote, targets, err)
 		})
@@ -324,7 +361,7 @@ func (c *taskComposer) loadRoutingTargets() {
 	}
 }
 
-func (c *taskComposer) finishRoutingTargets(workspaceID, project string, bindingGeneration, readGeneration uint64, remote *string, targets []storage.RegisteredTarget, err error) {
+func (c *taskComposer) finishRoutingTargets(workspaceID, project string, bindingGeneration, readGeneration uint64, remote *string, targets []storage.TaskMachineCapacity, err error) {
 	b := c.browser
 	b.mu.Lock()
 	closed := b.closing
@@ -375,18 +412,18 @@ func (c *taskComposer) routingFresh(draft *taskCreateDraft) bool {
 	return draft != nil && draft.targetsLoaded && time.Since(draft.targetsCheckedAt) < taskRoutingFreshness
 }
 
-func (c *taskComposer) routingAvailable(draft *taskCreateDraft, now time.Time) bool {
+func (c *taskComposer) routingAvailable(draft *taskCreateDraft) bool {
 	if draft.routing.Mode == "" || draft.routing.Mode == gatewayclient.TaskRoutingAuto {
 		return true
 	}
 	if draft.targetsLoading || !c.routingFresh(draft) {
 		return false
 	}
-	if draft.routing.Mode != gatewayclient.TaskRoutingSession || draft.routing.Target == nil {
+	if draft.routing.Mode != gatewayclient.TaskRoutingMachine || draft.routing.Target == nil {
 		return draft.routing.Mode == gatewayclient.TaskRoutingUnassigned || draft.routing.Mode == gatewayclient.TaskRoutingBroadcast
 	}
 	for _, entry := range draft.targets {
-		if entry.Target == *draft.routing.Target && entry.SeenAt > 0 && entry.ExpiresAt > now.UnixMilli() && entry.ExpiresAt > entry.SeenAt {
+		if entry.Target == *draft.routing.Target {
 			return true
 		}
 	}
@@ -407,13 +444,9 @@ func (c *taskComposer) refreshRoutingWidgets() {
 			addTaskRoutingChoice(c.routingChoices, "Queue unassigned", gatewayclient.TaskRouting{Mode: gatewayclient.TaskRoutingUnassigned}),
 			addTaskRoutingChoice(c.routingChoices, "Broadcast to workspace agents", gatewayclient.TaskRouting{Mode: gatewayclient.TaskRoutingBroadcast}),
 		)
-		now := time.Now().UnixMilli()
 		for _, entry := range draft.targets {
-			if entry.SeenAt <= 0 || entry.ExpiresAt <= now || entry.ExpiresAt <= entry.SeenAt {
-				continue
-			}
-			routing := gatewayclient.TaskRouting{Mode: gatewayclient.TaskRoutingSession, Target: &entry.Target}
-			label := registeredTargetLabel(entry)
+			routing := gatewayclient.TaskRouting{Mode: gatewayclient.TaskRoutingMachine, Target: &entry.Target}
+			label := machineTargetLabel(entry)
 			options = append(options, addTaskRoutingChoice(c.routingChoices, label, routing))
 		}
 	}
@@ -432,8 +465,8 @@ func (c *taskComposer) refreshRoutingWidgets() {
 		c.routingSelect.Enable()
 	}
 	status := draft.targetsStatus
-	if draft.routing.Mode == gatewayclient.TaskRoutingSession && !c.routingAvailable(draft, time.Now()) {
-		status = "Selected execution is no longer live; refresh recipients or choose another route."
+	if draft.routing.Mode == gatewayclient.TaskRoutingMachine && !c.routingAvailable(draft) {
+		status = "Selected machine has no listed task capacity; refresh recipients or choose another route."
 	} else if draft.routing.Mode != gatewayclient.TaskRoutingAuto && !c.routingFresh(draft) {
 		status = "Refresh recipients before submitting an explicit route."
 	}
@@ -441,7 +474,7 @@ func (c *taskComposer) refreshRoutingWidgets() {
 	if c.createSubmit != nil {
 		receipt := c.receiptDraft(c.workspaceID())
 		if receipt == nil || receipt.state == taskCreateReady {
-			if draft.inFlight || (draft.state == taskCreateReady && !c.routingAvailable(draft, time.Now())) {
+			if draft.inFlight || (draft.state == taskCreateReady && !c.routingAvailable(draft)) {
 				c.createSubmit.Disable()
 			}
 		}
@@ -718,13 +751,13 @@ func (c *taskComposer) submitCreate() {
 	if routing.Mode == "" {
 		routing.Mode = gatewayclient.TaskRoutingAuto
 	}
-	if !c.routingAvailable(draft, time.Now()) {
+	if !c.routingAvailable(draft) {
 		draft.status = "Not submitted: refresh recipients or choose an available route."
 		c.refreshWidgets()
 		return
 	}
 	input := gatewayclient.TaskCreateInput{Title: strings.TrimSpace(draft.title)}
-	if specification := strings.TrimSpace(draft.specification); specification != "" {
+	if specification := c.createSpec.withAttachments(strings.TrimSpace(draft.specification)); specification != "" {
 		input.Specification = &specification
 	}
 	if goal := strings.TrimSpace(draft.goal); goal != "" {
@@ -852,7 +885,7 @@ func (c *taskComposer) submitComment() {
 		return
 	}
 	b.mu.Unlock()
-	content := draft.content
+	content := c.commentEntry.withAttachments(draft.content)
 	draft.inFlight = true
 	draft.status = "Posting comment…"
 	draft.submittedRevision = draft.revision

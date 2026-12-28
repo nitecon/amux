@@ -355,7 +355,7 @@ func TestAssignmentStartsSessionReservedQueueWithIdleCapacity(t *testing.T) {
 	owner := assignmentOrigin(uuid.NewString(), uuid.NewString(), "codex", "linux")
 	task := makeTask(t, s, nil)
 	encoded, _ := json.Marshal(owner)
-	routing, _ := json.Marshal(TaskRouting{Mode: "session", Target: &RegisteredTargetIdentity{Origin: owner, Generation: owner.InstanceID}})
+	routing, _ := json.Marshal(sessionTaskRouting{Mode: "session", Target: &RegisteredTargetIdentity{Origin: owner, Generation: owner.InstanceID}})
 	if _, err := s.db.Exec("UPDATE tasks SET owner_agent_id=?,owner_origin_json=?,routing_json=? WHERE id=?", owner.SessionID, string(encoded), string(routing), task.ID); err != nil {
 		t.Fatal(err)
 	}

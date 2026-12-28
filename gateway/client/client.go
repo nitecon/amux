@@ -30,11 +30,18 @@ type HTTPError struct {
 	Status int
 	// Code is populated only for known, allowlisted responses. Raw
 	// response messages are intentionally excluded from transport errors.
-	Code           string
+	Code string
+	// Request is the method and path that failed, without query or payload.
+	Request        string
 	checkoutDetail string
 }
 
-func (e *HTTPError) Error() string { return fmt.Sprintf("gateway request failed (HTTP %d)", e.Status) }
+func (e *HTTPError) Error() string {
+	if e.Request == "" {
+		return fmt.Sprintf("gateway request failed (HTTP %d)", e.Status)
+	}
+	return fmt.Sprintf("gateway request failed (HTTP %d) %s", e.Status, e.Request)
+}
 func Retryable(err error) bool {
 	if errors.Is(err, ErrUnavailable) {
 		return true
@@ -220,7 +227,7 @@ func (c *Client) doTaskGoalLimitWithHeaders(ctx context.Context, method, path st
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		failure := &HTTPError{Status: response.StatusCode}
+		failure := &HTTPError{Status: response.StatusCode, Request: method + " " + strings.SplitN(path, "?", 2)[0]}
 		if method == http.MethodPut && strings.HasSuffix(path, "/checkout-binding") &&
 			(response.StatusCode == http.StatusFailedDependency || response.StatusCode == http.StatusUnprocessableEntity) {
 			var envelope struct {

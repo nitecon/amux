@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -37,20 +38,22 @@ var appIcon = fyne.NewStaticResource("amux.png", appIconPNG)
 
 // Run opens the desktop. version is the running build shown in the header.
 func Run(ctx context.Context, version string, args []string) error {
+	// An update moves the running binary aside, after which the process no
+	// longer reports the installed path. Read it before anything can update.
+	executable, executableErr := os.Executable()
 	err := run(ctx, version, args)
 	if errors.Is(err, errRestartDesktop) {
-		return relaunchDesktop(args)
+		if executableErr != nil {
+			return fmt.Errorf("locate desktop for restart: %w", executableErr)
+		}
+		return relaunchDesktop(executable, args)
 	}
 	return err
 }
 
 // GLFW's desktop driver runs once per process. Relaunch after run has released
 // the desktop's application state.
-func relaunchDesktop(args []string) error {
-	executable, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("locate desktop for restart: %w", err)
-	}
+func relaunchDesktop(executable string, args []string) error {
 	if err := update.RelaunchDesktop(executable, args); err != nil {
 		return fmt.Errorf("restart desktop: %w", err)
 	}
@@ -77,6 +80,13 @@ func run(parent context.Context, version string, args []string) error {
 	clientConfigPath, err := config.DefaultClientPath()
 	if err != nil {
 		return err
+	}
+	// A crash of the window started from the application menu has no terminal, so
+	// keep its trace next to the client log.
+	if crashes, err := os.OpenFile(filepath.Join(filepath.Dir(clientConfigPath), "desktop-crash.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600); err == nil {
+		fmt.Fprintf(crashes, "\n--- amux %s started %s\n", version, time.Now().Format(time.RFC3339))
+		_ = debug.SetCrashOutput(crashes, debug.CrashOptions{})
+		crashes.Close()
 	}
 	loadErr := config.LoadClient(clientConfigPath)
 	if loadErr != nil && !errors.Is(loadErr, os.ErrNotExist) {

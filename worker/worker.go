@@ -33,8 +33,8 @@ var errFollowUpNoProgress = errors.New("task conversation follow-up expired befo
 // EventObserver receives journal events after the gateway acknowledges them.
 type EventObserver func(storage.WorkerRun, string, conversation.Event)
 
-// Maintenance runs after provider shutdown so a finished agent cannot race
-// checkout cleanup. It is also invoked by host startup reconciliation.
+// Maintenance retires idle task worktrees. It runs before a run prepares its
+// worktree and after the run has released it.
 type Maintenance func(context.Context, storage.WorkerRun) error
 
 type Config struct {
@@ -138,6 +138,13 @@ func retry(ctx context.Context, operation func() error) error {
 		}
 	}
 }
+
+// MissingNativeSession reports that a provider could not resume the saved
+// native session because it no longer exists.
+func MissingNativeSession(err error) bool {
+	return errors.Is(err, codex.ErrMissingThread) || errors.Is(err, claude.ErrMissingSession)
+}
+
 func Run(parent context.Context, config Config) (runErr error) {
 	if config.checkoutReserved != nil {
 		defer config.checkoutReserved.Close()
@@ -256,12 +263,19 @@ func Run(parent context.Context, config Config) (runErr error) {
 		if checkoutLease != nil {
 			_ = checkoutLease.Close()
 		}
+		// The agent has stopped and released its worktree: save its work to the
+		// task branch and remove the worktree.
+		if config.Maintenance != nil {
+			maintenanceCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Minute)
+			_ = config.Maintenance(maintenanceCtx, *r)
+			cancel()
+		}
 	}()
 	if config.Observe != nil {
 		defer config.Observe(*r, "", conversation.Event{Kind: "closed"})
 	}
 	if config.Maintenance != nil {
-		maintenanceCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 15*time.Second)
+		maintenanceCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Minute)
 		_ = config.Maintenance(maintenanceCtx, *r)
 		cancel()
 	}
@@ -288,11 +302,6 @@ func Run(parent context.Context, config Config) (runErr error) {
 			session.Close()
 		}
 		group.Wait()
-		if config.Maintenance != nil {
-			maintenanceCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 15*time.Second)
-			_ = config.Maintenance(maintenanceCtx, *r)
-			cancel()
-		}
 		if config.AdvertisePresence {
 			omitRunPresence(config.Client, config.Store, r.ID, clientRun)
 		}
@@ -445,9 +454,9 @@ func Run(parent context.Context, config Config) (runErr error) {
 		return err
 	}
 	opened, err := config.Open(ctx, *r, sink)
-	missingNative := (r.Owner.Provider == "codex" && errors.Is(err, codex.ErrMissingThread)) ||
-		(r.Owner.Provider == "claude" && errors.Is(err, claude.ErrMissingSession))
-	if err != nil && missingNative && r.NativeSessionID != "" && !r.Standalone {
+	// A standalone chat returns the error: its client rotates the provider
+	// thread on the gateway and starts a new run.
+	if err != nil && MissingNativeSession(err) && r.NativeSessionID != "" && !r.Standalone {
 		stopFlusher()
 		<-flusherDone
 		// Publish the failure and every earlier event before rotating the binding.
@@ -679,7 +688,7 @@ func Run(parent context.Context, config Config) (runErr error) {
 						}
 						prompt = boundRestoredContext(prior, prompt) + prompt
 						if err = turnCtx.Err(); err == nil {
-							_, err = session.Prompt(turnCtx, prompt)
+							_, err = session.Prompt(turnCtx, config.Client.LocalizeAttachments(turnCtx, prompt))
 						}
 						mu.Lock()
 						replayingPrompt = false
