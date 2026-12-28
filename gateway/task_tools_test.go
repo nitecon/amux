@@ -628,6 +628,50 @@ func TestNativeTaskCommentsPreserveRESTContentLimits(t *testing.T) {
 	}
 }
 
+func TestRegisteredTaskAgentCanOnlyClaimItsOwnTask(t *testing.T) {
+	store, _ := taskAPI(t)
+	ctx := t.Context()
+	actor := apiActor()
+	slot := 1
+	if _, err := store.RegisterTarget(auth.WithEnrolledMachine(ctx, actor.SessionID), "tasks", storage.TargetRegistration{
+		Origin: *actor, Generation: actor.InstanceID, Slot: &slot,
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Current task", Reporter: "user"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := store.CreateConversation(ctx, "tasks", first.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Queued task", Reporter: "user"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAPI(store, "unused")
+	for _, tt := range []struct {
+		name      string
+		id        string
+		wantError bool
+	}{
+		{name: "other task", id: second.ID, wantError: true},
+		{name: "resume own task", id: first.ID},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			response := invokeTaskTool(t, a, actor, conversation.ID, `{"name":"task_claim","arguments":{"id":"`+tt.id+`"}}`)
+			result := decodeGoalToolResult(t, response)
+			if result.IsError != tt.wantError || tt.wantError && !strings.Contains(result.Content[0].Text, "bound to another task") {
+				t.Fatalf("claim result: %+v", result)
+			}
+		})
+	}
+	if current, err := store.Task(ctx, "tasks", second.ID); err != nil || current.Task.Status != "todo" || current.Task.OwnerOrigin != nil {
+		t.Fatalf("queued task changed: %+v %v", current, err)
+	}
+}
+
 func TestNativeTaskClaimCannotBypassUnboundGoal(t *testing.T) {
 	s, _ := taskAPI(t)
 	ctx := context.Background()

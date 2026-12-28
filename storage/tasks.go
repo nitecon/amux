@@ -464,6 +464,15 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 			if err := ensureReviewer(ctx, tx, t, actor); err != nil {
 				return nil, err
 			}
+			if actor != nil && t.OwnerOrigin == nil && !policy.automaticAssignment {
+				boundElsewhere, err := taskSessionBoundElsewhere(ctx, tx, t.ID, actor.SessionID)
+				if err != nil {
+					return nil, err
+				}
+				if boundElsewhere {
+					return nil, fmt.Errorf("%w: this session is bound to another task; queued work requires a fresh task session", ErrTaskConflict)
+				}
+			}
 			started = time.Now().UnixMilli()
 			if actor != nil {
 				ownerID = actor.SessionID
@@ -513,6 +522,23 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 		}
 	}
 	return updated, nil
+}
+
+// Registered task agents have dedicated sessions. Assignment history keeps a
+// session bound after release or reassignment removes its current ownership.
+func taskSessionBoundElsewhere(ctx context.Context, q queryer, taskID, sessionID string) (bool, error) {
+	var bound bool
+	err := q.QueryRowContext(ctx, `SELECT CASE WHEN EXISTS(
+ SELECT 1 FROM amux_agent_sessions s JOIN amux_agents a ON a.id=s.agent_id
+ WHERE s.session_id=?2 AND a.chat=0
+ ) THEN
+ EXISTS(SELECT 1 FROM tasks WHERE id<>?1 AND owner_agent_id=?2)
+ OR EXISTS(SELECT 1 FROM amux_threads WHERE task_id<>?1 AND json_extract(owner_json,'$.session_id')=?2)
+ OR EXISTS(SELECT 1 FROM task_events WHERE kind IN ('task_created','task_assigned')
+   AND json_extract(task_json,'$.id')<>?1 AND json_extract(task_json,'$.owner_origin.session_id')=?2)
+ ELSE 0 END`,
+		taskID, sessionID).Scan(&bound)
+	return bound, err
 }
 
 func (s *Store) Task(ctx context.Context, project, id string) (*TaskDetail, error) {

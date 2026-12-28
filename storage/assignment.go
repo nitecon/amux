@@ -133,6 +133,13 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 			if !eligible {
 				continue
 			}
+			bound, err := taskSessionBoundElsewhere(ctx, tx, task.ID, origin.SessionID)
+			if err != nil {
+				return err
+			}
+			if bound {
+				continue
+			}
 			deferred, err := assignmentDeferred(ctx, tx, task, candidate, peers, policy)
 			if err != nil {
 				return err

@@ -3,11 +3,13 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
 
@@ -98,6 +100,53 @@ func TestReconcileAssignmentsUsesFIFOAcrossSessions(t *testing.T) {
 	}
 	if len(seenAudit) != 2 {
 		t.Fatalf("actor audit missed assignment: %v", seenAudit)
+	}
+}
+
+func TestRejectedDirectClaimLeavesTaskForFreshAssignment(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	if err := s.InsertProject(ctx, Project{Ident: "tasks", Kind: "adhoc", ChannelName: "internal"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	first := makeTask(t, s, nil)
+	second := makeTask(t, s, nil)
+	original := taskActor()
+	slot := 1
+	if _, err := s.RegisterTarget(auth.WithEnrolledMachine(ctx, original.SessionID), "tasks", TargetRegistration{
+		Origin: *original, Generation: original.InstanceID, Slot: &slot,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TransitionTask(ctx, "tasks", first.ID, "in_progress", original); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"in_progress", "todo"} {
+		if _, err := s.TransitionTask(ctx, "tasks", first.ID, status, original); err != nil {
+			t.Fatalf("transition original task to %s: %v", status, err)
+		}
+		if _, err := s.TransitionTask(ctx, "tasks", second.ID, "in_progress", original); !errors.Is(err, ErrTaskConflict) {
+			t.Fatalf("second claim while original task is %s: %v", status, err)
+		}
+	}
+	fresh := assignmentOrigin("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "codex", "linux")
+	reportAssignmentPresence(t, s, now, "workers", 1, idleAssignmentAgent("tasks", *original, now))
+	if err := s.ReconcileAssignments(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Task(ctx, "tasks", second.ID); err != nil || got.Task.Status != "todo" || got.Task.OwnerOrigin != nil {
+		t.Fatalf("used session received queued task: %+v, %v", got, err)
+	}
+	// Keep the released task behind the requested task in the queue.
+	setTaskCreatedAt(t, s, first, 20)
+	setTaskCreatedAt(t, s, second, 10)
+	reportAssignmentPresence(t, s, now, "workers", 2, idleAssignmentAgent("tasks", *original, now), idleAssignmentAgent("tasks", fresh, now))
+	if err := s.ReconcileAssignments(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Task(ctx, "tasks", second.ID); err != nil || got.Task.Status != "in_progress" || got.Task.OwnerOrigin == nil || *got.Task.OwnerOrigin != fresh {
+		t.Fatalf("fresh session did not receive queued task: %+v, %v", got, err)
 	}
 }
 
