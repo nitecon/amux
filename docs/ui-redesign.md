@@ -67,8 +67,8 @@ Open a task to manage it in the right-hand column. The detail view displays its
 description, specification and comment thread, with Edit, Assign and Close task
 actions. Edit changes the title, description and specification; Close task marks
 it completed. Comments are posted as the user. Assignment lists the gateway's
-available local and gateway-connected agents with machine, provider and OS labels
-and targets the selected execution. Each active task card also has a direct Assign
+machine and provider pairs with their free task capacity and queues the task
+for the selected pool. Each active task card also has a direct Assign
 action. Opening assignment refreshes local presence across matching workspaces
 before reading the gateway directory.
 The gateway retains normal inactivity-based unassignment. Pending actions block
@@ -110,7 +110,7 @@ claims or input are fenced and never automatically repeated after restart.
 Broadcast creates one
 unclaimed task and fans out to matching local agents; agents still arbitrate
 ownership through normal claims. Exact creation targets only the selected
-execution. Later comments follow current ownership, and released tasks can route
+machine and provider pool, whose eligible task agent acquires ownership. Later comments follow current ownership, and released tasks can route
 normally. Existing repository, goal, self-origin and offline-history gates remain.
 
 Gateway support was delegated through task
