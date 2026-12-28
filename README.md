@@ -115,7 +115,8 @@ Linux). Your settings and data are kept.
    this machine. That is all a single machine needs.
 2. **Add a project.** Click **+** beside **Projects** to open **Add project**.
    Choose **Add Existing Checkout**, or enter a **Git repository URL** and
-   choose **Clone in Projects Directory** or **Clone at Location**.
+   choose **Clone at Location**. To enable **Clone in Projects Directory**,
+   set the projects directory in **Settings → Workspace**.
 3. **Queue work.** Choose **New task**, write a title and specification, and
    create it. An idle worker pool slot starts a dedicated task agent with a
    fresh provider session. Your persistent Chat agent stays available.
