@@ -376,8 +376,10 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 	}
 	request.ExactBase = slices.Contains(task.Labels, "task-review")
 	request.DeferPublication = request.ExactBase
+	// Completed work is pushed to the default branch, also when the task started
+	// from the branch of an unfinished parent.
+	request.BaseFallback = binding.DefaultBranch
 	if request.ExactBase {
-		request.BaseFallback = binding.IntegrationTarget
 		if binding.RequiredCommit != "" {
 			request.RecoveryBranch, request.RecoveryCommit = binding.BaseBranch, binding.RequiredCommit
 		}

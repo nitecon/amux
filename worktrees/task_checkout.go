@@ -438,7 +438,7 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 		if err != nil {
 			return err
 		}
-		if request.BaseCommit != "" && request.ExactBase && request.BaseFallback != "" && request.BaseFallback != request.BaseBranch {
+		if request.BaseCommit != "" && request.BaseFallback != "" && request.BaseFallback != request.BaseBranch {
 			_, ancestryErr := w.gitValue(ctx, directory, "merge-base", "--is-ancestor", request.BaseCommit, base)
 			if base == "" || ancestryErr != nil {
 				fallback, err := w.remoteBranchTip(ctx, directory, request.BaseFallback)

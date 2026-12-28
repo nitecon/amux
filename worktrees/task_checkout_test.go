@@ -1006,3 +1006,55 @@ func TestTaskCheckoutExistingLocalAncestorFastForwards(t *testing.T) {
 		t.Fatalf("checkout HEAD=%q want=%q error=%v", head, want, err)
 	}
 }
+
+func TestCompletedCommitOnDefaultBranchSatisfiesParentBranchBase(t *testing.T) {
+	requireGitIntegration(t)
+	tests := []struct {
+		name   string
+		review bool
+	}{
+		{name: "review starts at the completed commit", review: true},
+		{name: "follow-up starts at the default branch tip"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			origin, directory := t.TempDir(), t.TempDir()
+			fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
+			fixtureGit(t, directory, "init", "--initial-branch=main")
+			fixtureGit(t, directory, "remote", "add", "origin", origin)
+			commit := func(message string) string {
+				fixtureGit(t, directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", message)
+				value, err := gitValue(ctx, directory, "rev-parse", "HEAD")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return value
+			}
+			commit("initial")
+			fixtureGit(t, directory, "push", "origin", "main", "main:amux/parent")
+			completed := commit("completed")
+			tip := commit("later")
+			fixtureGit(t, directory, "push", "origin", "main")
+			path, err := TaskWorktreePath(t.TempDir(), "demo", uuid.NewString())
+			if err != nil {
+				t.Fatal(err)
+			}
+			lease, err := New(directory).EnsureTaskCheckout(ctx, TaskCheckoutRequest{
+				Path: path, Branch: "amux/" + filepath.Base(path), BaseBranch: "amux/parent",
+				BaseCommit: completed, ExactBase: tt.review, DeferPublication: tt.review, BaseFallback: "main",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			lease.Close()
+			want := tip
+			if tt.review {
+				want = completed
+			}
+			if got, err := gitValue(ctx, path, "rev-parse", "HEAD"); err != nil || got != want {
+				t.Errorf("checkout HEAD\n Recv: %#v\n Want %#v (error=%v)", got, want, err)
+			}
+		})
+	}
+}
