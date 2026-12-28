@@ -9,7 +9,7 @@ import (
 
 func TestUpgradeLoopbackWorkerOriginsPreservesActiveRun(t *testing.T) {
 	ctx := context.Background()
-	s, pool, _ := workerPoolFixture(t, 1)
+	s, pool, _ := workerPoolFixture(t)
 	other := pool
 	other.ID = uuid.NewString()
 	createWorkerPool(t, s, other)

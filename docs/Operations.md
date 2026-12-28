@@ -69,8 +69,19 @@ documented in [gateway-cli.md](gateway-cli.md). Task tools include
 `task_list`, `task_get`, `task_create`, `task_delegate`,
 `task_update_delegation`, `task_set_requester`, `task_claim`, `task_started`,
 `task_comment`, `task_ask`, `task_release`, `task_user_review`, `task_done`,
-`task_finish_review`, `task_confirm_mutation`, and `task_set_changeset`.
+`complete_work`, `task_confirm_mutation`, and `task_set_changeset`.
 Routing tools include `task_agents` and managed-run `task_reassign`.
+
+Any registered agent of a project, chat agents included, may call
+`task_comment` on any task of that project. When the task is in progress under
+another agent, the gateway also queues the comment as a prompt in that agent's
+task conversation: a running agent receives it during its turn and a parked
+agent is hosted again to read it. `task_comment` accepts an optional `reopen`
+boolean. Set it when the comment reports a problem the task's agent must fix:
+a done task returns to the queue reserved for the agent that finished it, which
+is started again with its history. On a task that is not done, `reopen` is an
+ordinary comment. A cancelled task, or a done task with no owner, returns an
+error.
 
 Task creation accepts `title`, optional `parent`, `root_reason`,
 `specification`, and `notify_results`. Delegation accepts `title`,
@@ -79,11 +90,20 @@ when called in a task conversation, `parent` defaults to that conversation's
 task. A standalone conversation must supply a parent. Inspect both projects
 before retrying an uncertain cross-project delegation.
 
-For a same-project handoff, use `task_agents` to list eligible live agents, then
-call `task_reassign` with `id` and `recipient_session_id` (and optional
+For a same-project handoff, use `task_agents` to list the project's machines
+with their OS, providers, rank, task agent limit, running task agents, free
+capacity and checkout, then
+call `task_reassign` with `id`, `machine_id`, and `provider` (and optional
 `instructions`) to preview the transfer. Confirm with the same `id` and the
 returned preview in `handoff`, setting `proof.confirmed` to `true`. Finish the
 current provider reply promptly after confirmation is accepted.
+
+Desktop assignment and exact task creation use the same machine and provider
+target. The gateway queues the task for that pool. The pool's idle
+slot adopts the task as a fresh task agent. Chat agents do not offer task
+capacity. The desktop composer sets the gateway task-create request's `routing`
+field to mode `machine` with a `target` containing `machine_id` and `provider`
+when the user selects a machine and provider.
 
 Result subscriptions are available through `notify_results` on task creation
 and delegation or through `task_set_requester` with `id` and optional `clear`.
@@ -170,8 +190,12 @@ amux tools comms confirm 81
 Project selection uses, in order: an explicit `comms --project ID`; the bound
 worker's `AMUX_GATEWAY_PROJECT`; the Amux-owned checkout containing the working
 directory (a managed task worktree, a checkout listed under `projects` in the
-device settings, or a checkout bound by the running client). From any other
-directory the command fails and names these options. `list` needs a resolved
+device settings, or a checkout bound by the running client). If none of these
+sources supplies a project, `list`, `recv`, and all write commands fail and name
+the project selection options. `whoami` can report an unresolved project or a
+missing worker binding without contacting the gateway.
+
+`list` needs a resolved
 project but no worker identity, so it also runs from an Amux-owned checkout in a
 plain terminal. `recv` and every write (`send`, `reply`, `action`, `confirm`,
 `resolve`) require the bound native worker identity; checkout resolution never
@@ -183,34 +207,22 @@ send/reply/action response is uncertain; inspect the thread list before manually
 retrying. Other CLI subcommands include `reply`, `action`, `resolve`, and
 `whoami`; run `amux tools comms --help` for their exact arguments.
 
-Work submission runs on the bound agent's checkout. The MCP `submit_work` tool
-accepts `task_id`, `message`, and `paths` (an array of changed paths); optional
-`resume_commit` recovers publication of an existing task commit. The tool checks
-the task owner and project binding, commits only the listed changes, publishes
-according to work-submission settings, and posts an agent-authored comment. It
-does not complete the task. There is no public standalone submit-work CLI.
+An agent finishes file-changing work itself: it commits without attribution
+lines, brings the commit onto the project's latest default branch and pushes
+it. Where the project has CI the machine can see, it waits for a green run on
+the pushed commit; otherwise it runs the project's tests. It then calls the MCP
+`complete_work` tool with `commit` (the full hash) and optionally `id`. The
+tool checks that the caller owns the task, records a `Work completed: <hash>`
+comment and moves the task from In Progress to Done. Reviews and follow-up
+tasks check out that recorded commit. A task that changed no files is finished
+with `task_done` and a null changeset.
 
-The default mode is `commit_and_push`. A managed task checkout commits and
-publishes its task branch; PR policy is applied at integration. For a checkout
-without a managed task binding, PR mode uses a branch with the full task UUID
-and a temporary index so the caller's checkout stays unchanged. That unbound
-`commit-tree` path does not run commit hooks. Settings live in
+The task branch prefix and tool approvals live in
 `amux/work-preferences.json` under the OS configuration directory. Set
 `work_preferences` in `~/.amux/device.yaml` or use
-`AMUX_WORK_SUBMISSION_PREFERENCES` to choose another file. Updates preserve unrelated fields in a
-Rust-compatible preferences file. Native workers pass the pinned checkout and
-configured preference path to their MCP child. The managed settings contain no
-credentials; Git and `gh` use the host's configured noninteractive authentication.
-The Fyne browser's **Work submission settings** section edits this same file
-with explicit Save and Cancel.
-
-If publication fails after committing, follow the recovery instructions and
-verify the commit and exact paths before calling `submit_work` again with
-`resume_commit`. Work-submission preferences are edited in the desktop settings
-or configured with `work_preferences` in `~/.amux/device.yaml` or
-`AMUX_WORK_SUBMISSION_PREFERENCES`; there is no `amux work-submission` CLI.
-An unconfirmed result comment is not automatically retried. Git publication
-and the gateway comment are separate effects, not one transaction.
+`AMUX_WORK_SUBMISSION_PREFERENCES` to choose another file. The Fyne browser's
+**Work submission settings** section edits this same file with explicit Save
+and Cancel.
 
 Task cancellation reports preserve the prior claimant, start time and history.
 The report carries `executor_stop_confirmed:false`; recording cancellation does
@@ -229,15 +241,6 @@ deliveries preserve obligations without blocking task completion. Streaming
 uses `github.com/coder/websocket` with durable cursors and connection fences.
 Plugins now have a shared channel bus with independent bounded subscriptions.
 
-Submission-review cards that became obsolete after their source was reopened or
-resubmitted can be closed without a verdict on updated servers. The source stays
-unchanged and no approval is recorded. Current submission reviews still require
-`task_finish_review`. Obsolete submission mappings remain in history but are
-excluded from later review selection and promotion. If an old review rejects
-both verdict and ordinary closure, upgrade the server containing the stale-review
-closure fix; do not reopen the source or manufacture an approval to retire its
-obsolete review.
-
 The server publishes 30-second ticks for reconciliation; plugins read
 committed state through owned subscriptions. Slow subscribers must resubscribe and
 reconcile. The immutable event registry and durable event/pending-delivery journal
@@ -250,6 +253,19 @@ clock and native presence source libraries now exist. Presence transitions
 retain native identity/capabilities, causal clock events and offline task ownership.
 The native assignment plugin waits for Presence and preserves the existing FIFO,
 platform and reviewer gates without reconciling Presence itself.
+Assignment ranks and caps machines on the gateway. **Settings > Automation >
+Machines** saves one ordered list of hostnames, each with a "Max task agents"
+limit from 1 to 1000; the gateway stores it under the `machines.task_agents`
+setting (`GET` and `PUT /v1/machines`). The first machine is preferred. A
+machine that is not in the list ranks after every listed machine and uses the
+default limit of 50. A machine receives no new task while the tasks its task
+agents work on, across all projects, have reached its limit; chat agents and
+tasks that wait on a user answer are not counted. A task waits for a
+better-ranked machine while that machine is below its limit and has a live task
+session that may take the task, even when that session is busy at that moment.
+A machine lowers its own limit with
+`PUT /v1/machines/{hostname}/task-agent-limit`, for example when a provider
+refuses more concurrent sessions; this route never raises a limit.
 Its claim, explanation comment, notification and captured offer commit together.
 Delivery results must match the captured source, target and notification ID.
 Failed delivery can release an untouched, unadopted claim; native adoption or
@@ -392,7 +408,7 @@ its one-second clock, so no host crontab or wrapper script is involved. Each
 started task is ordinary queued work: it is unowned and auto-routed, an
 enrolled worker pool for the project picks it up through normal assignment, and
 the worker runs it in its own task conversation with its own execution identity
-and session-scoped MCP tools (`task_get`, `task_comment`, `submit_work`,
+and session-scoped MCP tools (`task_get`, `task_comment`, `complete_work`,
 `task_done`, and the rest).
 
 Manage schedules from any machine with a configured client profile
@@ -450,7 +466,14 @@ Workers need no change beyond the enrolled pool they already run.
 
 ## Worker pools
 
-Native worker pools advertise stable slots and consume ordinary and review assignments.
+Native worker pools consume ordinary and review assignments. A slot runs one
+task agent, and a pool has no fixed number of slots. It always keeps one idle
+slot advertising a session that no task has used. When the server assigns that
+session a task, the pool adds another idle slot at once, so it runs any number
+of task agents side by side. When a run ends its slot is removed, unless it is
+the only idle one, in which case it continues with a new session. Every task
+therefore starts on a new agent with a clean session. The gateway bounds how
+many run at once: it stops assigning to a machine at its task agent limit.
 The server allocates eligible FIFO work on its 30-second tick; explicit native
 busy state keeps an active slot unavailable. Each assignment atomically creates
 one task conversation and initial prompt. Successful retries retain the run,
@@ -459,15 +482,28 @@ principal, only the same enrolled client can replay the assignment. Legacy
 conversations without a recorded principal can still be replayed by the exact
 owner origin.
 
+A provider that fails to start or stops is retried by its own slot after a
+growing delay, and the pool's other task agents keep running. When the provider
+reports that the account already runs too many concurrent sessions, the task
+returns to the queue and the machine asks for a lower task agent limit.
+
 The desktop and `amux headless` manage these pools from the configured projects,
 providers, fleet policy, device limits, and saved worker journal.
 
-After a slot releases a task, prompts in its task conversation can queue until
-the original slot is idle. With a gateway that supports follow-up discovery,
-the slot uses its saved run to resume the original provider session in the same
-checkout for one turn. The reply leaves the task status as it was. If the pool
-is stopped, restart `amux headless` with its original `--state` journal so the
-slot can pick up the queued prompt. Follow-up discovery
+A task agent keeps its identity and session for the life of its task. While the
+task waits for an answer from the user it holds no slot. When the answer
+arrives, or a prompt is queued in the task conversation, the idle slot of the
+same pool takes over that agent's session and uses its saved run to resume the
+original provider session in the same checkout. A follow-up prompt runs for one
+turn and leaves the task status as it was. A task returned to the queue from
+user review, by a user reply or **Return to queue**, is reserved for the task
+agent that ran it while its pool still reports task slots: the idle slot takes
+over that agent's session, receives the assignment, and resumes the same
+provider session and checkout. When the pool is gone the task is queued for a
+new task agent. The pool adds a new idle slot whenever its idle slot takes
+over an agent, so resumed work never waits for running tasks. If the pool is
+stopped, restart `amux headless` with its original
+`--state` journal so a slot can pick up the queued prompt. Follow-up discovery
 only resumes task conversations created by the same enrolled client (the same
 authenticated principal). Task conversations created before the gateway recorded
 principals are not resumed automatically.
@@ -493,24 +529,14 @@ CLI workers register an `amux` MCP stdio server with their native provider. The
 available native and helper-backed tools depend on configuration and bundled
 helper availability; see [native-capabilities.md](native-capabilities.md) for
 the current inventory and remaining gaps. `project_message_thread` reads a
-message thread, and `submit_work` runs Git on the worker checkout. Tool
+message thread. Tool
 mutations recheck the current conversation instance inside the SQLite
 transaction. Credentials remain in the inherited environment; helper launch
 arguments contain the credential variable name.
 
-Managed submissions record an exact published commit. Review approval, or a
-Done request when automatic review is disabled, queues integration for the
-last contributor when available. The integration assignment invokes MCP
-`submit_work` with `task_id` and `integrate: true`. A stale target requires a
-new fetch and verification. Pull request mode uses GitHub for managed
-integration, and a remotely rejected direct push can fall back to a pull
-request. Large repositories always publish directly to the default branch.
-
-The source stays in User Review after integration until an independent agent
-approves the published result. If the evaluator finds a failure, they submit
-and integrate the correction under the evaluation task before approving it.
-The source moves to Done after approval. See
-[Integrating an approved submission](gateway-cli.md#integrating-an-approved-submission).
+An agent commits and pushes its own work and then calls MCP `complete_work`
+with the commit hash. The task stays In Progress until that call and then moves
+to Done. See [Finishing work](gateway-cli.md#finishing-work).
 
 The transport supports the MCP lifecycle through revision `2025-11-25`; newer
 protocol revisions and broader native approval policy parity remain incomplete.
@@ -533,7 +559,7 @@ MCP input frames are limited to 4 MiB. Ordinary trusted local tool results are
 serialized in full for source-compatible output, without a 5 MiB cap.
 
 The Fyne desktop can browse gateway projects, task status lanes, task details,
-existing task conversations and the cross-project **Questions** view. The Board
+task output and the cross-project **Questions** view. The Board
 tab groups tasks by status and shows the parent task on each subtask card. Tasks
 with an open `task_ask` question show **Waiting on you** in the task list, board
 and task details, and appear newest first in **Questions** (with a
@@ -568,6 +594,9 @@ and late replies cannot clear another task's draft. If the outcome is unknown,
 post is allowed; the draft remains available for review. These composer drafts
 and receipts are in memory and do not survive application restart.
 
+Paste an image into the **New task** specification or a task comment to attach
+it. Both use the same [pasted image attachments](#pasted-image-attachments) as Chat.
+
 The task details panel now offers **Close task**, **Send to user review** with a
 specific review request, and **Return to queue** for parked work. The requested
 decision is shown separately from any local draft. These controls act as the
@@ -578,14 +607,14 @@ Cancelled tasks show their read-only report, including whether stopping the
 executor was confirmed; viewing it never sends a cancellation request.
 
 The **Native worker pool** panel starts workers for the selected project from an
-existing local checkout. Choose Antigravity, Codex or Claude, 1–32 slots, and an
+existing local checkout. Choose Antigravity, Codex or Claude and an
 optional goal. The shared Go pool engine validates the actual checkout when it
 registers with the server. **Resume saved pool** uses the saved pool ID and its
-original gateway, project, checkout, provider, slot count and goal; edits to the
+original gateway, project, checkout, provider and goal; edits to the
 new-pool form do not replace that configuration. **Stop pool** preserves active
 run journals for recovery, and closing the desktop cancels and joins its workers.
-Use **Resume saved pool** with the original journal to let the original slot
-pick up queued task conversation prompts. The same-client and pre-upgrade
+Use **Resume saved pool** with the original journal to let any idle slot in that pool
+resume the saved task agent when a conversation prompt is queued. The same-client and pre-upgrade
 limits of worker pool follow-up discovery described above apply.
 
 Set `worker_journal` in `~/.amux/device.yaml` to choose the companion client's
@@ -595,13 +624,31 @@ when workers need a specific task-tools executable.
 
 ### Enrolled worker identity
 
-The gateway assigns an agent UUID and display name to each combination of
-enrolled machine, project, provider, and slot ordinal. Pool slots use ordinals
-1 through 32. The standalone native worker uses ordinal 0 for its project and
-provider. Replacing a client journal while retaining the enrollment preserves
-these identities. Registering a fresh session for the same slot retires the
-previous session. A second pool for the same project and provider on the same
-machine claims the same ordinal slots.
+The gateway issues two kinds of agent identity to an enrolled machine.
+
+- The **chat agent** is one UUID and display name per machine, project, and
+  provider. Pools that use the same journal, gateway, project, and provider
+  share one saved chat session. One pool registers the session and sends its
+  heartbeats. When that pool stops, another running pool takes over with the
+  same session. Registering a new session keeps the identity and retires the previous
+  session, so replacing a client journal while retaining the enrollment
+  preserves the agent. A chat agent is never offered, assigned, or handed a
+  task, and cannot claim one.
+- A **task agent** is one UUID and display name per session. Pool slots
+  all register with ordinal 1 and the standalone native worker with
+  ordinal 0; the gateway only records the ordinal, and it does not identify
+  the agent. A new session on a slot is a new task agent, and an earlier task agent
+  keeps its identity for the task it still serves. A task agent can reclaim its
+  own task, and a `task_claim` for another queued task returns a conflict and
+  leaves that task queued for a fresh task agent.
+
+A task queued by an amux agent is not reserved to its creator. It waits for a
+task agent of its own.
+
+Upgrading a gateway from slot identities keeps the lowest slot's agent of each
+machine, project, and provider as the chat agent, with its UUID, name, and
+transcript. Other slot identities and their chats are removed, and active work
+owned by slot sessions returns to the queue for new task agents.
 
 The session and instance still identify the exact execution that owns a task
 or conversation. Agent-authored task actions and comments keep their recorded
@@ -613,7 +660,7 @@ slots.
 
 The same-project handoff keeps the task UUID, branch, comments, and server
 transcript. Use `task_agents` to find an eligible recipient and call
-`task_reassign` with `id` and `recipient_session_id` to preview the branch,
+`task_reassign` with `id`, `machine_id`, and `provider` to preview the branch,
 remote, and published commit. Confirm by passing the same `id` and the returned
 preview as `handoff`, with `proof.confirmed` set to `true`. Run confirmation
 from the sender's bound task conversation on the machine that owns the active
@@ -641,12 +688,14 @@ surfaces as a blocked prerequisite and keeps the inactivity clock paused.
 
 ### Server transcripts and agent sessions
 
-A task’s primary conversation uses its task UUID. An agent’s own conversation
-uses its registered agent UUID. Open that agent from any enrolled device with
-project access. The transcript comes from the gateway, and the provider runs on
-the agent’s enrolled host. An open own conversation reserves that agent slot
-until it closes. The host can resume a replacement execution for the same
-durable agent.
+A task’s primary conversation uses its task UUID. A chat agent’s own
+conversation uses its registered agent UUID. Open that agent from any enrolled
+device with project access. The transcript comes from the gateway, and the
+provider runs on the agent’s enrolled host. Chats and tasks use separate
+agents: a chat opens however many tasks are running on that machine, and an
+open chat takes no task capacity. The host can resume a replacement session for
+the same chat agent. Task agents have no chat of their own; they appear on
+their tasks.
 
 In the desktop **Agents** view, select the agent to reopen its existing
 conversation. **New session** requires confirmation on the owning node or an
@@ -701,15 +750,88 @@ from `~/.amux/config.yaml`, and machine settings come from
 has been saved.
 
 **Chat** is the first navigation tab and the startup view. Select a project to
-see automatic tabs for its available local agents. Choose an agent tab to chat;
-when no conversation is selected, the first local agent tab opens automatically.
+see one tab per provider for this machine's chat agents, in the order Codex,
+Claude, Agy. Each tab shows the provider's icon, the agent's name and its
+busy or idle state. A provider without a local chat agent for the project has
+no tab, and these tabs cannot be closed. Task agents are not listed. Choose a
+tab to chat; when no conversation is selected and none is opening, the first
+tab opens automatically.
 Saved conversation selection is restored, but the desktop starts in Chat even
 when a different view was previously selected.
 
-Use **Other agents…** to choose an agent on another machine. Selecting one opens
-its chat and adds an orange tab labeled **External**, with the hostname when
-available. Use **History** to show or hide the project's conversation history
-and select a previous conversation.
+**Network Agents**, the panel on the right, lists the chat agents on other
+machines, grouped by machine with its operating system and hostname. The
+filter box narrows the list by machine, agent name or provider. Click an agent
+to open its chat in a tab after the divider, or to return to that tab when it
+is already open. The **Network Agents** button in the Chat toolbar shows or
+hides the panel and counts the listed agents. The × on such a tab closes the
+tab only: the conversation stays on the gateway, and opening the agent again
+resumes it. The header under the tabs names the open chat's agent, provider and
+machine. Use **History** to show or hide the project's chat history and select
+a previous chat. History lists chat threads only.
+
+### Pasted image attachments
+
+Paste an image into the Chat composer to attach it. If the clipboard also
+contains text, the composer pastes the text. An image paste uploads the image
+to the gateway and inserts `Item_paste-N` at the cursor. Each composer numbers
+its images from 1 across drafts for the life of the window.
+
+On submit, the `Attachments:` trailer maps each remaining placeholder to
+`amux-attachment:<id>`. Delete the placeholder before submitting to omit that
+image. In worker prompts and MCP task results, agents receive a local file path
+under `<temp dir>/amux-attachments/` ending in `<id>.png` or `<id>.jpg`. If
+the download fails, the agent sees the original reference.
+
+The gateway accepts PNG and JPEG images up to 3 MiB each. The desktop tries
+an oversized PNG as a quality-85 JPEG and rejects it if it still exceeds the
+limit. On failure, the composer shows `Pasted image was not attached:` and the
+reason.
+
+The gateway-wide routes are `POST /v1/attachments` for upload and
+`GET /v1/attachments/{id}` for download. The gateway keeps uploaded images
+in its database indefinitely, with no automatic cleanup.
+
+### Task output
+
+A task agent's transcript is the task's output, not a chat. In **Tasks**, select
+a task and choose a run under **Task output**; it opens in the task pane, with
+one button per run when the task has several. Approval notices and the list
+open it the same way from any view. The prompt box sends a message to the
+task's agent. Task output never appears in Chat tabs or History.
+
+### Reading a transcript
+
+Chats and task output open on about the last 50 lines of text. **Read more**
+reveals 50 more lines above, fetching older events from the gateway when the
+loaded ones run out, and **Jump to latest** returns to the newest lines. The
+view follows new output until you choose **Read more** or scroll up.
+
+A tool call is one collapsed line: green for a tool of the amux MCP server,
+orange for every other tool, such as a shell command, a file edit or a tool
+of another MCP server. Click the line to see its command or arguments and its
+output. A call is green when its tool is named
+`mcp__amux__…` or `amux_…`, or when Codex reports `amux` as its MCP server; a
+call that carries neither is orange.
+
+Agent lifecycle events are grouped the same way. Consecutive events such as
+the startup steps are one grey **SYS** line, for example `Agent started` with
+its step count; opening it lists each step. A failed attempt is one red
+**ERR** line that shows the first line of the error, and opening it shows the
+steps, the full error text and the retry delays announced so far. Attempts
+that fail the same way, apart from the retry delay, stay one line that counts
+them, such as `failed 4 times · next retry in 15m0s`. An interrupted gateway
+connection is an **ERR** line. A failure that is still the newest item has a
+heavier border. Every block starts collapsed and counts as one line of the
+window. **Expand all** in the transcript header opens every tool call and
+lifecycle block, and **Collapse all** closes them.
+
+The desktop reads the conversation's watermark, fetches the page that ends
+there, and streams from the watermark. It no longer replays a transcript from
+its first event. `GET /v1/projects/PROJECT/conversations/ID/events` accepts
+`before=SEQUENCE` for the page immediately before a sequence, returned in
+ascending order, with the same `limit`, `generation` and size bounds as
+`after`. A request names `after` or `before`, not both.
 
 ### Tool approval rules
 

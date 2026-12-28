@@ -135,9 +135,13 @@ inherit another session's ownership. Deliberate handoff is explicit and retains
 the earlier claimant's history. A provider label or machine-wide agent name is
 insufficient to distinguish those three agents.
 
-The [task continuity target](goals/tasks.md#target-state) adds a server-owned
-agent UUID and name per enrolled machine, project, provider, and slot. Each
-slot is its own agent. The exact session and instance remain execution fences. The task and its primary conversation share
+The [task continuity target](goals/tasks.md#target-state) adds server-owned
+agent UUIDs and names of two kinds. A **chat agent** is the persistent agent of
+an enrolled machine, project, and provider: it answers in Chat, keeps its UUID
+and name across sessions, and never owns a task. A **task agent** is created
+for one task: every assignment starts a new session with its own UUID and name,
+and no session serves two tasks. A pool slot runs one task agent; a pool adds
+slots as tasks arrive and always keeps one idle. The exact session and instance remain execution fences. The task and its primary conversation share
 a UUID, and authorship stays with each recorded message or action when task
 ownership changes.
 
@@ -150,6 +154,15 @@ The task, conversation and earlier authorship stay intact. Recovery remains
 discoverable after a restart, and context restoration remains pending until a
 replacement thread completes a turn. Other startup failures do not trigger
 this recovery.
+
+A chat conversation recovers the same way when Claude or Codex reports that its
+saved native session is missing. The client asks the gateway to restart the
+provider thread; the gateway checks the session, instance and native binding,
+clears the binding, moves the conversation to a new instance and records one
+transcript line saying the chat continues in a new session. The next run starts
+a fresh native session with the retained transcript as context. A run without
+a saved native session is never restarted this way, so a failing fresh start
+waits for the normal retry delay.
 
 Keep these relationships without prescribing a new schema:
 

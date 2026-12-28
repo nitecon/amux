@@ -21,7 +21,6 @@ import (
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/tasks/submission"
 	"github.com/nitecon/amux/tools"
 	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worktrees"
@@ -41,10 +40,11 @@ func fixturePresenceCheckout(upstream string) presenceCheckoutResolver {
 // workerCheckoutFixture models the Git effects workers consume. It uses real
 // checkout directories and file leases so the provider observes their lifetimes.
 type workerCheckoutFixture struct {
-	mu      sync.Mutex
-	sources map[string]bool
-	managed map[string]worktrees.TaskCheckoutRequest
-	files   map[string]string
+	mu       sync.Mutex
+	sources  map[string]bool
+	managed  map[string]worktrees.TaskCheckoutRequest
+	files    map[string]string
+	revision string
 }
 
 func newWorkerCheckoutFixture(t *testing.T, files map[string]string, sources map[string]bool) *workerCheckoutFixture {
@@ -106,6 +106,9 @@ func (f *workerCheckoutFixture) Observe(ctx context.Context, directory string, a
 	}
 	switch strings.Join(args, " ") {
 	case "rev-parse HEAD":
+		if f.revision != "" {
+			return f.revision, nil
+		}
 		return strings.Repeat("a", 40), nil
 	case "remote get-url origin":
 		return "https://" + poolFixtureUpstream + ".git", nil
@@ -181,6 +184,11 @@ func (r fixtureCheckoutRepository) EnsureTaskCheckout(ctx context.Context, reque
 		return nil, errors.Join(err, lease.Close())
 	}
 	return lease, nil
+}
+
+// AdoptTaskCheckout keeps the fixture strict: it offers no worktree it could not prepare.
+func (r fixtureCheckoutRepository) AdoptTaskCheckout(_ context.Context, _ worktrees.TaskCheckoutRequest, reason error) (*os.File, error) {
+	return nil, reason
 }
 
 func (r fixtureCheckoutRepository) prepareManaged(request worktrees.TaskCheckoutRequest) error {
@@ -340,6 +348,9 @@ func testNativeWorkerOpensPublishedTaskWorktree(t *testing.T, realGit bool) {
 	}
 	for _, mode := range []string{"missing session", "different session", "different generation"} {
 		t.Run("new assignment with "+mode, func(t *testing.T) {
+			if !realGit {
+				t.Skip("the fixture repository offers no worktree it could not prepare")
+			}
 			attempt := *saved
 			switch mode {
 			case "missing session":
@@ -351,45 +362,18 @@ func testNativeWorkerOpensPublishedTaskWorktree(t *testing.T, realGit bool) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
-			finished := make(chan error, 1)
-			go func() {
-				lease, err := checkouts.taskCheckout(ctx, client, &attempt, nil, false)
-				if lease != nil {
-					lease.Close()
-				}
-				finished <- err
-			}()
-			ticker := time.NewTicker(10 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				current, err := client.Task(ctx, pool.Project, task.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if current.CheckoutBlock != nil {
-					if !strings.Contains(*current.CheckoutBlock, "pending changes") {
-						t.Fatalf("unexpected block: %s", *current.CheckoutBlock)
-					}
-					break
-				}
-				select {
-				case err := <-finished:
-					t.Fatalf("new assignment bypassed dirty checkout: %v", err)
-				case <-ctx.Done():
-					t.Fatal("checkout block not reported")
-				case <-ticker.C:
-				}
+			// The new agent starts in the worktree as it is and is told what Amux found.
+			lease, err := checkouts.taskCheckout(ctx, client, &attempt, nil, false)
+			if err != nil {
+				t.Fatalf("new assignment on a dirty checkout\n Recv: %v\n Want a worktree", err)
 			}
-			cancel()
-			if err := <-finished; !errors.Is(err, context.Canceled) {
-				t.Fatalf("blocked checkout did not stop: %v", err)
-			}
-			if err := client.SetTaskCheckoutBlock(t.Context(), pool.Project, task.ID, saved.Owner, ""); err != nil {
-				t.Fatal(err)
+			lease.Close()
+			if note := worktrees.New(taskDirectory).CheckoutNote(ctx); !strings.Contains(note, "pending changes") {
+				t.Fatalf("note for the new agent\n Recv: %q\n Want the pending changes named", note)
 			}
 			body, err := os.ReadFile(filepath.Join(taskDirectory, "pending-work"))
 			if err != nil || string(body) != "same task pending work\n" {
-				t.Fatalf("blocked assignment changed work: %q %v", body, err)
+				t.Fatalf("new assignment changed work: %q %v", body, err)
 			}
 		})
 	}
@@ -686,7 +670,7 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	}
 }
 
-func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
+func TestCompletedParentFollowupChecksOutAndCompletes(t *testing.T) {
 	ctx := t.Context()
 	realGit := os.Getenv("AMUX_INTEGRATION") == "1"
 	home := t.TempDir()
@@ -763,7 +747,7 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	if realGit {
 		landed = head(root, "HEAD")
 	}
-	if _, err := store.AddTaskComment(ctx, pool.Project, parent.ID, "fixture", "agent", "Work submitted: "+landed+"\n\nFiles:\n- parent.txt", nil, &slot.Owner); err != nil {
+	if _, err := store.AddTaskComment(ctx, pool.Project, parent.ID, "fixture", "agent", "Work completed: "+landed, nil, &slot.Owner); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.UpdateTaskWorkflow(ctx, pool.Project, parent.ID, storage.TaskWorkflowUpdate{Status: "done", Policy: storage.TaskTransitionPolicy{HumanRequest: true}}, nil); err != nil {
@@ -838,29 +822,19 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	if realGit {
 		cancel()
 		ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
-		defer cancel()
 		if err := os.WriteFile(filepath.Join(run.Directory, "followup.txt"), []byte("follow-up\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		input := submission.Input{Project: pool.Project, TaskID: child.ID, Root: run.Directory, Origin: &slot.Owner, Message: "Complete follow-up", Paths: []string{"followup.txt"}}
-		receipt, err := submission.SubmitTask(ctx, client, input, "")
-		if err != nil {
-			t.Fatal(err)
+		runGit(t, run.Directory, "add", "followup.txt")
+		runGit(t, run.Directory, "commit", "-m", "Complete follow-up")
+		runGit(t, run.Directory, "push", "origin", "HEAD:refs/heads/amux/"+child.ID, "HEAD:refs/heads/main")
+		completed := head(run.Directory, "HEAD")
+		finished, err := store.CompleteTaskWork(ctx, pool.Project, child.ID, completed, &slot.Owner)
+		if err != nil || finished.Status != "done" {
+			t.Fatalf("follow-up did not complete with its pushed commit: %+v %v", finished, err)
 		}
-		cancel()
-		ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
-		if _, err := client.TaskUpdate(ctx, pool.Project, child.ID, storage.TaskWorkflowUpdate{Status: "done"}, nil, nil); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := store.TransitionTask(ctx, pool.Project, child.ID, "in_progress", &slot.Owner); err != nil {
-			t.Fatal(err)
-		}
-		input.Paths, input.Message, input.Integrate = nil, "", true
-		if _, err := submission.SubmitTask(ctx, client, input, ""); err != nil {
-			t.Fatal(err)
-		}
-		if head(origin, "refs/heads/main") != receipt.Reference || head(root, "HEAD") != latest {
-			t.Fatal("integration did not advance the remote independently of the shared checkout")
+		if head(origin, "refs/heads/main") != completed || head(root, "HEAD") != latest {
+			t.Fatal("follow-up did not advance the remote independently of the shared checkout")
 		}
 	}
 	if data, err := os.ReadFile(dirty); err != nil || string(data) != "unpublished" {
@@ -870,7 +844,7 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
-	// A historical review of the same parent must see the submitted revision,
+	// A historical review of the same parent must see the completed revision,
 	// even after both the unrelated upstream change and the follow-up landed.
 	review, err := store.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "Review landed work", Reporter: "fixture", ParentID: &parent.ID, Labels: []string{"task-review"}}, nil)
 	if err != nil {
@@ -901,14 +875,7 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 		return
 	}
 	if got := head(reviewRun.Directory, "HEAD"); got != landed {
-		t.Fatalf("review started at %s, want exact parent submission %s", got, landed)
-	}
-	if err := submission.VerifyTaskReview(ctx, client, pool.Project, review.ID, reviewRun.Directory); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, reviewRun.Directory, "commit", "--allow-empty", "-m", "Wrong review revision")
-	if err := submission.VerifyTaskReview(ctx, client, pool.Project, review.ID, reviewRun.Directory); err == nil {
-		t.Fatal("accepted a different commit for the historical review")
+		t.Fatalf("review started at %s, want exact parent commit %s", got, landed)
 	}
 }
 
@@ -948,12 +915,13 @@ func testWorkerPromptContextUsesTaskWorktree(t *testing.T, recoverMissing bool) 
 	defer host.Close()
 	defer host.Config.Handler.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
 	var checkouts taskCheckoutOps
-	var promptCheckout tools.CheckoutTools
+	// Capture the real worktree's Git metadata before the prompt. Process
+	// startup on Windows can consume the two-second prompt context budget.
+	promptGit := newWorkerCheckoutFixture(t, map[string]string{"fixture.txt": "fixture\n"}, map[string]bool{pool.Directory: false})
+	promptCheckout := tools.CheckoutTools{Git: promptGit}
 	isManaged := realManagedCheckout
 	if !realGit {
-		fixture := newWorkerCheckoutFixture(t, map[string]string{"fixture.txt": "fixture\n"}, map[string]bool{pool.Directory: false})
-		checkouts, isManaged = fixture.ops(), fixture.isManaged
-		promptCheckout.Git = fixture
+		checkouts, isManaged = promptGit.ops(), promptGit.isManaged
 	} else {
 		origin := t.TempDir()
 		runGit(t, origin, "init", "--bare", "--initial-branch=main")
@@ -1011,6 +979,18 @@ func testWorkerPromptContextUsesTaskWorktree(t *testing.T, recoverMissing bool) 
 			}
 			if recoverMissing && actual.NativeSessionID == "old-native" {
 				return nil, codex.ErrMissingThread
+			}
+			if realGit {
+				checkout, err := projectid.ResolveCheckout(openCtx, actual.Directory)
+				if err != nil {
+					return nil, err
+				}
+				revision, err := projectid.ObserveGit(openCtx, checkout.Directory, "rev-parse", "HEAD")
+				if err != nil {
+					return nil, err
+				}
+				promptGit.sources[checkout.Directory] = false
+				promptGit.revision = revision
 			}
 			dir := filepath.Join(actual.Directory, ".agents", "knowledge")
 			if err := os.MkdirAll(dir, 0700); err != nil {

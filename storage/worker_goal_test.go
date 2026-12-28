@@ -76,7 +76,7 @@ func TestMigrateWorkerGoalsIsAdditiveAndIdempotent(t *testing.T) {
 
 func TestWorkerPoolAndRunPersistNormalizedImmutableGoal(t *testing.T) {
 	ctx := context.Background()
-	s, pool, path := workerPoolFixture(t, 1)
+	s, pool, path := workerPoolFixture(t)
 	selected := "  deploy   "
 	pool.Goal = &selected
 	created, err := s.CreateWorkerPool(ctx, pool)
@@ -119,7 +119,7 @@ func TestWorkerPoolAndRunPersistNormalizedImmutableGoal(t *testing.T) {
 
 func TestAttachWorkerPoolRunRejectsGoalMismatchWithoutSavingRun(t *testing.T) {
 	ctx := context.Background()
-	s, pool, _ := workerPoolFixture(t, 1)
+	s, pool, _ := workerPoolFixture(t)
 	goal := "build"
 	pool.Goal = &goal
 	createWorkerPool(t, s, pool)

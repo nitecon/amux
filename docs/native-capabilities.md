@@ -42,8 +42,12 @@ selects the project only; commands that require a worker identity still
 require it.
 
 `amux tools knowledge get` and `knowledge graph` use the same order but treat a
-failed resolution as local mode: they read through the gateway whenever a
-project resolves and from a fresh local snapshot when none does. The other
+failed resolution as local mode. Their composed view (no
+`--import-directory`) reads through the gateway whenever a project resolves
+and from a fresh local snapshot when none does. With `--import-directory` they
+read only that local import and never contact the gateway; a resolved project,
+whether explicit or inferred from the bound worker or the working directory,
+is used only to check the import's recorded scope. The other
 checkout commands (`index`, `search`, name-only `symbol`, standalone
 `tools graph`) do not use the resolver; they reach the gateway only when
 `--project ID` is passed.
@@ -149,8 +153,8 @@ retry. Source cleanup remains a separate verified step.
 `amux tools session --peers` lists currently advertised enrolled worker sessions
 for the bound or explicitly selected project across machines. `--json` returns
 the gateway target records. Expired and unenrolled targets are excluded.
-The existing bound MCP `task_agents` tool provides the native target directory;
-CMUX workspace and surface identifiers are not reproduced.
+The bound MCP `task_agents` tool lists free task slots by machine and provider
+for the current project.
 
 `amux memory copy --source-project SOURCE --target-project TARGET
 --base-revision REV [MEMORY_ID]` creates fresh IDs and leaves the sources
@@ -511,16 +515,21 @@ use a fresh local snapshot when `--project` is omitted. Supplying a project
 selects the authenticated gateway path; an explicitly empty project is rejected.
 `knowledge get` and `knowledge graph` are selected differently: they resolve
 the project as described under "Current native retrieval and peers" (explicit
-`knowledge --project ID`, the bound worker, then the Amux-owned checkout) and
-use the gateway whenever that succeeds, including with no flag inside a worker
-or an Amux-owned checkout. They use a local snapshot only when no project
-resolves; an explicitly empty `--project` is still rejected. The checkout
+`knowledge --project ID`, the bound worker, then the Amux-owned checkout). In
+the composed view (no `--import-directory`) they use the gateway whenever that
+succeeds, including with no flag inside a worker or an Amux-owned checkout,
+and a local snapshot only when no project resolves. An explicitly empty
+`--project` is rejected in either view. The checkout
 fallback reads the current working directory, while `tools --directory PATH`
 only selects the checkout whose knowledge is read, so running from an owned
 checkout with `--directory` elsewhere still selects the owned checkout's
 project. The
-explicit `knowledge --import-directory` view reads only that local import and
-uses a supplied project solely to check its recorded scope.
+explicit `knowledge --import-directory` view reads only that local import
+without constructing a gateway client. It uses the resolved project, whether
+passed with `--project` or inferred from the bound worker or the Amux-owned
+checkout, solely to check the import's recorded scope, and fails when they
+differ. When no project resolves it reads the import's recorded scope as local
+data.
 
 MCP also exposes `build_index` and `search_symbols`; the latter
 filters by exact symbol kind and file pattern before applying its limit.

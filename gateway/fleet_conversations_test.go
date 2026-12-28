@@ -17,8 +17,8 @@ func TestFleetConversationRemoteOpeningKeepsHostAndResetScope(t *testing.T) {
 	store, _ := taskAPI(t)
 	now, actor := time.Now(), apiActor()
 	ownerContext := auth.WithEnrolledMachine(t.Context(), "owner-node")
-	slot := 1
-	target, err := store.RegisterTarget(ownerContext, "tasks", storage.TargetRegistration{Origin: *actor, Generation: actor.InstanceID, Slot: &slot}, now)
+	slot := 0
+	target, err := store.RegisterTarget(ownerContext, "tasks", storage.TargetRegistration{Origin: *actor, Generation: actor.InstanceID, Slot: &slot, Chat: true}, now)
 	if err != nil || target.Agent == nil {
 		t.Fatalf("register agent: %+v %v", target, err)
 	}

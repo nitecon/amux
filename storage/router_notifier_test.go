@@ -12,6 +12,7 @@ import (
 	"github.com/nitecon/amux/controllers"
 	"github.com/nitecon/amux/eventbus"
 	"github.com/nitecon/amux/fism"
+	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
 
@@ -621,5 +622,48 @@ func TestNotifierTaskSourceRoutesOwnerAndRequesterThenRejectsChangedGeneration(t
 	waitRouterDeliveryState(t, s, completed.Seq, "notifier", "completed")
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*),COALESCE(MAX(json_extract(payload,'$.target')),'') FROM router_events WHERE id='agent.notify' AND correlation=?", completed.UID).Scan(&count, &target); err != nil || count != 1 || target != owner.SessionID {
 		t.Fatalf("completion reached a stale requester: count=%d target=%s error=%v", count, target, err)
+	}
+}
+
+func TestAgentCommentQueuedAsPromptIsNotNotifiedToTheOwnerAgain(t *testing.T) {
+	tests := []struct {
+		name string
+		// queued says the comment is already a prompt in the task conversation.
+		queued bool
+		want   int
+	}{
+		{name: "comment queued in the task conversation", queued: true, want: 0},
+		{name: "comment without a conversation prompt", queued: false, want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := taskStore(t)
+			ctx := context.Background()
+			owner := agent.Origin{SessionID: notifierOwnerSession, InstanceID: notifierOwnerInstance, Provider: "codex", OS: "linux"}
+			if ok, err := s.ReportPresence(ctx, PresenceReport{Source: "notifier-native", Sequence: 1, Agents: []PresenceAgent{{ProjectIdent: "tasks", Origin: owner}}}, time.Now().UTC()); err != nil || !ok {
+				t.Fatalf("presence accepted=%t err=%v", ok, err)
+			}
+			task := makeTask(t, s, nil)
+			commentID := uuid.NewString()
+			if tt.queued {
+				if _, err := s.CreateConversation(ctx, "tasks", task.ID, &owner); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.EnqueueConversationCommand(ctx, "tasks", task.ID, commentID, conversation.Command{Kind: "prompt", Text: "A comment"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			payload := `{"project":"tasks","task":{"id":"` + task.ID + `","status":"in_progress","owner_origin":{"session_id":"` + notifierOwnerSession + `","instance_id":"` + notifierOwnerInstance + `"}},"comment":{"id":"` + commentID + `","author_type":"agent","content":"A comment"},"actor":null}`
+			if err := s.ReconcileRouterNotifiers(ctx, notifierRegistry(t), notifierCause(t, s, "task.commented", payload)); err != nil {
+				t.Fatal(err)
+			}
+			var got int
+			if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM router_events WHERE id='agent.notify'").Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("owner notifications\n Recv: %#v\n Want %#v", got, tt.want)
+			}
+		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nitecon/amux/auth"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -119,8 +120,9 @@ func newStagedHandoffFixture(t *testing.T, loseResponse, realCheckout bool) *sta
 	}
 	source := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}
 	target := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "claude", OS: "windows"}
+	slotIndex := 1
 	for _, origin := range []agent.Origin{source, target} {
-		if _, err := client.RegisterTarget(ctx, "staged", storage.TargetRegistration{Origin: origin, Generation: origin.InstanceID, CanonicalRemote: &repository}); err != nil {
+		if _, err := remote.RegisterTarget(auth.WithEnrolledMachine(ctx, origin.SessionID), "staged", storage.TargetRegistration{Origin: origin, Generation: origin.InstanceID, CanonicalRemote: &repository, Slot: &slotIndex}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := client.ReportPresence(ctx, storage.PresenceReport{Source: origin.SessionID, Sequence: 1, Agents: []storage.PresenceAgent{{
@@ -168,7 +170,7 @@ func newStagedHandoffFixture(t *testing.T, loseResponse, realCheckout bool) *sta
 			return strings.Repeat("a", 40), nil
 		})
 	}
-	preview, err := client.PreviewTaskHandoff(ctx, "staged", task.ID, target.SessionID, managed, "Finish this work on Windows.", source)
+	preview, err := client.PreviewTaskHandoff(ctx, "staged", task.ID, storage.TaskMachineTarget{MachineID: target.SessionID, Provider: target.Provider}, managed, "Finish this work on Windows.", source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +302,7 @@ func testStagedHandoffDrain(t *testing.T, realCheckout bool) {
 		t.Fatalf("source outbox remains: %+v %v", outbox, err)
 	}
 	task, err := f.client.Task(f.ctx, "staged", f.task.ID)
-	if err != nil || task.Handoff == nil || task.Handoff.OperationID != f.request.Proof.OperationID || task.OwnerOrigin == nil || *task.OwnerOrigin != f.target {
+	if err != nil || task.Handoff == nil || task.Handoff.OperationID != f.request.Proof.OperationID || !gatewayclient.TaskAssignedTo(task, f.request.Target) {
 		t.Fatalf("authoritative handoff: %+v %v", task, err)
 	}
 	events, err := f.remote.ConversationEvents(f.ctx, "staged", f.task.ID, 0, 20)
@@ -395,7 +397,7 @@ func TestRunFinalizesStagedHandoffBeforeOpeningProvider(t *testing.T) {
 		t.Fatalf("startup recovery left local output pending: %+v %v", outbox, err)
 	}
 	task, err := f.client.Task(f.ctx, "staged", f.task.ID)
-	if err != nil || task.Handoff == nil || task.Handoff.OperationID != f.request.Proof.OperationID || task.OwnerOrigin == nil || *task.OwnerOrigin != f.target {
+	if err != nil || task.Handoff == nil || task.Handoff.OperationID != f.request.Proof.OperationID || !gatewayclient.TaskAssignedTo(task, f.request.Target) {
 		t.Fatalf("startup recovery did not transfer ownership: %+v %v", task, err)
 	}
 	events, err := f.remote.ConversationEvents(f.ctx, "staged", f.task.ID, 0, 20)
@@ -482,7 +484,8 @@ func testRunIdleHandoff(t *testing.T, competing bool) {
 	}
 	target := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "claude", OS: "windows"}
 	repository := "github.com/example/native-pool"
-	if _, err := client.RegisterTarget(setupCtx, pool.Project, storage.TargetRegistration{Origin: target, Generation: target.InstanceID, CanonicalRemote: &repository}); err != nil {
+	slotIndex := 1
+	if _, err := remote.RegisterTarget(auth.WithEnrolledMachine(setupCtx, target.SessionID), pool.Project, storage.TargetRegistration{Origin: target, Generation: target.InstanceID, CanonicalRemote: &repository, Slot: &slotIndex}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := client.ReportPresence(setupCtx, storage.PresenceReport{Source: target.SessionID, Sequence: 1, Agents: []storage.PresenceAgent{{
@@ -523,7 +526,7 @@ func testRunIdleHandoff(t *testing.T, competing bool) {
 	case <-runCtx.Done():
 		t.Fatal("worker did not reach idle provider session")
 	}
-	request, err := client.PreviewTaskHandoff(runCtx, pool.Project, task.ID, target.SessionID, current.Directory, "continue on Windows", current.Owner)
+	request, err := client.PreviewTaskHandoff(runCtx, pool.Project, task.ID, storage.TaskMachineTarget{MachineID: target.SessionID, Provider: target.Provider}, current.Directory, "continue on Windows", current.Owner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,13 +534,7 @@ func testRunIdleHandoff(t *testing.T, competing bool) {
 	if competing {
 		transport.mu.Lock()
 		transport.beforeReassign = func(ctx context.Context) error {
-			if _, err := remote.TransitionTask(ctx, pool.Project, task.ID, "todo", &current.Owner); err != nil {
-				return err
-			}
-			if _, err := remote.TransitionTask(ctx, pool.Project, task.ID, "in_progress", &target); err != nil {
-				return err
-			}
-			_, err := remote.CreateConversation(ctx, pool.Project, task.ID, &target)
+			_, err := remote.AssignTaskFromUser(ctx, pool.Project, task.ID, request.Target, time.Now())
 			return err
 		}
 		transport.mu.Unlock()
@@ -561,7 +558,7 @@ func testRunIdleHandoff(t *testing.T, competing bool) {
 			t.Fatalf("fenced outbox: %+v %v", outbox, err)
 		}
 		final, err := client.Task(runCtx, pool.Project, task.ID)
-		if err != nil || final.OwnerOrigin == nil || *final.OwnerOrigin != target {
+		if err != nil || final.OwnerOrigin != nil || !gatewayclient.TaskAssignedTo(final, request.Target) || final.Handoff != nil {
 			t.Fatalf("competing owner: %+v %v", final, err)
 		}
 		return
@@ -571,7 +568,7 @@ func testRunIdleHandoff(t *testing.T, competing bool) {
 		t.Fatalf("idle handoff state: %+v %v", saved, err)
 	}
 	final, err := client.Task(runCtx, pool.Project, task.ID)
-	if err != nil || final.OwnerOrigin == nil || *final.OwnerOrigin != target || final.Handoff == nil || final.Handoff.OperationID != request.Proof.OperationID {
+	if err != nil || !gatewayclient.TaskAssignedTo(final, request.Target) || final.Handoff == nil || final.Handoff.OperationID != request.Proof.OperationID {
 		t.Fatalf("idle worker did not confirm transfer: %+v %v", final, err)
 	}
 }

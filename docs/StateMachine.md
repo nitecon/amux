@@ -26,6 +26,14 @@ controllers reconcile those inputs against current state. Terminal outcomes and
 WebSocket publications stay available. The legacy scheduler is outside the
 gateway startup path. See the [state machine upgrade plan](goals/statemachine-upgrade.md).
 
+Explicit assignment, handoff, and exact task creation persist routing mode
+`machine` with a `target` containing `machine_id` and `provider`. The pending
+reservation has no execution owner. The assignment controller matches the
+idle task slot of that pool and offers it the task. The pool then adds a new
+idle slot. Its session
+becomes the execution owner when the offer is reserved. A replaced idle slot
+session leaves the pool reservation intact. A chat agent cannot receive the offer.
+
 ## Historical design proposal
 
 The sections below describe the original server event router and plugin design.
@@ -332,7 +340,16 @@ Rules carried over from the desktop:
   reported sessions across every workspace/project. Each currently idle agent
   that owns no in-progress or stalled task gets the oldest eligible queued task in its
   project (OS label, goal, delegation, owner and session
-  routing). After each ordinary assignment, the project's next assignment
+  routing). Idle sessions are taken in machine rank order, with a random order
+  among machines of equal rank. The saved machine list (`machines.task_agents`
+  setting) gives the rank and each machine's task agent limit; an unlisted
+  machine ranks last with a limit of 50. A session is skipped while the busy
+  tasks owned by non-chat sessions of its hostname, across all projects and
+  including tasks assigned earlier in the same pass, have reached the limit. A
+  task is deferred for a session while a better-ranked machine is below its
+  limit and has a live opted-in task session, idle or busy, that passes the
+  same eligibility checks for that task; sessions that can never take the task
+  do not defer it. After each ordinary assignment, the project's next assignment
   goes to the oldest eligible queued `task-review`, if any. Queued
   `autoreview-finding` tasks remain ordinary work; **User review**
   is the explicit parked state. It claims the
@@ -354,7 +371,7 @@ Rules carried over from the desktop:
   Ordinary queued work prefers Codex when an available Codex report matches
   the project, OS, goal and routing requirements. Busy, occupied, drafting and
   refusing Codex agents do not block an available Claude agent. Explicit
-  ownership and session routing retain precedence. Within each provider,
+  ownership and explicit routing retain precedence. Within each provider,
   sessions are considered oldest terminal output first, then session ID. The
   sweep fills every eligible free session while work remains; empty or blocked
   projects do not stop other workspaces. Fresh Presence state is authoritative,
@@ -382,18 +399,12 @@ Rules carried over from the desktop:
   A rejected batch rolls back all rows and transition side effects together.
 - **Completion:** users and agents may close ordinary tasks in any state,
   regardless of ownership, through PATCH or desktop Done transitions. File-change
-  confirmation still applies to agents. Claim, release and submission retain
+  confirmation still applies to agents. Claim and release retain
   their ownership rules; credential-bound dispatch tasks use their dedicated API.
   Closing an unfinished delegation tracker leaves its target open and unaccepted.
-  The gateway refuses `task_done` for an independent evaluation or a current
-  submission review whose source awaits code review. Use `task_finish_review`
-  to record a verdict or `task_release` with a reason to decline.
-  An obsolete child can close through Done
-  when its source has left that state or a newer submission review supersedes it.
-  Closing that child neither approves nor changes the source. The closure guard
-  and verdict handler resolve the current submission through the same lookup.
-  Its historical submission mapping becomes `obsolete`, so later source
-  completion cannot reuse ordinary closure as a code-review verdict.
+  An agent that changed files in a managed checkout finishes with
+  `complete_work` and the pushed commit hash; the task moves from In Progress
+  straight to Done and the commit is recorded in a task comment.
 - **Review generation:** an agent leaving active work confirms its mutated files
   in the transition request, using `changeset: [paths]` or explicit null. Missing
   confirmation returns a question and rolls back the task mutation. Completion
@@ -407,7 +418,11 @@ Rules carried over from the desktop:
   has no agent-selected classification. A completed main task with file changes
   queues independent code and documentation reviews as siblings under the source;
   null queues neither. Generated review/documentation steps and their workflow
-  descendants never create another review workflow. The original stays done.
+  descendants never create another review workflow. The original stays done
+  unless a comment with `reopen` (the `task_comment` tool) reports a defect:
+  it then returns to `todo` reserved for the agent that finished it, or to the
+  automatic queue when that agent cannot be reached. Its next completion queues
+  reviews again, except for a stage whose earlier review is still open.
   Durable `(source, completion, stage)` identities prevent replay duplicates;
   existing workflow identities migrate without losing queued tasks. Review
   metadata, platform requirements and provider preferences remain preserved.
@@ -432,6 +447,11 @@ Rules carried over from the desktop:
   event's completion marker commits with all notifications, so replay after a
   crash cannot emit a second set of notification UIDs. Retiring the source
   event also removes that marker.
+  Any registered agent of the project may comment on any task. A comment by
+  another agent on an in-progress or stalled task is also queued as a prompt in
+  the owner's task conversation, with the comment ID as command ID; the
+  notifier skips the owner for a comment that has such a command, as it does
+  for a user answer.
 - **Reminder:** startup continuity remains informational. The previous
   ten-minute update reminder is suppressed for tasks tracked by Reclaim.
   Stalled-work recovery prompts can be queued while the provider is busy.
@@ -483,6 +503,17 @@ Rules carried over from the desktop:
   channel backfill to avoid filling the startup queue before it can drain.
 
 ### Agent identity and leases
+
+Enrolled machines register two kinds of agent. The chat agent of a machine,
+project and provider is persistent and is excluded from assignment: it is never
+a candidate for a machine and provider route, and claim, reservation and
+assignment reject it as an owner. Every other registered session is a task agent with an
+identity of its own. Direct claims and assignments reject a session bound to
+another task, including after release or reassignment. An open chat is not an
+assignment input. A task that returns to the queue from user review is routed to
+the session of the task agent that ran
+it while that agent's worker pool still reports task slots; the pool's idle
+slot hosts the session again and adopts the task.
 
 The server has one identity directory in `task_target_presence`. The legacy
 REST target adapter and event-driven Presence use explicit read/write contracts

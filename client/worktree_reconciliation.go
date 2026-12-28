@@ -2,48 +2,30 @@ package client
 
 import (
 	"context"
-	"errors"
 	"time"
 
-	"github.com/nitecon/amux/config"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/tasks/submission"
 	"github.com/nitecon/amux/worker"
 	"github.com/nitecon/amux/worktrees"
 	"github.com/rs/zerolog/log"
 )
 
 // worktreeMaintenance reconciles all configured worktree roots on this host.
-func worktreeMaintenance(store *storage.Store, client *gatewayclient.Client) worker.Maintenance {
-	return func(ctx context.Context, run storage.WorkerRun) error {
-		return reconcileWorktrees(ctx, store, client, run)
+func worktreeMaintenance(client *gatewayclient.Client) worker.Maintenance {
+	return func(ctx context.Context, _ storage.WorkerRun) error {
+		return reconcileWorktrees(ctx, client, false)
 	}
 }
 
 // reconcileWorktrees is shared by worker hooks and the configured-client timer.
-func reconcileWorktrees(ctx context.Context, store *storage.Store, client *gatewayclient.Client, run storage.WorkerRun) error {
-	pools, err := store.WorkerPools(ctx, client.Endpoint())
-	if err != nil {
-		return err
-	}
-	var failures []error
-	if run.ID == "" {
-		settings := config.Get()
-		for project, directory := range settings.Projects {
-			if !settings.ExcludedProjects[project] {
-				if err := submission.ReconcileExternalIntegrations(ctx, client, project, directory); err != nil {
-					failures = append(failures, err)
-				}
-			}
-		}
-	}
-	return errors.Join(append(failures, worktrees.CleanupHost(ctx, client, pools, run))...)
+func reconcileWorktrees(ctx context.Context, client *gatewayclient.Client, branches bool) error {
+	return worktrees.CleanupHost(ctx, client, branches)
 }
 
-func startWorktreeReconciliation(ctx context.Context, store *storage.Store, client *gatewayclient.Client) func() {
+func startWorktreeReconciliation(ctx context.Context, client *gatewayclient.Client) func() {
 	return watchWorktreeReconciliation(ctx, client, time.Second, func(ctx context.Context) error {
-		return reconcileWorktrees(ctx, store, client, storage.WorkerRun{})
+		return reconcileWorktrees(ctx, client, true)
 	})
 }
 
@@ -73,7 +55,7 @@ func watchWorktreeReconciliation(parent context.Context, client *gatewayclient.C
 	go func() {
 		defer close(done)
 		run := func() {
-			workCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			workCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 			if err := reconcile(workCtx); err != nil && ctx.Err() == nil {
 				log.Warn().Err(err).Msg("reconcile managed worktrees")
 			}

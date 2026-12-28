@@ -19,9 +19,12 @@ const DefaultMaxRepositoryBytes int64 = 500_000_000
 
 const managedWorktreeMarker = "amux-managed-worktree"
 
+// checkoutNoteFile sits in a worktree's Git directory while the agent has to
+// resolve the state Amux found there.
+const checkoutNoteFile = "amux-checkout-note"
+
 type TaskCheckoutRequest struct {
 	Path, Branch, BaseBranch, BaseCommit string
-	IntegrationCommit, IntegrationTarget string
 	Published, LargeRepository           bool
 	// OwnedFollowUp is set only after verifying a saved conversation's owner,
 	// generation and native session. It does not authorize adopting another
@@ -31,7 +34,7 @@ type TaskCheckoutRequest struct {
 	ExactBase                      bool
 	BaseFallback                   string
 	RecoveryBranch, RecoveryCommit string
-	// DeferPublication keeps a new branch local until work submission pushes
+	// DeferPublication keeps a new branch local until the agent pushes
 	// its first commit, because the checkout starts at a commit origin has.
 	DeferPublication bool
 }
@@ -86,7 +89,7 @@ func lockCheckout(directory, suffix string) (*os.File, error) {
 	}
 	if err := projectid.TryReservationLock(file); err != nil {
 		_ = file.Close()
-		return nil, fmt.Errorf("checkout is in use at %s: %w", directory, err)
+		return nil, fmt.Errorf("%w at %s: %w", ErrCheckoutInUse, directory, err)
 	}
 	return file, nil
 }
@@ -278,11 +281,6 @@ func (w *Worktrees) EnsureTaskCheckout(ctx context.Context, request TaskCheckout
 			return nil, fmt.Errorf("invalid checkout recovery binding")
 		}
 	}
-	if request.IntegrationCommit != "" {
-		if _, err := w.gitValue(ctx, w.directory, "check-ref-format", "refs/heads/"+request.IntegrationTarget); err != nil || !validCommit(request.IntegrationCommit) {
-			return nil, fmt.Errorf("invalid approved integration binding")
-		}
-	}
 	if request.LargeRepository {
 		request.Path = w.directory
 	} else if err := os.MkdirAll(filepath.Dir(request.Path), 0700); err != nil {
@@ -296,7 +294,101 @@ func (w *Worktrees) EnsureTaskCheckout(ctx context.Context, request TaskCheckout
 		_ = lease.Close()
 		return nil, err
 	}
+	if !request.LargeRepository {
+		if gitDir, err := w.gitValue(ctx, request.Path, "rev-parse", "--absolute-git-dir"); err == nil {
+			_ = os.Remove(filepath.Join(gitDir, checkoutNoteFile))
+		}
+	}
 	return lease, nil
+}
+
+// AdoptTaskCheckout starts the task in a worktree EnsureTaskCheckout could not
+// bring to the expected state. An existing worktree is kept as it is; a missing
+// one is created from the task branch or the fallback base. The reason is saved
+// for the agent, which resolves it as part of the task. It returns the reason
+// when no worktree of this repository can be offered.
+func (w *Worktrees) AdoptTaskCheckout(ctx context.Context, request TaskCheckoutRequest, reason error) (*os.File, error) {
+	if request.LargeRepository || ctx.Err() != nil || projectid.IsGitContextError(reason) || errors.Is(reason, ErrCheckoutInUse) {
+		return nil, reason
+	}
+	lease, err := New(request.Path).LockCheckout()
+	if err != nil {
+		return nil, reason
+	}
+	if err := w.adoptTaskCheckout(ctx, request, lease, reason); err != nil {
+		_ = lease.Close()
+		return nil, err
+	}
+	return lease, nil
+}
+
+func (w *Worktrees) adoptTaskCheckout(ctx context.Context, request TaskCheckoutRequest, lease *os.File, reason error) error {
+	mutation, err := New(request.Path).LockCheckoutMutation()
+	if err != nil {
+		return reason
+	}
+	defer mutation.Close()
+	directory, path, branch := w.directory, request.Path, request.Branch
+	if _, statErr := os.Lstat(path); errors.Is(statErr, fs.ErrNotExist) {
+		args := []string{"worktree", "add"}
+		if _, err := w.gitValue(ctx, directory, "rev-parse", "--verify", "refs/heads/"+branch); err == nil {
+			args = append(args, "--", path, branch)
+		} else {
+			// Saved work on the task branch comes first.
+			base := ""
+			for _, candidate := range []string{branch, request.BaseFallback, request.BaseBranch} {
+				if candidate != "" && base == "" {
+					base, _ = w.remoteBranchTip(ctx, directory, candidate)
+				}
+			}
+			if base == "" {
+				return reason
+			}
+			args = append(args, "-b", branch, "--", path, base)
+		}
+		if _, err := w.gitValue(ctx, directory, args...); err != nil {
+			return reason
+		}
+	} else if statErr != nil {
+		return reason
+	}
+	main, err := w.commonGitDirectory(ctx, directory)
+	if err != nil {
+		return reason
+	}
+	if linked, err := w.commonGitDirectory(ctx, path); err != nil || linked != main || linked == "" {
+		return reason
+	}
+	gitDir, err := w.gitValue(ctx, path, "rev-parse", "--absolute-git-dir")
+	if err != nil || gitDir == main {
+		return reason
+	}
+	if err := w.markManagedWorktree(ctx, path); err != nil {
+		return reason
+	}
+	// A half-finished creation no longer applies to the adopted worktree.
+	_, _ = w.gitValue(ctx, directory, "worktree", "unlock", path)
+	if err := storage.WriteLockedFile(lease, nil); err != nil {
+		return reason
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, checkoutNoteFile), []byte(reason.Error()+"\n"), 0600); err != nil {
+		return reason
+	}
+	return nil
+}
+
+// CheckoutNote returns why Amux could not prepare this worktree as expected, or
+// an empty string for a worktree it prepared.
+func (w *Worktrees) CheckoutNote(ctx context.Context) string {
+	gitDir, err := w.gitValue(ctx, w.directory, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return ""
+	}
+	note, err := os.ReadFile(filepath.Join(gitDir, checkoutNoteFile))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(note))
 }
 
 // ReserveDefaultCheckout checks the existing checkout before a worker adopts a
@@ -425,15 +517,13 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 		}
 		recovered = request.RecoveryCommit
 	}
-	if tip == "" && recovered == "" && (request.Published && !request.DeferPublication || request.LargeRepository) {
+	// A finished task loses its branch on origin; reopened work starts again from the base.
+	if tip == "" && recovered == "" && request.LargeRepository {
 		return fmt.Errorf("published branch %q is missing from origin", branch)
 	}
 	publishedTip := tip
 	if recovered != "" {
 		publishedTip = recovered
-	}
-	if request.IntegrationCommit != "" && publishedTip != request.IntegrationCommit {
-		return fmt.Errorf("published branch %q moved since submission", branch)
 	}
 	if request.LargeRepository && request.ExactBase && request.BaseCommit != "" && publishedTip != request.BaseCommit {
 		return fmt.Errorf("review requires commit %s, but the large repository must stay on the current default branch %q at %s", request.BaseCommit, branch, publishedTip)
@@ -447,7 +537,7 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 		if err != nil {
 			return err
 		}
-		if request.BaseCommit != "" && request.ExactBase && request.BaseFallback != "" && request.BaseFallback != request.BaseBranch {
+		if request.BaseCommit != "" && request.BaseFallback != "" && request.BaseFallback != request.BaseBranch {
 			_, ancestryErr := w.gitValue(ctx, directory, "merge-base", "--is-ancestor", request.BaseCommit, base)
 			if base == "" || ancestryErr != nil {
 				fallback, err := w.remoteBranchTip(ctx, directory, request.BaseFallback)
@@ -544,12 +634,6 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 	}
 	if head != base {
 		if _, err := w.gitValue(ctx, path, "merge-base", "--is-ancestor", head, base); err != nil {
-			if request.IntegrationCommit != "" && base == request.IntegrationCommit {
-				target, err := w.remoteBranchTip(ctx, directory, request.IntegrationTarget)
-				if err == nil && target != "" && w.at(path).VerifyIntegrationHead(ctx, base, target, head) == nil {
-					return nil
-				}
-			}
 			return fmt.Errorf("checkout at %s has unpublished or divergent commits", path)
 		}
 		if _, err := w.gitValue(ctx, path, "merge", "--ff-only", base); err != nil {
@@ -634,34 +718,6 @@ func finishHandoff(marker string) error {
 		return err
 	}
 	return os.WriteFile(marker, []byte("applied\n"), 0600)
-}
-
-// VerifyIntegrationHead accepts the approved submission and first-parent merge
-// commits that integrate only ancestors of the current target branch.
-func (w *Worktrees) VerifyIntegrationHead(ctx context.Context, submitted, target, head string) error {
-	directory := w.directory
-	if head == submitted {
-		return nil
-	}
-	history, err := w.gitValue(ctx, directory, "rev-list", "--first-parent", "--parents", submitted+".."+head)
-	if err != nil {
-		return err
-	}
-	anchor := head
-	for _, line := range strings.Split(history, "\n") {
-		commit := strings.Fields(line)
-		if len(commit) != 3 || commit[0] != anchor {
-			return errors.New("integration checkout contains local changes outside the approved submission and target merges")
-		}
-		if _, err := w.gitValue(ctx, directory, "merge-base", "--is-ancestor", commit[2], target); err != nil {
-			return errors.New("integration checkout contains local changes outside the approved submission and target merges")
-		}
-		anchor = commit[1]
-	}
-	if anchor != submitted {
-		return errors.New("integration checkout does not descend from the approved submission")
-	}
-	return nil
 }
 
 func (w *Worktrees) validateTaskCheckout(ctx context.Context, directory, path, branch string, allowUnmarked, allowDirty bool) (string, bool, error) {

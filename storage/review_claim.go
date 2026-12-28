@@ -84,9 +84,6 @@ func ensureReviewer(ctx context.Context, q queryer, task *Task, origin *agent.Or
 	if err != nil {
 		return err
 	}
-	if task.IntegrationEvaluation && selected.Contributor {
-		return fmt.Errorf("%w: the merged result requires an independent evaluator", ErrTaskConflict)
-	}
 	if selected == (reviewPreference{}) {
 		return nil
 	}
@@ -108,6 +105,12 @@ func ensureReviewer(ctx context.Context, q queryer, task *Task, origin *agent.Or
 			if peer.Origin == *origin {
 				clear = peer.ReviewContextClear
 			}
+			continue
+		}
+		// A chat agent never reviews, so it is not an alternative reviewer.
+		if chat, err := chatAgentSession(ctx, q, peer.Origin.SessionID); err != nil {
+			return err
+		} else if chat {
 			continue
 		}
 		if selected.Contributor {

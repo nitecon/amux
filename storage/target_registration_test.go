@@ -3,12 +3,14 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
 
@@ -345,4 +347,65 @@ func TestTargetRegistrationRebindingRevokesRoutingButKeepsDisplayHistory(t *test
 		t.Fatalf("obsolete binding renewed registration: %v", err)
 	}
 	assertEqual(t, s.db, "SELECT seen_at FROM task_target_presence WHERE session_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'", now.UnixMilli())
+}
+
+func TestTargetDirectoryReportsMachineRankLimitAndCapacity(t *testing.T) {
+	tests := []struct {
+		name     string
+		settings []MachineSetting
+		// running is the number of tasks the machine's task agent works on.
+		running  int
+		checkout bool
+		want     TaskMachineCapacity
+	}{
+		{name: "unlisted machine uses the default limit", want: TaskMachineCapacity{FreeSlots: DefaultMaxTaskAgents, Rank: 1, MaxTaskAgents: DefaultMaxTaskAgents}},
+		{name: "listed machine reports limit minus running", settings: []MachineSetting{{"other", 9}, {"WORKER", 3}}, running: 1, checkout: true,
+			want: TaskMachineCapacity{FreeSlots: 2, Rank: 2, MaxTaskAgents: 3, RunningTaskAgents: 1, HasCheckout: true}},
+		{name: "machine at its limit stays listed with no free capacity", settings: []MachineSetting{{"worker", 1}}, running: 1,
+			want: TaskMachineCapacity{FreeSlots: 0, Rank: 1, MaxTaskAgents: 1, RunningTaskAgents: 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := taskStore(t)
+			ctx := context.Background()
+			now := time.UnixMilli(1_800_000_000_000)
+			if _, err := s.db.ExecContext(ctx, "UPDATE projects SET kind='adhoc'"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.SetMachineSettings(ctx, tt.settings); err != nil {
+				t.Fatal(err)
+			}
+			machine := auth.WithEnrolledMachine(ctx, "11111111-1111-4111-8111-111111111111")
+			host, task, chat := "worker", 1, 0
+			origin, chatOrigin := machineSession(1), machineSession(2)
+			if _, err := s.RegisterTarget(machine, "tasks", TargetRegistration{Origin: origin, Generation: origin.InstanceID, Slot: &task, Hostname: &host}, now); err != nil {
+				t.Fatal(err)
+			}
+			// The chat agent of the machine is not a task target.
+			if _, err := s.RegisterTarget(machine, "tasks", TargetRegistration{Origin: chatOrigin, Generation: chatOrigin.InstanceID, Slot: &chat, Chat: true, Hostname: &host}, now); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < tt.running; i++ {
+				running := makeTask(t, s, nil)
+				encoded, _ := json.Marshal(origin)
+				if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET status='in_progress',owner_agent_id=?,owner_origin_json=? WHERE id=?", origin.SessionID, string(encoded), running.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.checkout {
+				if err := s.ReportMachineCheckouts(ctx, MachineCheckoutReport{Hostname: "Worker", Checkouts: []CheckoutReportItem{{Project: "tasks"}}}, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			directory, err := s.TargetDirectory(ctx, "tasks", now)
+			if err != nil || len(directory.Machines) != 1 {
+				t.Fatalf("TargetDirectory machines\n Recv: %#v, %v\n Want one machine", directory.Machines, err)
+			}
+			got := directory.Machines[0]
+			tt.want.Target, tt.want.Hostname, tt.want.OS = TaskMachineTarget{MachineID: "11111111-1111-4111-8111-111111111111", Provider: "codex"}, got.Hostname, "linux"
+			if got.Hostname == nil || *got.Hostname != host || got != tt.want {
+				t.Errorf("TargetDirectory machine\n Recv: %#v\n Want %#v", got, tt.want)
+			}
+		})
+	}
 }

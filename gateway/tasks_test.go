@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nitecon/amux/auth"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
@@ -227,7 +228,7 @@ func TestFreshServerRegistersNativeProjectAndCreatesTask(t *testing.T) {
 
 const routedProjectRemote = "github.com/acme/example"
 
-func routedCreateFixture(t *testing.T) (*storage.Store, http.Handler, storage.RegisteredTargetIdentity) {
+func routedCreateFixture(t *testing.T) (*storage.Store, http.Handler, storage.TaskMachineTarget) {
 	t.Helper()
 	store, handler := taskAPI(t)
 	remote := routedProjectRemote
@@ -245,12 +246,13 @@ func routedCreateFixture(t *testing.T) (*storage.Store, http.Handler, storage.Re
 	if wrong.Code != http.StatusConflict {
 		t.Fatalf("wrong bound target registration status=%d body=%s", wrong.Code, wrong.Body.String())
 	}
-	registeredResponse := taskRequest(handler, http.MethodPost, endpoint, `{"generation":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","canonical_remote":"https://github.com/acme/example.git"}`, apiActor())
-	if registeredResponse.Code != http.StatusOK {
-		t.Fatalf("target registration status=%d body=%s", registeredResponse.Code, registeredResponse.Body.String())
-	}
-	var registered storage.RegisteredTarget
-	if err := json.Unmarshal(registeredResponse.Body.Bytes(), &registered); err != nil {
+	origin := apiActor()
+	origin.SessionID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	slot := 1
+	target := storage.TaskMachineTarget{MachineID: origin.SessionID, Provider: origin.Provider}
+	if _, err := store.RegisterTarget(auth.WithEnrolledMachine(t.Context(), target.MachineID), "routed", storage.TargetRegistration{
+		Origin: *origin, Generation: origin.InstanceID, CanonicalRemote: &remote, Slot: &slot,
+	}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	response := taskRequest(handler, http.MethodGet, endpoint, "", nil)
@@ -258,12 +260,12 @@ func routedCreateFixture(t *testing.T) (*storage.Store, http.Handler, storage.Re
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &directory) != nil || len(directory.Targets) != 1 || directory.CanonicalRemote == nil || *directory.CanonicalRemote != routedProjectRemote {
 		t.Fatalf("target directory status=%d body=%s", response.Code, response.Body.String())
 	}
-	return store, handler, registered.Target
+	return store, handler, target
 }
 
 func TestRoutedTaskCreateHumanSessionUsesBearerAuditAndCanonicalBinding(t *testing.T) {
 	store, handler, target := routedCreateFixture(t)
-	body := `{"title":"Human routed task","canonical_remote":"https://github.com/acme/example.git","routing":{"mode":"session","target":` + mustJSON(t, target) + `}}`
+	body := `{"title":"Human routed task","canonical_remote":"https://github.com/acme/example.git","routing":{"mode":"machine","target":` + mustJSON(t, target) + `}}`
 	created := taskRequest(handler, http.MethodPost, "/v1/projects/routed/tasks", body, nil)
 	if created.Code != http.StatusOK {
 		t.Fatalf("routed human create: %d %s", created.Code, created.Body.String())
@@ -272,7 +274,7 @@ func TestRoutedTaskCreateHumanSessionUsesBearerAuditAndCanonicalBinding(t *testi
 	if err := json.Unmarshal(created.Body.Bytes(), &task); err != nil {
 		t.Fatal(err)
 	}
-	if task.Reporter != "user" || task.Status != "todo" || task.StartedAt != nil || task.OwnerOrigin == nil || *task.OwnerOrigin != target.Origin || string(task.Routing) != `{"mode":"session","target":{"origin":{"session_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","instance_id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","provider":"codex","os":"linux"},"generation":"cccccccc-cccc-4ccc-8ccc-cccccccccccc"}}` {
+	if task.Reporter != "user" || task.Status != "todo" || task.StartedAt != nil || task.OwnerOrigin != nil || string(task.Routing) != (mustJSON(t, storage.TaskRouting{Mode: "machine", Target: &target})) {
 		t.Fatalf("routed human task snapshot: %+v, routing=%s", task, task.Routing)
 	}
 	events, err := store.TaskEvents(context.Background(), storage.EventQuery{TaskID: &task.ID})
@@ -287,12 +289,12 @@ func TestRoutedTaskCreateHumanSessionUsesBearerAuditAndCanonicalBinding(t *testi
 	if err := store.InsertProject(context.Background(), storage.Project{Ident: "destination", ChannelName: "destination", Kind: "repo", CanonicalRemote: &destinationRemote}); err != nil {
 		t.Fatal(err)
 	}
-	foreignRoute := taskRequest(handler, http.MethodPost, "/v1/projects/destination/tasks", `{"title":"Wrong project","canonical_remote":"github.com/acme/destination","routing":{"mode":"session","target":`+mustJSON(t, target)+`}}`, nil)
+	foreignRoute := taskRequest(handler, http.MethodPost, "/v1/projects/destination/tasks", `{"title":"Wrong project","canonical_remote":"github.com/acme/destination","routing":{"mode":"machine","target":`+mustJSON(t, target)+`}}`, nil)
 	if foreignRoute.Code != http.StatusConflict {
 		t.Fatalf("cross-project target route status=%d body=%s", foreignRoute.Code, foreignRoute.Body.String())
 	}
 	beforeTasks, beforeEvents := routedCreateCounts(t, handler, store)
-	wrong := taskRequest(handler, http.MethodPost, "/v1/projects/routed/tasks", `{"title":"Wrong repository","canonical_remote":"github.com/elsewhere/repo","routing":{"mode":"session","target":`+mustJSON(t, target)+`}}`, nil)
+	wrong := taskRequest(handler, http.MethodPost, "/v1/projects/routed/tasks", `{"title":"Wrong repository","canonical_remote":"github.com/elsewhere/repo","routing":{"mode":"machine","target":`+mustJSON(t, target)+`}}`, nil)
 	if wrong.Code != http.StatusConflict {
 		t.Fatalf("canonical mismatch status=%d body=%s", wrong.Code, wrong.Body.String())
 	}
@@ -300,30 +302,34 @@ func TestRoutedTaskCreateHumanSessionUsesBearerAuditAndCanonicalBinding(t *testi
 	if beforeTasks != afterTasks || beforeEvents != afterEvents {
 		t.Fatalf("canonical mismatch partially created task/event: tasks %d->%d events %d->%d", beforeTasks, afterTasks, beforeEvents, afterEvents)
 	}
-	newGeneration := "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	origin := *apiActor()
+	origin.SessionID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	slot := 1
 	remote := routedProjectRemote
-	if _, err := store.RegisterTarget(context.Background(), "routed", storage.TargetRegistration{Origin: target.Origin, Generation: newGeneration, CanonicalRemote: &remote}, time.Now()); err != nil {
+	if _, err := store.RegisterTarget(auth.WithEnrolledMachine(t.Context(), target.MachineID), "routed", storage.TargetRegistration{
+		Origin: origin, Generation: origin.InstanceID, CanonicalRemote: &remote, Slot: &slot,
+	}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	stale := taskRequest(handler, http.MethodPost, "/v1/projects/routed/tasks", body, nil)
-	if stale.Code != http.StatusConflict {
-		t.Fatalf("stale target generation status=%d body=%s", stale.Code, stale.Body.String())
+	fresh := taskRequest(handler, http.MethodPost, "/v1/projects/routed/tasks", body, nil)
+	if fresh.Code != http.StatusOK {
+		t.Fatalf("replacement session invalidated machine route: %d %s", fresh.Code, fresh.Body.String())
 	}
-	afterStaleTasks, afterStaleEvents := routedCreateCounts(t, handler, store)
-	if beforeTasks != afterStaleTasks || beforeEvents != afterStaleEvents {
-		t.Fatalf("stale target partially created task/event: tasks %d->%d events %d->%d", beforeTasks, afterStaleTasks, beforeEvents, afterStaleEvents)
-	}
-	refreshed := target
-	refreshed.Generation = newGeneration
-	if _, err := store.RegisterTarget(context.Background(), "routed", storage.TargetRegistration{Origin: refreshed.Origin, Generation: refreshed.Generation, CanonicalRemote: &remote}, time.Now().Add(-3*time.Minute)); err != nil {
-		t.Fatal(err)
+	beforeTasks, beforeEvents = routedCreateCounts(t, handler, store)
+	for _, session := range []string{target.MachineID, origin.SessionID} {
+		origin.SessionID = session
+		if _, err := store.RegisterTarget(auth.WithEnrolledMachine(t.Context(), target.MachineID), "routed", storage.TargetRegistration{
+			Origin: origin, Generation: origin.InstanceID, CanonicalRemote: &remote, Slot: &slot,
+		}, time.Now().Add(-3*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	directory := taskRequest(handler, http.MethodGet, "/v1/projects/routed/task-targets", "", nil)
 	var targets storage.TargetDirectory
 	if directory.Code != http.StatusOK || json.Unmarshal(directory.Body.Bytes(), &targets) != nil || len(targets.Targets) != 0 {
 		t.Fatalf("expired target directory status=%d targets=%+v body=%s", directory.Code, targets.Targets, directory.Body.String())
 	}
-	expiredBody := `{"title":"Expired target","canonical_remote":"github.com/acme/example","routing":{"mode":"session","target":` + mustJSON(t, refreshed) + `}}`
+	expiredBody := `{"title":"Expired target","canonical_remote":"github.com/acme/example","routing":{"mode":"machine","target":` + mustJSON(t, target) + `}}`
 	expired := taskRequest(handler, http.MethodPost, "/v1/projects/routed/tasks", expiredBody, nil)
 	if expired.Code != http.StatusConflict {
 		t.Fatalf("expired target create status=%d body=%s", expired.Code, expired.Body.String())

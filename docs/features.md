@@ -122,8 +122,9 @@ operations.
 - **Identity and routing:** machine credential, agent identity, platform
   eligibility, and routing status, including pending or uncertain delivery.
   Every running Claude/Codex session has a distinct identity, including three
-  agents in one project/provider. Tasks can be delegated to an exact session;
-  another session or restarted process cannot inherit its claim implicitly.
+  agents in one project/provider. Delegation targets a machine and provider. Once a task
+  agent claims the task, another session or restarted process cannot inherit
+  that claim implicitly.
 - **Scratch text and documents:** publication, discovery, and retrieval in task
   handoffs, with provenance preserved. Text is passed inline in tasks and
   messages. Work unrelated to a repository is never committed to Git to share

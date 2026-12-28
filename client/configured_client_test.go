@@ -3,13 +3,16 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nitecon/amux/config"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
@@ -94,6 +97,52 @@ func TestConfiguredBindingsMatchFirstCheckoutAndRegisterOnlyExplicitProjects(t *
 			if !maps.Equal(bindings, tt.want) || (err != nil) != tt.wantError || registered.Load() != tt.wantRegister {
 				t.Errorf("resolveBindings\n Recv: bindings=%v, error=%v, registered=%t\n Want: bindings=%v, error=%t, registered=%t",
 					bindings, err, registered.Load(), tt.want, tt.wantError, tt.wantRegister)
+			}
+		})
+	}
+}
+
+func TestRetryUnavailable(t *testing.T) {
+	rejected := &gatewayclient.HTTPError{Status: 401}
+	invalid := errors.New("invalid client settings")
+	unavailable := fmt.Errorf("load fleet provider settings: %w", gatewayclient.ErrUnavailable)
+	tests := []struct {
+		name      string
+		results   []error
+		cancelAt  int
+		want      error
+		wantWaits []time.Duration
+	}{
+		{name: "gateway answers", results: []error{nil}},
+		{name: "gateway returns after a restart", results: []error{unavailable, &gatewayclient.HTTPError{Status: 503}, nil},
+			wantWaits: []time.Duration{time.Second, 2 * time.Second}},
+		{name: "delay stops growing", results: []error{unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, nil},
+			wantWaits: []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}},
+		{name: "rejected credentials", results: []error{rejected}, want: rejected},
+		{name: "invalid settings", results: []error{invalid}, want: invalid},
+		{name: "rejected after an outage", results: []error{unavailable, rejected}, want: rejected, wantWaits: []time.Duration{time.Second}},
+		{name: "client stops while waiting", results: []error{unavailable, unavailable}, cancelAt: 2, want: context.Canceled,
+			wantWaits: []time.Duration{time.Second, 2 * time.Second}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var waits []time.Duration
+			calls := 0
+			err := retryUnavailable(context.Background(), func(_ context.Context, delay time.Duration) error {
+				waits = append(waits, delay)
+				if len(waits) == tt.cancelAt {
+					return context.Canceled
+				}
+				return nil
+			}, func() error {
+				calls++
+				return tt.results[calls-1]
+			})
+			if !errors.Is(err, tt.want) || (tt.want == nil && err != nil) {
+				t.Errorf("retryUnavailable error\n Recv: %#v\n Want %#v", err, tt.want)
+			}
+			if !slices.Equal(waits, tt.wantWaits) {
+				t.Errorf("retryUnavailable waits\n Recv: %#v\n Want %#v", waits, tt.wantWaits)
 			}
 		})
 	}

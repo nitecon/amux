@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -360,11 +361,15 @@ func TestResumeConversationRecoversExactTaskOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	display := "Routing identity fixture"
-	target, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: *previous, Generation: previous.InstanceID, DisplayName: &display}, time.Now())
+	_, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: *previous, Generation: previous.InstanceID, DisplayName: &display}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AssignTaskFromUser(ctx, "tasks", task.ID, target.Target, time.Now()); err != nil {
+	routeJSON, err := json.Marshal(sessionTaskRouting{Mode: "session", Target: &RegisteredTargetIdentity{Origin: *previous, Generation: previous.InstanceID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET routing_json=? WHERE id=?", string(routeJSON), task.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.TransitionTask(ctx, "tasks", task.ID, "in_progress", previous); err != nil {
@@ -389,7 +394,7 @@ func TestResumeConversationRecoversExactTaskOwner(t *testing.T) {
 	if err != nil || recovered.Task.OwnerOrigin == nil || *recovered.Task.OwnerOrigin != next {
 		t.Fatalf("recovered task owner %+v: %v", recovered, err)
 	}
-	var route TaskRouting
+	var route sessionTaskRouting
 	if err := json.Unmarshal(recovered.Task.Routing, &route); err != nil || route.Target == nil || route.Target.Origin != next || route.Target.Generation != next.InstanceID {
 		t.Fatalf("recovered routing does not match task owner: %s, %v", recovered.Task.Routing, err)
 	}
@@ -691,5 +696,88 @@ func TestConversationResumeFailureRollsBackTaskOwnerAndCommandInterruption(t *te
 	commands, err := s.ConversationCommands(ctx, "tasks", c.ID, 0, 100)
 	if err != nil || len(commands) != 1 || commands[0].State != "claimed" {
 		t.Fatalf("command interruption committed on failed handoff: %+v %v", commands, err)
+	}
+}
+
+func TestConversationEventsBeforePagesBackInAscendingOrder(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	task := makeTask(t, s, nil)
+	actor := taskActor()
+	c, err := s.CreateConversation(ctx, "tasks", task.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.BindConversationSession(ctx, "tasks", c.ID, "native", actor); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		if _, err = s.AppendConversationEvent(ctx, "tasks", c.ID, uuid.NewString(), conversation.Event{Kind: "text_delta", SessionID: "native", Text: fmt.Sprint(i)}, actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name       string
+		generation int64
+		before     int64
+		limit      int
+		want       []int64
+		wantErr    error
+	}{
+		{name: "tail page", before: 6, limit: 2, want: []int64{4, 5}},
+		{name: "older page", before: 4, limit: 2, want: []int64{2, 3}},
+		{name: "short first page", before: 2, limit: 2, want: []int64{1}},
+		{name: "nothing before the first event", before: 1, limit: 2, want: []int64{}},
+		{name: "whole transcript", generation: c.Generation, before: 6, limit: 1000, want: []int64{1, 2, 3, 4, 5}},
+		{name: "zero cursor", before: 0, limit: 2, wantErr: ErrConversationInput},
+		{name: "limit over cap", before: 6, limit: 1001, wantErr: ErrConversationInput},
+		{name: "beyond the watermark", before: 7, limit: 2, wantErr: ErrConversationConflict},
+		{name: "superseded generation", generation: c.Generation + 1, before: 6, limit: 2, wantErr: ErrConversationConflict},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			page, err := s.ConversationEventsBefore(ctx, "tasks", c.ID, tt.generation, tt.before, tt.limit)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ConversationEventsBefore(%d, %d) error\n Recv: %#v\n Want %#v", tt.before, tt.limit, err, tt.wantErr)
+			}
+			if tt.wantErr != nil {
+				return
+			}
+			got := []int64{}
+			for _, event := range page {
+				got = append(got, event.Sequence)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("ConversationEventsBefore(%d, %d)\n Recv: %#v\n Want %#v", tt.before, tt.limit, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestConversationEventsBeforeKeepsNewestEventsWithinByteBound(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	task := makeTask(t, s, nil)
+	actor := taskActor()
+	c, err := s.CreateConversation(ctx, "tasks", task.ID, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.BindConversationSession(ctx, "tasks", c.ID, "native", actor); err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Repeat("x", 3<<20)
+	for i := 0; i < 2; i++ {
+		if _, err = s.AppendConversationEvent(ctx, "tasks", c.ID, uuid.NewString(), conversation.Event{Kind: "text_delta", SessionID: "native", Text: text}, actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := s.ConversationEventsBefore(ctx, "tasks", c.ID, 0, 3, 1000)
+	if err != nil || len(page) != 1 || page[0].Sequence != 2 {
+		t.Fatalf("tail page length %d: %v", len(page), err)
+	}
+	page, err = s.ConversationEventsBefore(ctx, "tasks", c.ID, 0, page[0].Sequence, 1000)
+	if err != nil || len(page) != 1 || page[0].Sequence != 1 {
+		t.Fatalf("older page length %d: %v", len(page), err)
 	}
 }

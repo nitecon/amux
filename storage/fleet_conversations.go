@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/eventbus"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
 
@@ -36,8 +38,8 @@ func migrateFleetConversations(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// OpenFleetConversation opens an agent UUID on its enrolled host. Viewers on
-// another machine never replace the registered owner.
+// OpenFleetConversation opens a chat agent UUID on its enrolled host. Viewers on
+// another machine never replace the registered owner. Task agents have no chat.
 func (s *Store) OpenFleetConversation(ctx context.Context, project, id string, now time.Time) (*FleetConversation, error) {
 	project = projectid.NormalizeIdent(project)
 	if key, err := uuid.Parse(id); err != nil || key == uuid.Nil || key.String() != id {
@@ -60,7 +62,7 @@ func (s *Store) OpenFleetConversation(ctx context.Context, project, id string, n
 	err = tx.QueryRowContext(ctx, `SELECT a.session_id,a.instance_id,a.provider,a.os,s.principal,COALESCE(a.hostname,s.hostname,'')
  FROM amux_agents g JOIN amux_presence_agents a ON a.project_ident=g.project_ident AND a.session_id=g.active_session_id AND a.provider=g.provider
  JOIN amux_presence_sources s ON s.source=a.source AND s.principal=g.machine_id
- WHERE g.project_ident=? AND g.id=? AND a.state!='gone' AND a.seen_at>=?
+ WHERE g.project_ident=? AND g.id=? AND g.chat=1 AND a.state!='gone' AND a.seen_at>=?
  AND a.report_kind='native' AND a.sequence=s.sequence AND a.sequence=s.principal_sequence
  ORDER BY a.seen_at DESC,a.instance_id LIMIT 1`, project, id, now.UnixMilli()-presenceGoneAfter).
 		Scan(&origin.SessionID, &origin.InstanceID, &origin.Provider, &origin.OS, &principal, &hostname)
@@ -85,18 +87,6 @@ func (s *Store) OpenFleetConversation(ctx context.Context, project, id string, n
 	}
 	if current != nil && current.Owner.SessionID == origin.SessionID {
 		origin = current.Owner
-	}
-	var occupied bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE project_ident=? AND status IN ('todo','in_progress','stalled')
- AND json_extract(owner_origin_json,'$.session_id')=?)`, project, origin.SessionID).Scan(&occupied); err != nil {
-		return nil, err
-	}
-	if occupied {
-		if current != nil && current.TaskID == "" {
-			current.FleetHostname = &hostname
-			return &FleetConversation{Conversation: *current, Hostname: hostname}, nil
-		}
-		return nil, ErrFleetAgentUnavailable
 	}
 	info, err := openOwnedThread(ctx, tx, project, id, "", origin, principal)
 	if err != nil {
@@ -174,7 +164,20 @@ func (s *Store) RestartFleetProviderThread(ctx context.Context, project, id, pri
 		if info.Owner.SessionID != expect.SessionID || info.Owner.InstanceID != expect.InstanceID || info.NativeSessionID == "" || info.NativeSessionID != expect.NativeSessionID {
 			return ErrConversationConflict
 		}
-		return rotateFleetProvider(ctx, tx, info, "")
+		if err := rotateFleetProvider(ctx, tx, info, ""); err != nil {
+			return err
+		}
+		// Tell the reader once; the new session is restored from this transcript.
+		provider := "provider"
+		if info.Provider != "" {
+			provider = strings.ToUpper(info.Provider[:1]) + info.Provider[1:]
+		}
+		raw, err := encodeConversationEvent(conversation.Event{Kind: "local_error", SessionID: expect.NativeSessionID, Text: "The previous " + provider + " session could not be resumed, so this chat continues in a new session restored from the saved transcript."})
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO amux_thread_events(conversation_id,sequence,event_id,event_json,created_at,instance_id) VALUES(?,?,?,?,?,?)`, id, info.Watermark+1, uuid.NewString(), string(raw), time.Now().UnixMilli(), info.Owner.InstanceID)
+		return err
 	})
 }
 

@@ -3,9 +3,11 @@ package chat
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -36,8 +38,19 @@ type Item struct {
 	Status     string
 	ToolCallID string
 	Expanded   bool
-	Details    json.RawMessage
-	Author     *agent.Attribution
+	// Amux marks a call to a tool of the amux MCP server.
+	Amux bool
+	// Input is the arguments a tool was called with, when the provider reports them.
+	Input   json.RawMessage
+	Details json.RawMessage
+	Author  *agent.Attribution
+	// Failed, Steps and Notes describe a "system" block, which Group builds from
+	// lifecycle and error items: whether it reports a failure, the steps of its
+	// latest attempt and the distinct retry delays it announced. Title is its
+	// one-line summary, Status the count beside it and Text the full error.
+	Failed bool
+	Steps  []string
+	Notes  []string
 }
 
 type Permission struct {
@@ -65,6 +78,8 @@ type Model struct {
 	hasAnonymous   bool
 	anonymousKey   string
 	anonymousIdx   int
+	// permissionsCleared is the sequence at which ClearPermissions last ran.
+	permissionsCleared int64
 }
 
 func New() *Model {
@@ -74,6 +89,10 @@ func New() *Model {
 func (m *Model) Apply(e storage.ConversationEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.apply(e)
+}
+
+func (m *Model) apply(e storage.ConversationEvent) error {
 	if e.Sequence < 1 || e.ID == "" {
 		return fmt.Errorf("invalid conversation event identity")
 	}
@@ -115,45 +134,170 @@ func (m *Model) Apply(e storage.ConversationEvent) error {
 	m.bySequence[e.Sequence] = e
 	m.byID[e.ID] = e.Sequence
 	m.sequence = e.Sequence
+	if e.Sequence == m.permissionsCleared {
+		// Reducing loaded events again must not revive approvals that a live
+		// owner frame already dropped.
+		m.permissions = nil
+	}
 	return nil
 }
 
 func (m *Model) ResetTranscript() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.permissionsCleared = 0
+	clear(m.expanded)
+	_ = m.rebuild(nil)
+}
+
+// rebuild reduces events, a contiguous run, in place of the loaded transcript.
+func (m *Model) rebuild(events []storage.ConversationEvent) error {
 	m.sequence, m.conversationID, m.sessionID = 0, "", ""
 	m.items, m.permissions = nil, nil
 	m.hasAnonymous = false
 	clear(m.bySequence)
 	clear(m.byID)
 	clear(m.itemByID)
-	clear(m.expanded)
 	clear(m.pendingUser)
+	if len(events) > 0 {
+		m.sequence = events[0].Sequence - 1
+	}
+	for _, event := range events {
+		if err := m.apply(event); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func (m *Model) Snapshot() Snapshot {
-	snapshot, _, _ := m.TranscriptWindow(-1, -1)
-	return snapshot
+// loaded returns the retained events in sequence order.
+func (m *Model) loaded() []storage.ConversationEvent {
+	events := make([]storage.ConversationEvent, 0, len(m.bySequence))
+	for sequence := m.first(); len(events) < len(m.bySequence); sequence++ {
+		events = append(events, m.bySequence[sequence])
+	}
+	return events
 }
 
-// TranscriptWindow returns at most limit items before end, plus their starting
-// index and the total item count. A negative bound selects the full history.
-func (m *Model) TranscriptWindow(end, limit int) (Snapshot, int, int) {
+// First is the earliest loaded sequence, or 0 when nothing is loaded. A
+// transcript opened at its tail starts above 1 until older pages are prepended.
+func (m *Model) First() int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	count := len(m.items)
-	if end < 0 || end > count {
-		end = count
+	return m.first()
+}
+
+func (m *Model) first() int64 {
+	if len(m.bySequence) == 0 {
+		return 0
 	}
-	start := 0
-	if limit >= 0 {
-		start = max(0, end-limit)
+	return m.sequence - int64(len(m.bySequence)) + 1
+}
+
+// Prepend places older events in front of the loaded transcript and reduces
+// the whole loaded run again. Events are stored one per streaming delta, so a
+// page may begin inside a message or tool call; reducing from the new earliest
+// event joins those halves. An empty model accepts a run that starts at any
+// sequence, which is how a transcript opens at its tail.
+func (m *Model) Prepend(older []storage.ConversationEvent) error {
+	if len(older) == 0 {
+		return nil
 	}
-	s := Snapshot{Sequence: m.sequence, Draft: m.draft, Items: make([]Item, end-start), Permissions: make([]Permission, len(m.permissions))}
-	for i, item := range m.items[start:end] {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if older[0].Sequence < 1 {
+		return fmt.Errorf("invalid conversation event identity")
+	}
+	current := m.loaded()
+	if err := m.rebuild(append(append([]storage.ConversationEvent(nil), older...), current...)); err != nil {
+		_ = m.rebuild(current)
+		return err
+	}
+	return nil
+}
+
+// Page returns the events immediately before a sequence, in ascending order.
+type Page func(ctx context.Context, before int64) ([]storage.ConversationEvent, error)
+
+// olderPages bounds one LoadOlder call, so a very long turn cannot pull an
+// entire transcript.
+const olderPages = 8
+
+// LoadOlder pages backwards until the loaded transcript holds at least lines
+// lines of text or reaches its first event. An empty model starts at the
+// watermark. Each prepended run starts where a turn does when one is found
+// within the bound, so the reduced items are whole; otherwise it starts
+// mid-turn and a later call completes it.
+func (m *Model) LoadOlder(ctx context.Context, watermark int64, lines int, page Page) error {
+	var held []storage.ConversationEvent
+	for i := 0; i < olderPages; i++ {
+		m.mu.Lock()
+		before, have := m.first(), Lines(Group(m.items))
+		m.mu.Unlock()
+		if before == 0 {
+			before = watermark + 1
+		}
+		if len(held) > 0 {
+			before = held[0].Sequence
+		} else if have >= lines {
+			break
+		}
+		if before <= 1 {
+			break
+		}
+		events, err := page(ctx, before)
+		if err != nil {
+			return err
+		}
+		if len(events) == 0 {
+			break
+		}
+		held = append(events, held...)
+		start := slices.IndexFunc(held, func(e storage.ConversationEvent) bool {
+			return e.Sequence == 1 || e.Event.Kind == "turn_started" || e.Event.Kind == "user_message"
+		})
+		if start < 0 {
+			continue
+		}
+		if err := m.Prepend(held[start:]); err != nil {
+			return err
+		}
+		held = nil
+	}
+	return m.Prepend(held)
+}
+
+// Snapshot copies the loaded transcript.
+func (m *Model) Snapshot() Snapshot {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.snapshot(m.items)
+}
+
+// Tail copies only the newest items that fit a budget of lines, with lifecycle
+// and error items grouped into system blocks, and reports whether loaded text
+// remains above them.
+func (m *Model) Tail(lines int) (Snapshot, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	window := TailLines(Group(m.items), lines)
+	return m.snapshot(window.Items), window.More
+}
+
+// Lines counts the lines of text in the loaded transcript as Tail shows it.
+func (m *Model) Lines() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return Lines(Group(m.items))
+}
+
+func (m *Model) snapshot(items []Item) Snapshot {
+	s := Snapshot{Sequence: m.sequence, Draft: m.draft, Items: make([]Item, len(items)), Permissions: make([]Permission, len(m.permissions))}
+	for i, item := range items {
 		s.Items[i] = item
 		s.Items[i].Details = append(json.RawMessage(nil), item.Details...)
-		s.Items[i].Expanded = item.Kind == "tool" && m.expanded[item.ToolCallID]
+		s.Items[i].Input = cloneRaw(item.Input)
+		s.Items[i].Expanded = m.expanded[blockKey(item)]
 		if item.Author != nil {
 			author := *item.Author
 			s.Items[i].Author = &author
@@ -164,7 +308,7 @@ func (m *Model) TranscriptWindow(end, limit int) (Snapshot, int, int) {
 		s.Permissions[i].Options = append([]conversation.PermissionOption(nil), permission.Options...)
 		s.Permissions[i].Details = cloneRaw(permission.Details)
 	}
-	return s, start, count
+	return s
 }
 
 func (m *Model) Draft() string {
@@ -190,6 +334,54 @@ func (m *Model) SetExpanded(toolID string, expanded bool) error {
 	return nil
 }
 
+// SetSystemExpanded expands or collapses the system block with an ID.
+func (m *Model) SetSystemExpanded(id string, expanded bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.expanded[blockKey(Item{Kind: "system", ID: id})] = expanded
+}
+
+// blockKey is the key a collapsible item keeps its expanded state under, or ""
+// for an item that does not collapse.
+func blockKey(item Item) string {
+	switch item.Kind {
+	case "tool":
+		return item.ToolCallID
+	case "system":
+		return "system\x00" + item.ID
+	}
+	return ""
+}
+
+// ExpandAll expands or collapses every loaded tool call and system block.
+func (m *Model) ExpandAll(expanded bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, item := range Group(m.items) {
+		if key := blockKey(item); key != "" {
+			m.expanded[key] = expanded
+		}
+	}
+}
+
+// Blocks counts the loaded tool calls and system blocks, and how many of them
+// are expanded.
+func (m *Model) Blocks() (total, expanded int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, item := range Group(m.items) {
+		key := blockKey(item)
+		if key == "" {
+			continue
+		}
+		total++
+		if m.expanded[key] {
+			expanded++
+		}
+	}
+	return total, expanded
+}
+
 func (m *Model) SetDraft(text string) {
 	m.mu.Lock()
 	m.draft = text
@@ -201,6 +393,7 @@ func (m *Model) SetDraft(text string) {
 func (m *Model) ClearPermissions() {
 	m.mu.Lock()
 	m.permissions = nil
+	m.permissionsCleared = m.sequence
 	m.mu.Unlock()
 }
 
@@ -253,6 +446,8 @@ func (m *Model) reduce(e storage.ConversationEvent) error {
 		m.permissions = nil
 	case "state", "session_ready", "turn_started", "unsupported_request":
 		m.appendStandalone(e, "state", "")
+	case "local_error":
+		m.appendStandalone(e, "error", "")
 	default:
 		// Unknown provider-neutral events remain inspectable without blocking replay.
 		m.appendStandalone(e, "state", "")
@@ -371,6 +566,12 @@ func (m *Model) reduceTool(e storage.ConversationEvent) error {
 		if command := toolCommand(ev.Data, nativeID); command != "" {
 			item.Command = command
 		}
+		if input := toolInput(ev.Data, nativeID); len(input) > 0 {
+			item.Input = input
+		}
+		if amuxTool(ev) {
+			item.Amux = true
+		}
 	}
 	if ev.Status != "" {
 		item.Status = ev.Status
@@ -424,6 +625,57 @@ func toolCommand(data json.RawMessage, toolID string) string {
 		}
 	}
 	return ""
+}
+
+// toolInput finds the arguments of a tool call in the shapes the providers
+// report: ACP "rawInput", a Codex item's "arguments" and a Claude "tool_use"
+// content block.
+func toolInput(data json.RawMessage, toolID string) json.RawMessage {
+	var payload struct {
+		RawInput json.RawMessage `json:"rawInput"`
+		Item     struct {
+			Arguments json.RawMessage `json:"arguments"`
+		} `json:"item"`
+		Content json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(data, &payload) != nil {
+		return nil
+	}
+	if len(payload.RawInput) > 0 {
+		return payload.RawInput
+	}
+	if len(payload.Item.Arguments) > 0 {
+		return payload.Item.Arguments
+	}
+	var blocks []struct {
+		Type  string          `json:"type"`
+		ID    string          `json:"id"`
+		Input json.RawMessage `json:"input"`
+	}
+	if json.Unmarshal(payload.Content, &blocks) != nil {
+		return nil
+	}
+	for _, block := range blocks {
+		if block.Type == "tool_use" && block.ID == toolID {
+			return block.Input
+		}
+	}
+	return nil
+}
+
+// amuxTool reports whether a tool call goes to the amux MCP server. Claude
+// names such a tool "mcp__amux__<tool>" and Codex reports the server beside the
+// tool. Every other call, shell and file edits included, is external.
+func amuxTool(event conversation.Event) bool {
+	if strings.HasPrefix(event.Title, "mcp__amux__") || strings.HasPrefix(event.Title, "amux_") {
+		return true
+	}
+	var payload struct {
+		Item struct {
+			Server string `json:"server"`
+		} `json:"item"`
+	}
+	return json.Unmarshal(event.Data, &payload) == nil && payload.Item.Server == "amux"
 }
 
 func anonymousDeltaKey(event conversation.Event) string {

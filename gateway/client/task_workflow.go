@@ -10,7 +10,7 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
-// CloseTask closes a task as the authenticated human caller without integrating a submission.
+// CloseTask closes a task as the authenticated human caller.
 func (c *Client) CloseTask(ctx context.Context, project, id string) (*storage.Task, error) {
 	var raw json.RawMessage
 	if err := c.do(ctx, "PATCH", taskPath(project)+"/"+url.PathEscape(id), storage.TaskWorkflowUpdate{Status: "closed"}, nil, &raw); err != nil {
@@ -20,7 +20,7 @@ func (c *Client) CloseTask(ctx context.Context, project, id string) (*storage.Ta
 	if err != nil {
 		return nil, err
 	}
-	if task.Status != "done" || task.DoneAt == nil || task.MergePending {
+	if task.Status != "done" || task.DoneAt == nil {
 		return nil, fmt.Errorf("gateway did not acknowledge task closure")
 	}
 	return task, nil
@@ -65,7 +65,7 @@ func (c *Client) ResumeTask(ctx context.Context, project, id string) (*storage.T
 	}
 	expectedUserReview := "user_review"
 	return c.updateDesktopTask(ctx, project, id, storage.TaskWorkflowUpdate{Status: "todo", ExpectedStatus: &expectedUserReview}, func(task *storage.Task) error {
-		if task.ReviewAction != nil || task.OwnerAgentID != nil || task.OwnerOrigin != nil || task.StartedAt != nil || task.DoneAt != nil {
+		if task.Status != "todo" || task.ReviewAction != nil || task.StartedAt != nil || task.DoneAt != nil {
 			return fmt.Errorf("gateway did not acknowledge the task return to the queue")
 		}
 		return nil

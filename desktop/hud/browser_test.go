@@ -1198,29 +1198,24 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 	}
 	standalone := registeredDesktopConversation(t, s, "demo")
 	rail, offset := b.root.Leading, b.root.Offset
+	// A run link opens Task output with its task, whichever view is showing.
+	b.backToTaskDetail()
+	b.setMainView("Chat")
 	for i, conversation := range b.conversationItems {
 		if conversation.ID == c1.ID {
 			b.conversations.Select(i)
 			break
 		}
 	}
-	if b.mainView != "Chat" || b.selection.ProjectConversation != c1.ID {
-		t.Fatal("task conversation link did not open Task Thread")
+	if b.mainView != "Tasks" || !b.taskChatPage.Visible() || b.selectedConversation != c1.ID || b.selection.ProjectConversation == c1.ID {
+		t.Fatal("task run link did not open Task output with its task")
 	}
-	wait("list task conversations and discover the default chat", func() bool {
-		return len(b.projectConversationItems) == 3
+	b.setMainView("Chat")
+	wait("list chat threads without task output", func() bool {
+		return !b.projectConversationsLoading && len(b.projectConversationItems) == 1 && b.projectConversationItems[0].ID == standalone.ID
 	})
 	if b.root.Leading != rail || b.root.Offset != offset {
 		t.Fatal("Conversations changed the Projects rail or its width")
-	}
-	for index, chat := range b.conversationHistory {
-		if chat.ID == c1.ID {
-			b.projectConversationList.Select(index)
-			break
-		}
-	}
-	if b.mainView != "Chat" || b.standaloneChatHost.Objects[0] == firstChat.Content() {
-		t.Fatal("linked chat must stay in Conversations with a task link")
 	}
 	for i, chat := range b.conversationHistory {
 		if chat.ID == standalone.ID {
@@ -3121,13 +3116,7 @@ func TestBrowserDirectoryCallbackSurvivesClosingPeerWorkspace(t *testing.T) {
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	var hold atomic.Bool
 	var targetReads atomic.Int32
-	now := time.Now().UnixMilli()
-	target := storage.RegisteredTarget{
-		Target: storage.RegisteredTargetIdentity{Origin: agent.Origin{
-			SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux",
-		}, Generation: uuid.NewString()},
-		SeenAt: now, ExpiresAt: now + 60000,
-	}
+	target := storage.TaskMachineCapacity{Target: storage.TaskMachineTarget{MachineID: "machine", Provider: "codex"}, OS: "linux", FreeSlots: 1}
 	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodGet && r.URL.Path == "/v1/projects/demo/task-targets" && hold.Load() {
@@ -3143,7 +3132,7 @@ func TestBrowserDirectoryCallbackSurvivesClosingPeerWorkspace(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(storage.TargetDirectory{Targets: []storage.RegisteredTarget{target}})
+				_ = json.NewEncoder(w).Encode(storage.TargetDirectory{Machines: []storage.TaskMachineCapacity{target}})
 				return
 			}
 			next.ServeHTTP(w, r)

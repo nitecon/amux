@@ -27,6 +27,7 @@ type taskCheckoutRepository interface {
 	ValidatePushRepository(context.Context, string) error
 	ValidateTaskBranch(context.Context, string) error
 	EnsureTaskCheckout(context.Context, worktrees.TaskCheckoutRequest) (*os.File, error)
+	AdoptTaskCheckout(context.Context, worktrees.TaskCheckoutRequest, error) (*os.File, error)
 	UpdateReservedDefaultCheckout(context.Context, worktrees.TaskCheckoutRequest, *os.File) error
 }
 
@@ -283,8 +284,10 @@ func (ops taskCheckoutOps) waitForRecoveredTaskCheckout(ctx context.Context, cli
 			}
 		}
 		question := storage.CheckoutBlockQuestion(err.Error())
+		// A checkout held by another run frees itself, so the user has nothing to decide.
 		if !task.WaitingOnUser && question != lastQuestion && !gatewayclient.Retryable(err) &&
-			!errors.Is(err, storage.ErrTaskCheckoutPrerequisite) && !errors.Is(err, storage.ErrTaskCheckoutEvidence) {
+			!errors.Is(err, storage.ErrTaskCheckoutPrerequisite) && !errors.Is(err, storage.ErrTaskCheckoutEvidence) &&
+			!errors.Is(err, worktrees.ErrCheckoutInUse) {
 			if _, askErr := client.AskTaskQuestion(ctx, run.Project, task.ID, question, nil, &run.Owner); askErr == nil {
 				lastQuestion = question
 			} else {
@@ -374,20 +377,15 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 		request.HandoffID = task.Handoff.OperationID
 		request.HandoffCommit = task.Handoff.PublishedCommit
 	}
-	if task.MergePending && task.Submission != nil && !binding.LargeRepository {
-		request.IntegrationCommit = task.Submission.Commit
-		request.IntegrationTarget = task.Submission.Target
-	}
-	request.ExactBase = slices.Contains(task.Labels, "task-review") && !task.IntegrationEvaluation
-	request.DeferPublication = request.ExactBase || task.IntegrationEvaluation
+	request.ExactBase = slices.Contains(task.Labels, "task-review")
+	request.DeferPublication = request.ExactBase
+	// Completed work is pushed to the default branch, also when the task started
+	// from the branch of an unfinished parent.
+	request.BaseFallback = binding.DefaultBranch
 	if request.ExactBase {
-		request.BaseFallback = binding.IntegrationTarget
 		if binding.RequiredCommit != "" {
 			request.RecoveryBranch, request.RecoveryCommit = binding.BaseBranch, binding.RequiredCommit
 		}
-	}
-	if task.Submission != nil {
-		request.RecoveryBranch, request.RecoveryCommit = binding.IntegrationTarget, task.Submission.Commit
 	}
 	if task.Handoff != nil && task.Handoff.PublishedCommit != "" {
 		request.RecoveryBranch, request.RecoveryCommit = binding.IntegrationTarget, task.Handoff.PublishedCommit
@@ -420,11 +418,17 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 		err = repository.UpdateReservedDefaultCheckout(ctx, request, reserved)
 	} else {
 		lease, err = repository.EnsureTaskCheckout(ctx, request)
+		if err != nil {
+			// Amux owns the worktree, so the agent starts in what is there and is
+			// told what Amux found.
+			lease, err = repository.AdoptTaskCheckout(ctx, request, err)
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
-	if !binding.Published {
+	// An adopted worktree was not published; the agent resolves its state first.
+	if !binding.Published && (request.LargeRepository || worktrees.New(request.Path).CheckoutNote(ctx) == "") {
 		binding.Published = true
 		if _, err := client.BindTaskCheckout(ctx, run.Project, task.ID, *binding, run.Owner); err != nil {
 			if lease != nil {

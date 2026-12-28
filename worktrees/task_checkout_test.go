@@ -48,6 +48,8 @@ func TestTaskCheckoutPublishesAndRecreatesManagedBranch(t *testing.T) {
 	if locked, err := New(path).LockCheckout(); err == nil {
 		_ = locked.Close()
 		t.Fatal("a second writer obtained the running checkout")
+	} else if !errors.Is(err, ErrCheckoutInUse) {
+		t.Fatalf("second writer error\n Recv: %v\n Want %v", err, ErrCheckoutInUse)
 	}
 	if err := lease.Close(); err != nil {
 		t.Fatal(err)
@@ -69,9 +71,17 @@ func TestTaskCheckoutPublishesAndRecreatesManagedBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = lease.Close()
+	// A finished task loses its origin branch; reopened work gets it back.
+	fixtureGit(t, directory, "worktree", "remove", path)
+	fixtureGit(t, directory, "branch", "-D", request.Branch)
 	fixtureGit(t, directory, "push", "origin", "--delete", request.Branch)
-	if _, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), "is missing from origin") {
-		t.Fatalf("missing published checkout response = %v", err)
+	lease, err = New(directory).EnsureTaskCheckout(ctx, request)
+	if err != nil {
+		t.Fatalf("reopened checkout\n Recv: %v\n Want a new worktree", err)
+	}
+	_ = lease.Close()
+	if tip, err := gitValue(ctx, directory, "ls-remote", "--heads", "origin", request.Branch); err != nil || tip == "" {
+		t.Fatalf("reopened task branch on origin\n Recv: %q, %v\n Want the branch", tip, err)
 	}
 }
 
@@ -1004,5 +1014,125 @@ func TestTaskCheckoutExistingLocalAncestorFastForwards(t *testing.T) {
 	defer lease.Close()
 	if head, err := gitValue(ctx, path, "rev-parse", "HEAD"); err != nil || head != want {
 		t.Fatalf("checkout HEAD=%q want=%q error=%v", head, want, err)
+	}
+}
+
+func TestCompletedCommitOnDefaultBranchSatisfiesParentBranchBase(t *testing.T) {
+	requireGitIntegration(t)
+	tests := []struct {
+		name   string
+		review bool
+	}{
+		{name: "review starts at the completed commit", review: true},
+		{name: "follow-up starts at the default branch tip"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			origin, directory := t.TempDir(), t.TempDir()
+			fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
+			fixtureGit(t, directory, "init", "--initial-branch=main")
+			fixtureGit(t, directory, "remote", "add", "origin", origin)
+			commit := func(message string) string {
+				fixtureGit(t, directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", message)
+				value, err := gitValue(ctx, directory, "rev-parse", "HEAD")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return value
+			}
+			commit("initial")
+			fixtureGit(t, directory, "push", "origin", "main", "main:amux/parent")
+			completed := commit("completed")
+			tip := commit("later")
+			fixtureGit(t, directory, "push", "origin", "main")
+			path, err := TaskWorktreePath(t.TempDir(), "demo", uuid.NewString())
+			if err != nil {
+				t.Fatal(err)
+			}
+			lease, err := New(directory).EnsureTaskCheckout(ctx, TaskCheckoutRequest{
+				Path: path, Branch: "amux/" + filepath.Base(path), BaseBranch: "amux/parent",
+				BaseCommit: completed, ExactBase: tt.review, DeferPublication: tt.review, BaseFallback: "main",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			lease.Close()
+			want := tip
+			if tt.review {
+				want = completed
+			}
+			if got, err := gitValue(ctx, path, "rev-parse", "HEAD"); err != nil || got != want {
+				t.Errorf("checkout HEAD\n Recv: %#v\n Want %#v (error=%v)", got, want, err)
+			}
+		})
+	}
+}
+
+func TestAdoptTaskCheckoutStartsTheAgentInWhatIsThere(t *testing.T) {
+	requireGitIntegration(t)
+	tests := []struct {
+		name string
+		// prepare returns the path the adopted worktree must be at. existing
+		// says a worktree is already there.
+		existing bool
+		saved    bool
+		wantFile string
+	}{
+		{name: "existing worktree with unpublished work is kept as it is", existing: true, wantFile: "draft.txt"},
+		{name: "missing worktree continues from the saved task branch", saved: true, wantFile: "saved.txt"},
+		{name: "missing worktree without saved work starts at the fallback base"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			origin := t.TempDir()
+			fixtureGit(t, origin, "init", "--bare", "--initial-branch=main")
+			directory := t.TempDir()
+			fixtureGit(t, directory, "init", "--initial-branch=main")
+			fixtureGit(t, directory, "config", "user.name", "Fixture")
+			fixtureGit(t, directory, "config", "user.email", "fixture@example.test")
+			fixtureGit(t, directory, "remote", "add", "origin", origin)
+			fixtureGit(t, directory, "commit", "--allow-empty", "-m", "base")
+			fixtureGit(t, directory, "push", "origin", "main")
+			path, err := TaskWorktreePath(t.TempDir(), "demo", uuid.NewString())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			request := TaskCheckoutRequest{Path: path, Branch: "amux/" + filepath.Base(path), BaseBranch: "main", BaseFallback: "main"}
+			commit := func(directory, file string) {
+				if err := os.WriteFile(filepath.Join(directory, file), []byte("work"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				fixtureGit(t, directory, "add", file)
+				fixtureGit(t, directory, "commit", "-m", file)
+			}
+			if tt.existing {
+				fixtureGit(t, directory, "worktree", "add", "-b", request.Branch, path, "main")
+				commit(path, "draft.txt")
+			}
+			if tt.saved {
+				fixtureGit(t, directory, "checkout", "-b", "elsewhere")
+				commit(directory, "saved.txt")
+				fixtureGit(t, directory, "push", "origin", "elsewhere:"+request.Branch)
+				fixtureGit(t, directory, "checkout", "main")
+				fixtureGit(t, directory, "branch", "-D", "elsewhere")
+			}
+			reason := errors.New("checkout has unpublished or divergent commits")
+			lease, err := New(directory).AdoptTaskCheckout(ctx, request, reason)
+			if err != nil {
+				t.Fatalf("AdoptTaskCheckout\n Recv: %v\n Want a worktree", err)
+			}
+			defer lease.Close()
+			_, statErr := os.Stat(filepath.Join(path, tt.wantFile))
+			branch, _ := gitValue(ctx, path, "branch", "--show-current")
+			if statErr != nil || branch != request.Branch || !New(path).IsManagedWorktree(ctx) || New(path).CheckoutNote(ctx) != reason.Error() {
+				t.Errorf("adopted worktree\n Recv: file error=%v branch=%q managed=%v note=%q\n Want %q on %q, managed, note %q",
+					statErr, branch, New(path).IsManagedWorktree(ctx), New(path).CheckoutNote(ctx), tt.wantFile, request.Branch, reason.Error())
+			}
+		})
 	}
 }

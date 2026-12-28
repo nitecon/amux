@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -489,6 +490,26 @@ func testMissingThreadRecovery(t *testing.T, provider string) {
 	}
 }
 
+func TestMissingNativeSession(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "claude session", err: fmt.Errorf("initialize Claude stream protocol: %w: id", claude.ErrMissingSession), want: true},
+		{name: "codex thread", err: errors.Join(codex.ErrMissingThread, errors.New("no rollout found")), want: true},
+		{name: "other failure", err: errors.New("provider exited"), want: false},
+		{name: "no failure", err: nil, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := MissingNativeSession(tt.err); got != tt.want {
+				t.Errorf("MissingNativeSession(%v)\n Recv: %#v\n Want %#v", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestOtherProviderStartFailureDoesNotRecover(t *testing.T) {
 	remote, local, client, run, thread := lifecycleGatewayFixture(t, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -605,7 +626,7 @@ func TestRestartJournalReplayAndBootstrapSurviveWorkerRestart(t *testing.T) {
 
 func TestRecoveredEmptyFollowUpRunsAfterJournalReopen(t *testing.T) {
 	_, _, client, run, thread := lifecycleGatewayFixture(t, nil)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), poolFixtureWait)
 	defer cancel()
 	journalPath := filepath.Join(t.TempDir(), "followup.db")
 	local, err := storage.Open(ctx, journalPath)

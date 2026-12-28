@@ -64,8 +64,6 @@ func providerConversationLabel(id string) string {
 	return id
 }
 
-var defaultChatProviders = [...]string{"claude", "codex", "antigravity"}
-
 func (b *Browser) setGatewayReconnecting(reconnecting bool) {
 	if b.navigationReconnecting == reconnecting {
 		return
@@ -114,10 +112,9 @@ func (b *Browser) loadProjectConversations() {
 		if b.conversationAgents != nil {
 			b.conversationAgents.RemoveAll()
 		}
-		b.externalConversationAgents = nil
-		if b.externalAgentSelect != nil {
-			b.externalAgentSelect.Options = nil
-			b.externalAgentSelect.Disable()
+		if b.roster != nil {
+			b.roster.agents = nil
+			b.roster.show(nil, "")
 		}
 	}
 	b.loadConversationAgents(project, generation)
@@ -135,7 +132,12 @@ func (b *Browser) loadProjectConversations() {
 		for after := ""; ; {
 			var page []storage.Conversation
 			page, err = b.client.ProjectConversations(ctx, project, after, browserConversationPage)
-			items = append(items, page...)
+			// Task output belongs to its task; Chat lists chat threads only.
+			for _, thread := range page {
+				if thread.TaskID == "" {
+					items = append(items, thread)
+				}
+			}
 			if err != nil || len(page) < browserConversationPage {
 				break
 			}
@@ -179,7 +181,7 @@ func (b *Browser) loadProjectConversations() {
 }
 
 func (b *Browser) openStandaloneConversation(chat storage.Conversation) {
-	if chat.ProjectIdent != b.selectedProject {
+	if chat.ProjectIdent != b.selectedProject || chat.TaskID != "" {
 		return
 	}
 	if child := b.chatForConversation(chat); child != nil {
@@ -190,27 +192,7 @@ func (b *Browser) openStandaloneConversation(chat storage.Conversation) {
 		}
 		content := child.Content()
 		if chat.FleetHostname != nil {
-			identity := conversationOwnerName(chat) + " · " + providerConversationLabel(chat.Provider)
-			for _, tab := range b.conversationAgentTabs {
-				if *tab.agent.AgentID == chat.ID {
-					identity = tab.name
-					if !tab.fallbackName {
-						identity += " · " + providerConversationLabel(chat.Provider)
-					}
-					if tab.external {
-						identity += " · External"
-					} else {
-						identity += " · This machine"
-					}
-					break
-				}
-			}
-			if *chat.FleetHostname != "" {
-				identity += " · " + *chat.FleetHostname
-			}
-			child.heading.SetText(identity)
-		} else if chat.TaskID != "" {
-			content = container.NewBorder(b.taskThreadHeader(chat), nil, nil, nil, content)
+			child.setIdentity(chatIdentityRow(conversationIdentity(chat, b.conversationAgentTabs, b.conversationAgentHost)))
 		}
 		b.refreshConversationLaunchControls()
 		b.standaloneChatHost.Objects = []fyne.CanvasObject{content}

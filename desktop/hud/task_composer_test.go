@@ -14,7 +14,6 @@ import (
 	fynetest "fyne.io/fyne/v2/test"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestTaskComposerRejectsOversizeDraftsBeforeGatewayRequest(t *testing.T) {
@@ -128,9 +127,8 @@ func TestTaskComposerOffersAllRoutesAndSubmitsFrozenExecution(t *testing.T) {
 	t.Cleanup(app.Quit)
 	const remote = "github.com/example/project"
 	const taskID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	target := storage.RegisteredTargetIdentity{Origin: agent.Origin{SessionID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", InstanceID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", Provider: "claude", OS: "linux"}, Generation: "dddddddd-dddd-4ddd-8ddd-dddddddddddd"}
-	now := time.Now().UnixMilli()
-	directory := storage.TargetDirectory{CanonicalRemote: stringPtr(remote), Targets: []storage.RegisteredTarget{{Target: target, SeenAt: now, ExpiresAt: now + 120_000}}}
+	target := storage.TaskMachineTarget{MachineID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", Provider: "claude"}
+	directory := storage.TargetDirectory{CanonicalRemote: stringPtr(remote), Machines: []storage.TaskMachineCapacity{{Target: target, OS: "linux", FreeSlots: 1}}}
 	var posts atomic.Int64
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -153,20 +151,18 @@ func TestTaskComposerOffersAllRoutesAndSubmitsFrozenExecution(t *testing.T) {
 			if request.CanonicalRemote == nil || *request.CanonicalRemote != remote {
 				t.Errorf("create request did not retain the current project binding: %+v", request)
 			}
-			if request.Title == "Pinned task" && (request.Routing == nil || request.Routing.Mode != gatewayclient.TaskRoutingSession || request.Routing.Target == nil || *request.Routing.Target != target) {
-				t.Errorf("session create did not freeze the exact generation: %+v", request)
+			if request.Title == "Pinned task" && (request.Routing == nil || request.Routing.Mode != gatewayclient.TaskRoutingMachine || request.Routing.Target == nil || *request.Routing.Target != target) {
+				t.Errorf("machine create did not retain the selected target: %+v", request)
 			}
 			if request.Title == "Automatic task" && request.Routing != nil {
 				t.Errorf("automatic create should use the server default route: %+v", request)
 			}
 			ackRouting := gatewayclient.TaskRouting{Mode: gatewayclient.TaskRoutingAuto}
-			var owner *agent.Origin
 			if request.Title == "Pinned task" {
-				ackRouting = gatewayclient.TaskRouting{Mode: gatewayclient.TaskRoutingSession, Target: &target}
-				owner = &target.Origin
+				ackRouting = gatewayclient.TaskRouting{Mode: gatewayclient.TaskRoutingMachine, Target: &target}
 			}
 			routing, _ := json.Marshal(ackRouting)
-			_ = json.NewEncoder(w).Encode(storage.Task{ID: taskID, ProjectIdent: "demo", Title: request.Title, Status: "todo", OwnerOrigin: owner, Routing: routing})
+			_ = json.NewEncoder(w).Encode(storage.Task{ID: taskID, ProjectIdent: "demo", Title: request.Title, Status: "todo", Routing: routing})
 		default:
 			http.NotFound(w, r)
 		}
@@ -204,7 +200,7 @@ func TestTaskComposerOffersAllRoutesAndSubmitsFrozenExecution(t *testing.T) {
 	}
 	targetLabel := ""
 	for label, route := range c.routingChoices {
-		if route.Mode == gatewayclient.TaskRoutingSession && route.Target != nil && *route.Target == target {
+		if route.Mode == gatewayclient.TaskRoutingMachine && route.Target != nil && *route.Target == target {
 			targetLabel = label
 		}
 	}
@@ -248,8 +244,8 @@ func TestTaskComposerFencesDelayedTargetReadAfterProjectChange(t *testing.T) {
 	browser.mu.Unlock()
 	old := browser.taskComposer.createDraft("demo")
 	old.targetsReadGeneration, old.targetsLoading = 1, true
-	target := storage.RegisteredTarget{Target: storage.RegisteredTargetIdentity{Origin: agent.Origin{SessionID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", InstanceID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", Provider: "codex", OS: "linux"}, Generation: "cccccccc-cccc-4ccc-8ccc-cccccccccccc"}, SeenAt: time.Now().UnixMilli(), ExpiresAt: time.Now().Add(time.Minute).UnixMilli()}
-	browser.taskComposer.finishRoutingTargets(browser.activeWorkspaceID, "demo", 0, 1, demoRemote, []storage.RegisteredTarget{target}, nil)
+	target := storage.TaskMachineCapacity{Target: storage.TaskMachineTarget{MachineID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", Provider: "codex"}, OS: "linux", FreeSlots: 1}
+	browser.taskComposer.finishRoutingTargets(browser.activeWorkspaceID, "demo", 0, 1, demoRemote, []storage.TaskMachineCapacity{target}, nil)
 	if old.targetsLoaded || len(old.targets) != 0 || !old.targetsLoading || old.targetsStatus != "" {
 		t.Fatalf("late recipient read was not fenced: %+v", old)
 	}
@@ -279,23 +275,23 @@ func TestTaskComposerRoutingUnavailableSelectionAndCallbackFence(t *testing.T) {
 	c := browser.taskComposer
 	c.activeProject = "demo"
 	now := time.Now()
-	oldTarget := storage.RegisteredTargetIdentity{Origin: agent.Origin{SessionID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", InstanceID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", Provider: "codex", OS: "linux"}, Generation: "cccccccc-cccc-4ccc-8ccc-cccccccccccc"}
+	oldTarget := storage.TaskMachineTarget{MachineID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", Provider: "codex"}
 	replacement := oldTarget
-	replacement.Generation = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	replacement.MachineID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	draft := c.createDraft("demo")
 	draft.title = "Routing parity"
 	draft.targetsLoaded = true
 	draft.targetsCheckedAt = now
-	draft.targets = []storage.RegisteredTarget{{Target: replacement, SeenAt: now.UnixMilli(), ExpiresAt: now.Add(time.Minute).UnixMilli()}}
-	draft.routing = gatewayclient.TaskRouting{Mode: gatewayclient.TaskRoutingSession, Target: &oldTarget}
+	draft.targets = []storage.TaskMachineCapacity{{Target: replacement, OS: "linux", FreeSlots: 1}}
+	draft.routing = gatewayclient.TaskRouting{Mode: gatewayclient.TaskRoutingMachine, Target: &oldTarget}
 	c.createTitle.SetText(draft.title)
 	c.refreshWidgets()
 
-	t.Run("unavailable generation stays selected", func(t *testing.T) {
-		if draft.routing.Mode != gatewayclient.TaskRoutingSession || draft.routing.Target == nil || *draft.routing.Target != oldTarget {
+	t.Run("unavailable machine stays selected", func(t *testing.T) {
+		if draft.routing.Mode != gatewayclient.TaskRoutingMachine || draft.routing.Target == nil || *draft.routing.Target != oldTarget {
 			t.Fatalf("unavailable target was silently changed: %+v", draft.routing)
 		}
-		if !c.createSubmit.Disabled() || !strings.Contains(c.routingStatus.Text, "no longer live") {
+		if !c.createSubmit.Disabled() || !strings.Contains(c.routingStatus.Text, "no listed task capacity") {
 			t.Fatalf("unavailable execution did not block submit: disabled=%v status=%q", c.createSubmit.Disabled(), c.routingStatus.Text)
 		}
 	})
@@ -309,7 +305,7 @@ func TestTaskComposerRoutingUnavailableSelectionAndCallbackFence(t *testing.T) {
 		}
 		draft.routing = gatewayclient.TaskRouting{Mode: gatewayclient.TaskRoutingAuto}
 		c.refreshWidgets()
-		if !c.routingAvailable(draft, time.Now()) || c.createSubmit.Disabled() {
+		if !c.routingAvailable(draft) || c.createSubmit.Disabled() {
 			t.Fatalf("automatic route was blocked by stale recipients: status=%q", c.routingStatus.Text)
 		}
 	})
@@ -320,7 +316,7 @@ func TestTaskComposerRoutingUnavailableSelectionAndCallbackFence(t *testing.T) {
 		browser.selectedProject, browser.projectGen = "beta", 12
 		browser.mu.Unlock()
 		c.activeProject = "beta"
-		c.finishRoutingTargets(browser.activeWorkspaceID, "demo", 0, 7, remote, []storage.RegisteredTarget{{Target: replacement, SeenAt: now.UnixMilli(), ExpiresAt: now.Add(time.Minute).UnixMilli()}}, nil)
+		c.finishRoutingTargets(browser.activeWorkspaceID, "demo", 0, 7, remote, []storage.TaskMachineCapacity{{Target: replacement, OS: "linux", FreeSlots: 1}}, nil)
 		if len(c.createDraft("beta").targets) != 0 || c.createDraft("beta").targetsLoaded {
 			t.Fatal("delayed demo callback populated beta recipient state")
 		}

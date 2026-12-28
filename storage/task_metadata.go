@@ -172,6 +172,16 @@ func applyTaskMetadata(ctx context.Context, tx *sql.Tx, current *Task, update Ta
 	}
 	releaseOwner := osChanged && (current.OwnerAgentID != nil || current.OwnerOrigin != nil) && taskOSMismatch(nextOS, current.OwnerOrigin)
 	resetRouting := releaseOwner || (osChanged && routingOSMismatch(current.Routing, nextOS))
+	if osChanged && nextOS != "" && current.OwnerOrigin == nil && !resetRouting {
+		var routing TaskRouting
+		if json.Unmarshal(current.Routing, &routing) == nil && routing.Mode == "machine" && routing.Target != nil {
+			_, err := registeredMachineOrigin(ctx, tx, current.ProjectIdent, *routing.Target, nextOS, time.Now())
+			if err != nil && !errors.Is(err, ErrTaskConflict) {
+				return nil, err
+			}
+			resetRouting = err != nil
+		}
+	}
 	sets := []string{"updated_at=?"}
 	args := []any{time.Now().UnixMilli()}
 	add := func(column string, value any) { sets = append(sets, column+"=?"); args = append(args, value) }

@@ -5,14 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/color"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/desktop/chat"
@@ -29,6 +33,8 @@ type conversationClient interface {
 	Task(context.Context, string, string) (*storage.Task, error)
 	Stream(context.Context, string, string, gatewayclient.Cursor, func(gatewayclient.Frame) error) error
 	Enqueue(context.Context, string, string, string, conversation.Command) error
+	UploadAttachment(context.Context, []byte) (string, error)
+	ConversationEventsBefore(context.Context, string, string, int64, int64, int) ([]storage.ConversationEvent, error)
 }
 
 type Config struct {
@@ -36,9 +42,11 @@ type Config struct {
 	Project        string
 	ConversationID string
 	TaskTitle      string
-	ReadOnly       bool
-	Model          *chat.Model
-	Dispatch       func(func())
+	// Empty replaces the text shown while the transcript has no content.
+	Empty    string
+	ReadOnly bool
+	Model    *chat.Model
+	Dispatch func(func())
 	// ToolApprovalsPath is the shared preferences file that stores
 	// "Always allow" rules. Empty hides the option.
 	ToolApprovalsPath     string
@@ -56,25 +64,39 @@ type UI struct {
 	model             *chat.Model
 	dispatch          func(func())
 	commandRetryDelay time.Duration
+	pageEvents        int
 
-	root                    *fyne.Container
-	transcript              *fyne.Container
-	scroll                  *container.Scroll
-	connection              *widget.Label
-	heading                 *widget.Label
-	composer                *conversationComposer
+	root       *fyne.Container
+	transcript *fyne.Container
+	scroll     *container.Scroll
+	connection *widget.Label
+	heading    *widget.Label
+	composer   *conversationComposer
+	// header holds the identity, the connection state and the expand toggle. It
+	// is laid out again whenever one of them changes size.
+	header                  *fyne.Container
+	identity                *fyne.Container
+	expandToggle            *widget.Button
 	sendButton              *widget.Button
 	cancelButton            *widget.Button
 	status                  *widget.Label
 	toolButtons             map[string]*widget.Button
+	systemButtons           map[string]*widget.Button
 	permissionButtons       map[string]*widget.Button
 	permissionDetailButtons map[string]*widget.Button
 	expandedPermissions     map[string]bool
 	toolApprovalsPath       string
 	toolApprovalDirectory   string
 	approvalRuleDrafts      map[string]approvalRuleDraft
-	transcriptEnd           int
-	refreshPending          atomic.Bool
+	empty                   string
+	// lines is the line budget of the transcript window: one page while the
+	// view follows live output, more after "Read more".
+	lines int
+	// total is the line count of the loaded transcript at the last render.
+	total          int
+	loadingOlder   bool
+	rendered       map[string]renderedItem
+	refreshPending atomic.Bool
 
 	ctx           context.Context
 	cancel        context.CancelFunc
@@ -101,10 +123,10 @@ func New(config Config) (*UI, error) {
 	}
 	u := &UI{
 		client: config.Client, project: config.Project, conversationID: config.ConversationID,
-		model: config.Model, dispatch: dispatch, commandRetryDelay: 200 * time.Millisecond, transcriptEnd: -1, toolButtons: map[string]*widget.Button{}, permissionButtons: map[string]*widget.Button{}, permissionDetailButtons: map[string]*widget.Button{}, expandedPermissions: map[string]bool{},
+		model: config.Model, dispatch: dispatch, commandRetryDelay: 200 * time.Millisecond, pageEvents: conversationPageEvents, lines: chat.WindowLines, empty: config.Empty, rendered: map[string]renderedItem{}, toolButtons: map[string]*widget.Button{}, systemButtons: map[string]*widget.Button{}, permissionButtons: map[string]*widget.Button{}, permissionDetailButtons: map[string]*widget.Button{}, expandedPermissions: map[string]bool{},
 		toolApprovalsPath: config.ToolApprovalsPath, toolApprovalDirectory: config.ToolApprovalDirectory, approvalRuleDrafts: map[string]approvalRuleDraft{},
 		heading: selectableLabel(config.TaskTitle), connection: widget.NewLabel("Ready to connect"),
-		transcript: container.NewVBox(), status: wrappedLabel(""),
+		transcript: container.New(layout.NewCustomPaddedVBoxLayout(10)), status: wrappedLabel(""),
 	}
 	if strings.TrimSpace(config.TaskTitle) == "" {
 		u.heading.SetText(config.Project + " · " + shortID(config.ConversationID))
@@ -112,7 +134,7 @@ func New(config Config) (*UI, error) {
 	u.ctx, u.cancel = context.WithCancel(context.Background())
 	u.heading.TextStyle = fyne.TextStyle{Bold: true}
 	u.heading.Wrapping = fyne.TextWrapWord
-	u.composer = &conversationComposer{Entry: widget.Entry{MultiLine: true}, submit: u.Submit}
+	u.composer = &conversationComposer{pasteEntry: pasteEntry{Entry: widget.Entry{MultiLine: true}, attach: u.attachPastedImage}, submit: u.Submit}
 	u.composer.ExtendBaseWidget(u.composer)
 	u.composer.SetPlaceHolder("Message the agent…")
 	u.composer.Wrapping = fyne.TextWrapWord
@@ -120,23 +142,67 @@ func New(config Config) (*UI, error) {
 		u.model.SetDraft(text)
 		u.updateButtons()
 	}
-	u.sendButton = widget.NewButton("Send", u.Submit)
+	u.sendButton = widget.NewButtonWithIcon("Send", theme.MailSendIcon(), u.Submit)
+	u.sendButton.IconPlacement = widget.ButtonIconTrailingText
 	u.cancelButton = widget.NewButton("Stop", u.CancelPrompt)
 	u.sendButton.Importance = widget.HighImportance
-	u.transcript.Add(widget.NewLabel("Send a message to start the conversation."))
-	u.scroll = container.NewVScroll(u.transcript)
-	composerRow := container.NewBorder(nil, nil, nil, container.NewHBox(u.cancelButton, u.sendButton), u.composer)
+	if u.empty == "" {
+		u.empty = "No messages yet. Start with a prompt below."
+	}
+	u.scroll = container.NewVScroll(container.New(layout.NewCustomPaddedLayout(12, 12, 16, 16), u.transcript))
+	u.connection.Importance = widget.LowImportance
+	u.identity = container.NewStack(u.heading)
+	u.expandToggle = widget.NewButton("Expand all", u.toggleAllBlocks)
+	u.expandToggle.Hide()
+	u.header = container.NewStack(canvas.NewRectangle(chatPanel), container.New(layout.NewCustomPaddedLayout(2, 2, 12, 8),
+		container.NewBorder(nil, nil, nil, container.NewHBox(u.connection, container.NewCenter(u.expandToggle)), u.identity)))
 	footer := container.NewVBox(u.status)
 	if !config.ReadOnly {
-		footer.Add(composerRow)
-		hint := widget.NewLabel("Enter to send · Shift+Enter for a new line")
-		hint.Importance = widget.LowImportance
-		footer.Add(hint)
+		footer.Add(u.composerBox())
 	}
-	u.root = container.NewBorder(container.NewVBox(u.heading, u.connection, widget.NewSeparator()), footer, nil, nil, browserPanel(u.scroll))
+	u.root = container.NewBorder(container.NewVBox(u.header, widget.NewSeparator()),
+		container.New(layout.NewCustomPaddedLayout(0, 10, 12, 12), footer), nil, nil,
+		container.NewStack(canvas.NewRectangle(chatBackground), u.scroll))
 	u.refresh()
 	u.updateButtons()
 	return u, nil
+}
+
+// composerBox is the bordered composer: the message entry above the key hint
+// and the Stop and Send buttons.
+func (u *UI) composerBox() fyne.CanvasObject {
+	surface := chatSurface(chatCard, chatBorder, 8)
+	u.composer.onFocus = func(focused bool) {
+		surface.StrokeColor = chatBorder
+		if focused {
+			surface.StrokeColor = tint(chatCyan, 153)
+		}
+		surface.Refresh()
+	}
+	u.composer.SetMinRowsVisible(2)
+	current := fyne.CurrentApp().Settings().Theme()
+	hint := container.New(layout.NewCustomPaddedHBoxLayout(8),
+		container.NewCenter(chatChip(nil, "Enter to send", chatMuted, chatPanel, chatBorder)),
+		container.NewCenter(chatText("Shift+Enter for newline", 11, chatDim, fyne.TextStyle{})))
+	actions := container.NewThemeOverride(container.NewHBox(u.cancelButton, u.sendButton), toolbarTheme{Theme: current})
+	return container.NewStack(surface, container.New(layout.NewCustomPaddedLayout(4, 6, 6, 8),
+		container.NewBorder(nil, container.NewBorder(nil, nil, container.New(layout.NewCustomPaddedLayout(0, 0, 6, 0), hint), actions), nil, nil,
+			container.NewThemeOverride(u.composer, composerTheme{Theme: current}))))
+}
+
+// setIdentity replaces the heading with the host's description of the agent
+// this conversation belongs to.
+func (u *UI) setIdentity(identity fyne.CanvasObject) {
+	u.identity.Objects = []fyne.CanvasObject{identity}
+	u.header.Refresh()
+}
+
+// toggleAllBlocks expands every loaded tool call and system block, or
+// collapses them when all are already expanded.
+func (u *UI) toggleAllBlocks() {
+	total, expanded := u.model.Blocks()
+	u.model.ExpandAll(expanded < total)
+	u.refreshTranscript()
 }
 
 func (u *UI) Content() fyne.CanvasObject { return u.root }
@@ -235,13 +301,16 @@ func (u *UI) loadConversation(ctx context.Context) {
 func (u *UI) stream(ctx context.Context) {
 	delay := 200 * time.Millisecond
 	for ctx.Err() == nil {
+		u.setConnection("Connecting…")
+		err := u.openTail(ctx)
 		sequence := u.model.Sequence()
 		u.mu.Lock()
 		cursor := u.cursor
 		cursor.Events = sequence
 		u.mu.Unlock()
-		u.setConnection("Connecting…")
-		err := u.client.Stream(ctx, u.project, u.conversationID, cursor, u.consume)
+		if err == nil {
+			err = u.client.Stream(ctx, u.project, u.conversationID, cursor, u.consume)
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -272,6 +341,39 @@ func (u *UI) stream(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// conversationPageEvents is the gateway's largest page. Each streamed delta is
+// one event, so a page can hold only a few lines of text.
+const conversationPageEvents = 1000
+
+// openTail loads the newest lines of a transcript that has nothing loaded, so
+// the stream starts at the watermark instead of replaying the whole history.
+func (u *UI) openTail(ctx context.Context) error {
+	if u.model.Sequence() != 0 {
+		return nil
+	}
+	info, err := u.client.Conversation(ctx, u.project, u.conversationID)
+	if err != nil {
+		return err
+	}
+	u.mu.Lock()
+	u.cursor.Generation = info.Generation
+	u.mu.Unlock()
+	if err := u.loadOlder(ctx, info.Watermark, chat.WindowLines); err != nil {
+		return err
+	}
+	u.queueTranscriptRefresh()
+	return nil
+}
+
+func (u *UI) loadOlder(ctx context.Context, watermark int64, lines int) error {
+	u.mu.Lock()
+	generation := u.cursor.Generation
+	u.mu.Unlock()
+	return u.model.LoadOlder(ctx, watermark, lines, func(ctx context.Context, before int64) ([]storage.ConversationEvent, error) {
+		return u.client.ConversationEventsBefore(ctx, u.project, u.conversationID, generation, before, u.pageEvents)
+	})
 }
 
 func (u *UI) consume(frame gatewayclient.Frame) error {
@@ -335,14 +437,31 @@ func (u *UI) resetTranscript(generation int64) {
 	u.mu.Unlock()
 	u.dispatch(func() {
 		clear(u.expandedPermissions)
+		u.lines, u.total = chat.WindowLines, 0
 		u.refresh()
 		u.updateButtons()
 	})
 }
 
 type conversationComposer struct {
-	widget.Entry
+	pasteEntry
 	submit func()
+	// onFocus lets the surrounding composer surface show the focus.
+	onFocus func(focused bool)
+}
+
+func (e *conversationComposer) FocusGained() {
+	e.Entry.FocusGained()
+	if e.onFocus != nil {
+		e.onFocus(true)
+	}
+}
+
+func (e *conversationComposer) FocusLost() {
+	e.Entry.FocusLost()
+	if e.onFocus != nil {
+		e.onFocus(false)
+	}
 }
 
 func (e *conversationComposer) TypedKey(key *fyne.KeyEvent) {
@@ -384,7 +503,23 @@ func (u *UI) Submit() {
 	u.mu.Unlock()
 	u.setStatus("Sending prompt…")
 	u.dispatch(u.updateButtons)
-	u.launch(func(ctx context.Context) { u.enqueue(ctx, id, conversation.Command{Kind: "prompt", Text: draft}, true) })
+	text := u.composer.withAttachments(draft)
+	u.launch(func(ctx context.Context) { u.enqueue(ctx, id, conversation.Command{Kind: "prompt", Text: text}, true) })
+}
+
+func (u *UI) attachPastedImage(image []byte) {
+	u.setStatus("Attaching pasted image…")
+	u.launch(func(ctx context.Context) {
+		id, err := uploadPastedImage(ctx, u.client, image)
+		u.dispatch(func() {
+			if err != nil {
+				u.status.SetText("Pasted image was not attached: " + err.Error())
+				return
+			}
+			u.status.SetText("")
+			u.composer.insertAttachment(id)
+		})
+	})
 }
 
 func (u *UI) CancelPrompt() {
@@ -484,158 +619,367 @@ func (u *UI) queueTranscriptRefresh() {
 	})
 }
 
-const conversationPageSize = 40
-
-func (u *UI) refresh() {
-	u.refreshTranscript(true)
+// renderedItem keeps an item's widgets so a refresh rebuilds only the items
+// that changed, which while streaming is the last one.
+type renderedItem struct {
+	key    itemKey
+	object fyne.CanvasObject
+	button *widget.Button
 }
 
-func (u *UI) refreshTranscript(follow bool) {
-	snapshot, start, total := u.model.TranscriptWindow(u.transcriptEnd, conversationPageSize)
+type itemKey struct {
+	role, text, title, command, status, author string
+	expanded, amux                             bool
+	details, input                             int
+	// steps, notes, failed and current describe a system block. current marks a
+	// failure that is still the newest item.
+	steps, notes    string
+	failed, current bool
+}
+
+func (u *UI) refresh() {
+	u.refreshTranscript()
+}
+
+func (u *UI) refreshTranscript() {
+	if total := u.model.Lines(); !u.loadingOlder {
+		if u.lines > chat.WindowLines && total > u.total {
+			// New output must not push the lines the user is reading out of an
+			// expanded window.
+			u.lines += total - u.total
+		}
+		u.total = total
+	}
+	// Follow new output unless the user expanded the window or scrolled up. A
+	// view that has not been laid out yet has no scroll position to keep.
+	viewport := u.scroll.Size().Height
+	follow := u.lines == chat.WindowLines && (viewport == 0 || u.scroll.Offset.Y >= u.scroll.Content.MinSize().Height-viewport-1)
+	snapshot, more := u.model.Tail(u.lines)
 	u.toolButtons = map[string]*widget.Button{}
+	u.systemButtons = map[string]*widget.Button{}
 	u.permissionButtons = map[string]*widget.Button{}
 	u.permissionDetailButtons = map[string]*widget.Button{}
-	objects := make([]fyne.CanvasObject, 0, len(snapshot.Items)+len(snapshot.Permissions)+1)
-	if start > 0 {
-		objects = append(objects, widget.NewButton("Older messages", func() {
-			u.transcriptEnd = start
-			u.refreshTranscript(false)
-			u.scroll.ScrollToTop()
-		}))
+	rendered := make(map[string]renderedItem, len(snapshot.Items))
+	objects := make([]fyne.CanvasObject, 0, len(snapshot.Items)+len(snapshot.Permissions)+2)
+	if more || u.model.First() > 1 {
+		objects = append(objects, widget.NewButton("Read more", u.readMore))
 	}
-	for _, item := range snapshot.Items {
-		if rendered := u.renderItem(item); rendered != nil {
-			objects = append(objects, rendered)
+	for i, item := range snapshot.Items {
+		id := item.Kind + "\x00" + item.ID
+		key := itemKey{role: item.Role, text: item.Text, title: item.Title, command: item.Command, status: item.Status, expanded: item.Expanded, amux: item.Amux, details: len(item.Details), input: len(item.Input),
+			steps: strings.Join(item.Steps, "\n"), notes: strings.Join(item.Notes, "\n"), failed: item.Failed, current: item.Failed && i == len(snapshot.Items)-1}
+		if item.Author != nil {
+			key.author = item.Author.DisplayName
+		}
+		entry, cached := u.rendered[id]
+		if _, repeated := rendered[id]; !cached || repeated || entry.key != key {
+			entry = renderedItem{key: key, object: u.renderItem(item, key.current)}
+			switch item.Kind {
+			case "tool":
+				entry.button = u.toolButtons[item.ToolCallID]
+			case "system":
+				entry.button = u.systemButtons[item.ID]
+			}
+		}
+		if _, repeated := rendered[id]; !repeated {
+			rendered[id] = entry
+		}
+		switch {
+		case entry.button == nil:
+		case item.Kind == "tool":
+			u.toolButtons[item.ToolCallID] = entry.button
+		case item.Kind == "system":
+			u.systemButtons[item.ID] = entry.button
+		}
+		if entry.object != nil {
+			objects = append(objects, entry.object)
 		}
 	}
-	if end := start + len(snapshot.Items); end < total {
-		objects = append(objects, widget.NewButton("Newer messages", func() {
-			u.transcriptEnd = end + conversationPageSize
-			if u.transcriptEnd >= u.modelItemCount() {
-				u.transcriptEnd = -1
-			}
-			u.refreshTranscript(true)
+	u.rendered = rendered
+	if u.lines > chat.WindowLines {
+		objects = append(objects, widget.NewButton("Jump to latest", func() {
+			u.lines = chat.WindowLines
+			u.refreshTranscript()
+			u.scroll.ScrollToBottom()
 		}))
 	}
 	for _, permission := range snapshot.Permissions {
 		objects = append(objects, u.renderPermission(permission))
 	}
 	if len(objects) == 0 {
-		objects = append(objects, widget.NewLabel("No messages yet. Start with a prompt below."))
+		objects = append(objects, widget.NewLabel(u.empty))
+	}
+	total, expanded := u.model.Blocks()
+	caption := "Expand all"
+	if total > 0 && expanded == total {
+		caption = "Collapse all"
+	}
+	if u.expandToggle.Text != caption || u.expandToggle.Visible() != (total > 0) {
+		u.expandToggle.Text = caption
+		u.expandToggle.Hidden = total == 0
+		u.header.Refresh()
 	}
 	u.transcript.Objects = objects
 	u.transcript.Refresh()
 	u.scroll.Refresh()
-	if follow && u.transcriptEnd < 0 {
+	if follow {
 		u.scroll.ScrollToBottom()
 	}
 }
 
-func (u *UI) modelItemCount() int {
-	_, _, total := u.model.TranscriptWindow(0, 0)
-	return total
+// readMore reveals one more page of lines above the window, fetching older
+// events when the loaded transcript does not cover them.
+func (u *UI) readMore() {
+	if u.loadingOlder {
+		return
+	}
+	u.lines += chat.WindowLines
+	if u.total >= u.lines || u.model.First() <= 1 {
+		u.refreshTranscript()
+		u.scroll.ScrollToTop()
+		return
+	}
+	u.loadingOlder = true
+	lines := u.lines
+	u.launch(func(ctx context.Context) {
+		err := u.loadOlder(ctx, 0, lines)
+		u.dispatch(func() {
+			u.loadingOlder = false
+			if err != nil && ctx.Err() == nil {
+				u.status.SetText("Older output unavailable: " + err.Error())
+			}
+			u.total = u.model.Lines()
+			u.refreshTranscript()
+			u.scroll.ScrollToTop()
+		})
+	})
 }
 
-func (u *UI) renderItem(item chat.Item) fyne.CanvasObject {
+// renderItem draws one transcript item. current marks a failure that is still
+// the newest item, which stands out while it stays collapsed.
+func (u *UI) renderItem(item chat.Item, current bool) fyne.CanvasObject {
 	switch item.Kind {
 	case "tool":
-		label := item.Title
-		if item.Command != "" {
-			label = item.Command
-		}
-		if label == "" {
-			label = "Tool call"
-		}
-		label = toolPreview(label)
-		if item.Status != "" {
-			label += " · " + item.Status
-		}
-		caption := "Inspect details"
-		if item.Expanded {
-			caption = "Hide details"
-		}
-		button := widget.NewButton(caption, func() {
-			_ = u.model.SetExpanded(item.ToolCallID, !item.Expanded)
-			u.dispatch(func() { u.refreshTranscript(false) })
-		})
-		button.Importance = widget.LowImportance
-		u.toolButtons[item.ToolCallID] = button
-		preview := selectableLabel(label)
-		preview.Truncation = fyne.TextTruncateEllipsis
-		if item.Command != "" {
-			preview.TextStyle = fyne.TextStyle{Monospace: true}
-		}
-		row := container.NewBorder(nil, nil, selectableLabel("Tool"), button, preview)
-		if item.Expanded {
-			var details any
-			text := string(item.Details)
-			if json.Unmarshal(item.Details, &details) == nil {
-				if pretty, err := json.MarshalIndent(details, "", "  "); err == nil {
-					text = string(pretty)
-				}
-			}
-			detail := wrappedLabel(text)
-			detail.TextStyle = fyne.TextStyle{Monospace: true}
-			expanded := container.NewVBox(row)
-			if item.Command != "" {
-				command := wrappedLabel(item.Command)
-				command.TextStyle = fyne.TextStyle{Monospace: true}
-				expanded.Add(command)
-			}
-			if item.Text != "" {
-				output := wrappedLabel(item.Text)
-				output.TextStyle = fyne.TextStyle{Monospace: true}
-				expanded.Add(output)
-			}
-			if item.Text == "" {
-				expanded.Add(detail)
-			} else {
-				expanded.Add(widget.NewAccordion(widget.NewAccordionItem("Provider details", detail)))
-			}
-			return expanded
-		}
-		return row
-	case "state":
-		if item.Text == "" && item.Title == "" &&
-			!strings.Contains(strings.ToLower(item.Status), "error") &&
-			!strings.Contains(strings.ToLower(item.Status), "failed") {
-			return nil
-		}
-		text := item.Text
-		if text == "" {
-			text = item.Title
-		}
-		if text == "" {
-			text = item.Status
-		}
-		if strings.TrimSpace(text) == "" {
-			return nil
-		}
-		return wrappedLabel("•  " + text)
+		return u.renderTool(item)
+	case "system":
+		return u.renderSystem(item, current)
 	default:
 		if strings.TrimSpace(item.Text) == "" {
 			return nil
 		}
-		role := item.Role
-		if role == "" {
-			role = "Assistant"
-		} else {
-			role = strings.ToUpper(role[:1]) + role[1:]
-		}
-		if item.Role == "assistant" && item.Author != nil && item.Author.DisplayName != "" {
-			role = item.Author.DisplayName
-		}
-		header := selectableLabel(role)
-		header.TextStyle = fyne.TextStyle{Bold: true}
-		body := wrappedLabel(item.Text)
-		if item.Kind == "reasoning" {
-			body.TextStyle = fyne.TextStyle{Italic: true}
-		}
-		if item.Status != "" {
-			return container.NewVBox(header, body, wrappedLabel(item.Status))
-		}
-		return container.NewVBox(header, body)
+		return renderMessage(item)
 	}
+}
+
+// renderMessage draws a message card: the user's own messages tinted and
+// indented, an agent's led by its provider icon and name.
+func renderMessage(item chat.Item) fyne.CanvasObject {
+	header := container.New(layout.NewCustomPaddedHBoxLayout(8))
+	fill, stroke := color.Color(chatCard), color.Color(chatBorder)
+	var indent float32
+	if item.Role == "user" {
+		header.Add(chatText("You", 11, chatCyanText, fyne.TextStyle{Bold: true}))
+		fill, stroke, indent = tint(chatCyan, 26), tint(chatCyan, 64), 64
+	} else {
+		name, provider := "Assistant", ""
+		if item.Role != "" {
+			name = strings.ToUpper(item.Role[:1]) + item.Role[1:]
+		}
+		if item.Author != nil {
+			provider = item.Author.Origin.Provider
+			if item.Role == "assistant" && item.Author.DisplayName != "" {
+				name = item.Author.DisplayName
+			}
+		}
+		if provider != "" {
+			header.Add(container.NewCenter(chatIcon(providerIcon(provider), 16)))
+		}
+		header.Add(container.NewCenter(chatText(name, 12, chatBright, fyne.TextStyle{Bold: true})))
+		if provider != "" {
+			header.Add(container.NewCenter(chatChip(nil, providerConversationLabel(provider), chatMuted, chatBackground, chatBorder)))
+		}
+	}
+	var body fyne.CanvasObject
+	switch {
+	case item.Kind == "reasoning":
+		label := wrappedLabel(item.Text)
+		label.TextStyle = fyne.TextStyle{Italic: true}
+		body = label
+		header.Add(container.NewCenter(chatText("reasoning", 10, chatDim, fyne.TextStyle{Monospace: true})))
+	case item.Role == "user":
+		body = wrappedLabel(item.Text)
+	default:
+		// Agents answer in GitHub-flavoured Markdown. Formatted text cannot be
+		// selected, so the card offers the source text for the clipboard.
+		body = markdownText(item.Text)
+		text := item.Text
+		copySource := widget.NewButtonWithIcon("", theme.ContentCopyIcon(), func() {
+			if app := fyne.CurrentApp(); app != nil {
+				app.Clipboard().SetContent(text)
+			}
+		})
+		copySource.Importance = widget.LowImportance
+		header.Add(layout.NewSpacer())
+		header.Add(copySource)
+	}
+	// The label pads its text, so the header is inset to line up with it.
+	content := container.New(layout.NewCustomPaddedVBoxLayout(2), container.New(layout.NewCustomPaddedLayout(0, 0, 6, 0), header), body)
+	if item.Status != "" {
+		status := wrappedLabel(item.Status)
+		status.Importance = widget.LowImportance
+		content.Add(status)
+	}
+	card := container.NewStack(chatSurface(fill, stroke, 8), container.New(layout.NewCustomPaddedLayout(8, 6, 8, 8), content))
+	if indent > 0 {
+		return container.New(layout.NewCustomPaddedLayout(0, 0, indent, 0), card)
+	}
+	return card
+}
+
+// toolSummary names a tool call and gives the one line that describes it: the
+// shell command, or else the arguments it was called with.
+func toolSummary(item chat.Item) (name, summary string) {
+	name, summary = item.Title, item.Command
+	if name == "" {
+		name = "Tool call"
+	}
+	if summary == "" && string(item.Input) != "{}" {
+		summary = string(item.Input)
+	}
+	if name == summary {
+		// Codex titles a command execution with the command itself.
+		name = "shell"
+	}
+	return name, toolPreview(summary)
+}
+
+func prettyJSON(raw json.RawMessage) string {
+	var value any
+	if json.Unmarshal(raw, &value) == nil {
+		if pretty, err := json.MarshalIndent(value, "", "  "); err == nil {
+			return string(pretty)
+		}
+	}
+	return string(raw)
+}
+
+// codeBlock is a titled, inset block of selectable monospace text.
+func codeBlock(title, text string) fyne.CanvasObject {
+	code := wrappedLabel(text)
+	code.TextStyle = fyne.TextStyle{Monospace: true}
+	return container.New(layout.NewCustomPaddedVBoxLayout(3),
+		chatText(title, 10, chatMuted, fyne.TextStyle{Monospace: true}),
+		container.NewStack(chatSurface(chatInset, chatBorder, 4), code))
+}
+
+// blockStyle is the accent of a collapsible block: its colours, its badge and
+// the theme colour of its chevron.
+type blockStyle struct {
+	accent, text color.NRGBA
+	badge        string
+	icon         fyne.ThemeColorName
+}
+
+var (
+	amuxToolStyle     = blockStyle{chatEmerald, chatEmeraldText, "MCP", theme.ColorNameSuccess}
+	externalToolStyle = blockStyle{chatOrange, chatOrangeText, "EXT", theme.ColorNameWarning}
+	systemStyle       = blockStyle{chatSlate, chatSlateText, "SYS", theme.ColorNamePlaceHolder}
+	errorStyle        = blockStyle{chatRose, chatRoseText, "ERR", theme.ColorNameError}
+)
+
+// renderBlock draws a block that is collapsed to one line until opened: a
+// badge, an optional name, a one-line summary and a status. A prominent block
+// has a heavier border and a stronger fill. The drawer is the expanded body.
+func renderBlock(style blockStyle, name, summary, status string, expanded, prominent bool, toggle func(), drawer fyne.CanvasObject) (fyne.CanvasObject, *widget.Button) {
+	caption, chevron, fill, stroke := "Inspect", theme.NavigateNextIcon(), tint(style.accent, 17), tint(style.accent, 74)
+	if expanded {
+		caption, chevron, fill, stroke = "Hide", theme.MenuDropDownIcon(), tint(style.accent, 22), tint(style.accent, 130)
+	}
+	surface := chatSurface(fill, stroke, 6)
+	if prominent {
+		surface.FillColor, surface.StrokeColor, surface.StrokeWidth = tint(style.accent, 40), tint(style.accent, 220), 2
+	}
+	button := widget.NewButton(caption, toggle)
+	button.Importance = widget.LowImportance
+	preview := widget.NewLabel(summary)
+	preview.Truncation = fyne.TextTruncateEllipsis
+	preview.TextStyle = fyne.TextStyle{Monospace: true}
+	lead := container.New(layout.NewCustomPaddedHBoxLayout(8),
+		container.NewCenter(chatIcon(theme.NewColoredResource(chevron, style.icon), 14)),
+		container.NewCenter(chatChip(nil, style.badge, style.text, tint(style.accent, 38), tint(style.accent, 90))))
+	if name != "" {
+		lead.Add(container.NewCenter(chatText(shorten(name, 48), 12, style.text, fyne.TextStyle{Monospace: true})))
+	}
+	trail := container.New(layout.NewCustomPaddedHBoxLayout(4))
+	if status != "" {
+		trail.Add(container.NewCenter(chatText(status, 11, style.text, fyne.TextStyle{Monospace: true})))
+	}
+	trail.Add(button)
+	row := newTapSurface(canvas.NewRectangle(color.Transparent),
+		container.New(layout.NewCustomPaddedLayout(0, 0, 8, 4), container.NewBorder(nil, nil, lead, trail, preview)), toggle)
+	block := container.New(layout.NewCustomPaddedVBoxLayout(0), row)
+	if expanded {
+		block.Add(container.New(layout.NewCustomPaddedLayout(2, 10, 12, 12), drawer))
+	}
+	return container.NewStack(surface, block), button
+}
+
+// renderTool draws a tool call as a block: emerald for the amux MCP server's
+// tools, orange for every other tool.
+func (u *UI) renderTool(item chat.Item) fyne.CanvasObject {
+	style := externalToolStyle
+	if item.Amux {
+		style = amuxToolStyle
+	}
+	drawer := container.New(layout.NewCustomPaddedVBoxLayout(8))
+	if item.Expanded {
+		if input := item.Command; input != "" {
+			drawer.Add(codeBlock("COMMAND", input))
+		} else if len(item.Input) > 0 {
+			drawer.Add(codeBlock("INPUT / ARGUMENTS", prettyJSON(item.Input)))
+		}
+		if item.Text != "" {
+			drawer.Add(codeBlock("RESULT / OUTPUT", item.Text))
+		}
+		detail := wrappedLabel(prettyJSON(item.Details))
+		detail.TextStyle = fyne.TextStyle{Monospace: true}
+		drawer.Add(widget.NewAccordion(widget.NewAccordionItem("Provider details", detail)))
+	}
+	name, summary := toolSummary(item)
+	block, button := renderBlock(style, name, summary, item.Status, item.Expanded, false, func() {
+		_ = u.model.SetExpanded(item.ToolCallID, !item.Expanded)
+		u.dispatch(u.refreshTranscript)
+	}, drawer)
+	u.toolButtons[item.ToolCallID] = button
+	return block
+}
+
+// renderSystem draws grouped lifecycle events as a block: slate for normal
+// steps, rose for a failure. Its drawer lists the steps of the latest attempt,
+// the full error and the retry delays announced so far.
+func (u *UI) renderSystem(item chat.Item, current bool) fyne.CanvasObject {
+	style := systemStyle
+	if item.Failed {
+		style = errorStyle
+	}
+	drawer := container.New(layout.NewCustomPaddedVBoxLayout(8))
+	if item.Expanded {
+		if len(item.Steps) > 0 {
+			drawer.Add(codeBlock("STEPS", strings.Join(item.Steps, "\n")))
+		}
+		if item.Text != "" {
+			drawer.Add(codeBlock("ERROR", item.Text))
+		}
+		if len(item.Notes) > 0 {
+			drawer.Add(codeBlock("RETRIES", strings.Join(item.Notes, "\n")))
+		}
+	}
+	block, button := renderBlock(style, "", item.Title, item.Status, item.Expanded, current, func() {
+		u.model.SetSystemExpanded(item.ID, !item.Expanded)
+		u.dispatch(u.refreshTranscript)
+	}, drawer)
+	u.systemButtons[item.ID] = button
+	return block
 }
 
 func toolPreview(text string) string {
@@ -690,8 +1034,9 @@ func (u *UI) renderPermission(permission chat.Permission) fyne.CanvasObject {
 		detail.TextStyle = fyne.TextStyle{Monospace: true}
 		content = append(content, detail)
 	}
-	content = append([]fyne.CanvasObject{wrappedLabel(title)}, content...)
-	return widget.NewCard("Permission required", "", container.NewVBox(content...))
+	heading := container.New(layout.NewCustomPaddedLayout(0, 0, 6, 0), chatText("PERMISSION REQUIRED", 10, chatAmber, fyne.TextStyle{Monospace: true}))
+	content = append([]fyne.CanvasObject{heading, wrappedLabel(title)}, content...)
+	return container.NewStack(chatSurface(tint(chatAmber, 18), tint(chatAmber, 90), 8), container.New(layout.NewCustomPaddedLayout(8, 8, 8, 8), container.NewVBox(content...)))
 }
 
 // renderApprovalRule offers an editable "Always allow" rule prefilled with the
@@ -776,8 +1121,13 @@ func (u *UI) updateButtons() {
 	}
 }
 
-func (u *UI) setConnection(text string) { u.dispatch(func() { u.connection.SetText(text) }) }
-func (u *UI) setStatus(text string)     { u.dispatch(func() { u.status.SetText(text) }) }
+func (u *UI) setConnection(text string) {
+	u.dispatch(func() {
+		u.connection.SetText(text)
+		u.header.Refresh()
+	})
+}
+func (u *UI) setStatus(text string) { u.dispatch(func() { u.status.SetText(text) }) }
 
 // Snapshot exposes the thread-safe model view for host integrations and tests.
 func (u *UI) Snapshot() chat.Snapshot { return u.model.Snapshot() }

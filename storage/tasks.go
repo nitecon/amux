@@ -12,9 +12,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/auth"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/tasks/platform"
+	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
 
@@ -74,12 +74,8 @@ type Task struct {
 	OwnerAgentID            *string             `json:"owner_agent_id"`
 	OwnerOrigin             *agent.Origin       `json:"owner_origin"`
 	CompletionOwner         *agent.Origin       `json:"completion_owner"`
-	Submission              *TaskSubmission     `json:"submission,omitempty"`
-	MergePending            bool                `json:"merge_pending,omitempty"`
-	MergedCommit            string              `json:"merged_commit,omitempty"`
 	CheckoutCommit          string              `json:"checkout_commit,omitempty"`
 	CheckoutBaseBranch      string              `json:"checkout_base_branch,omitempty"`
-	IntegrationEvaluation   bool                `json:"integration_evaluation,omitempty"`
 	Reporter                string              `json:"reporter"`
 	CreatedAt               int64               `json:"created_at"`
 	UpdatedAt               int64               `json:"updated_at"`
@@ -181,17 +177,13 @@ const taskSelect = `t.id,t.project_ident,t.title,t.description,t.details,t.statu
  (SELECT json_object('operation_id',h.operation_id,'previous',json(h.previous_json),'published_commit',h.published_commit,
  'instructions',h.instructions,'forced',json(CASE WHEN h.forced=1 THEN 'true' ELSE 'false' END))
  FROM task_handoffs h WHERE h.task_id=t.id ORDER BY h.created_at DESC,h.rowid DESC LIMIT 1),
- (SELECT submission_json FROM task_integrations WHERE task_id=t.id AND withdrawn_submission_commit IS NULL),
- COALESCE((SELECT pending FROM task_integrations WHERE task_id=t.id),0),
- COALESCE((SELECT merged_commit FROM task_integrations WHERE task_id=t.id),''),
  COALESCE((SELECT commit_sha FROM task_checkout_commits WHERE task_id=t.id),''),
- COALESCE((SELECT branch FROM task_checkout_commits WHERE task_id=t.id),''),
- EXISTS(SELECT 1 FROM task_integrations WHERE evaluation_id=t.id)`
+ COALESCE((SELECT branch FROM task_checkout_commits WHERE task_id=t.id),'')`
 
 func scanTask(row scanner) (*Task, error) {
 	var t Task
-	var labels, origin, routing, requester, parent, changeset, completion, handoff, submission *string
-	err := row.Scan(&t.ID, &t.ProjectIdent, &t.Title, &t.Description, &t.Details, &t.Status, &t.Rank, &labels, &t.Hostname, &t.OwnerAgentID, &t.Reporter, &t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &t.DoneAt, &t.Kind, &t.DelegatedToProjectIdent, &t.DelegatedToTaskID, &origin, &t.Goal, &routing, &requester, &t.Revision, &t.CheckoutBlock, &parent, &t.ReviewAction, &t.TaskType, &changeset, &completion, &t.DelegationReady, &t.WaitingOnUser, &handoff, &submission, &t.MergePending, &t.MergedCommit, &t.CheckoutCommit, &t.CheckoutBaseBranch, &t.IntegrationEvaluation)
+	var labels, origin, routing, requester, parent, changeset, completion, handoff *string
+	err := row.Scan(&t.ID, &t.ProjectIdent, &t.Title, &t.Description, &t.Details, &t.Status, &t.Rank, &labels, &t.Hostname, &t.OwnerAgentID, &t.Reporter, &t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &t.DoneAt, &t.Kind, &t.DelegatedToProjectIdent, &t.DelegatedToTaskID, &origin, &t.Goal, &routing, &requester, &t.Revision, &t.CheckoutBlock, &parent, &t.ReviewAction, &t.TaskType, &changeset, &completion, &t.DelegationReady, &t.WaitingOnUser, &handoff, &t.CheckoutCommit, &t.CheckoutBaseBranch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -210,7 +202,7 @@ func scanTask(row scanner) (*Task, error) {
 	for _, field := range []struct {
 		raw   *string
 		value any
-	}{{origin, &t.OwnerOrigin}, {parent, &t.Parent}, {completion, &t.CompletionOwner}, {changeset, &t.Changeset}, {handoff, &t.Handoff}, {submission, &t.Submission}} {
+	}{{origin, &t.OwnerOrigin}, {parent, &t.Parent}, {completion, &t.CompletionOwner}, {changeset, &t.Changeset}, {handoff, &t.Handoff}} {
 		if field.raw != nil {
 			if err := json.Unmarshal([]byte(*field.raw), field.value); err != nil {
 				return nil, err
@@ -370,14 +362,14 @@ func hasLabel(labels []string, needle string) bool {
 // TransitionTask currently handles ordinary active claims and releases. Closing,
 // parking, dispatch and delegated transitions require their full workflows.
 type TaskTransitionPolicy struct {
-	submissionReviewVerdict bool
-	integrationEvaluated    bool
-	HumanRequest            bool
-	Abandon                 bool
-	RequireChangeset        bool
-	ConfirmedNoChanges      bool
-	CheckGoal               bool
-	SelectedGoal            string
+	automaticAssignment bool
+	completedWork       bool
+	HumanRequest        bool
+	Abandon             bool
+	RequireChangeset    bool
+	ConfirmedNoChanges  bool
+	CheckGoal           bool
+	SelectedGoal        string
 }
 
 func (s *Store) TransitionTask(ctx context.Context, project, id, status string, origin *agent.Origin) (*Task, error) {
@@ -413,6 +405,17 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 	}
 	if err := requireEnrolledTaskExecution(ctx, tx, t.ProjectIdent, actor); err != nil {
 		return nil, err
+	}
+	if status == "in_progress" {
+		if err := rejectChatOwner(ctx, tx, actor); err != nil {
+			return nil, err
+		}
+		if t.OwnerOrigin == nil && !policy.automaticAssignment {
+			var route TaskRouting
+			if json.Unmarshal(t.Routing, &route) == nil && route.Mode == "machine" {
+				return nil, ErrTaskOwnership
+			}
+		}
 	}
 	if policy.HumanRequest && actor != nil {
 		return nil, fmt.Errorf("%w: user controls require an ordinary human task request", ErrTaskConflict)
@@ -460,6 +463,15 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 			}
 			if err := ensureReviewer(ctx, tx, t, actor); err != nil {
 				return nil, err
+			}
+			if actor != nil && t.OwnerOrigin == nil && !policy.automaticAssignment {
+				boundElsewhere, err := taskSessionBoundElsewhere(ctx, tx, t.ID, actor.SessionID, true)
+				if err != nil {
+					return nil, err
+				}
+				if boundElsewhere {
+					return nil, fmt.Errorf("%w: this session is bound to another task; queued work requires a fresh task session", ErrTaskConflict)
+				}
 			}
 			started = time.Now().UnixMilli()
 			if actor != nil {
@@ -510,6 +522,25 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 		}
 	}
 	return updated, nil
+}
+
+// Direct claims also check prior direct ownership, which may have started
+// without opening a task thread. An offer alone is not evidence of execution.
+func taskSessionBoundElsewhere(ctx context.Context, q queryer, taskID, sessionID string, directClaim bool) (bool, error) {
+	var bound bool
+	err := q.QueryRowContext(ctx, `SELECT CASE WHEN EXISTS(
+ SELECT 1 FROM amux_agent_sessions s JOIN amux_agents a ON a.id=s.agent_id
+ WHERE s.session_id=?2 AND a.chat=0
+ ) THEN
+ EXISTS(SELECT 1 FROM tasks WHERE id<>?1 AND owner_agent_id=?2)
+ OR EXISTS(SELECT 1 FROM amux_threads WHERE task_id<>?1 AND json_extract(owner_json,'$.session_id')=?2)
+ OR CASE WHEN ?3 THEN EXISTS(SELECT 1 FROM task_events WHERE kind='task_assigned'
+   AND json_extract(task_json,'$.status') IN ('in_progress','stalled')
+   AND json_extract(task_json,'$.id')<>?1 AND json_extract(task_json,'$.owner_origin.session_id')=?2)
+ ELSE 0 END
+ ELSE 0 END`,
+		taskID, sessionID, directClaim).Scan(&bound)
+	return bound, err
 }
 
 func (s *Store) Task(ctx context.Context, project, id string) (*TaskDetail, error) {
@@ -643,7 +674,14 @@ func insertTaskComment(ctx context.Context, q queryer, id, author, authorType, c
 	return &TaskComment{ID: commentID.String(), TaskID: id, Author: author, AuthorType: authorType, Content: content, CreatedAt: now, Hostname: hostname, Origin: origin, Attribution: attribution}, nil
 }
 func (s *Store) AddTaskComment(ctx context.Context, project, id, author, authorType, content string, hostname *string, origin *agent.Origin) (*TaskComment, error) {
-	return s.addTaskComment(ctx, project, id, author, authorType, content, hostname, origin, "")
+	return s.addTaskComment(ctx, project, id, author, authorType, content, hostname, origin, "", false)
+}
+
+// ReopenTaskWithComment posts a comment that reports a problem the task's
+// agent must fix. A done task returns to the queue reserved for the agent that
+// finished it. On a task that is still open it is an ordinary comment.
+func (s *Store) ReopenTaskWithComment(ctx context.Context, project, id, author, authorType, content string, hostname *string, origin *agent.Origin) (*TaskComment, error) {
+	return s.addTaskComment(ctx, project, id, author, authorType, content, hostname, origin, "", true)
 }
 
 // AnswerTaskQuestion posts a user comment that answers exactly one open
@@ -652,11 +690,12 @@ func (s *Store) AnswerTaskQuestion(ctx context.Context, project, taskID, questio
 	if strings.TrimSpace(questionID) == "" {
 		return nil, fmt.Errorf("%w: question_id is required", ErrTaskQuestionInput)
 	}
-	return s.addTaskComment(ctx, project, taskID, "user", "user", content, nil, nil, questionID)
+	return s.addTaskComment(ctx, project, taskID, "user", "user", content, nil, nil, questionID, false)
 }
 
-func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorType, content string, hostname *string, origin *agent.Origin, questionID string) (*TaskComment, error) {
+func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorType, content string, hostname *string, origin *agent.Origin, questionID string, reopen bool) (*TaskComment, error) {
 	var result *TaskComment
+	queued := false
 	err := s.taskMutation(ctx, origin, func(tx *sql.Tx, actor *agent.Origin) error {
 		t, err := readTask(ctx, tx, project, id)
 		if err != nil {
@@ -672,8 +711,20 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 			if _, err := readAgentAttribution(ctx, tx, t.ProjectIdent, *actor); err != nil {
 				return err
 			}
-			if auth.EnrolledMachineID(ctx) != "" && t.OwnerOrigin != nil && *t.OwnerOrigin != *actor {
-				return ErrTaskOwnership
+		}
+		if reopen {
+			switch {
+			case t.Status == "cancelled":
+				return fmt.Errorf("%w: a cancelled task cannot be reopened; create a new task instead", ErrTaskConflict)
+			case t.Status == "done" && t.OwnerOrigin == nil && t.CompletionOwner == nil:
+				return fmt.Errorf("%w: this done task has no agent to return to; create a new task instead", ErrTaskConflict)
+			case t.Status == "done":
+				if err := ordinaryWorkflowTask(ctx, tx, t); err != nil {
+					return err
+				}
+				if err := reopenDoneTask(ctx, tx, t); err != nil {
+					return err
+				}
 			}
 		}
 		if t.Status == "user_review" && authorType == "user" && actor == nil && strings.TrimSpace(content) != "" {
@@ -706,6 +757,10 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 			if err := queueAnsweredTask(ctx, tx, t, result); err != nil {
 				return err
 			}
+		} else if authorType == "agent" {
+			if queued, err = queueAgentComment(ctx, tx, t, result); err != nil {
+				return err
+			}
 		}
 		if delegation, err := delegationBySource(ctx, tx, project, id); err != nil {
 			return err
@@ -725,8 +780,35 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 		}
 		return nil
 	})
-	if err == nil && questionID != "" {
+	if err == nil && (questionID != "" || queued) {
 		s.wakeConversations()
 	}
 	return result, err
+}
+
+// queueAgentComment delivers a comment written by another agent to the agent
+// that works on the task, as a prompt in its task conversation. A running
+// agent receives it during its turn and a parked agent is hosted again to
+// read it. The comment ID is the command ID, so the notifier does not send the
+// owner the same comment twice. It reports whether a prompt was queued; a
+// task without a started conversation leaves delivery to the notifier.
+func queueAgentComment(ctx context.Context, tx *sql.Tx, task *Task, comment *TaskComment) (bool, error) {
+	if task.OwnerOrigin == nil || comment.Origin == nil || comment.Origin.SessionID == task.OwnerOrigin.SessionID {
+		return false, nil
+	}
+	var ready bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_runs r
+ JOIN amux_threads c ON c.id=r.conversation_id JOIN tasks t ON t.id=r.task_id
+ WHERE t.id=? AND c.id=t.id AND t.owner_origin_json=c.owner_json AND t.status IN ('in_progress','stalled')
+ AND NOT EXISTS(SELECT 1 FROM thread_revoked v WHERE v.conversation_id=c.id))`, task.ID).Scan(&ready)
+	if err != nil || !ready {
+		return false, err
+	}
+	text := fmt.Sprintf("[Amux task comment] %s commented on your task %s:\n\n%s\n\nTake it into account in your work. Reply with task_comment on this task when an answer is needed.", comment.Author, task.ID, comment.Content)
+	_, err = enqueueConversationCommandIn(ctx, tx, task.ProjectIdent, task.ID, comment.ID, conversation.Command{Kind: "prompt", Text: text})
+	if errors.Is(err, ErrConversationConflict) {
+		// The prompt queue is full. The comment stays on the task.
+		return false, nil
+	}
+	return err == nil, err
 }

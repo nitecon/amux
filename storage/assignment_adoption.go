@@ -214,16 +214,12 @@ const AssignmentMCPIntro = "Use the configured amux MCP server for task work."
 func AssignmentPrompt(task *Task) string {
 	var prompt strings.Builder
 	prompt.WriteString(AssignmentMCPIntro + " Start with task_get to read this task and its comments. Use agent_identity for your current name, hostname, and provider. For a handoff, use task_agents to find the recipient and task_reassign to transfer this task. If amux MCP is unavailable, report that in this conversation.\n\n")
-	if task.MergePending && task.Submission != nil {
-		fmt.Fprintf(&prompt, "Integrate approved commit %s for task %s into the latest %s/%s. Fetch the target. If the target has diverged, merge it into the submitted commit in this worktree, resolve conflicts and verify the combined changes. Run submit_work with task_id and integrate=true to verify and publish the result. For a large repository, verify the published default branch directly. If you are blocked, hand the task to another agent with task_agents and task_reassign; raise a task question only as a last resort.\n", task.Submission.Commit, task.ID, task.Submission.Remote, task.Submission.Target)
-		return prompt.String()
-	}
 	if task.Kind == "delegated" && task.DelegationReady {
 		fmt.Fprintf(&prompt, "[Amux delegated completion inspection]\nTask ID: %s\nTitle: %s\nTarget project: %s\nTarget task ID: %s\n\nThe delegated project has completed the linked target task. Inspect that target task, its comments, and acceptance evidence before deciding whether this source tracking task is complete. Keep this source task open until inspection confirms completion. Do not redo the delegated implementation. If it is incomplete, comment with concrete clarification and settle it with the agents on the project; ask the user only as a last resort.\n", task.ID, task.Title, valueOrEmpty(task.DelegatedToProjectIdent), valueOrEmpty(task.DelegatedToTaskID))
 	} else {
 		fmt.Fprintf(&prompt, "Please evaluate this task and perform it. "+EscalationGuidance+"\n\nTask ID: %s\nTitle: %s", task.ID, task.Title)
 		if !hasLabel(task.Labels, "task-review") {
-			prompt.WriteString("\nRead the task and its latest comments before starting. If the work changes files, publish it with submit_work so a reviewer can inspect the changes. For a completed task with no file changes, use task_done with changeset null. " + CompletionGuidance)
+			prompt.WriteString("\nRead the task and its latest comments before starting. If the work changes files, commit it yourself without attribution lines, bring it onto the latest default branch of the project and push it. The task stays in progress until you finish it. For a completed task with no file changes, use task_done with changeset null. " + CompletionGuidance)
 		}
 	}
 	if task.Description != nil && *task.Description != "" {
