@@ -4130,3 +4130,60 @@ func TestRunPoolStartsEveryTaskOnANewAgentAndKeepsItsChatAgent(t *testing.T) {
 		t.Fatalf("restart changed the chat agent: saved=%+v restarted=%+v before=%+v after=%+v error=%v", saved, restarted, before.Agent, chat.Agent, err)
 	}
 }
+
+func TestSlotRejected(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "conflict", err: fmt.Errorf("slot: %w", &gatewayclient.HTTPError{Status: 409}), want: true},
+		{name: "bad request", err: &gatewayclient.HTTPError{Status: 400}, want: true},
+		{name: "not found", err: &gatewayclient.HTTPError{Status: 404}, want: true},
+		{name: "unauthorized", err: &gatewayclient.HTTPError{Status: 401}},
+		{name: "server error", err: &gatewayclient.HTTPError{Status: 502}},
+		{name: "unavailable", err: gatewayclient.ErrUnavailable},
+		{name: "local error", err: errors.New("disk full")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := slotRejected(tt.err); got != tt.want {
+				t.Errorf("slotRejected(%v)\n Recv: %#v\n Want %#v", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPoolSlotsDropKeepsOneIdleSlot(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	tests := []struct {
+		name      string
+		busy      map[string]bool
+		idle      int
+		drops     []string
+		wantKept  []bool
+		wantAdded int
+		wantIdle  int
+	}{
+		{name: "busy slot leaves the idle one", busy: map[string]bool{"a": true}, idle: 1, drops: []string{"a"}, wantKept: []bool{true}, wantIdle: 1},
+		{name: "idle slot is replaced", busy: map[string]bool{}, idle: 1, drops: []string{"a"}, wantKept: []bool{true}, wantAdded: 1, wantIdle: 1},
+		{name: "third rejection in a minute stops the pool", busy: map[string]bool{}, idle: 1, drops: []string{"a", "b", "c"}, wantKept: []bool{true, true, false}, wantAdded: 2, wantIdle: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			added := 0
+			slots := &poolSlots{idle: tt.idle, busy: tt.busy, drain: make(chan struct{}), add: func() error { added++; return nil }}
+			var kept []bool
+			for _, slot := range tt.drops {
+				ok, err := slots.drop(slot, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				kept = append(kept, ok)
+			}
+			if fmt.Sprint(kept) != fmt.Sprint(tt.wantKept) || added != tt.wantAdded || slots.idle != tt.wantIdle {
+				t.Errorf("drop(%v)\n Recv: kept=%v added=%d idle=%d\n Want kept=%v added=%d idle=%d", tt.drops, kept, added, slots.idle, tt.wantKept, tt.wantAdded, tt.wantIdle)
+			}
+		})
+	}
+}

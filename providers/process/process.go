@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -77,6 +78,9 @@ func (t *stderrTail) Write(data []byte) (int, error) {
 	return n, nil
 }
 
+// terminalStyle matches the colour and style sequences providers write to a terminal.
+var terminalStyle = regexp.MustCompile("\x1b\\[[0-9;?]*[A-Za-z]")
+
 type diagnosticError struct {
 	cause  error
 	stderr string
@@ -95,7 +99,7 @@ func (p *Process) Diagnostics(err error) error {
 		return err
 	}
 	p.stderr.mu.Lock()
-	tail := strings.TrimSpace(strings.ToValidUTF8(string(p.stderr.data), "\uFFFD"))
+	tail := strings.TrimSpace(terminalStyle.ReplaceAllString(strings.ToValidUTF8(string(p.stderr.data), "\uFFFD"), ""))
 	p.stderr.mu.Unlock()
 	if tail == "" {
 		return err

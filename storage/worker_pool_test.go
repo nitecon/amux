@@ -433,3 +433,24 @@ func onlyPoolSlot(t *testing.T, s *Store, poolID string) WorkerPoolSlot {
 func structEventForPoolTest(sessionID string) conversation.Event {
 	return conversation.Event{Kind: "session_ready", SessionID: sessionID}
 }
+
+func TestDropWorkerPoolSlotDeletesBusySlot(t *testing.T) {
+	ctx := context.Background()
+	s, pool, _ := workerPoolFixture(t)
+	createWorkerPool(t, s, pool)
+	slot := onlyPoolSlot(t, s, pool.ID)
+	run := WorkerRun{ID: uuid.NewString(), Server: pool.Server, Project: pool.Project, ConversationID: uuid.NewString(), Directory: pool.Directory, Command: pool.Command, Owner: slot.Owner}
+	if err := s.AttachWorkerPoolRun(ctx, pool.ID, slot.ID, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DropWorkerPoolSlot(ctx, pool.ID, slot.ID); err != nil {
+		t.Fatal(err)
+	}
+	slots, err := s.WorkerPoolSlots(ctx, pool.ID)
+	if err != nil || len(slots) != 0 {
+		t.Errorf("slots after drop\n Recv: %#v, %v\n Want none", slots, err)
+	}
+	if _, err := s.WorkerRun(ctx, run.ID); err != nil {
+		t.Errorf("dropped slot's run\n Recv: %v\n Want the run kept in the journal", err)
+	}
+}

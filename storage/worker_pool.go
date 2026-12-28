@@ -183,6 +183,13 @@ func (s *Store) RemoveWorkerPoolSlot(ctx context.Context, poolID, slotID string)
 	return err
 }
 
+// DropWorkerPoolSlot deletes a slot the gateway rejected, with or without a run.
+// The run itself stays in the journal.
+func (s *Store) DropWorkerPoolSlot(ctx context.Context, poolID, slotID string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM amux_worker_pool_slots WHERE pool_id=? AND id=?", poolID, slotID)
+	return err
+}
+
 // ActiveWorkerPoolRuns counts the slots of every pool bound to this gateway
 // that have an attached run, leaving out one slot.
 func (s *Store) ActiveWorkerPoolRuns(ctx context.Context, endpoint, exceptSlotID string) (int, error) {

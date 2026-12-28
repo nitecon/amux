@@ -119,7 +119,10 @@ func runPool(parent context.Context, config PoolConfig, retryNow func() time.Tim
 	poolDone := make(chan struct{})
 	var resultMu sync.Mutex
 	var result error
-	slots := &poolSlots{idle: 1, drain: config.Drain}
+	slots := &poolSlots{idle: 1, drain: config.Drain, busy: make(map[string]bool)}
+	for _, slot := range initial {
+		slots.busy[slot.ID] = slot.RunID != ""
+	}
 	// A slot error concerns the whole pool and stops it. A failed provider run
 	// is retried by its own slot and never reaches here.
 	start := func(slot storage.WorkerPoolSlot) {
@@ -128,6 +131,18 @@ func runPool(parent context.Context, config PoolConfig, retryNow func() time.Tim
 			defer group.Done()
 			if err := runPoolSlot(ctx, config, *pool, slot, slots, retryNow); err != nil && (ctx.Err() == nil || !errors.Is(err, ctx.Err())) {
 				err = fmt.Errorf("worker pool slot %s: %w", slot.ID, err)
+				if slotRejected(err) {
+					// The slot's saved session or run is no longer valid on the gateway.
+					// Its siblings keep running and a parked run is hosted again on demand.
+					omitPoolSlot(config, *pool, slot)
+					if dropErr := config.Store.DropWorkerPoolSlot(ctx, pool.ID, slot.ID); dropErr == nil {
+						kept, addErr := slots.drop(slot.ID, retryNow())
+						if kept && addErr == nil {
+							log.Warn().Err(err).Msg("dropped a worker pool slot the gateway rejected")
+							return
+						}
+					}
+				}
 				log.Error().Err(err).Msg("worker pool slot stopped")
 				resultMu.Lock()
 				result = errors.Join(result, err)
@@ -169,6 +184,10 @@ func runPool(parent context.Context, config PoolConfig, retryNow func() time.Tim
 type poolSlots struct {
 	mu   sync.Mutex
 	idle int
+	// busy holds the slots that took work.
+	busy map[string]bool
+	// dropped holds when the gateway last rejected slots of this pool.
+	dropped []time.Time
 	// finished counts the slots that ended their work.
 	finished int
 	drain    <-chan struct{}
@@ -204,9 +223,10 @@ func (s *poolSlots) finishedSlots() int {
 
 // taken records that an idle slot took work and starts its replacement. A
 // draining pool takes no new work and gets none.
-func (s *poolSlots) taken() error {
+func (s *poolSlots) taken(slot string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.busy[slot] = true
 	s.idle--
 	if s.idle > 0 {
 		return nil
@@ -225,14 +245,65 @@ func (s *poolSlots) taken() error {
 
 // released reports whether a slot that finished its work is surplus because
 // the pool already has an idle slot. Otherwise the slot becomes the idle one.
-func (s *poolSlots) released() bool {
+func (s *poolSlots) released(slot string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	delete(s.busy, slot)
 	s.finished++
 	if s.idle > 0 {
 		return true
 	}
 	s.idle++
+	return false
+}
+
+// drop forgets a slot the gateway rejected and keeps one idle slot in the pool.
+// It reports false when the gateway rejected three slots within a minute, which
+// concerns the whole pool.
+func (s *poolSlots) drop(slot string, now time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	recent := s.dropped[:0]
+	for _, at := range s.dropped {
+		if now.Sub(at) < time.Minute {
+			recent = append(recent, at)
+		}
+	}
+	s.dropped = append(recent, now)
+	if len(s.dropped) >= 3 {
+		return false, nil
+	}
+	if s.busy[slot] {
+		delete(s.busy, slot)
+	} else {
+		s.idle--
+	}
+	if s.idle > 0 {
+		return true, nil
+	}
+	select {
+	case <-s.drain:
+		return true, nil
+	default:
+	}
+	if err := s.add(); err != nil {
+		return true, err
+	}
+	s.idle++
+	return true, nil
+}
+
+// slotRejected reports a gateway answer that refuses this slot's own request,
+// such as a session the gateway no longer accepts. Retrying it cannot succeed.
+func slotRejected(err error) bool {
+	var response *gatewayclient.HTTPError
+	if !errors.As(err, &response) {
+		return false
+	}
+	switch response.Status {
+	case 400, 404, 409, 410, 422:
+		return true
+	}
 	return false
 }
 
@@ -379,7 +450,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			return nil
 		}
 		busy = true
-		return slots.taken()
+		return slots.taken(slot.ID)
 	}
 	// goIdle ends the slot's work. It reports true after removing the slot,
 	// which it does while the pool has another idle one.
@@ -389,7 +460,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			return false, nil
 		}
 		busy = false
-		if !slots.released() {
+		if !slots.released(slot.ID) {
 			return false, nil
 		}
 		omitPoolSlot(config, pool, slot)

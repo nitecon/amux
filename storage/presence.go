@@ -163,8 +163,12 @@ func validatePresenceReport(report PresenceReport, now time.Time) (PresenceRepor
 			return invalid(err.Error())
 		}
 		entry.Origin = *origin
-		if entry.LastActivityAt != nil && (*entry.LastActivityAt < 0 || *entry.LastActivityAt > nowMS) {
-			return invalid("last activity cannot be in the future or negative")
+		if entry.LastActivityAt != nil && *entry.LastActivityAt < 0 {
+			return invalid("last activity cannot be negative")
+		}
+		// A machine whose clock runs ahead reports activity in the server's future.
+		if entry.LastActivityAt != nil && *entry.LastActivityAt > nowMS {
+			entry.LastActivityAt = &nowMS
 		}
 		if _, ok := seen[entry.Origin.SessionID]; ok {
 			return invalid("duplicate session")

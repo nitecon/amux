@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -77,6 +78,13 @@ func run(parent context.Context, version string, args []string) error {
 	clientConfigPath, err := config.DefaultClientPath()
 	if err != nil {
 		return err
+	}
+	// A crash of the window started from the application menu has no terminal, so
+	// keep its trace next to the client log.
+	if crashes, err := os.OpenFile(filepath.Join(filepath.Dir(clientConfigPath), "desktop-crash.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600); err == nil {
+		fmt.Fprintf(crashes, "\n--- amux %s started %s\n", version, time.Now().Format(time.RFC3339))
+		_ = debug.SetCrashOutput(crashes, debug.CrashOptions{})
+		crashes.Close()
 	}
 	loadErr := config.LoadClient(clientConfigPath)
 	if loadErr != nil && !errors.Is(loadErr, os.ErrNotExist) {
