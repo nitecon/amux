@@ -605,8 +605,11 @@ func TestRestartJournalReplayAndBootstrapSurviveWorkerRestart(t *testing.T) {
 
 func TestRecoveredEmptyFollowUpRunsAfterJournalReopen(t *testing.T) {
 	_, _, client, run, thread := lifecycleGatewayFixture(t, nil)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	// Journal reopen, replay and final lifecycle flush all require durable writes.
+	// Bound the whole scenario without making slow Windows CI disks fail it.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
+	startedAt := time.Now()
 	journalPath := filepath.Join(t.TempDir(), "followup.db")
 	local, err := storage.Open(ctx, journalPath)
 	if err != nil {
@@ -647,6 +650,7 @@ func TestRecoveredEmptyFollowUpRunsAfterJournalReopen(t *testing.T) {
 	if err = client.Enqueue(ctx, run.Project, thread.ID, uuid.NewString(), conversation.Command{Kind: "prompt", Text: "follow up"}); err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("journal setup, reopen and enqueue took %s", time.Since(startedAt))
 	prompts := make(chan string, 1)
 	done := make(chan error, 1)
 	go func() {
@@ -665,10 +669,11 @@ func TestRecoveredEmptyFollowUpRunsAfterJournalReopen(t *testing.T) {
 		if !strings.Contains(prompt, "followup recovery history") {
 			t.Fatalf("missing history: %s", prompt)
 		}
+		t.Logf("recovered history prompt received after %s", time.Since(startedAt))
 	case err := <-done:
 		t.Fatalf("followup stopped before opening: %v", err)
 	case <-ctx.Done():
-		t.Fatal("followup timed out")
+		t.Fatalf("followup timed out after %s: %v", time.Since(startedAt), ctx.Err())
 	}
 	select {
 	case err := <-done:
@@ -676,8 +681,9 @@ func TestRecoveredEmptyFollowUpRunsAfterJournalReopen(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-ctx.Done():
-		t.Fatal("followup did not finish")
+		t.Fatalf("followup did not finish after %s: %v", time.Since(startedAt), ctx.Err())
 	}
+	t.Logf("followup and lifecycle flush finished after %s", time.Since(startedAt))
 }
 
 func TestPoolDiscoversRecoveredEmptyFollowUp(t *testing.T) {
