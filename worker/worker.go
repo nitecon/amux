@@ -138,6 +138,13 @@ func retry(ctx context.Context, operation func() error) error {
 		}
 	}
 }
+
+// MissingNativeSession reports that a provider could not resume the saved
+// native session because it no longer exists.
+func MissingNativeSession(err error) bool {
+	return errors.Is(err, codex.ErrMissingThread) || errors.Is(err, claude.ErrMissingSession)
+}
+
 func Run(parent context.Context, config Config) (runErr error) {
 	if config.checkoutReserved != nil {
 		defer config.checkoutReserved.Close()
@@ -445,9 +452,9 @@ func Run(parent context.Context, config Config) (runErr error) {
 		return err
 	}
 	opened, err := config.Open(ctx, *r, sink)
-	missingNative := (r.Owner.Provider == "codex" && errors.Is(err, codex.ErrMissingThread)) ||
-		(r.Owner.Provider == "claude" && errors.Is(err, claude.ErrMissingSession))
-	if err != nil && missingNative && r.NativeSessionID != "" && !r.Standalone {
+	// A standalone chat returns the error: its client rotates the provider
+	// thread on the gateway and starts a new run.
+	if err != nil && MissingNativeSession(err) && r.NativeSessionID != "" && !r.Standalone {
 		stopFlusher()
 		<-flusherDone
 		// Publish the failure and every earlier event before rotating the binding.

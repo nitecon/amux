@@ -155,6 +155,15 @@ discoverable after a restart, and context restoration remains pending until a
 replacement thread completes a turn. Other startup failures do not trigger
 this recovery.
 
+A chat conversation recovers the same way when Claude or Codex reports that its
+saved native session is missing. The client asks the gateway to restart the
+provider thread; the gateway checks the session, instance and native binding,
+clears the binding, moves the conversation to a new instance and records one
+transcript line saying the chat continues in a new session. The next run starts
+a fresh native session with the retained transcript as context. A run without
+a saved native session is never restarted this way, so a failing fresh start
+waits for the normal retry delay.
+
 Keep these relationships without prescribing a new schema:
 
 - A sender-scoped request identity stays stable when retrying the same submission.

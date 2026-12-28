@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,8 @@ import (
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/identity/user"
 	"github.com/nitecon/amux/providers"
+	"github.com/nitecon/amux/providers/claude"
+	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/testfixture"
 	"github.com/nitecon/amux/worker/conversation"
@@ -206,6 +209,23 @@ func newFleetFixture(t *testing.T, ctx context.Context) fleetFixture {
 }
 
 func TestFleetMissingProviderThreadRestartsSameAgent(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "codex rollout text", err: errors.New("provider RPC error -32600: no rollout found for thread id missing-rollout")},
+		{name: "codex missing thread", err: fmt.Errorf("open: %w", codex.ErrMissingThread)},
+		{name: "claude missing session", err: fmt.Errorf("initialize Claude stream protocol: %w: missing-rollout", claude.ErrMissingSession)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testFleetMissingProviderThread(t, tt.err)
+		})
+	}
+}
+
+func testFleetMissingProviderThread(t *testing.T, missing error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	f := newFleetFixture(t, ctx)
@@ -224,7 +244,7 @@ func TestFleetMissingProviderThreadRestartsSameAgent(t *testing.T) {
 	open := func(_ context.Context, run storage.WorkerRun, _ conversation.Sink) (providers.Session, error) {
 		started <- run
 		if run.NativeSessionID == "missing-rollout" {
-			return nil, errors.New("provider RPC error -32600: no rollout found for thread id missing-rollout")
+			return nil, missing
 		}
 		return &blockingCloseSession{done: make(chan struct{}), release: release}, nil
 	}
@@ -258,6 +278,18 @@ func TestFleetMissingProviderThreadRestartsSameAgent(t *testing.T) {
 	events, err := f.remote.ConversationEvents(ctx, "demo", chat.ID, 0, 100)
 	if err != nil || len(events) == 0 || events[0].Event.SessionID != "missing-rollout" {
 		t.Fatalf("provider restart lost server history: %+v %v", events, err)
+	}
+	notices := 0
+	for _, entry := range events {
+		if entry.Event.Kind == "local_error" && strings.Contains(entry.Event.Text, "continues in a new session") {
+			notices++
+		}
+	}
+	if notices != 1 {
+		t.Errorf("new session notices\n Recv: %#v\n Want %#v", notices, 1)
+	}
+	if got := len(f.failovers); got != 1 {
+		t.Errorf("provider restarts\n Recv: %#v\n Want %#v", got, 1)
 	}
 }
 

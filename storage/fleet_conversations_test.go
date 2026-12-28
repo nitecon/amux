@@ -119,8 +119,13 @@ func TestFleetProviderRestartKeepsIdentityAndTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := s.Conversation(ctx, "tasks", id)
-	if err != nil || info.Owner.SessionID != origin.SessionID || info.Owner.InstanceID == origin.InstanceID || info.NativeSessionID != "" || info.Generation != 1 || info.Watermark != 1 {
+	if err != nil || info.Owner.SessionID != origin.SessionID || info.Owner.InstanceID == origin.InstanceID || info.NativeSessionID != "" || info.Generation != 1 || info.Watermark != 2 {
 		t.Fatalf("provider restart changed transcript or host: %+v %v", info, err)
+	}
+	events, err := s.ConversationEvents(ctx, "tasks", id, 0, 10)
+	want := "The previous Codex session could not be resumed, so this chat continues in a new session restored from the saved transcript."
+	if err != nil || len(events) != 2 || events[0].Event.Text != "history" || events[1].Event.Kind != "local_error" || events[1].Event.Text != want {
+		t.Fatalf("provider restart notice\n Recv: %+v %v\n Want %#v", events, err, want)
 	}
 	if err := s.RestartFleetProviderThread(ownerCtx, "tasks", id, "machine", expect); !errors.Is(err, ErrConversationConflict) {
 		t.Fatalf("stale restart did not fence: %v", err)

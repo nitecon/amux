@@ -230,9 +230,10 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 			} else {
 				retries[exit.id] = retry
 			}
-			if exit.err != nil && ctx.Err() == nil && missingRollout(exit.err) {
+			if exit.err != nil && ctx.Err() == nil && (worker.MissingNativeSession(exit.err) || missingRollout(exit.err)) {
 				// Keep the server transcript on this agent when its provider
-				// can no longer resume the previous native thread.
+				// can no longer resume the previous native thread. The gateway
+				// rejects a run without a native session, which then waits to retry.
 				failoverCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				run, err := store.WorkerRun(failoverCtx, exit.run)
 				if err == nil {

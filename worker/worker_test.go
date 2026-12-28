@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -486,6 +487,26 @@ func testMissingThreadRecovery(t *testing.T, provider string) {
 		}
 	case <-ctx.Done():
 		t.Fatal("worker shutdown timeout")
+	}
+}
+
+func TestMissingNativeSession(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "claude session", err: fmt.Errorf("initialize Claude stream protocol: %w: id", claude.ErrMissingSession), want: true},
+		{name: "codex thread", err: errors.Join(codex.ErrMissingThread, errors.New("no rollout found")), want: true},
+		{name: "other failure", err: errors.New("provider exited"), want: false},
+		{name: "no failure", err: nil, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := MissingNativeSession(tt.err); got != tt.want {
+				t.Errorf("MissingNativeSession(%v)\n Recv: %#v\n Want %#v", tt.err, got, tt.want)
+			}
+		})
 	}
 }
 

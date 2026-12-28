@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/eventbus"
 	projectid "github.com/nitecon/amux/identity/project"
+	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
 
@@ -162,7 +164,20 @@ func (s *Store) RestartFleetProviderThread(ctx context.Context, project, id, pri
 		if info.Owner.SessionID != expect.SessionID || info.Owner.InstanceID != expect.InstanceID || info.NativeSessionID == "" || info.NativeSessionID != expect.NativeSessionID {
 			return ErrConversationConflict
 		}
-		return rotateFleetProvider(ctx, tx, info, "")
+		if err := rotateFleetProvider(ctx, tx, info, ""); err != nil {
+			return err
+		}
+		// Tell the reader once; the new session is restored from this transcript.
+		provider := "provider"
+		if info.Provider != "" {
+			provider = strings.ToUpper(info.Provider[:1]) + info.Provider[1:]
+		}
+		raw, err := encodeConversationEvent(conversation.Event{Kind: "local_error", SessionID: expect.NativeSessionID, Text: "The previous " + provider + " session could not be resumed, so this chat continues in a new session restored from the saved transcript."})
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO amux_thread_events(conversation_id,sequence,event_id,event_json,created_at,instance_id) VALUES(?,?,?,?,?,?)`, id, info.Watermark+1, uuid.NewString(), string(raw), time.Now().UnixMilli(), info.Owner.InstanceID)
+		return err
 	})
 }
 
