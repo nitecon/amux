@@ -43,7 +43,7 @@ func (b *Browser) refreshMainView() {
 	switch b.mainView {
 	case "Board":
 		b.taskBoard.refresh()
-	case "Conversations":
+	case "Chat":
 		b.loadProjectConversations()
 	case "Events":
 		b.loadEventView()
@@ -108,8 +108,17 @@ func (b *Browser) applyHeaderPresence(summary storage.PresenceSummary, err error
 func (b *Browser) loadProjectConversations() {
 	b.projectConversationGeneration++
 	generation, project := b.projectConversationGeneration, b.selectedProject
-	if b.conversationAgents != nil {
-		b.conversationAgents.RemoveAll()
+	if b.conversationAgentProject != project {
+		b.conversationAgentProject = project
+		b.conversationAgentTabs = nil
+		if b.conversationAgents != nil {
+			b.conversationAgents.RemoveAll()
+		}
+		b.externalConversationAgents = nil
+		if b.externalAgentSelect != nil {
+			b.externalAgentSelect.Options = nil
+			b.externalAgentSelect.Disable()
+		}
 	}
 	b.loadConversationAgents(project, generation)
 	b.projectConversationItems = nil
@@ -176,13 +185,27 @@ func (b *Browser) openStandaloneConversation(chat storage.Conversation) {
 	if child := b.chatForConversation(chat); child != nil {
 		b.selection.ProjectConversation = chat.ID
 		b.persist()
+		if b.conversationAgents != nil {
+			b.refreshConversationAgentTabs()
+		}
 		content := child.Content()
 		if chat.FleetHostname != nil {
 			identity := conversationOwnerName(chat) + " · " + providerConversationLabel(chat.Provider)
+			for _, tab := range b.conversationAgentTabs {
+				if *tab.agent.AgentID == chat.ID {
+					identity = tab.name + " · " + providerConversationLabel(chat.Provider)
+					if tab.external {
+						identity += " · External"
+					} else {
+						identity += " · This machine"
+					}
+					break
+				}
+			}
 			if *chat.FleetHostname != "" {
 				identity += " · " + *chat.FleetHostname
 			}
-			content = container.NewBorder(widget.NewLabel(identity), nil, nil, nil, content)
+			child.heading.SetText(identity)
 		} else if chat.TaskID != "" {
 			content = container.NewBorder(b.taskThreadHeader(chat), nil, nil, nil, content)
 		}

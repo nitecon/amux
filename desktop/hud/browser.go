@@ -96,6 +96,11 @@ type Browser struct {
 	approvalNotices                                          map[approvalKey]approvalNotice
 	approvalRows                                             *fyne.Container
 	conversationAgents                                       *fyne.Container
+	conversationAgentTabs                                    []conversationAgentTab
+	conversationAgentProject                                 string
+	conversationAgentHost                                    string
+	externalAgentSelect                                      *widget.Select
+	externalConversationAgents                               map[string]conversationAgentTab
 	newChatButton                                            *widget.Button
 	conversationHistory                                      []storage.Conversation
 	projectConversationItems                                 []storage.Conversation
@@ -899,9 +904,9 @@ func (b *Browser) buildUI() {
 		"Tasks": container.NewBorder(
 			browserPanel(container.NewThemeOverride(container.NewHBox(newTaskButton, b.taskComposer.releasePrepare), controls)), nil, nil, nil, b.taskPaneHost,
 		),
-		"Conversations": conversationView,
-		"Files":         container.NewHScroll(b.workspaceFiles.Content()),
-		"Git":           container.NewBorder(nil, nil, nil, nil, container.NewVBox(browserSectionHeading("GIT"), b.worktreeStatus.accordion)),
+		"Chat":  conversationView,
+		"Files": container.NewHScroll(b.workspaceFiles.Content()),
+		"Git":   container.NewBorder(nil, nil, nil, nil, container.NewVBox(browserSectionHeading("GIT"), b.worktreeStatus.accordion)),
 	}
 	b.taskBoard = newTaskBoard(b)
 	b.mainViews["Board"] = b.taskBoard.content
@@ -912,10 +917,10 @@ func (b *Browser) buildUI() {
 	b.checkoutPage = container.NewStack()
 	b.mainViews["Checkout"] = b.checkoutPage
 	b.mainViews["Events"] = container.NewStack()
-	b.mainContent = container.NewStack(b.mainViews["Tasks"])
+	b.mainContent = container.NewStack(b.mainViews["Chat"])
 	b.mainViewButtons = make(map[string]*widget.Button)
 	mainNav, actions := container.NewHBox(), container.NewHBox()
-	for _, name := range []string{"Tasks", "Board", "Conversations", "Files", "Git", "Questions", "Events", "Alerts", "Settings"} {
+	for _, name := range []string{"Chat", "Tasks", "Board", "Files", "Git", "Questions", "Events", "Alerts", "Settings"} {
 		viewName := name
 		button := widget.NewButton(viewName, func() { b.setMainView(viewName) })
 		b.mainViewButtons[viewName] = button
@@ -946,11 +951,7 @@ func (b *Browser) buildUI() {
 	b.providerSettings.setRoot(b.root)
 	b.workSubmissionSettings.setRoot(b.root)
 	b.refreshWorkspaceSelector()
-	initialView := b.selection.MainView
-	if initialView == "" {
-		initialView = "Tasks"
-	}
-	b.setMainView(initialView)
+	b.setMainView("Chat")
 }
 
 func (b *Browser) Start(parent context.Context) {
@@ -1235,7 +1236,7 @@ func (b *Browser) refreshOnUI() {
 	b.mu.Unlock()
 	if hasProject {
 		b.refreshTasks()
-		if b.mainView == "Conversations" {
+		if b.mainView == "Chat" {
 			b.loadConversationAgents(b.selectedProject, b.projectConversationGeneration)
 		}
 	}
@@ -1333,7 +1334,7 @@ func (b *Browser) selectProject(project string) {
 	b.localRailSelection = ""
 	if b.selection.Project != project {
 		b.selection.ProjectConversation = ""
-	} else if b.selection.MainView == "Conversations" && b.selection.ProjectConversation == "" {
+	} else if b.selection.MainView == "Chat" && b.selection.ProjectConversation == "" {
 		b.selection.ProjectConversation = b.selection.Conversation
 	}
 	preserveSaved := b.selectedProject == "" && project != "" && b.selection.Project == project
@@ -1395,7 +1396,7 @@ func (b *Browser) selectProject(project string) {
 	} else {
 		b.headerProject.SetText("Gateway project: " + project)
 	}
-	b.standaloneChatHost.Objects = []fyne.CanvasObject{widget.NewLabel("Select a conversation or start a new one.")}
+	b.standaloneChatHost.Objects = []fyne.CanvasObject{widget.NewLabel("Choose an agent above to start chatting, or open a conversation from History.")}
 	b.standaloneChatHost.Refresh()
 	b.newConversationStatus.SetText("")
 	b.conversationSelection++

@@ -121,14 +121,17 @@ func New(config Config) (*UI, error) {
 		u.updateButtons()
 	}
 	u.sendButton = widget.NewButton("Send", u.Submit)
-	u.cancelButton = widget.NewButton("Cancel current prompt", u.CancelPrompt)
+	u.cancelButton = widget.NewButton("Stop", u.CancelPrompt)
 	u.sendButton.Importance = widget.HighImportance
-	u.transcript.Add(widget.NewLabel("Conversation events will appear here."))
+	u.transcript.Add(widget.NewLabel("Send a message to start the conversation."))
 	u.scroll = container.NewVScroll(u.transcript)
 	composerRow := container.NewBorder(nil, nil, nil, container.NewHBox(u.cancelButton, u.sendButton), u.composer)
 	footer := container.NewVBox(u.status)
 	if !config.ReadOnly {
 		footer.Add(composerRow)
+		hint := widget.NewLabel("Enter to send · Shift+Enter for a new line")
+		hint.Importance = widget.LowImportance
+		footer.Add(hint)
 	}
 	u.root = container.NewBorder(container.NewVBox(u.heading, u.connection, widget.NewSeparator()), footer, nil, nil, browserPanel(u.scroll))
 	u.refresh()
@@ -766,8 +769,10 @@ func (u *UI) updateButtons() {
 	}
 	if started && active {
 		u.cancelButton.Enable()
+		u.cancelButton.Show()
 	} else {
 		u.cancelButton.Disable()
+		u.cancelButton.Hide()
 	}
 }
 

@@ -17,7 +17,7 @@ func (b *Browser) openTaskThread(chat storage.Conversation) {
 		return
 	}
 	b.conversationSelection++
-	b.setMainView("Conversations")
+	b.setMainView("Chat")
 	b.openStandaloneConversation(chat)
 }
 

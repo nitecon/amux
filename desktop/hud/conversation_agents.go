@@ -2,6 +2,7 @@ package hud
 
 import (
 	"context"
+	"image/color"
 	"os"
 	"runtime"
 	"sort"
@@ -9,9 +10,55 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/nitecon/amux/storage"
 )
+
+type conversationAgentTab struct {
+	agent    storage.AgentPresence
+	name     string
+	external bool
+}
+
+// External chats keep a warm color even while another chat is selected.
+type externalChatTheme struct{ fyne.Theme }
+
+func (t externalChatTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
+	switch name {
+	case theme.ColorNameForeground, theme.ColorNamePrimary:
+		return color.NRGBA{R: 251, G: 146, B: 60, A: 255}
+	case theme.ColorNameForegroundOnPrimary:
+		return color.NRGBA{R: 30, G: 15, B: 5, A: 255}
+	default:
+		return t.Theme.Color(name, variant)
+	}
+}
+
+func (b *Browser) refreshConversationAgentTabs() {
+	b.conversationAgents.RemoveAll()
+	for _, tab := range b.conversationAgentTabs {
+		label := tab.name
+		if tab.external {
+			label += " · External"
+			if tab.agent.Hostname != nil {
+				label += " · " + *tab.agent.Hostname
+			}
+		}
+		button := widget.NewButton(label, func() { b.openFleetAgentConversation(tab.agent) })
+		if *tab.agent.AgentID == b.selection.ProjectConversation {
+			button.Importance = widget.HighImportance
+		}
+		var content fyne.CanvasObject = button
+		if tab.external {
+			content = container.NewThemeOverride(button, externalChatTheme{Theme: fyne.CurrentApp().Settings().Theme()})
+		}
+		b.conversationAgents.Add(content)
+	}
+	if len(b.conversationAgentTabs) == 0 {
+		b.conversationAgents.Add(widget.NewLabel("No local agents online. Choose Other agents to chat on another machine."))
+	}
+}
 
 func isLocalConversationAgent(agent storage.AgentPresence, host string) bool {
 	platform := runtime.GOOS
@@ -55,10 +102,12 @@ func (b *Browser) loadConversationAgents(project string, generation uint64) {
 		agents, err := b.client.Presence(ctx, project)
 		sortConversationAgents(agents, host)
 		names := map[string]string{}
-		if registrations, err := b.client.Targets(ctx, project); err == nil {
-			for _, registration := range registrations {
-				if registration.Agent != nil {
-					names[registration.Agent.ID] = registration.Agent.DisplayName
+		if err == nil && len(agents) > 0 {
+			if registrations, err := b.client.Targets(ctx, project); err == nil {
+				for _, registration := range registrations {
+					if registration.Agent != nil {
+						names[registration.Agent.ID] = registration.Agent.DisplayName
+					}
 				}
 			}
 		}
@@ -66,41 +115,75 @@ func (b *Browser) loadConversationAgents(project string, generation uint64) {
 			if b.closing || b.selectedProject != project || b.projectConversationGeneration != generation {
 				return
 			}
-			b.conversationAgents.RemoveAll()
 			if err != nil {
-				b.conversationAgents.Add(widget.NewLabel("Agent list unavailable"))
+				b.newConversationStatus.SetText("Agent list unavailable. Refresh to try again.")
 				return
 			}
-			heading := ""
+			b.conversationAgentHost = host
+			previous := b.conversationAgentTabs
+			b.conversationAgentTabs = nil
+			b.externalConversationAgents = make(map[string]conversationAgentTab)
+			options := []string{}
 			for _, agent := range agents {
 				if agent.State == "gone" || agent.AgentID == nil {
 					continue
 				}
-				group := agent.Origin.OS
 				local := isLocalConversationAgent(agent, host)
-				if local {
-					group = "This machine"
-				}
-				if group != heading {
-					b.conversationAgents.Add(browserSectionHeading(group))
-					heading = group
-				}
 				name := names[*agent.AgentID]
 				if name == "" {
-					name = "Agent"
+					name = providerConversationLabel(agent.Origin.Provider) + " · " + shortID(*agent.AgentID)
 				}
-				button := widget.NewButton(name+" · "+providerConversationLabel(agent.Origin.Provider), func() { b.openFleetAgentConversation(agent) })
-				button.Alignment = widget.ButtonAlignLeading
-				if agent.Hostname == nil {
-					b.conversationAgents.Add(button)
+				tab := conversationAgentTab{agent: agent, name: name, external: !local}
+				if local {
+					b.conversationAgentTabs = append(b.conversationAgentTabs, tab)
 				} else {
-					host := widget.NewLabel(*agent.Hostname)
-					host.Truncation = fyne.TextTruncateEllipsis
-					b.conversationAgents.Add(container.NewVBox(button, host))
+					location := "unknown machine"
+					if agent.Hostname != nil {
+						location = *agent.Hostname
+					}
+					option := name + " · External · " + location + " · " + agent.Origin.OS + " · " + shortID(*agent.AgentID)
+					options = append(options, option)
+					b.externalConversationAgents[option] = tab
+					if *agent.AgentID == b.selection.ProjectConversation {
+						b.conversationAgentTabs = append(b.conversationAgentTabs, tab)
+						continue
+					}
+					for _, opened := range previous {
+						if *opened.agent.AgentID == *agent.AgentID {
+							b.conversationAgentTabs = append(b.conversationAgentTabs, tab)
+							break
+						}
+					}
 				}
 			}
-			if len(b.conversationAgents.Objects) == 0 {
-				b.conversationAgents.Add(widget.NewLabel("No online agents"))
+			// Keep an opened offline chat accessible; the gateway preserves its history.
+			for _, opened := range previous {
+				found := false
+				for _, current := range b.conversationAgentTabs {
+					if *current.agent.AgentID == *opened.agent.AgentID {
+						found = true
+						break
+					}
+				}
+				if !found && b.chats[chatKey(project, *opened.agent.AgentID)] != nil {
+					b.conversationAgentTabs = append(b.conversationAgentTabs, opened)
+				}
+			}
+			b.externalAgentSelect.Options = options
+			if len(options) == 0 {
+				b.externalAgentSelect.Disable()
+			} else {
+				b.externalAgentSelect.Enable()
+			}
+			b.externalAgentSelect.Refresh()
+			b.refreshConversationAgentTabs()
+			if b.selection.ProjectConversation == "" {
+				for _, tab := range b.conversationAgentTabs {
+					if !tab.external {
+						b.openFleetAgentConversation(tab.agent)
+						break
+					}
+				}
 			}
 		})
 	})
@@ -113,18 +196,35 @@ func (b *Browser) openFleetAgentConversation(agent storage.AgentPresence) {
 	}
 	b.conversationSelection++
 	selection := b.conversationSelection
-	b.newConversationStatus.SetText("Opening remote conversation…")
+	b.newConversationStatus.SetText("Opening chat…")
 	b.launch(func(ctx context.Context) {
 		chat, err := b.client.OpenFleetConversation(ctx, project, *agent.AgentID)
 		b.dispatch(func() {
-			if b.closing || b.selectedProject != project || b.mainView != "Conversations" || b.conversationSelection != selection {
+			if b.closing || b.selectedProject != project || b.mainView != "Chat" || b.conversationSelection != selection {
 				return
 			}
 			if err != nil {
-				b.newConversationStatus.SetText("Open remote conversation: " + err.Error())
+				b.newConversationStatus.SetText("Could not open chat: " + err.Error())
 				return
 			}
 			chat.Conversation.FleetHostname = &chat.Hostname
+			found := false
+			for _, tab := range b.conversationAgentTabs {
+				if *tab.agent.AgentID == *agent.AgentID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				name := conversationOwnerName(chat.Conversation)
+				for _, candidate := range b.externalConversationAgents {
+					if *candidate.agent.AgentID == *agent.AgentID {
+						name = candidate.name
+						break
+					}
+				}
+				b.conversationAgentTabs = append(b.conversationAgentTabs, conversationAgentTab{agent: agent, name: name, external: !isLocalConversationAgent(agent, b.conversationAgentHost)})
+			}
 			b.newConversationStatus.SetText("")
 			b.openStandaloneConversation(chat.Conversation)
 		})

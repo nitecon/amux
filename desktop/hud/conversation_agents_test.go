@@ -6,11 +6,13 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
 	fynetest "fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/storage"
@@ -59,6 +61,7 @@ func TestConversationAgentPickerOpensRemoteChatThroughGateway(t *testing.T) {
 	local := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: localOS}
 	remoteID, localID := uuid.NewString(), uuid.NewString()
 	chat := storage.Conversation{ID: remoteID, ProjectIdent: "demo", Provider: remote.Provider, Owner: remote, Generation: 1}
+	localChat := storage.Conversation{ID: localID, ProjectIdent: "demo", Provider: local.Provider, Owner: local, Generation: 1}
 	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler {
 		next = withoutComposerNavigationStream(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -74,6 +77,8 @@ func TestConversationAgentPickerOpensRemoteChatThroughGateway(t *testing.T) {
 					return
 				}
 				_ = json.NewEncoder(w).Encode(storage.FleetConversation{Conversation: chat, Hostname: remoteHost})
+			case "/v1/projects/demo/fleet-agents/" + localID + "/conversation":
+				_ = json.NewEncoder(w).Encode(storage.FleetConversation{Conversation: localChat, Hostname: host})
 			default:
 				next.ServeHTTP(w, r)
 			}
@@ -81,16 +86,50 @@ func TestConversationAgentPickerOpensRemoteChatThroughGateway(t *testing.T) {
 	})
 	b := fixture.browser
 	b.clientConfigPath = t.TempDir() // A managed desktop normally routes local chats through this config.
-	b.setMainView("Conversations")
-	waitBrowser(t, fixture.callbacks, func() bool { return len(b.conversationAgents.Objects) == 4 })
-	rows := b.conversationAgents.Objects
-	if rows[0].(*canvas.Text).Text != "This machine" || rows[2].(*canvas.Text).Text != "linux" {
-		t.Fatal("expected the local heading above the Linux heading")
+	if b.mainView != "Chat" {
+		t.Fatalf("default view = %q, want Chat", b.mainView)
 	}
-	fynetest.Tap(rows[3].(*fyne.Container).Objects[0].(*widget.Button))
+	waitBrowser(t, fixture.callbacks, func() bool {
+		return b.selection.ProjectConversation == localChat.ID && len(b.externalAgentSelect.Options) == 1
+	})
+	if len(b.conversationAgentTabs) != 1 || b.conversationAgentTabs[0].external {
+		t.Fatal("expected one automatic local agent tab")
+	}
+	localUI := b.chats[chatKey("demo", localChat.ID)]
+	localUI.composer.SetText("Keep this draft")
+	option := b.externalAgentSelect.Options[0]
+	if !strings.Contains(option, remoteHost) || !strings.Contains(option, "External") {
+		t.Fatalf("remote option does not identify the machine: %q", option)
+	}
+	b.externalAgentSelect.SetSelected(option)
 	waitBrowser(t, fixture.callbacks, func() bool { return b.selection.ProjectConversation == chat.ID })
 	opened := b.chats[chatKey(chat.ProjectIdent, chat.ID)]
 	if opened == nil || opened.client != b.client {
 		t.Fatal("remote chat did not use the gateway transport")
+	}
+	if len(b.conversationAgentTabs) != 2 || !b.conversationAgentTabs[1].external || !b.newChatButton.Visible() {
+		t.Fatal("remote dropdown did not open a persistent external agent tab")
+	}
+	warmTab := b.conversationAgents.Objects[1].(*container.ThemeOverride).Content.(*widget.Button)
+	if !strings.Contains(warmTab.Text, "External") || !strings.Contains(warmTab.Text, remoteHost) {
+		t.Fatalf("external tab lacks text cues: %q", warmTab.Text)
+	}
+	if theme.ColorForWidget(theme.ColorNamePrimary, warmTab) == theme.ColorForWidget(theme.ColorNamePrimary, b.conversationAgents.Objects[0].(*widget.Button)) {
+		t.Fatal("external tab does not use a distinct color")
+	}
+	opened.composer.SetText("Remote draft")
+	window := fynetest.NewWindow(b.Content())
+	defer window.Close()
+	window.Resize(fyne.NewSize(1280, 820))
+	captureHUDState(t, "chat-external", window.Canvas())
+	b.loadProjectConversations()
+	waitBrowser(t, fixture.callbacks, func() bool { return !b.projectConversationsLoading && len(b.conversationAgentTabs) == 2 })
+	if b.selection.ProjectConversation != chat.ID || opened.composer.Text != "Remote draft" {
+		t.Fatal("presence refresh changed the selected chat or draft")
+	}
+	fynetest.Tap(b.conversationAgents.Objects[0].(*widget.Button))
+	waitBrowser(t, fixture.callbacks, func() bool { return b.selection.ProjectConversation == localChat.ID })
+	if b.chats[chatKey("demo", localChat.ID)] != localUI || localUI.composer.Text != "Keep this draft" {
+		t.Fatal("switching subtabs replaced the cached local chat or its draft")
 	}
 }

@@ -123,7 +123,7 @@ func (b *Browser) openApprovalConversation(notice approvalNotice) {
 			b.openTaskThread(chat)
 			return
 		}
-		b.setMainView("Conversations")
+		b.setMainView("Chat")
 		b.openStandaloneConversation(chat)
 	}
 	b.launch(func(ctx context.Context) {

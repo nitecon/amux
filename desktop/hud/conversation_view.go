@@ -14,9 +14,18 @@ func (b *Browser) buildConversationView(controls fyne.Theme) fyne.CanvasObject {
 	history := browserPanel(container.NewBorder(browserSectionHeading("History"), nil, nil, nil, b.projectConversationList))
 	historyPane := container.NewStack(container.NewGridWrap(fyne.NewSize(230, 0)), history)
 	historyPane.Hide()
-	b.conversationAgents = container.NewVBox()
-	agents := container.NewStack(container.NewGridWrap(fyne.NewSize(200, 0)),
-		browserPanel(container.NewBorder(browserSectionHeading("Agents"), nil, nil, nil, container.NewVScroll(b.conversationAgents))))
+	b.conversationAgents = container.NewHBox()
+	b.externalAgentSelect = widget.NewSelect(nil, func(option string) {
+		if option == "" {
+			return
+		}
+		if tab, ok := b.externalConversationAgents[option]; ok {
+			b.openFleetAgentConversation(tab.agent)
+		}
+		b.externalAgentSelect.ClearSelected()
+	})
+	b.externalAgentSelect.PlaceHolder = "Other agents…"
+	b.externalAgentSelect.Disable()
 	toggle := func(view fyne.CanvasObject) {
 		if view.Visible() {
 			view.Hide()
@@ -27,14 +36,20 @@ func (b *Browser) buildConversationView(controls fyne.Theme) fyne.CanvasObject {
 	b.newChatButton = widget.NewButtonWithIcon("New session", theme.ContentAddIcon(), b.confirmStandaloneReset)
 	b.newChatButton.Hide()
 	items := container.NewHBox(widget.NewButtonWithIcon("History", theme.HistoryIcon(), func() { toggle(historyPane) }),
-		widget.NewButton("Agents", func() { toggle(agents) }), layout.NewSpacer(), b.newChatButton)
-	toolbar := browserPanel(container.NewThemeOverride(items, controls))
-	return container.NewBorder(toolbar, b.newConversationStatus, historyPane, agents, b.standaloneChatHost)
+		b.externalAgentSelect, layout.NewSpacer(), b.newChatButton)
+	toolbar := browserPanel(container.NewVBox(container.NewThemeOverride(items, controls), container.NewHScroll(b.conversationAgents)))
+	return container.NewBorder(toolbar, b.newConversationStatus, historyPane, nil, b.standaloneChatHost)
 }
 
 func (b *Browser) refreshConversationLaunchControls() {
 	if b.newChatButton != nil {
 		b.newChatButton.Hide()
+		for _, tab := range b.conversationAgentTabs {
+			if *tab.agent.AgentID == b.selection.ProjectConversation {
+				b.newChatButton.Show()
+				return
+			}
+		}
 		for _, thread := range b.projectConversationItems {
 			if thread.ID == b.selection.ProjectConversation && thread.TaskID == "" && thread.FleetHostname != nil {
 				b.newChatButton.Show()

@@ -19,7 +19,7 @@ func TestNavigationPreferencesRoundTripAndPrivatePermissions(t *testing.T) {
 		Selections: map[string]NavigationSelection{
 			"https://gateway.test": {
 				Project: "demo", CheckoutPath: "/work/demo", CheckoutOrigin: stringPtrDesktop("https://github.com/example/demo.git"), Task: "task-1", Conversation: "conv-1",
-				ProjectFilter: "api", TaskFilter: "release", Status: "in_progress", MainView: "Conversations",
+				ProjectFilter: "api", TaskFilter: "release", Status: "in_progress", MainView: "Chat",
 			},
 		},
 	}

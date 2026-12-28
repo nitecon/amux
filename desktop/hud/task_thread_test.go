@@ -215,7 +215,7 @@ func TestDirectConversationsTabShowsTaskThreadNamesAndOrder(t *testing.T) {
 	b.conversationItems = nil
 	b.taskThreadItems = nil
 	b.selection.ProjectConversation = reopened.ID
-	b.setMainView("Conversations")
+	b.setMainView("Chat")
 	waitBrowser(t, fixture.callbacks, func() bool {
 		chat := b.chats[chatKey("demo", reopened.ID)]
 		return !b.projectConversationsLoading && chat != nil && chat.model.Sequence() >= reopened.Watermark

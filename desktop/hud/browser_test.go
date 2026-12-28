@@ -634,6 +634,7 @@ func withoutComposerNavigationStream(next http.Handler) http.Handler {
 func TestBrowserComposerLayout(t *testing.T) {
 	fixture := startEditorBrowser(t, func(h http.Handler) http.Handler { return h })
 	b, c := fixture.browser, fixture.browser.taskComposer
+	b.setMainView("Tasks")
 	c.createTitle.SetText("Review native conversation delivery")
 	c.createSpec.SetText("Inspect the task-linked conversation.\nConfirm retries preserve one prompt and the current draft.")
 	c.createGoal.SetText("desktop-parity")
@@ -857,6 +858,7 @@ func TestBrowserEditorPreservesDraftAndSavesOnlyChangedFields(t *testing.T) {
 
 func captureTaskEditor(t *testing.T, browser *Browser) {
 	t.Helper()
+	browser.setMainView("Tasks")
 	window := fynetest.NewWindow(browser.Content())
 	defer window.Close()
 	window.Resize(fyne.NewSize(1280, 820))
@@ -1202,7 +1204,7 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 			break
 		}
 	}
-	if b.mainView != "Conversations" || b.selection.ProjectConversation != c1.ID {
+	if b.mainView != "Chat" || b.selection.ProjectConversation != c1.ID {
 		t.Fatal("task conversation link did not open Task Thread")
 	}
 	wait("list task conversations and discover the default chat", func() bool {
@@ -1217,7 +1219,7 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 			break
 		}
 	}
-	if b.mainView != "Conversations" || b.standaloneChatHost.Objects[0] == firstChat.Content() {
+	if b.mainView != "Chat" || b.standaloneChatHost.Objects[0] == firstChat.Content() {
 		t.Fatal("linked chat must stay in Conversations with a task link")
 	}
 	for i, chat := range b.conversationHistory {
@@ -1226,7 +1228,7 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 			break
 		}
 	}
-	if b.mainView != "Conversations" || b.chats[chatKey("demo", standalone.ID)] == nil {
+	if b.mainView != "Chat" || b.chats[chatKey("demo", standalone.ID)] == nil {
 		t.Fatal("standalone chat did not open in the Conversations view")
 	}
 	if err := s.InsertProject(ctx, storage.Project{Ident: "other", ChannelName: "internal", Kind: "adhoc"}); err != nil {
@@ -1239,7 +1241,7 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 	})
 	b.setMainView("Tasks")
 	selectProject("other")
-	b.setMainView("Conversations")
+	b.setMainView("Chat")
 	wait("load conversation list for the new project", func() bool { return b.selectedProject == "other" && !b.projectConversationsLoading })
 	if len(b.projectConversationItems) != 0 {
 		t.Fatalf("conversation list leaked across projects: %+v", b.projectConversationItems)
@@ -2160,7 +2162,7 @@ func TestBrowserBoardMovesSubtaskAndOpensItsDetails(t *testing.T) {
 	})
 }
 
-func TestBrowserRestoresConversationViewAndSelection(t *testing.T) {
+func TestBrowserStartsInChatAndRestoresConversationSelection(t *testing.T) {
 	fixture := startEditorBrowser(t, withoutComposerNavigationStream)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -2169,7 +2171,7 @@ func TestBrowserRestoresConversationViewAndSelection(t *testing.T) {
 	prefs := NavigationPreferences{
 		Favorites: map[string]bool{},
 		Selections: map[string]NavigationSelection{fixture.browser.endpoint: {
-			Project: "demo", Conversation: chat.ID, Status: browserStatusActive, MainView: "Conversations",
+			Project: "demo", Conversation: chat.ID, Status: browserStatusActive, MainView: "Tasks",
 		}},
 	}
 	if err := SaveNavigationPreferences(prefsPath, prefs); err != nil {
@@ -2183,7 +2185,7 @@ func TestBrowserRestoresConversationViewAndSelection(t *testing.T) {
 	defer func() { b.Close(); b.Wait(); callbacks.pump() }()
 	b.Start(ctx)
 	waitBrowser(t, callbacks, func() bool {
-		return b.mainView == "Conversations" && b.selection.ProjectConversation == chat.ID &&
+		return b.mainView == "Chat" && b.selection.ProjectConversation == chat.ID &&
 			len(b.standaloneChatHost.Objects) == 1 && b.prefs.Selections[workspaceSelectionKey(b.prefKey, b.activeWorkspaceID)].ProjectConversation == chat.ID
 	})
 }
@@ -2323,6 +2325,7 @@ func TestBrowserReviewNoticeRecoversWithoutNavigationEventAndDoesNotRepeat(t *te
 func TestBrowserWorkflowLayout(t *testing.T) {
 	fixture := startEditorBrowser(t, withoutComposerNavigationStream)
 	b := fixture.browser
+	b.setMainView("Tasks")
 	reason := "Review the proposed file deletion before returning this task to the queue."
 	if _, err := fixture.store.UpdateTaskWorkflow(context.Background(), "demo", fixture.first.ID, storage.TaskWorkflowUpdate{Status: "user_review", ReviewAction: &reason, Policy: storage.TaskTransitionPolicy{HumanRequest: true}}, nil); err != nil {
 		t.Fatal(err)
