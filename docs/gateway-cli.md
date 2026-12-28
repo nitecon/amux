@@ -49,7 +49,7 @@ checks.
 In a bound native MCP conversation, task tools include `task_list`, `task_get`,
 `task_create`, `task_delegate`, `task_update_delegation`, `task_set_requester`,
 `task_claim`, `task_started`, `task_comment`, `task_ask`, `task_release`,
-`task_user_review`, `task_done`, `task_finish_review`, `task_confirm_mutation`,
+`task_user_review`, `task_done`, `complete_work`, `task_confirm_mutation`,
 and `task_set_changeset`. Tool arguments use `id` for an existing task. For
 example, `task_create` accepts `title`, optional `parent`, `root_reason`,
 `specification`, and `notify_results`. Normal work should provide a fitting
@@ -139,44 +139,21 @@ thread list before deciding whether to retry. `whoami` reports local bound
 identity and configured gateway information; it does not perform a gateway
 identity lookup.
 
-## Submitting work
+## Finishing work
 
-In a bound task conversation, use the native MCP `submit_work` tool with
-`task_id`, `message`, and `paths` (an array of changed paths). Optional
-`resume_commit` publishes a previously created task commit without creating
-another commit; supply the same task and exact path list. Submission checks the
-owned task and checkout, commits only the selected changes, publishes according
-to work-submission settings, and posts a result comment. It does not complete
-the task. There is no standalone public submit-work CLI in the current command
-registration.
+An agent commits and pushes its own changes: commit without attribution lines,
+bring the commit onto the project's latest default branch and push it. Where the
+project has CI the machine can see, wait for a green run on the pushed commit;
+otherwise run the project's tests.
 
-An uncertain result comment is not automatically retried. If publication fails
-after a local commit, follow the reported recovery instructions; use
-`resume_commit` only after verifying the exact commit and paths. Keep unrelated
-working-tree changes intact.
-
-Recovery requires a single-parent commit at the current `HEAD`, exactly one
-matching `AmuxID` task trailer, and a commit that changes exactly the supplied
-paths. The selected paths must be clean, and the index must have no unresolved
-conflicts. If recovery reports a retained stash, preserve its recorded ID.
-Resolve and restore the staged and unstaged work before dropping only that
-verified stash; do not clear the stash list or discard unrelated drafts.
-
-### Integrating an approved submission
-
-After approval, or after Done when automatic review is disabled, an assigned
-integrator uses `submit_work` with `task_id` and `integrate: true` from the
-bound task conversation. The worker verifies the published task commit and
-integrates it into the recorded target. If the target has moved or publication
-is uncertain, inspect the task and remote state before retrying. A successful
-integration still requires the independent evaluation and review workflow to
-finish before the source task is done.
-
-If the integration push succeeded but its gateway update was unconfirmed,
-verify the remote commit and task state, then retry `submit_work` with the same
-`task_id` and `integrate: true` to reconcile the recorded result.
+Then call the native MCP `complete_work` tool with `commit`, the full hash of
+the pushed commit. `id` is optional and defaults to the task the conversation
+works on. The caller must own the task. The tool records a
+`Work completed: <hash>` comment and moves the task from In Progress to Done;
+reviews and follow-up tasks check out that commit. A task that changed no files
+is finished with `task_done` and a null changeset.
 
 For the current command and tool inventory, see
 [`native-capabilities.md`](native-capabilities.md). For task checkout and
-submission lifecycle details, see [`worktrees.md`](worktrees.md) and
+lifecycle details, see [`worktrees.md`](worktrees.md) and
 [`goals/tasks.md`](goals/tasks.md).

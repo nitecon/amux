@@ -17,7 +17,6 @@ import (
 	"github.com/nitecon/amux/memory"
 	"github.com/nitecon/amux/providers/process"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/tasks/submission"
 	checkouttools "github.com/nitecon/amux/tools"
 	"github.com/nitecon/amux/worker"
 	"github.com/nitecon/amux/worker/identity/agent"
@@ -103,7 +102,7 @@ func startWithCheckout(ctx context.Context, transport sdk.Transport, binding Bin
 	// and the gateway validates ownership when those calls are made.
 	workerBinding := worker.HandoffBinding{Project: binding.Project, ConversationID: id.String(), Directory: workingDirectory,
 		Owner: origin, JournalPath: binding.JournalPath, RunID: binding.RunID}
-	catalog := mcpToolsWithCheckout(ctx, client, workerBinding, directory, settings.WorkPreferences, selectedGoal, binding.Standalone, checkout)
+	catalog := mcpToolsWithCheckout(ctx, client, workerBinding, directory, selectedGoal, binding.Standalone, checkout)
 	return serveCatalog(ctx, transport, catalog)
 }
 
@@ -141,11 +140,11 @@ type toolCatalog struct {
 	call         func(context.Context, string, json.RawMessage) (storage.ToolResult, error)
 }
 
-func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.HandoffBinding, directory, workPreferences string, selectedGoal *string, standalone bool) toolCatalog {
-	return mcpToolsWithCheckout(ctx, client, binding, directory, workPreferences, selectedGoal, standalone, checkouttools.CheckoutTools{})
+func mcpTools(ctx context.Context, client *gatewayclient.Client, binding worker.HandoffBinding, directory string, selectedGoal *string, standalone bool) toolCatalog {
+	return mcpToolsWithCheckout(ctx, client, binding, directory, selectedGoal, standalone, checkouttools.CheckoutTools{})
 }
 
-func mcpToolsWithCheckout(ctx context.Context, client *gatewayclient.Client, binding worker.HandoffBinding, directory, workPreferences string, selectedGoal *string, standalone bool, checkout checkouttools.CheckoutTools) toolCatalog {
+func mcpToolsWithCheckout(ctx context.Context, client *gatewayclient.Client, binding worker.HandoffBinding, directory string, selectedGoal *string, standalone bool, checkout checkouttools.CheckoutTools) toolCatalog {
 	project, conversationID, origin := binding.Project, binding.ConversationID, binding.Owner
 	nativeRequested := client != nil
 	var indexGateway checkouttools.IndexGateway
@@ -157,12 +156,11 @@ func mcpToolsWithCheckout(ctx context.Context, client *gatewayclient.Client, bin
 		resolveCheckout = checkout.Git.Resolve
 	}
 	checkoutDirectory := toolWorkingDirectory(binding.Directory)
-	configuredWorkPreferences := os.Getenv("AMUX_WORK_SUBMISSION_PREFERENCES")
 	taskTools := gateway.AgentTaskTools()
 	if standalone {
 		taskTools = gateway.StandaloneConversationTaskTools()
 	}
-	tools := make([]storage.TaskTool, 0, len(bundledToolCatalog)+len(filesystemTools)+len(gateway.AgentTaskTools())+len(taskRoutingMCPTools)+1)
+	tools := make([]storage.TaskTool, 0, len(bundledToolCatalog)+len(filesystemTools)+len(gateway.AgentTaskTools())+len(taskRoutingMCPTools))
 	if nativeRequested {
 		tools = append(tools, taskTools...)
 		tools = append(tools, projectMessageMCPTools...)
@@ -171,9 +169,6 @@ func mcpToolsWithCheckout(ctx context.Context, client *gatewayclient.Client, bin
 		tools = append(tools, specMCPTools...)
 		tools = append(tools, remotePatternTools...)
 		tools = append(tools, skillSyncTools...)
-		if !standalone {
-			tools = append(tools, submitWorkMCPTool())
-		}
 		for _, tool := range taskRoutingMCPTools {
 			if standalone && tool.Name == "task_reassign" {
 				continue
@@ -300,13 +295,6 @@ func mcpToolsWithCheckout(ctx context.Context, client *gatewayclient.Client, bin
 				}
 			}
 		}
-		if name == "submit_work" && nativeRequested && !standalone {
-			preferencesPath, err := submission.OptionalPreferencesPath(workPreferences, configuredWorkPreferences)
-			if err != nil {
-				return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
-			}
-			return callSubmitWorkMCP(callCtx, client, project, conversationID, directory, origin, selectedGoal, preferencesPath, args)
-		}
 		if nativeRequested {
 			if isSkillSyncTool(name) {
 				return callSkillSync(callCtx, client, checkoutDirectory, name, args), nil
@@ -332,16 +320,6 @@ func mcpToolsWithCheckout(ctx context.Context, client *gatewayclient.Client, bin
 			for _, tool := range taskTools {
 				if name != tool.Name {
 					continue
-				}
-				if name == "task_finish_review" {
-					var verdict struct {
-						ID string `json:"id"`
-					}
-					if json.Unmarshal(args, &verdict) == nil && verdict.ID != "" {
-						if err := submission.VerifyTaskReview(callCtx, client, project, verdict.ID, directory); err != nil {
-							return storage.ToolResult{Content: []storage.ToolText{{Type: "text", Text: err.Error()}}, IsError: true}, nil
-						}
-					}
 				}
 				if name == "task_delegate" {
 					if err := client.RequireTaskHierarchy(callCtx); err != nil {

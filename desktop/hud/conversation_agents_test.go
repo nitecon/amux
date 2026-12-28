@@ -119,6 +119,9 @@ func TestConversationAgentPickerOpensRemoteChatThroughGateway(t *testing.T) {
 	if theme.ColorForWidget(theme.ColorNamePrimary, warmTab) == theme.ColorForWidget(theme.ColorNamePrimary, b.conversationAgents.Objects[0].(*widget.Button)) {
 		t.Fatal("external tab does not use a distinct color")
 	}
+	if want := "Codex · " + shortID(remoteID) + " · External · " + remoteHost; opened.heading.Text != want {
+		t.Fatalf("external chat heading\n Recv: %#v\n Want %#v", opened.heading.Text, want)
+	}
 	opened.composer.SetText("Remote draft")
 	window := fynetest.NewWindow(b.Content())
 	defer window.Close()

@@ -182,117 +182,6 @@ func TestCleanupRejectsDeletedRemoteDespiteStaleTrackingRef(t *testing.T) {
 	}
 }
 
-func TestCompletedSourceRetiresBranchAfterVerifiedMerge(t *testing.T) {
-	ctx := context.Background()
-	project, root, path := managedFixture(t, taskOne)
-	remote := strings.TrimSpace(runGitTest(t, project, "remote", "get-url", "origin"))
-	branch := "amux/" + taskOne
-	if err := os.WriteFile(filepath.Join(path, "file"), []byte("submitted"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	runGitTest(t, path, "add", "file")
-	runGitTest(t, path, "commit", "-m", "task submission")
-	runGitTest(t, path, "push", "origin", branch)
-	submitted := strings.TrimSpace(runGitTest(t, path, "rev-parse", "HEAD"))
-	runGitTest(t, project, "checkout", "main")
-	if err := os.WriteFile(filepath.Join(project, "file"), []byte("integrated"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	runGitTest(t, project, "add", "file")
-	runGitTest(t, project, "commit", "-m", "squash integration")
-	runGitTest(t, project, "push", "origin", "main")
-	merged := strings.TrimSpace(runGitTest(t, project, "rev-parse", "HEAD"))
-	canonical := "github.com/example/demo"
-	sshURL := "ssh://git@github.com/example/demo.git"
-	runGitTest(t, project, "config", "url."+"file://"+remote+".insteadOf", sshURL)
-	runGitTest(t, project, "remote", "set-url", "origin", sshURL)
-	var taskLookups atomic.Int32
-	var childStatus atomic.Value
-	var retirementPending atomic.Bool
-	var failFinish atomic.Bool
-	childStatus.Store("todo")
-	failFinish.Store(true)
-	client := testGateway(t, func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/task-branch-retirements"):
-			if retirementPending.Load() {
-				_ = json.NewEncoder(w).Encode([]storage.TaskBranchRetirement{{Project: "demo", TaskID: taskOne, Branch: branch, ExpectedCommit: submitted, State: "pending"}})
-			} else {
-				_, _ = w.Write([]byte("[]"))
-			}
-		case strings.HasSuffix(r.URL.Path, "/branch-retirement"):
-			if r.Method == http.MethodPut {
-				var request struct {
-					Deleted *bool `json:"deleted"`
-				}
-				if err := json.NewDecoder(r.Body).Decode(&request); err == nil {
-					if request.Deleted == nil {
-						retirementPending.Store(true)
-						_ = json.NewEncoder(w).Encode(storage.TaskBranchRetirement{Project: "demo", TaskID: taskOne, Branch: branch, ExpectedCommit: submitted, State: "pending"})
-						return
-					}
-					if *request.Deleted && failFinish.CompareAndSwap(true, false) {
-						http.Error(w, "temporary finish failure", http.StatusInternalServerError)
-						return
-					}
-					retirementPending.Store(false)
-				}
-				w.WriteHeader(http.StatusNoContent)
-			}
-		case r.URL.Path == "/v1/projects/demo/tasks":
-			_ = json.NewEncoder(w).Encode([]storage.TaskSummary{{ID: taskOne, Title: "merged source", Status: "done"}})
-		case strings.Contains(r.URL.Path, "/tasks/"+taskTwo+"/subtasks"):
-			_, _ = w.Write([]byte("[]"))
-		case strings.HasSuffix(r.URL.Path, "/subtasks"):
-			_ = json.NewEncoder(w).Encode([]storage.Task{{ID: taskTwo, ProjectIdent: "demo", Title: "child", Status: childStatus.Load().(string)}})
-		case strings.Contains(r.URL.Path, "/tasks/"+taskTwo):
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": taskTwo, "project_ident": "demo", "title": "child", "status": childStatus.Load()})
-		case strings.HasSuffix(r.URL.Path, "/checkout-binding"):
-			_ = json.NewEncoder(w).Encode(storage.TaskCheckoutBinding{Repository: canonical, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main", Published: true})
-		default:
-			taskLookups.Add(1)
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": taskOne, "project_ident": "demo", "title": "merged source", "status": "done", "merged_commit": merged,
-				"submission": storage.TaskSubmission{Commit: submitted, Branch: branch, Target: "main", Remote: "origin"}})
-		}
-	})
-	checkouts := worktrees.New(project)
-	options := worktrees.CleanupOptions{Client: client, Root: root, Project: "demo", RetireBranches: true}
-	if err := checkouts.Cleanup(ctx, options); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("parent worktree removed while a child was open: %v", err)
-	}
-	if tip := strings.TrimSpace(runGitTest(t, project, "ls-remote", "--refs", "origin", "refs/heads/"+branch)); tip == "" {
-		t.Fatal("parent branch retired while a child was open")
-	}
-	childStatus.Store("done")
-	// Git deletion can succeed before the durable completion response is
-	// observed; the next host pass must find the pending row with only main
-	// left on origin and finalize idempotently.
-	if err := checkouts.Cleanup(ctx, options); err == nil {
-		t.Fatal("injected retirement finish failure was not observed")
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("completed worktree remains: %v", err)
-	}
-	if tip := strings.TrimSpace(runGitTest(t, project, "ls-remote", "--refs", "origin", "refs/heads/"+branch)); tip != "" {
-		t.Fatalf("completed task branch was not retired: %s", tip)
-	}
-	if !retirementPending.Load() {
-		t.Fatal("fixture did not retain pending retirement after uncertain finish")
-	}
-	if err := checkouts.Cleanup(ctx, options); err != nil {
-		t.Fatal(err)
-	}
-	if retirementPending.Load() {
-		t.Fatal("pending retirement was not recovered after the remote branch disappeared")
-	}
-	if taskLookups.Load() < 2 {
-		t.Fatalf("task completion was not rechecked under locks: lookups=%d", taskLookups.Load())
-	}
-}
-
 func managedFixture(t *testing.T, task string) (checkout, root, path string) {
 	t.Helper()
 	if os.Getenv("AMUX_INTEGRATION") != "1" {
@@ -349,86 +238,66 @@ func runGitTest(t *testing.T, dir string, args ...string) string {
 	return string(output)
 }
 
-func TestCleanupRemovesUnpublishedReviewAtRequiredCommit(t *testing.T) {
-	ctx := context.Background()
-	project, root, path := managedFixture(t, taskOne)
-	branch := "amux/" + taskOne
-	// Model a review checkout that was never published: no remote branch.
-	runGitTest(t, project, "push", "origin", ":"+branch)
-	required := strings.TrimSpace(runGitTest(t, project, "rev-parse", "main"))
-	remote := strings.TrimSpace(runGitTest(t, project, "remote", "get-url", "origin"))
-	canonical, sshURL := "github.com/example/demo", "ssh://git@github.com/example/demo.git"
-	runGitTest(t, project, "config", "url.file://"+remote+".insteadOf", sshURL)
-	runGitTest(t, project, "remote", "set-url", "origin", sshURL)
-	var requiredCommit atomic.Value
-	requiredCommit.Store("0000000000000000000000000000000000000000")
-	client := testGateway(t, func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/v1/projects/demo/tasks", strings.HasSuffix(r.URL.Path, "/subtasks"), strings.HasSuffix(r.URL.Path, "/task-branch-retirements"):
-			_, _ = w.Write([]byte("[]"))
-		case strings.HasSuffix(r.URL.Path, "/checkout-binding"):
-			_ = json.NewEncoder(w).Encode(storage.TaskCheckoutBinding{Repository: canonical, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main",
-				Published: true, BaseBranch: "main", RequiredCommit: requiredCommit.Load().(string), IntegrationTarget: "main"})
-		default:
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": taskOne, "project_ident": "demo", "title": "review", "status": "done"})
-		}
-	})
-	checkouts := worktrees.New(project)
-	options := worktrees.CleanupOptions{Client: client, Root: root, Project: "demo"}
-	if err := checkouts.Cleanup(ctx, options); err != nil {
-		t.Fatal(err)
+func TestCleanupRemovesWorktreeWithoutRemoteBranchOnlyWhenHeadIsOnRemoteTarget(t *testing.T) {
+	tests := []struct {
+		name string
+		// prepare shapes the checkout and worktree after the remote task
+		// branch was created by the fixture.
+		prepare     func(t *testing.T, project, path, branch string)
+		wantRemoved bool
+	}{
+		{name: "head at remote base tip", prepare: func(t *testing.T, project, path, branch string) {
+			runGitTest(t, project, "push", "origin", ":"+branch)
+		}, wantRemoved: true},
+		{name: "head fast-forwarded to later remote base tip", prepare: func(t *testing.T, project, path, branch string) {
+			runGitTest(t, project, "push", "origin", ":"+branch)
+			runGitTest(t, project, "commit", "--allow-empty", "-m", "later")
+			runGitTest(t, project, "push", "origin", "main")
+			runGitTest(t, path, "merge", "--ff-only", "main")
+		}, wantRemoved: true},
+		{name: "head behind remote base tip", prepare: func(t *testing.T, project, path, branch string) {
+			runGitTest(t, project, "push", "origin", ":"+branch)
+			runGitTest(t, project, "commit", "--allow-empty", "-m", "later")
+			runGitTest(t, project, "push", "origin", "main")
+		}, wantRemoved: true},
+		{name: "local commit never pushed", prepare: func(t *testing.T, project, path, branch string) {
+			runGitTest(t, project, "push", "origin", ":"+branch)
+			runGitTest(t, path, "commit", "--allow-empty", "-m", "local only")
+		}, wantRemoved: false},
+		{name: "pushed commit whose remote branch was deleted", prepare: func(t *testing.T, project, path, branch string) {
+			runGitTest(t, path, "commit", "--allow-empty", "-m", "task work")
+			runGitTest(t, path, "push", "origin", branch)
+			runGitTest(t, project, "push", "origin", ":"+branch)
+		}, wantRemoved: false},
 	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("worktree away from its required commit was removed: %v", err)
-	}
-	requiredCommit.Store(required)
-	if err := checkouts.Cleanup(ctx, options); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("unpublished review worktree remains: %v", err)
-	}
-}
-
-func TestCleanupRemovesUnpublishedIntegrationEvaluationAheadOfRequiredCommit(t *testing.T) {
-	ctx := context.Background()
-	project, root, path := managedFixture(t, taskOne)
-	branch := "amux/" + taskOne
-	runGitTest(t, project, "push", "origin", ":"+branch)
-	required := strings.TrimSpace(runGitTest(t, project, "rev-parse", "main"))
-	// The evaluation started at a base branch tip beyond the commit it evaluates.
-	runGitTest(t, project, "commit", "--allow-empty", "-m", "later")
-	runGitTest(t, project, "push", "origin", "main")
-	runGitTest(t, path, "merge", "--ff-only", "main")
-	remote := strings.TrimSpace(runGitTest(t, project, "remote", "get-url", "origin"))
-	canonical, sshURL := "github.com/example/demo", "ssh://git@github.com/example/demo.git"
-	runGitTest(t, project, "config", "url.file://"+remote+".insteadOf", sshURL)
-	runGitTest(t, project, "remote", "set-url", "origin", sshURL)
-	var evaluation atomic.Bool
-	client := testGateway(t, func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/v1/projects/demo/tasks", strings.HasSuffix(r.URL.Path, "/subtasks"), strings.HasSuffix(r.URL.Path, "/task-branch-retirements"):
-			_, _ = w.Write([]byte("[]"))
-		case strings.HasSuffix(r.URL.Path, "/checkout-binding"):
-			_ = json.NewEncoder(w).Encode(storage.TaskCheckoutBinding{Repository: canonical, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main",
-				Published: true, BaseBranch: "main", RequiredCommit: required, IntegrationTarget: "main"})
-		default:
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": taskOne, "project_ident": "demo", "title": "review", "status": "done", "integration_evaluation": evaluation.Load()})
-		}
-	})
-	checkouts := worktrees.New(project)
-	options := worktrees.CleanupOptions{Client: client, Root: root, Project: "demo"}
-	if err := checkouts.Cleanup(ctx, options); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("review worktree away from its required commit was removed: %v", err)
-	}
-	evaluation.Store(true)
-	if err := checkouts.Cleanup(ctx, options); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("unpublished integration evaluation worktree remains: %v", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			project, root, path := managedFixture(t, taskOne)
+			branch := "amux/" + taskOne
+			tt.prepare(t, project, path, branch)
+			remote := strings.TrimSpace(runGitTest(t, project, "remote", "get-url", "origin"))
+			canonical, sshURL := "github.com/example/demo", "ssh://git@github.com/example/demo.git"
+			runGitTest(t, project, "config", "url.file://"+remote+".insteadOf", sshURL)
+			runGitTest(t, project, "remote", "set-url", "origin", sshURL)
+			client := testGateway(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/v1/projects/demo/tasks", strings.HasSuffix(r.URL.Path, "/subtasks"):
+					_, _ = w.Write([]byte("[]"))
+				case strings.HasSuffix(r.URL.Path, "/checkout-binding"):
+					_ = json.NewEncoder(w).Encode(storage.TaskCheckoutBinding{Repository: canonical, Remote: "origin", Branch: branch, Prefix: "amux/", DefaultBranch: "main",
+						Published: true, BaseBranch: "main"})
+				default:
+					_ = json.NewEncoder(w).Encode(map[string]any{"id": taskOne, "project_ident": "demo", "title": "review", "status": "done"})
+				}
+			})
+			options := worktrees.CleanupOptions{Client: client, Root: root, Project: "demo"}
+			if err := worktrees.New(project).Cleanup(context.Background(), options); err != nil {
+				t.Fatal(err)
+			}
+			_, err := os.Stat(path)
+			if got := os.IsNotExist(err); got != tt.wantRemoved {
+				t.Errorf("Cleanup(%s) removed worktree\n Recv: %#v\n Want %#v (stat error: %v)", tt.name, got, tt.wantRemoved, err)
+			}
+		})
 	}
 }

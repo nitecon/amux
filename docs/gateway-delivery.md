@@ -275,7 +275,7 @@ Review assignment prefers an independent reviewer from the requested provider.
 An online independent reviewer from that provider keeps the review queued even
 when busy. A contributor may take a fallback review only as the sole online
 project session. Fallbacks require the receiving client to advertise
-`review_context_clear`. Integration evaluations always require independence.
+`review_context_clear`.
 These checks also apply to claims, reassignment, handoffs, and owner recovery.
 Reviews use the same FIFO assignment
 as other work, except that each ordinary assignment in a project is followed by

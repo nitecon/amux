@@ -21,7 +21,6 @@ import (
 	"github.com/nitecon/amux/providers"
 	"github.com/nitecon/amux/providers/codex"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/tasks/submission"
 	"github.com/nitecon/amux/tools"
 	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worktrees"
@@ -686,7 +685,7 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	}
 }
 
-func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
+func TestCompletedParentFollowupChecksOutAndCompletes(t *testing.T) {
 	ctx := t.Context()
 	realGit := os.Getenv("AMUX_INTEGRATION") == "1"
 	home := t.TempDir()
@@ -763,7 +762,7 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	if realGit {
 		landed = head(root, "HEAD")
 	}
-	if _, err := store.AddTaskComment(ctx, pool.Project, parent.ID, "fixture", "agent", "Work submitted: "+landed+"\n\nFiles:\n- parent.txt", nil, &slot.Owner); err != nil {
+	if _, err := store.AddTaskComment(ctx, pool.Project, parent.ID, "fixture", "agent", "Work completed: "+landed, nil, &slot.Owner); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.UpdateTaskWorkflow(ctx, pool.Project, parent.ID, storage.TaskWorkflowUpdate{Status: "done", Policy: storage.TaskTransitionPolicy{HumanRequest: true}}, nil); err != nil {
@@ -838,29 +837,19 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	if realGit {
 		cancel()
 		ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
-		defer cancel()
 		if err := os.WriteFile(filepath.Join(run.Directory, "followup.txt"), []byte("follow-up\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		input := submission.Input{Project: pool.Project, TaskID: child.ID, Root: run.Directory, Origin: &slot.Owner, Message: "Complete follow-up", Paths: []string{"followup.txt"}}
-		receipt, err := submission.SubmitTask(ctx, client, input, "")
-		if err != nil {
-			t.Fatal(err)
+		runGit(t, run.Directory, "add", "followup.txt")
+		runGit(t, run.Directory, "commit", "-m", "Complete follow-up")
+		runGit(t, run.Directory, "push", "origin", "HEAD:refs/heads/amux/"+child.ID, "HEAD:refs/heads/main")
+		completed := head(run.Directory, "HEAD")
+		finished, err := store.CompleteTaskWork(ctx, pool.Project, child.ID, completed, &slot.Owner)
+		if err != nil || finished.Status != "done" {
+			t.Fatalf("follow-up did not complete with its pushed commit: %+v %v", finished, err)
 		}
-		cancel()
-		ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
-		if _, err := client.TaskUpdate(ctx, pool.Project, child.ID, storage.TaskWorkflowUpdate{Status: "done"}, nil, nil); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := store.TransitionTask(ctx, pool.Project, child.ID, "in_progress", &slot.Owner); err != nil {
-			t.Fatal(err)
-		}
-		input.Paths, input.Message, input.Integrate = nil, "", true
-		if _, err := submission.SubmitTask(ctx, client, input, ""); err != nil {
-			t.Fatal(err)
-		}
-		if head(origin, "refs/heads/main") != receipt.Reference || head(root, "HEAD") != latest {
-			t.Fatal("integration did not advance the remote independently of the shared checkout")
+		if head(origin, "refs/heads/main") != completed || head(root, "HEAD") != latest {
+			t.Fatal("follow-up did not advance the remote independently of the shared checkout")
 		}
 	}
 	if data, err := os.ReadFile(dirty); err != nil || string(data) != "unpublished" {
@@ -870,7 +859,7 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 	ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
-	// A historical review of the same parent must see the submitted revision,
+	// A historical review of the same parent must see the completed revision,
 	// even after both the unrelated upstream change and the follow-up landed.
 	review, err := store.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "Review landed work", Reporter: "fixture", ParentID: &parent.ID, Labels: []string{"task-review"}}, nil)
 	if err != nil {
@@ -901,14 +890,7 @@ func TestCompletedParentFollowupChecksOutSubmitsAndMerges(t *testing.T) {
 		return
 	}
 	if got := head(reviewRun.Directory, "HEAD"); got != landed {
-		t.Fatalf("review started at %s, want exact parent submission %s", got, landed)
-	}
-	if err := submission.VerifyTaskReview(ctx, client, pool.Project, review.ID, reviewRun.Directory); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, reviewRun.Directory, "commit", "--allow-empty", "-m", "Wrong review revision")
-	if err := submission.VerifyTaskReview(ctx, client, pool.Project, review.ID, reviewRun.Directory); err == nil {
-		t.Fatal("accepted a different commit for the historical review")
+		t.Fatalf("review started at %s, want exact parent commit %s", got, landed)
 	}
 }
 

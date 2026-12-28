@@ -55,7 +55,7 @@ func CleanupHost(ctx context.Context, client CleanupClient, pools []storage.Work
 	for _, root := range roots {
 		for project, checkout := range settings.Projects {
 			options := CleanupOptions{Client: client, Root: root, Project: project,
-				Slots: slots, ManagedCount: managedCount, RetireBranches: run.ID == ""}
+				Slots: slots, ManagedCount: managedCount}
 			if project == run.Project {
 				options.Run = run
 			}

@@ -46,8 +46,7 @@ conversation on any machine, read what the agent is doing, and type to it.
   minutes, then connect over mutual TLS with certificates that renew
   themselves.
 - **Agents arrive equipped.** Each agent gets an MCP server with task tools,
-  code and knowledge-graph search, and durable memory. Task workers also get
-  work submission. Nothing extra to install.
+  code and knowledge-graph search, and durable memory. Nothing extra to install.
 
 ## Get started
 
@@ -151,7 +150,7 @@ To run the server itself without a desktop, see the
 | Update amux | **Settings → Updates**. See [updates](docs/updates.md). |
 | Enroll another machine | **Generate peering key** in Settings. |
 | Stop approving the same command | Choose **Always allow…** on a permission card. See [tool approval rules](docs/Operations.md#tool-approval-rules). |
-| Choose how agents publish work | Direct commit and push, or a pull request per task, under **Work submission settings**. |
+| Set the task branch prefix and tool approvals | Under **Work submission settings**. |
 | Turn automatic reviews on or off | **Server plugin settings** in the desktop app. |
 | Run a saved task on a cron schedule | `amux schedule add`. See [scheduled tasks](docs/Operations.md#scheduled-tasks). |
 | Create, list, answer, park, or close tasks from a shell | `amux tasks`. See [tasks from the command line](docs/gateway-cli.md#tasks-from-the-command-line). |

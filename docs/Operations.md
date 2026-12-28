@@ -69,7 +69,7 @@ documented in [gateway-cli.md](gateway-cli.md). Task tools include
 `task_list`, `task_get`, `task_create`, `task_delegate`,
 `task_update_delegation`, `task_set_requester`, `task_claim`, `task_started`,
 `task_comment`, `task_ask`, `task_release`, `task_user_review`, `task_done`,
-`task_finish_review`, `task_confirm_mutation`, and `task_set_changeset`.
+`complete_work`, `task_confirm_mutation`, and `task_set_changeset`.
 Routing tools include `task_agents` and managed-run `task_reassign`.
 
 Task creation accepts `title`, optional `parent`, `root_reason`,
@@ -183,34 +183,22 @@ send/reply/action response is uncertain; inspect the thread list before manually
 retrying. Other CLI subcommands include `reply`, `action`, `resolve`, and
 `whoami`; run `amux tools comms --help` for their exact arguments.
 
-Work submission runs on the bound agent's checkout. The MCP `submit_work` tool
-accepts `task_id`, `message`, and `paths` (an array of changed paths); optional
-`resume_commit` recovers publication of an existing task commit. The tool checks
-the task owner and project binding, commits only the listed changes, publishes
-according to work-submission settings, and posts an agent-authored comment. It
-does not complete the task. There is no public standalone submit-work CLI.
+An agent finishes file-changing work itself: it commits without attribution
+lines, brings the commit onto the project's latest default branch and pushes
+it. Where the project has CI the machine can see, it waits for a green run on
+the pushed commit; otherwise it runs the project's tests. It then calls the MCP
+`complete_work` tool with `commit` (the full hash) and optionally `id`. The
+tool checks that the caller owns the task, records a `Work completed: <hash>`
+comment and moves the task from In Progress to Done. Reviews and follow-up
+tasks check out that recorded commit. A task that changed no files is finished
+with `task_done` and a null changeset.
 
-The default mode is `commit_and_push`. A managed task checkout commits and
-publishes its task branch; PR policy is applied at integration. For a checkout
-without a managed task binding, PR mode uses a branch with the full task UUID
-and a temporary index so the caller's checkout stays unchanged. That unbound
-`commit-tree` path does not run commit hooks. Settings live in
+The task branch prefix and tool approvals live in
 `amux/work-preferences.json` under the OS configuration directory. Set
 `work_preferences` in `~/.amux/device.yaml` or use
-`AMUX_WORK_SUBMISSION_PREFERENCES` to choose another file. Updates preserve unrelated fields in a
-Rust-compatible preferences file. Native workers pass the pinned checkout and
-configured preference path to their MCP child. The managed settings contain no
-credentials; Git and `gh` use the host's configured noninteractive authentication.
-The Fyne browser's **Work submission settings** section edits this same file
-with explicit Save and Cancel.
-
-If publication fails after committing, follow the recovery instructions and
-verify the commit and exact paths before calling `submit_work` again with
-`resume_commit`. Work-submission preferences are edited in the desktop settings
-or configured with `work_preferences` in `~/.amux/device.yaml` or
-`AMUX_WORK_SUBMISSION_PREFERENCES`; there is no `amux work-submission` CLI.
-An unconfirmed result comment is not automatically retried. Git publication
-and the gateway comment are separate effects, not one transaction.
+`AMUX_WORK_SUBMISSION_PREFERENCES` to choose another file. The Fyne browser's
+**Work submission settings** section edits this same file with explicit Save
+and Cancel.
 
 Task cancellation reports preserve the prior claimant, start time and history.
 The report carries `executor_stop_confirmed:false`; recording cancellation does
@@ -228,15 +216,6 @@ are also available. Task snapshots publish transactionally, and durable review
 deliveries preserve obligations without blocking task completion. Streaming
 uses `github.com/coder/websocket` with durable cursors and connection fences.
 Plugins now have a shared channel bus with independent bounded subscriptions.
-
-Submission-review cards that became obsolete after their source was reopened or
-resubmitted can be closed without a verdict on updated servers. The source stays
-unchanged and no approval is recorded. Current submission reviews still require
-`task_finish_review`. Obsolete submission mappings remain in history but are
-excluded from later review selection and promotion. If an old review rejects
-both verdict and ordinary closure, upgrade the server containing the stale-review
-closure fix; do not reopen the source or manufacture an approval to retire its
-obsolete review.
 
 The server publishes 30-second ticks for reconciliation; plugins read
 committed state through owned subscriptions. Slow subscribers must resubscribe and
@@ -392,7 +371,7 @@ its one-second clock, so no host crontab or wrapper script is involved. Each
 started task is ordinary queued work: it is unowned and auto-routed, an
 enrolled worker pool for the project picks it up through normal assignment, and
 the worker runs it in its own task conversation with its own execution identity
-and session-scoped MCP tools (`task_get`, `task_comment`, `submit_work`,
+and session-scoped MCP tools (`task_get`, `task_comment`, `complete_work`,
 `task_done`, and the rest).
 
 Manage schedules from any machine with a configured client profile
@@ -493,24 +472,14 @@ CLI workers register an `amux` MCP stdio server with their native provider. The
 available native and helper-backed tools depend on configuration and bundled
 helper availability; see [native-capabilities.md](native-capabilities.md) for
 the current inventory and remaining gaps. `project_message_thread` reads a
-message thread, and `submit_work` runs Git on the worker checkout. Tool
+message thread. Tool
 mutations recheck the current conversation instance inside the SQLite
 transaction. Credentials remain in the inherited environment; helper launch
 arguments contain the credential variable name.
 
-Managed submissions record an exact published commit. Review approval, or a
-Done request when automatic review is disabled, queues integration for the
-last contributor when available. The integration assignment invokes MCP
-`submit_work` with `task_id` and `integrate: true`. A stale target requires a
-new fetch and verification. Pull request mode uses GitHub for managed
-integration, and a remotely rejected direct push can fall back to a pull
-request. Large repositories always publish directly to the default branch.
-
-The source stays in User Review after integration until an independent agent
-approves the published result. If the evaluator finds a failure, they submit
-and integrate the correction under the evaluation task before approving it.
-The source moves to Done after approval. See
-[Integrating an approved submission](gateway-cli.md#integrating-an-approved-submission).
+An agent commits and pushes its own work and then calls MCP `complete_work`
+with the commit hash. The task stays In Progress until that call and then moves
+to Done. See [Finishing work](gateway-cli.md#finishing-work).
 
 The transport supports the MCP lifecycle through revision `2025-11-25`; newer
 protocol revisions and broader native approval policy parity remain incomplete.
@@ -698,7 +667,18 @@ the same committed transcript.
 Launch `amux` to open the project browser. Gateway connectivity comes
 from `~/.amux/config.yaml`, and machine settings come from
 `~/.amux/device.yaml`. First launch opens gateway setup when no configuration
-has been saved. Choose projects and conversations in the browser.
+has been saved.
+
+**Chat** is the first navigation tab and the startup view. Select a project to
+see automatic tabs for its available local agents. Choose an agent tab to chat;
+when no conversation is selected, the first local agent tab opens automatically.
+Saved conversation selection is restored, but the desktop starts in Chat even
+when a different view was previously selected.
+
+Use **Other agents…** to choose an agent on another machine. Selecting one opens
+its chat and adds an orange tab labeled **External**, with the hostname when
+available. Use **History** to show or hide the project's conversation history
+and select a previous conversation.
 
 ### Tool approval rules
 
@@ -769,7 +749,7 @@ gates remain separate.
 | Task-board drag/reorder | **Implemented in the dev build.** Three board lanes use the transactional reorder endpoint; same-column acknowledgements update visible rank immediately. Review drops open the required review-action flow. `desktop/hud/browser_test.go` covers cross-lane, User Review and Done reorders; `desktop/hud/task_board_test.go` checks rank display. A native devtest app confirmed Done→Done rank movement and the guided review drop. | Re-run the native interaction check on the final rebuilt package. |
 | Re-cancelling a reopened task | **Implemented and verified.** A later cancellation replaces the prior report while keeping one database row. Evidence: `storage/task_cancellation_test.go::TestCancelAgainAfterCompleteAndReopenReplacesCancellation`; a live HTTP check returned the latest reason and one row. | This confirms report replacement; it does not establish that an external executor stopped. |
 | Go release, upgrade and startup UI | **Partial.** Go bundles are packaged and checksummed; `update/release.go` and `update/stage.go` validate candidate assets and stage verified bytes. App controls include launch-at-sign-in and a portable-bundle update flow that verifies an update, downloads it, and offers explicit install/restart. On Linux amd64, a locally built Go candidate was overlaid on the published Rust 0.0.82 baseline; all checksums matched and the packaged GUI booted its gateway under Xvfb. The production CLI applied and relaunched a staged v0.0.83→v0.0.84 synthetic-version update, with all four replacement hashes matching. A fresh macOS arm64 package install/overlay passed. Isolated macOS updater tests passed for fixture A→B apply/relaunch and no-args relaunch. Windows amd64 executables were cross-built, bundled tools fetched, and the archive overlaid on a verified Rust 0.0.82 baseline with hashes checked. | Stable Go release publication and native Windows verification remain deferred follow-ups. |
-| Conversational workspace/provider controls | **Implemented in the dev build.** Workspace-scoped navigation preferences restore the view and conversation selection. Claude exposes model and agent settings, while Codex exposes a model setting. Evidence: `desktop/hud/conversation_launch_test.go` and `desktop/hud/browser_test.go::TestBrowserRestoresConversationViewAndSelection`. A native macOS amux devtest restored the Conversations view, selected a task conversation, and saved the Claude model and persona. | Live provider launch was not exercised in that devtest. |
+| Conversational workspace/provider controls | **Implemented in the dev build.** Chat is the first navigation tab and the startup view; workspace-scoped navigation preferences restore conversation selection. Claude exposes model and agent settings, while Codex exposes a model setting. Current evidence: `desktop/hud/conversation_launch_test.go` and `desktop/hud/browser_test.go::TestBrowserStartsInChatAndRestoresConversationSelection`. Historical evidence from the 2026-11-22 native macOS amux devtest: it restored the then-current Conversations view, selected a task conversation, and saved the Claude model and persona. | Live provider launch was not exercised in that devtest. |
 
 **KISS/YAGNI/DRY check:** Gateway setup reuses the existing preference and
 pairing paths; board interactions reuse Fyne lists and the atomic reorder API;

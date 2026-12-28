@@ -71,7 +71,7 @@ func TestMCPStartupInstructionsRespectCodexAndDesktopPrecedence(t *testing.T) {
 	if got := mcpStartupInstructionsFor(context.Background(), "", "codex", directory, false, nil, nil, ""); got != "" {
 		t.Fatalf("standalone Codex got duplicate MCP instructions: %q", got)
 	}
-	if got := mcpStartupInstructionsFor(context.Background(), "claude", "codex", directory, false, nil, nil, ""); !strings.Contains(got, "submit_work") {
+	if got := mcpStartupInstructionsFor(context.Background(), "claude", "codex", directory, false, nil, nil, ""); !strings.Contains(got, "complete_work") {
 		t.Fatal("explicit native provider did not take precedence over inherited provider")
 	}
 	if err := os.Setenv(key, ""); err != nil {
@@ -99,7 +99,7 @@ func TestMCPStartupGuidanceMatchesHelperFreeCatalog(t *testing.T) {
 		{"local", nil, true}, {"gateway", &gatewayclient.Client{}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			catalog := mcpTools(context.Background(), tc.client, binding, project, "", nil, tc.client == nil)
+			catalog := mcpTools(context.Background(), tc.client, binding, project, nil, tc.client == nil)
 			if !strings.Contains(catalog.instructions, "code_symbols") || !strings.Contains(catalog.instructions, "doc_outline") {
 				t.Fatalf("missing native checkout hints: %q", catalog.instructions)
 			}
@@ -109,7 +109,7 @@ func TestMCPStartupGuidanceMatchesHelperFreeCatalog(t *testing.T) {
 			if got := strings.Contains(catalog.instructions, "memory_get"); !got {
 				t.Fatalf("native memory guidance=%v, client=%v: %q", got, tc.client != nil, catalog.instructions)
 			}
-			if tc.client == nil && (strings.Contains(catalog.instructions, "task_claim") || strings.Contains(catalog.instructions, "task_create") || strings.Contains(catalog.instructions, "submit_work")) {
+			if tc.client == nil && (strings.Contains(catalog.instructions, "task_claim") || strings.Contains(catalog.instructions, "task_create") || strings.Contains(catalog.instructions, "complete_work")) {
 				t.Fatalf("unbound instructions mention unavailable task mutations: %q", catalog.instructions)
 			}
 			if got := strings.Contains(catalog.instructions, "authorized project communication"); got != (tc.client != nil) {
