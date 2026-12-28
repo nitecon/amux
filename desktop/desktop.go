@@ -38,20 +38,22 @@ var appIcon = fyne.NewStaticResource("amux.png", appIconPNG)
 
 // Run opens the desktop. version is the running build shown in the header.
 func Run(ctx context.Context, version string, args []string) error {
+	// An update moves the running binary aside, after which the process no
+	// longer reports the installed path. Read it before anything can update.
+	executable, executableErr := os.Executable()
 	err := run(ctx, version, args)
 	if errors.Is(err, errRestartDesktop) {
-		return relaunchDesktop(args)
+		if executableErr != nil {
+			return fmt.Errorf("locate desktop for restart: %w", executableErr)
+		}
+		return relaunchDesktop(executable, args)
 	}
 	return err
 }
 
 // GLFW's desktop driver runs once per process. Relaunch after run has released
 // the desktop's application state.
-func relaunchDesktop(args []string) error {
-	executable, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("locate desktop for restart: %w", err)
-	}
+func relaunchDesktop(executable string, args []string) error {
 	if err := update.RelaunchDesktop(executable, args); err != nil {
 		return fmt.Errorf("restart desktop: %w", err)
 	}
