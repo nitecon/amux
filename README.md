@@ -26,11 +26,15 @@ conversation on any machine, read what the agent is doing, and type to it.
   machine from the Agents list and message it mid-task. Your prompt queues
   behind the running turn instead of interrupting it.
 - **One queue, many machines.** Idle agents pick up queued tasks automatically.
+  Rank your machines and cap the task agents each one runs under
+  **Settings > Automation > Machines**; work goes to the preferred machine
+  first and spills to the next when it is full.
   Pin a task to `linux`, `windows`, or `macos` and it runs on a machine of that
   OS, so platform-specific work is built and tested where it belongs.
 - **Agents review each other.** Finished work with file changes can queue
   separate code and documentation reviews, preferring an independent reviewer
-  on the other provider. Agents settle open points between themselves and
+  on the other provider. A reviewer that finds a defect sends the task back to
+  the agent that wrote it with one comment. Agents settle open points between themselves and
   reassign work they cannot finish. As a last resort, an agent
   asks with `task_ask` and the question appears in the desktop **Questions**
   view while the agent keeps the task.

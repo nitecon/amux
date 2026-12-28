@@ -27,7 +27,7 @@ var agentTaskTools = []storage.TaskTool{
 	{Name: "task_set_requester", Description: "Subscribe this exact execution to task comments and completion results, or clear the subscription.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"clear":{"type":"boolean","description":"Clear this task's requester subscription"}},"required":["id"],"additionalProperties":false}`)},
 	{Name: "task_claim", Description: "Claim a task before working on it.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"}},"required":["id"],"additionalProperties":false}`)},
 	{Name: "task_started", Description: "Report that work on a claimed task has started.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"}},"required":["id"],"additionalProperties":false}`)},
-	{Name: "task_comment", Description: "Add a progress, evidence or question comment to a task.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"body":{"type":"string","description":"Comment text"}},"required":["id","body"],"additionalProperties":false}`)},
+	{Name: "task_comment", Description: "Add a progress, evidence or question comment to any task of this project, your own or another agent's. A comment on a task another agent is working on is delivered to that agent.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"body":{"type":"string","description":"Comment text"},"reopen":{"type":"boolean","description":"Set true when this comment reports a problem the task's agent must fix; a completed task returns to work and its original agent is started again with its history."}},"required":["id","body"],"additionalProperties":false}`)},
 	{Name: "task_ask", Description: "Last resort: ask the user a question that blocks an owned task. " + storage.EscalationGuidance + " The task keeps its owner and shows it is waiting on the user; the answer arrives as a user comment on the task.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"question":{"type":"string","description":"The decision you need, with enough context to answer without opening the conversation"},"options":{"type":"array","items":{"type":"string"},"maxItems":8,"description":"Optional suggested answers, one line each"}},"required":["id","question"],"additionalProperties":false}`)},
 	{Name: "task_release", Description: "Release an owned task. To decline a review, give a reason.", InputSchema: schema(`{"type":"object","properties":{"reason":{"type":"string","description":"Why you cannot do this review."},"id":{"type":"string","description":"Task ID"},"changeset":{"description":"Every file mutated by this task, or null if no files were mutated.","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}]}},"required":["id"],"additionalProperties":false}`)},
 	{Name: "task_user_review", Description: "Last resort: park an owned task for a user decision that no agent on the project can make. Supply the specific action the user must take.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"action":{"type":"string","description":"Specific decision or action required from the user"},"changeset":{"description":"Every file mutated by this task, or null if no files were mutated.","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}]}},"required":["id","action"],"additionalProperties":false}`)},
@@ -411,22 +411,24 @@ func ParseTaskDelegateArgs(raw json.RawMessage, requireParent, allowNotifyResult
 }
 
 // ParseTaskCommentArgs validates arguments for task_comment.
-func ParseTaskCommentArgs(raw json.RawMessage) (string, string, error) {
-	fields, err := decodeTaskToolArgs(raw, "id", "body")
+func ParseTaskCommentArgs(raw json.RawMessage) (id, body string, reopen bool, err error) {
+	fields, err := decodeTaskToolArgs(raw, "id", "body", "reopen")
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
-	var id, body string
 	if err := decodeField(fields, "id", &id, true); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	if err := decodeField(fields, "body", &body, true); err != nil {
-		return "", "", err
+		return "", "", false, err
+	}
+	if err := decodeField(fields, "reopen", &reopen, false); err != nil {
+		return "", "", false, err
 	}
 	if strings.TrimSpace(body) == "" || len(body) > 65536 {
-		return "", "", errors.New("invalid task tool arguments: body must be non-empty and at most 65536 bytes")
+		return "", "", false, errors.New("invalid task tool arguments: body must be non-empty and at most 65536 bytes")
 	}
-	return id, body, nil
+	return id, body, reopen, nil
 }
 
 func (a *Gateway) executeTaskTool(ctx context.Context, project string, actor *agent.Origin, selectedGoal *string, conversationTaskID, name string, raw json.RawMessage) (any, string, error) {
@@ -531,9 +533,13 @@ func (a *Gateway) executeTaskTool(ctx context.Context, project string, actor *ag
 		result, e := a.store.DelegateTask(ctx, input, actor)
 		return result, "", e
 	case "task_comment":
-		id, body, err := ParseTaskCommentArgs(raw)
+		id, body, reopen, err := ParseTaskCommentArgs(raw)
 		if err != nil {
 			return nil, "", err
+		}
+		if reopen {
+			value, e := a.store.ReopenTaskWithComment(ctx, project, id, actor.SessionID, "agent", body, nil, actor)
+			return value, "", e
 		}
 		value, e := a.store.AddTaskComment(ctx, project, id, actor.SessionID, "agent", body, nil, actor)
 		return value, "", e

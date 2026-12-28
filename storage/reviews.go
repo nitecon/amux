@@ -91,7 +91,11 @@ func enqueueReviewStages(ctx context.Context, tx *sql.Tx, source *Task, cycle in
 			spec = documentationReviewSpecification
 		}
 		var existing string
-		err := tx.QueryRowContext(ctx, "SELECT review_task_id FROM task_reviews WHERE source_task_id=? AND source_done_at=? AND stage=?", source.ID, cycle, stage).Scan(&existing)
+		// A review of an earlier completion that is still open covers this
+		// completion too, for example after a reviewer reopened the source task.
+		err := tx.QueryRowContext(ctx, `SELECT r.review_task_id FROM task_reviews r LEFT JOIN tasks t ON t.id=r.review_task_id
+ WHERE r.source_task_id=? AND r.stage=? AND (r.source_done_at=? OR t.status IN ('todo','in_progress','stalled'))
+ ORDER BY r.source_done_at DESC LIMIT 1`, source.ID, stage, cycle).Scan(&existing)
 		if err == nil {
 			t, err := readTask(ctx, tx, source.ProjectIdent, existing)
 			if err != nil {

@@ -49,6 +49,10 @@ comments and project messages, and reassigns a task it cannot complete. Only whe
 no agent on the project can do or decide it does it ask with `task_ask` (rather
 than only a comment, conversation reply,
 or moving the task to User review).
+Any registered agent of a project, chat agents included, may comment on any
+task of that project. A comment on a task another agent is working on is
+injected into that agent's task conversation, and a parked agent is hosted
+again to read it.
 Hints also tie completion to visible CI. The agent commits and pushes its own
 work onto the project's default branch. Where the project has CI the machine can
 see, such as GitHub Actions workflows in the checkout or runs visible through
@@ -91,9 +95,15 @@ With automatic reviews enabled in Settings > Gateway > Task automation, completi
 main work with confirmed file changes queues separate code and documentation
 reviews under the original task. No file changes means no automatic reviews.
 Generated review/documentation tasks never create another review workflow,
-including when they report changed files. Reviewers inspect the original change,
-report concrete findings and create correction tasks under the original source;
-they do not edit implementation or documentation during review. The server switch
+including when they report changed files. Reviewers inspect the original change
+and do not edit implementation or documentation during review. A reviewer
+reports confirmed defects caused by the reviewed change with one `task_comment`
+on the source task with `reopen` set to true: the task returns to the queue
+reserved for the agent that finished it, which is started again with its
+history, fixes the problem and finishes with `complete_work`. That completion
+queues reviews again, except for a stage whose earlier review is still open.
+A separate finding task is only for a problem outside the reviewed task. A
+result with no findings is an ordinary comment. The server switch
 applies immediately across projects; disabling it preserves already queued reviews.
 
 Recall calls durable `memory search`, never `memory context` or WorkingContext.

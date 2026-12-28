@@ -821,3 +821,73 @@ func TestSelectedTaskToolGoalNormalizesAndRejectsAmbiguity(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskCommentToolReopenReturnsADoneTaskToWork(t *testing.T) {
+	tests := []struct {
+		name string
+		// status is the state of the commented task before the call.
+		status     string
+		owned      bool
+		arguments  map[string]any
+		wantError  bool
+		wantStatus string
+	}{
+		{name: "reopen sends a done task back to the queue", status: "done", owned: true, arguments: map[string]any{"body": "The test fails; fix the nil check.", "reopen": true}, wantStatus: "todo"},
+		{name: "comment without reopen leaves a done task done", status: "done", owned: true, arguments: map[string]any{"body": "No findings."}, wantStatus: "done"},
+		{name: "reopen false leaves a done task done", status: "done", owned: true, arguments: map[string]any{"body": "No findings.", "reopen": false}, wantStatus: "done"},
+		{name: "reopen on an open task is an ordinary comment", status: "todo", arguments: map[string]any{"body": "Also cover Windows.", "reopen": true}, wantStatus: "todo"},
+		{name: "reopen on a cancelled task is refused", status: "cancelled", owned: true, arguments: map[string]any{"body": "Fix it.", "reopen": true}, wantError: true, wantStatus: "cancelled"},
+		{name: "reopen on a done task without an owner is refused", status: "done", arguments: map[string]any{"body": "Fix it.", "reopen": true}, wantError: true, wantStatus: "done"},
+		{name: "reopen must be a boolean", status: "done", owned: true, arguments: map[string]any{"body": "Fix it.", "reopen": "yes"}, wantError: true, wantStatus: "done"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := taskAPI(t)
+			ctx := context.Background()
+			actor := apiActor()
+			// The commenter is another agent, working on a task of its own.
+			anchor, err := s.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Review", Reporter: "user"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			chat, err := s.CreateConversation(ctx, "tasks", anchor.ID, actor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task, err := s.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Finished work", Reporter: "user"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			owner := agent.Origin{SessionID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", InstanceID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", Provider: "claude", OS: "linux"}
+			if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, storage.TaskWorkflowUpdate{Status: "in_progress"}, &owner); err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case tt.status == "done" && tt.owned:
+				_, err = s.UpdateTaskWorkflow(ctx, "tasks", task.ID, storage.TaskWorkflowUpdate{Status: "done", Changeset: []byte("null")}, &owner)
+			case tt.status == "done":
+				if _, err = s.UpdateTaskWorkflow(ctx, "tasks", task.ID, storage.TaskWorkflowUpdate{Status: "todo", Changeset: []byte("null")}, &owner); err == nil {
+					_, err = s.UpdateTaskWorkflow(ctx, "tasks", task.ID, storage.TaskWorkflowUpdate{Status: "done", Policy: storage.TaskTransitionPolicy{HumanRequest: true}}, nil)
+				}
+			case tt.status == "cancelled":
+				_, err = s.CancelTask(ctx, "tasks", task.ID, "Not needed", []byte("null"), &owner)
+			case tt.status == "todo":
+				_, err = s.UpdateTaskWorkflow(ctx, "tasks", task.ID, storage.TaskWorkflowUpdate{Status: "todo", Changeset: []byte("null")}, &owner)
+			}
+			if err != nil {
+				t.Fatalf("prepare %s task: %v", tt.status, err)
+			}
+			tt.arguments["id"] = task.ID
+			raw, _ := json.Marshal(map[string]any{"name": "task_comment", "arguments": tt.arguments})
+			w := invokeTaskTool(t, newAPI(s, "unused"), actor, chat.ID, string(raw))
+			var result storage.ToolResult
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.IsError != tt.wantError {
+				t.Errorf("task_comment(%v)\n Recv: %#v %s\n Want error %#v", tt.arguments, result.IsError, w.Body.String(), tt.wantError)
+			}
+			loaded, err := s.Task(ctx, "tasks", task.ID)
+			if err != nil || loaded.Task.Status != tt.wantStatus {
+				t.Errorf("task status after task_comment(%v)\n Recv: %#v, %v\n Want %#v", tt.arguments, loaded.Task.Status, err, tt.wantStatus)
+			}
+		})
+	}
+}

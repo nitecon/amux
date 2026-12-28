@@ -68,7 +68,7 @@ func TestReassignTaskRequiresExactOwnerAndLiveCompatibleTarget(t *testing.T) {
 	}
 	report(old.Target.Origin, 1, now)
 	directory, err = s.TargetDirectory(ctx, "tasks", now)
-	if err != nil || len(directory.Machines) != 1 || directory.Machines[0].Target != target || directory.Machines[0].FreeSlots != 1 {
+	if err != nil || len(directory.Machines) != 1 || directory.Machines[0].Target != target || directory.Machines[0].FreeSlots != DefaultMaxTaskAgents {
 		t.Fatalf("machine capacity: %+v, %v", directory.Machines, err)
 	}
 

@@ -58,11 +58,20 @@ type TargetDirectory struct {
 	CanonicalRemote *string               `json:"canonical_remote"`
 }
 
+// TaskMachineCapacity describes one machine and provider that runs task agents
+// for the project. Rank, limit and running count belong to the machine, across
+// all of its projects and providers.
 type TaskMachineCapacity struct {
-	Target    TaskMachineTarget `json:"target"`
-	Hostname  *string           `json:"hostname,omitempty"`
-	OS        string            `json:"os"`
-	FreeSlots int               `json:"free_slots"`
+	Target   TaskMachineTarget `json:"target"`
+	Hostname *string           `json:"hostname,omitempty"`
+	OS       string            `json:"os"`
+	// FreeSlots is MaxTaskAgents minus RunningTaskAgents, never negative.
+	FreeSlots int `json:"free_slots"`
+	// Rank is the 1-based assignment preference; unlisted machines share the last rank.
+	Rank              int  `json:"rank"`
+	MaxTaskAgents     int  `json:"max_task_agents"`
+	RunningTaskAgents int  `json:"running_task_agents"`
+	HasCheckout       bool `json:"has_checkout"`
 }
 
 // migrateTargetRegistration adds the retained Rust target directory without
@@ -282,23 +291,8 @@ func (s *Store) TargetDirectory(ctx context.Context, project string, now time.Ti
 	if err != nil {
 		return TargetDirectory{}, err
 	}
-	directory.Machines = []TaskMachineCapacity{}
-	slots, err := availableMachineSlots(ctx, tx, directory, &Task{ProjectIdent: project}, now)
-	if err != nil {
+	if directory.Machines, err = machineCapacities(ctx, tx, project, directory.Targets); err != nil {
 		return TargetDirectory{}, err
-	}
-	index := make(map[TaskMachineTarget]int)
-	for _, slot := range slots {
-		target := TaskMachineTarget{MachineID: slot.Agent.MachineID, Provider: slot.Agent.Provider}
-		i, ok := index[target]
-		if !ok {
-			i = len(directory.Machines)
-			index[target] = i
-			directory.Machines = append(directory.Machines, TaskMachineCapacity{
-				Target: target, Hostname: slot.Hostname, OS: slot.Target.Origin.OS,
-			})
-		}
-		directory.Machines[i].FreeSlots++
 	}
 	return directory, tx.Commit()
 }
@@ -368,4 +362,53 @@ func readTargetDirectory(ctx context.Context, tx *sql.Tx, project string, now ti
 		}
 	}
 	return TargetDirectory{Targets: targets, CanonicalRemote: p.CanonicalRemote}, nil
+}
+
+// machineCapacities lists every machine and provider with a live task agent
+// registration, busy or not, with the machine's rank and remaining capacity.
+func machineCapacities(ctx context.Context, q queryer, project string, targets []RegisteredTarget) ([]TaskMachineCapacity, error) {
+	policy, err := readMachinePolicy(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.QueryContext(ctx, "SELECT hostname FROM "+goMachineCheckoutsTable+" WHERE project_ident=? AND unavailable=0", project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	checkouts := make(map[string]bool)
+	for rows.Next() {
+		var hostname string
+		if err := rows.Scan(&hostname); err != nil {
+			return nil, err
+		}
+		checkouts[machineKey(&hostname)] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	machines := []TaskMachineCapacity{}
+	seen := make(map[TaskMachineTarget]bool)
+	for _, entry := range targets {
+		if entry.Agent == nil || entry.Agent.Chat {
+			continue
+		}
+		target := TaskMachineTarget{MachineID: entry.Agent.MachineID, Provider: entry.Agent.Provider}
+		if seen[target] {
+			continue
+		}
+		seen[target] = true
+		key := machineKey(entry.Hostname)
+		running := 0
+		if key != "" {
+			running = policy.running[key]
+		}
+		machines = append(machines, TaskMachineCapacity{
+			Target: target, Hostname: entry.Hostname, OS: entry.Target.Origin.OS,
+			FreeSlots: policy.free(entry.Hostname), Rank: policy.rank(entry.Hostname) + 1,
+			MaxTaskAgents: policy.limit(entry.Hostname), RunningTaskAgents: running,
+			HasCheckout: key != "" && checkouts[key],
+		})
+	}
+	return machines, nil
 }

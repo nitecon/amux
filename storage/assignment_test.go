@@ -3,6 +3,8 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -352,5 +354,145 @@ func TestAssignmentBatchFailureRollsBackClaimsAndEvents(t *testing.T) {
 		if err != nil || got.Task.Status != "in_progress" {
 			t.Fatalf("retry failed: %+v, %v", got, err)
 		}
+	}
+}
+
+func TestReconcileAssignmentsRanksMachinesAndEnforcesTaskAgentLimits(t *testing.T) {
+	// machineAgent is one live session of a machine in a pass. Sessions 1-9
+	// run on alpha, 11-19 on beta, 21-29 on gamma and 31-39 on delta.
+	type machineAgent struct {
+		session  int
+		busy     bool
+		chat     bool
+		released bool
+	}
+	hostOf := func(session int) string {
+		return []string{"alpha", "beta", "gamma", "delta"}[session/10]
+	}
+	tests := []struct {
+		name     string
+		settings []MachineSetting
+		passes   [][]machineAgent
+		// want is the number of tasks each machine owns after every pass.
+		want []map[string]int
+	}{
+		{
+			name:     "limit reached on the preferred machine spills to the next",
+			settings: []MachineSetting{{"alpha", 2}, {"beta", 50}},
+			passes: [][]machineAgent{
+				{{session: 1}, {session: 11}},
+				{{session: 1, busy: true}, {session: 2}, {session: 11}},
+				{{session: 1, busy: true}, {session: 2, busy: true}, {session: 3}, {session: 11, busy: true}, {session: 12}},
+			},
+			want: []map[string]int{{"alpha": 1}, {"alpha": 2, "beta": 1}, {"alpha": 2, "beta": 2}},
+		},
+		{
+			name:     "lower rank waits while the preferred machine has capacity and no idle session",
+			settings: []MachineSetting{{"alpha", 5}, {"beta", 50}},
+			passes: [][]machineAgent{
+				{{session: 1}, {session: 11}},
+				{{session: 1, busy: true}, {session: 11}},
+				{{session: 1, busy: true}, {session: 2}, {session: 11}},
+			},
+			want: []map[string]int{{"alpha": 1}, {"alpha": 1}, {"alpha": 2}},
+		},
+		{
+			name:     "hostname comparison ignores case",
+			settings: []MachineSetting{{"ALPHA", 1}, {"Beta", 50}},
+			passes:   [][]machineAgent{{{session: 1}, {session: 11}}},
+			want:     []map[string]int{{"alpha": 1, "beta": 1}},
+		},
+		{
+			name:     "unlisted machines share the last rank",
+			settings: []MachineSetting{{"alpha", 50}},
+			passes:   [][]machineAgent{{{session: 21}, {session: 31}}},
+			want:     []map[string]int{{"gamma": 1, "delta": 1}},
+		},
+		{
+			name:     "unlisted machine waits for a listed machine",
+			settings: []MachineSetting{{"beta", 50}},
+			passes:   [][]machineAgent{{{session: 11}, {session: 21}}},
+			want:     []map[string]int{{"beta": 1}},
+		},
+		{
+			name:     "no saved list keeps one task for every idle machine",
+			settings: nil,
+			passes:   [][]machineAgent{{{session: 1}, {session: 11}}},
+			want:     []map[string]int{{"alpha": 1, "beta": 1}},
+		},
+		{
+			name:     "chat session on the preferred machine is ignored",
+			settings: []MachineSetting{{"alpha", 50}, {"beta", 50}},
+			passes:   [][]machineAgent{{{session: 1, chat: true}, {session: 11}}},
+			want:     []map[string]int{{"beta": 1}},
+		},
+		{
+			name:     "session that released the tasks does not hold them back",
+			settings: []MachineSetting{{"alpha", 50}, {"beta", 50}},
+			passes:   [][]machineAgent{{{session: 1, released: true}, {session: 11}}},
+			want:     []map[string]int{{"beta": 1}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := taskStore(t)
+			ctx := context.Background()
+			now := time.UnixMilli(1_800_000_000_000)
+			if _, err := s.SetMachineSettings(ctx, tt.settings); err != nil {
+				t.Fatal(err)
+			}
+			tasks := make([]*Task, 5)
+			for i := range tasks {
+				tasks[i] = makeTask(t, s, nil)
+				setTaskCreatedAt(t, s, tasks[i], int64(10*(i+1)))
+			}
+			for pass, agents := range tt.passes {
+				reports := make(map[string][]PresenceAgent)
+				for _, entry := range agents {
+					origin := machineSession(entry.session)
+					host := hostOf(entry.session)
+					presence := idleAssignmentAgent("tasks", origin, now)
+					presence.Hostname, presence.Busy = &host, entry.busy
+					reports[host] = append(reports[host], presence)
+					if pass > 0 {
+						continue
+					}
+					if entry.chat {
+						markChatSession(t, s, "tasks", origin)
+					}
+					for _, task := range tasks {
+						if !entry.released {
+							break
+						}
+						if _, err := s.db.ExecContext(ctx, "INSERT INTO assignment_releases(task_id,session_id,instance_id) VALUES(?,?,?)", task.ID, origin.SessionID, origin.InstanceID); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				for host, presence := range reports {
+					reportAssignmentPresence(t, s, now, host, int64(pass+1), presence...)
+				}
+				if err := s.ReconcileAssignments(ctx, now); err != nil {
+					t.Fatal(err)
+				}
+				got := make(map[string]int)
+				for _, task := range tasks {
+					detail, err := s.Task(ctx, "tasks", task.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if owner := detail.Task.OwnerOrigin; owner != nil {
+						var session int
+						if _, err := fmt.Sscanf(owner.SessionID[:8], "%d", &session); err != nil {
+							t.Fatal(err)
+						}
+						got[hostOf(session)]++
+					}
+				}
+				if !reflect.DeepEqual(got, tt.want[pass]) {
+					t.Fatalf("tasks owned per machine after pass %d\n Recv: %#v\n Want %#v", pass+1, got, tt.want[pass])
+				}
+			}
+		})
 	}
 }

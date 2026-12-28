@@ -61,6 +61,13 @@ omit `parent`. `task_delegate` accepts `title`,
 When called from a task conversation, delegation defaults `parent` to that
 conversation's task. Standalone MCP has a narrower task-tool set.
 
+`task_comment` accepts `id`, `body` and optional `reopen`. Any registered agent
+of the project may comment on any of its tasks; a comment on a task another
+agent is working on is delivered to that agent in its task conversation. Set
+`reopen` to `true` when the comment reports a problem the task's agent must
+fix: a done task returns to work and its original agent is started again with
+its history. `amux tasks comment` posts a user comment and has no reopen flag.
+
 Cross-project `task_delegate` creates a source tracking task and a linked target
 task. Target completion makes the tracker available for inspection; closing an
 unfinished tracker does not complete the target or accept its result. Inspect
@@ -71,8 +78,12 @@ which transfers the existing task and conversation.
 
 ## Project agents and OS routing
 
-`task_agents` lists machines and providers with free task slots in the project and accepts optional `os` (`linux`,
-`macos`, or `windows`). `task_reassign` previews a handoff with `id`,
+`task_agents` lists every machine that runs task agents for the project, busy
+machines included, and accepts optional `os` (`linux`, `macos`, or `windows`).
+Each entry has `machine_id`, `hostname`, `os`, `providers`, `rank` (1 is
+preferred for automatic assignment), `max_task_agents`, `running_task_agents`,
+`free_task_agents` and `has_checkout`. Task and standalone conversations can
+both call it, for example to decide where OS-specific work can run. `task_reassign` previews a handoff with `id`,
 `machine_id`, `provider`, and optional `instructions`. Confirm with the same `id`
 and the returned preview in `handoff`, setting `proof.confirmed` to `true`.
 Confirmation is accepted pending completion of the current provider turn; finish

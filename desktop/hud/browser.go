@@ -127,6 +127,7 @@ type Browser struct {
 	newTaskAccordion                                    *widget.Accordion
 	pluginSettings                                      *pluginSettingsPanel
 	providerSettings                                    *pluginSettingsPanel
+	machineSettings                                     *machineSettingsPanel
 	workSubmissionSettings                              *workSubmissionSettingsPanel
 	workPreferencesPath                                 string
 	gatewaySettings                                     *gatewaySettingsPanel
@@ -321,6 +322,7 @@ func NewBrowser(config BrowserConfig) (*Browser, error) {
 	migrateEndpointFavorites(prefs.Favorites, b.endpoint, b.clusterID)
 	b.pluginSettings = newPluginSettingsPanel(b)
 	b.providerSettings = newProviderSettingsPanel(b)
+	b.machineSettings = newMachineSettingsPanel(b)
 	b.workPreferencesPath = workPreferencesPath
 	b.workSubmissionSettings = newWorkSubmissionSettingsPanel(workPreferencesPath, b)
 	if config.GatewaySetup != nil {
@@ -969,6 +971,7 @@ func (b *Browser) Start(parent context.Context) {
 	b.dispatch(func() {
 		b.pluginSettings.reload(false)
 		b.providerSettings.reload(false)
+		b.machineSettings.reload(false)
 		b.scanProjectCheckouts()
 		b.syncWorkspaceFiles()
 		b.refreshWorktreeStatus()
@@ -1133,6 +1136,9 @@ func (b *Browser) Close() {
 	if b.providerSettings != nil {
 		b.dispatch(b.providerSettings.close)
 	}
+	if b.machineSettings != nil {
+		b.dispatch(b.machineSettings.close)
+	}
 	if b.workSubmissionSettings != nil {
 		b.dispatch(b.workSubmissionSettings.close)
 	}
@@ -1186,6 +1192,7 @@ func (b *Browser) Refresh() {
 	b.dispatch(func() {
 		b.pluginSettings.reload(true)
 		b.providerSettings.reload(true)
+		b.machineSettings.reload(false)
 		if b.clientConfigPath != "" {
 			b.scanProjectCheckouts()
 		}

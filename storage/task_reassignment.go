@@ -254,33 +254,24 @@ func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent
 	return result, nil
 }
 
-func availableMachineSlots(ctx context.Context, tx *sql.Tx, directory TargetDirectory, task *Task, now time.Time) ([]RegisteredTarget, error) {
-	presence, _, err := livePresenceSnapshot(ctx, tx, now.UnixMilli())
+// reopenDoneTask returns a completed task to the queue, reserved for the
+// agent that finished it. When that agent cannot be reached the task joins
+// the automatic queue.
+func reopenDoneTask(ctx context.Context, tx *sql.Tx, task *Task) error {
+	preferred, err := resumeTarget(ctx, tx, task)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	seen := make(map[string]bool)
-	var slots []RegisteredTarget
-	for _, slot := range directory.Targets {
-		origin := slot.Target.Origin
-		if slot.Agent == nil || slot.Agent.Chat || seen[slot.Agent.ID] || !platform.Matches(task.Labels, origin.OS) ||
-			(task.OwnerOrigin != nil && origin.SessionID == task.OwnerOrigin.SessionID) {
-			continue
-		}
-		for _, candidate := range presence {
-			if !candidate.AvailableForHandoff(task, origin) {
-				continue
-			}
-			free, err := handoffTargetHasCapacity(ctx, tx, task, origin)
-			if err != nil {
-				return nil, err
-			}
-			if free {
-				seen[slot.Agent.ID] = true
-				slots = append(slots, slot)
-			}
-			break
-		}
+	// The transition from done is a user control. A comment that reports a
+	// defect is the one agent action allowed to use it.
+	queued, err := applyTaskWorkflow(ctx, tx, task, TaskWorkflowUpdate{Status: "todo", Policy: TaskTransitionPolicy{HumanRequest: true}}, nil, false)
+	if err != nil {
+		return err
 	}
-	return slots, nil
+	if preferred == nil {
+		_, err = tx.ExecContext(ctx, `UPDATE tasks SET owner_agent_id=NULL,owner_origin_json=NULL,started_at=NULL,routing_json='{"mode":"auto"}' WHERE id=? AND project_ident=?`,
+			queued.ID, queued.ProjectIdent)
+		return err
+	}
+	return reserveResumedTask(ctx, tx, queued, preferred)
 }

@@ -340,7 +340,16 @@ Rules carried over from the desktop:
   reported sessions across every workspace/project. Each currently idle agent
   that owns no in-progress or stalled task gets the oldest eligible queued task in its
   project (OS label, goal, delegation, owner and session
-  routing). After each ordinary assignment, the project's next assignment
+  routing). Idle sessions are taken in machine rank order, with a random order
+  among machines of equal rank. The saved machine list (`machines.task_agents`
+  setting) gives the rank and each machine's task agent limit; an unlisted
+  machine ranks last with a limit of 50. A session is skipped while the busy
+  tasks owned by non-chat sessions of its hostname, across all projects and
+  including tasks assigned earlier in the same pass, have reached the limit. A
+  task is deferred for a session while a better-ranked machine is below its
+  limit and has a live opted-in task session, idle or busy, that passes the
+  same eligibility checks for that task; sessions that can never take the task
+  do not defer it. After each ordinary assignment, the project's next assignment
   goes to the oldest eligible queued `task-review`, if any. Queued
   `autoreview-finding` tasks remain ordinary work; **User review**
   is the explicit parked state. It claims the
@@ -409,7 +418,11 @@ Rules carried over from the desktop:
   has no agent-selected classification. A completed main task with file changes
   queues independent code and documentation reviews as siblings under the source;
   null queues neither. Generated review/documentation steps and their workflow
-  descendants never create another review workflow. The original stays done.
+  descendants never create another review workflow. The original stays done
+  unless a comment with `reopen` (the `task_comment` tool) reports a defect:
+  it then returns to `todo` reserved for the agent that finished it, or to the
+  automatic queue when that agent cannot be reached. Its next completion queues
+  reviews again, except for a stage whose earlier review is still open.
   Durable `(source, completion, stage)` identities prevent replay duplicates;
   existing workflow identities migrate without losing queued tasks. Review
   metadata, platform requirements and provider preferences remain preserved.
@@ -434,6 +447,11 @@ Rules carried over from the desktop:
   event's completion marker commits with all notifications, so replay after a
   crash cannot emit a second set of notification UIDs. Retiring the source
   event also removes that marker.
+  Any registered agent of the project may comment on any task. A comment by
+  another agent on an in-progress or stalled task is also queued as a prompt in
+  the owner's task conversation, with the comment ID as command ID; the
+  notifier skips the owner for a comment that has such a command, as it does
+  for a user answer.
 - **Reminder:** startup continuity remains informational. The previous
   ten-minute update reminder is suppressed for tasks tracked by Reclaim.
   Stalled-work recovery prompts can be queued while the provider is busy.

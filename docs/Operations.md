@@ -72,6 +72,17 @@ documented in [gateway-cli.md](gateway-cli.md). Task tools include
 `complete_work`, `task_confirm_mutation`, and `task_set_changeset`.
 Routing tools include `task_agents` and managed-run `task_reassign`.
 
+Any registered agent of a project, chat agents included, may call
+`task_comment` on any task of that project. When the task is in progress under
+another agent, the gateway also queues the comment as a prompt in that agent's
+task conversation: a running agent receives it during its turn and a parked
+agent is hosted again to read it. `task_comment` accepts an optional `reopen`
+boolean. Set it when the comment reports a problem the task's agent must fix:
+a done task returns to the queue reserved for the agent that finished it, which
+is started again with its history. On a task that is not done, `reopen` is an
+ordinary comment. A cancelled task, or a done task with no owner, returns an
+error.
+
 Task creation accepts `title`, optional `parent`, `root_reason`,
 `specification`, and `notify_results`. Delegation accepts `title`,
 `target_project`, optional `parent`, `specification`, and `notify_results`;
@@ -79,8 +90,9 @@ when called in a task conversation, `parent` defaults to that conversation's
 task. A standalone conversation must supply a parent. Inspect both projects
 before retrying an uncertain cross-project delegation.
 
-For a same-project handoff, use `task_agents` to list machines and providers
-with free task capacity, then
+For a same-project handoff, use `task_agents` to list the project's machines
+with their OS, providers, rank, task agent limit, running task agents, free
+capacity and checkout, then
 call `task_reassign` with `id`, `machine_id`, and `provider` (and optional
 `instructions`) to preview the transfer. Confirm with the same `id` and the
 returned preview in `handoff`, setting `proof.confirmed` to `true`. Finish the
@@ -236,6 +248,19 @@ clock and native presence source libraries now exist. Presence transitions
 retain native identity/capabilities, causal clock events and offline task ownership.
 The native assignment plugin waits for Presence and preserves the existing FIFO,
 platform and reviewer gates without reconciling Presence itself.
+Assignment ranks and caps machines on the gateway. **Settings > Automation >
+Machines** saves one ordered list of hostnames, each with a "Max task agents"
+limit from 1 to 1000; the gateway stores it under the `machines.task_agents`
+setting (`GET` and `PUT /v1/machines`). The first machine is preferred. A
+machine that is not in the list ranks after every listed machine and uses the
+default limit of 50. A machine receives no new task while the tasks its task
+agents work on, across all projects, have reached its limit; chat agents and
+tasks that wait on a user answer are not counted. A task waits for a
+better-ranked machine while that machine is below its limit and has a live task
+session that may take the task, even when that session is busy at that moment.
+A machine lowers its own limit with
+`PUT /v1/machines/{hostname}/task-agent-limit`, for example when a provider
+refuses more concurrent sessions; this route never raises a limit.
 Its claim, explanation comment, notification and captured offer commit together.
 Delivery results must match the captured source, target and notification ID.
 Failed delivery can release an untouched, unadopted claim; native adoption or

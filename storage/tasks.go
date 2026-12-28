@@ -12,9 +12,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/nitecon/amux/auth"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/tasks/platform"
+	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
 
@@ -646,7 +646,14 @@ func insertTaskComment(ctx context.Context, q queryer, id, author, authorType, c
 	return &TaskComment{ID: commentID.String(), TaskID: id, Author: author, AuthorType: authorType, Content: content, CreatedAt: now, Hostname: hostname, Origin: origin, Attribution: attribution}, nil
 }
 func (s *Store) AddTaskComment(ctx context.Context, project, id, author, authorType, content string, hostname *string, origin *agent.Origin) (*TaskComment, error) {
-	return s.addTaskComment(ctx, project, id, author, authorType, content, hostname, origin, "")
+	return s.addTaskComment(ctx, project, id, author, authorType, content, hostname, origin, "", false)
+}
+
+// ReopenTaskWithComment posts a comment that reports a problem the task's
+// agent must fix. A done task returns to the queue reserved for the agent that
+// finished it. On a task that is still open it is an ordinary comment.
+func (s *Store) ReopenTaskWithComment(ctx context.Context, project, id, author, authorType, content string, hostname *string, origin *agent.Origin) (*TaskComment, error) {
+	return s.addTaskComment(ctx, project, id, author, authorType, content, hostname, origin, "", true)
 }
 
 // AnswerTaskQuestion posts a user comment that answers exactly one open
@@ -655,11 +662,12 @@ func (s *Store) AnswerTaskQuestion(ctx context.Context, project, taskID, questio
 	if strings.TrimSpace(questionID) == "" {
 		return nil, fmt.Errorf("%w: question_id is required", ErrTaskQuestionInput)
 	}
-	return s.addTaskComment(ctx, project, taskID, "user", "user", content, nil, nil, questionID)
+	return s.addTaskComment(ctx, project, taskID, "user", "user", content, nil, nil, questionID, false)
 }
 
-func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorType, content string, hostname *string, origin *agent.Origin, questionID string) (*TaskComment, error) {
+func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorType, content string, hostname *string, origin *agent.Origin, questionID string, reopen bool) (*TaskComment, error) {
 	var result *TaskComment
+	queued := false
 	err := s.taskMutation(ctx, origin, func(tx *sql.Tx, actor *agent.Origin) error {
 		t, err := readTask(ctx, tx, project, id)
 		if err != nil {
@@ -675,8 +683,20 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 			if _, err := readAgentAttribution(ctx, tx, t.ProjectIdent, *actor); err != nil {
 				return err
 			}
-			if auth.EnrolledMachineID(ctx) != "" && t.OwnerOrigin != nil && *t.OwnerOrigin != *actor {
-				return ErrTaskOwnership
+		}
+		if reopen {
+			switch {
+			case t.Status == "cancelled":
+				return fmt.Errorf("%w: a cancelled task cannot be reopened; create a new task instead", ErrTaskConflict)
+			case t.Status == "done" && t.OwnerOrigin == nil && t.CompletionOwner == nil:
+				return fmt.Errorf("%w: this done task has no agent to return to; create a new task instead", ErrTaskConflict)
+			case t.Status == "done":
+				if err := ordinaryWorkflowTask(ctx, tx, t); err != nil {
+					return err
+				}
+				if err := reopenDoneTask(ctx, tx, t); err != nil {
+					return err
+				}
 			}
 		}
 		if t.Status == "user_review" && authorType == "user" && actor == nil && strings.TrimSpace(content) != "" {
@@ -709,6 +729,10 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 			if err := queueAnsweredTask(ctx, tx, t, result); err != nil {
 				return err
 			}
+		} else if authorType == "agent" {
+			if queued, err = queueAgentComment(ctx, tx, t, result); err != nil {
+				return err
+			}
 		}
 		if delegation, err := delegationBySource(ctx, tx, project, id); err != nil {
 			return err
@@ -728,8 +752,35 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 		}
 		return nil
 	})
-	if err == nil && questionID != "" {
+	if err == nil && (questionID != "" || queued) {
 		s.wakeConversations()
 	}
 	return result, err
+}
+
+// queueAgentComment delivers a comment written by another agent to the agent
+// that works on the task, as a prompt in its task conversation. A running
+// agent receives it during its turn and a parked agent is hosted again to
+// read it. The comment ID is the command ID, so the notifier does not send the
+// owner the same comment twice. It reports whether a prompt was queued; a
+// task without a started conversation leaves delivery to the notifier.
+func queueAgentComment(ctx context.Context, tx *sql.Tx, task *Task, comment *TaskComment) (bool, error) {
+	if task.OwnerOrigin == nil || comment.Origin == nil || comment.Origin.SessionID == task.OwnerOrigin.SessionID {
+		return false, nil
+	}
+	var ready bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_thread_runs r
+ JOIN amux_threads c ON c.id=r.conversation_id JOIN tasks t ON t.id=r.task_id
+ WHERE t.id=? AND c.id=t.id AND t.owner_origin_json=c.owner_json AND t.status IN ('in_progress','stalled')
+ AND NOT EXISTS(SELECT 1 FROM thread_revoked v WHERE v.conversation_id=c.id))`, task.ID).Scan(&ready)
+	if err != nil || !ready {
+		return false, err
+	}
+	text := fmt.Sprintf("[Amux task comment] %s commented on your task %s:\n\n%s\n\nTake it into account in your work. Reply with task_comment on this task when an answer is needed.", comment.Author, task.ID, comment.Content)
+	_, err = enqueueConversationCommandIn(ctx, tx, task.ProjectIdent, task.ID, comment.ID, conversation.Command{Kind: "prompt", Text: text})
+	if errors.Is(err, ErrConversationConflict) {
+		// The prompt queue is full. The comment stays on the task.
+		return false, nil
+	}
+	return err == nil, err
 }

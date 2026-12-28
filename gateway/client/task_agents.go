@@ -3,15 +3,32 @@ package client
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 )
 
-// TaskAgents returns the live targets for a checkout whose canonical remote
-// matches the gateway project. Discovery is read-only and makes one project
-// lookup and one target-directory lookup.
-func (c *Client) TaskAgents(ctx context.Context, project, checkoutRemote, requiredOS string) ([]storage.TaskMachineCapacity, error) {
+// TaskAgentMachine describes one machine that runs task agents for a project,
+// whether or not it has free capacity. Rank, limit and running count cover
+// the whole machine, across its projects and providers.
+type TaskAgentMachine struct {
+	MachineID         string   `json:"machine_id"`
+	Hostname          *string  `json:"hostname,omitempty"`
+	OS                string   `json:"os"`
+	Providers         []string `json:"providers"`
+	Rank              int      `json:"rank"`
+	MaxTaskAgents     int      `json:"max_task_agents"`
+	RunningTaskAgents int      `json:"running_task_agents"`
+	FreeTaskAgents    int      `json:"free_task_agents"`
+	HasCheckout       bool     `json:"has_checkout"`
+}
+
+// TaskAgents returns every machine that runs task agents for a checkout whose
+// canonical remote matches the gateway project, busy machines included.
+// Discovery is read-only and makes one project lookup and one
+// target-directory lookup.
+func (c *Client) TaskAgents(ctx context.Context, project, checkoutRemote, requiredOS string) ([]TaskAgentMachine, error) {
 	if requiredOS != "" && requiredOS != "linux" && requiredOS != "windows" && requiredOS != "macos" {
 		return nil, fmt.Errorf("unsupported OS %q: use linux, windows or macos", requiredOS)
 	}
@@ -19,7 +36,35 @@ func (c *Client) TaskAgents(ctx context.Context, project, checkoutRemote, requir
 	if err != nil {
 		return nil, err
 	}
-	return machineTaskTargets(directory, requiredOS), nil
+	return taskAgentMachines(directory, requiredOS), nil
+}
+
+// taskAgentMachines groups the directory's machine and provider entries by
+// machine, in rank order.
+func taskAgentMachines(directory storage.TargetDirectory, requiredOS string) []TaskAgentMachine {
+	machines := []TaskAgentMachine{}
+	index := make(map[string]int)
+	for _, entry := range directory.Machines {
+		if !entry.Target.Valid() || (requiredOS != "" && entry.OS != requiredOS) {
+			continue
+		}
+		i, ok := index[entry.Target.MachineID]
+		if !ok {
+			i = len(machines)
+			index[entry.Target.MachineID] = i
+			machines = append(machines, TaskAgentMachine{
+				MachineID: entry.Target.MachineID, Hostname: entry.Hostname, OS: entry.OS, Providers: []string{},
+				Rank: entry.Rank, MaxTaskAgents: entry.MaxTaskAgents, RunningTaskAgents: entry.RunningTaskAgents,
+				FreeTaskAgents: entry.FreeSlots, HasCheckout: entry.HasCheckout,
+			})
+		}
+		machines[i].Providers = append(machines[i].Providers, entry.Target.Provider)
+	}
+	for i := range machines {
+		sort.Strings(machines[i].Providers)
+	}
+	sort.SliceStable(machines, func(i, j int) bool { return machines[i].Rank < machines[j].Rank })
+	return machines
 }
 
 func (c *Client) checkoutTaskTargetDirectory(ctx context.Context, project, checkoutRemote string) (storage.TargetDirectory, error) {
