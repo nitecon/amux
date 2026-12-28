@@ -354,9 +354,31 @@ func poolPresence(ctx context.Context, config PoolConfig, pool storage.WorkerPoo
 // report is retried on the next heartbeat and never stops task work.
 func runPoolChat(ctx context.Context, config PoolConfig, pool storage.WorkerPool) {
 	machineOS, hostname := poolMachineMetadata()
-	source := pool.ID + "/chat"
+	chatID, err := config.Store.WorkerPoolChatID(ctx, pool.ID)
+	if err != nil {
+		log.Warn().Err(err).Msg("could not find shared chat session")
+		return
+	}
+	heartbeat := time.NewTicker(config.HeartbeatInterval)
+	defer heartbeat.Stop()
+	for {
+		lock, err := config.Store.LockWorkerPoolChat(chatID)
+		if err != nil {
+			log.Warn().Err(err).Msg("could not lock shared chat session")
+		}
+		if lock != nil {
+			defer lock.Close()
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-heartbeat.C:
+		}
+	}
+	source := chatID + "/chat"
 	send := func(rotate bool) error {
-		chat, err := config.Store.NextWorkerPoolChatReport(ctx, pool.ID, rotate)
+		chat, err := config.Store.NextWorkerPoolChatReport(ctx, chatID, rotate)
 		if err != nil {
 			return err
 		}
@@ -369,8 +391,6 @@ func runPoolChat(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			return registerAndReportPresence(ctx, config.Client, pool.Project, pool.Directory, chat.Owner, hostname, 0, true, report, config.resolvePresenceCheckout)
 		})
 	}
-	heartbeat := time.NewTicker(config.HeartbeatInterval)
-	defer heartbeat.Stop()
 	for {
 		err := send(false)
 		if gatewayErrorCode(err, "agent_session_retired") || gatewayErrorCode(err, "agent_instance_retired") {
@@ -385,7 +405,7 @@ func runPoolChat(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		case <-ctx.Done():
 			omitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			if chat, err := config.Store.NextWorkerPoolChatReport(omitCtx, pool.ID, false); err == nil {
+			if chat, err := config.Store.NextWorkerPoolChatReport(omitCtx, chatID, false); err == nil {
 				omitPoolSource(omitCtx, config, storage.PresenceReport{Source: source, Sequence: chat.ReportSequence, OS: machineOS, Hostname: hostname})
 			}
 			return

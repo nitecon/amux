@@ -568,7 +568,37 @@ type WorkerPoolChat struct {
 // WorkerPoolChat reads the saved chat session. The owner is empty until the
 // pool has reported it once.
 func (s *Store) WorkerPoolChat(ctx context.Context, poolID string) (WorkerPoolChat, error) {
-	return readWorkerPoolChat(ctx, s.db, poolID)
+	id, err := s.WorkerPoolChatID(ctx, poolID)
+	if err != nil {
+		return WorkerPoolChat{}, err
+	}
+	return readWorkerPoolChat(ctx, s.db, id)
+}
+
+// WorkerPoolChatID returns the first pool created for this gateway, project and
+// provider in the machine journal. Later pools share its session and sequence.
+func (s *Store) WorkerPoolChatID(ctx context.Context, poolID string) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT p.id FROM amux_worker_pools p JOIN amux_worker_pools requested
+ ON p.server=requested.server AND p.project=requested.project AND p.provider=requested.provider
+ WHERE requested.id=? ORDER BY p.rowid LIMIT 1`, poolID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrWorkerPoolNotFound
+	}
+	return id, err
+}
+
+// LockWorkerPoolChat holds the shared report source until its heartbeat stops.
+// A nil file and nil error mean another pool holds the lock.
+func (s *Store) LockWorkerPoolChat(id string) (*os.File, error) {
+	if _, err := uuid.Parse(id); err != nil {
+		return nil, ErrWorkerPoolInput
+	}
+	file, err := lockPairingFile(s.path + "." + id + ".chat.lock")
+	if fileLockBusy(err) {
+		return nil, nil
+	}
+	return file, err
 }
 
 func readWorkerPoolChat(ctx context.Context, q queryer, poolID string) (WorkerPoolChat, error) {

@@ -3935,7 +3935,7 @@ func TestRunPoolStartsEveryTaskOnANewAgentAndKeepsItsChatAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer gateway.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
-	machine := uuid.NewString()
+	machine := auth.BearerPrincipal
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gateway.ServeHTTP(w, r.WithContext(auth.WithEnrolledMachine(r.Context(), machine)))
 	}))
@@ -4119,7 +4119,11 @@ func TestRunPoolStartsEveryTaskOnANewAgentAndKeepsItsChatAgent(t *testing.T) {
 	halt()
 	before := chat
 	start()
-	defer halt()
+	defer func() {
+		if done != nil {
+			halt()
+		}
+	}()
 	wait("chat report after restart", func() (bool, error) {
 		current, err := local.WorkerPoolChat(ctx, pool.ID)
 		return current.ReportSequence > saved.ReportSequence+1, err
@@ -4129,6 +4133,49 @@ func TestRunPoolStartsEveryTaskOnANewAgentAndKeepsItsChatAgent(t *testing.T) {
 	if err != nil || restarted.Owner != saved.Owner || chat.Target.Origin != saved.Owner || chat.Agent.ID != before.Agent.ID || chat.Agent.DisplayName != before.Agent.DisplayName {
 		t.Fatalf("restart changed the chat agent: saved=%+v restarted=%+v before=%+v after=%+v error=%v", saved, restarted, before.Agent, chat.Agent, err)
 	}
+	thread, err := remote.OpenFleetConversation(ctx, pool.Project, chat.Agent.ID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := *pool
+	second.ID, second.Directory = uuid.NewString(), t.TempDir()
+	if _, err := local.CreateWorkerPool(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	secondCtx, stopSecond := context.WithCancel(ctx)
+	secondDone := make(chan error, 1)
+	go func() {
+		secondDone <- RunPool(secondCtx, PoolConfig{Store: local, Client: client, PoolID: second.ID,
+			resolvePresenceCheckout: resolveAdhocPoolCheckout, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+	}()
+	defer func() {
+		stopSecond()
+		if err := <-secondDone; err != nil {
+			t.Error(err)
+		}
+	}()
+	wait("second pool online", func() (bool, error) { return slotOffersNewSession(ctx, local, remote, &second, "") })
+	wait("shared chat heartbeats", func() (bool, error) {
+		current, err := local.WorkerPoolChat(ctx, second.ID)
+		return current.Owner == restarted.Owner && current.ReportSequence >= restarted.ReportSequence+5, err
+	})
+	waitChat("shared chat presence")
+	continued, err := remote.OpenFleetConversation(ctx, pool.Project, thread.ID, time.Now())
+	if err != nil || chat.Target.Origin != restarted.Owner || continued.Owner != thread.Owner || continued.Generation != thread.Generation {
+		t.Fatalf("conversation after overlapping pools\n Recv: %+v, %+v, %v\n Want %+v, %+v", continued, chat.Target.Origin, err, thread, restarted.Owner)
+	}
+	halt()
+	done = nil
+	afterStop, err := local.WorkerPoolChat(ctx, second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait("second pool reporting shared session", func() (bool, error) {
+		current, err := local.WorkerPoolChat(ctx, second.ID)
+		return current.Owner == thread.Owner && current.ReportSequence >= afterStop.ReportSequence+2, err
+	})
+	waitChat("chat presence after reporter handoff")
+
 }
 
 func TestSlotRejected(t *testing.T) {
