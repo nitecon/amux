@@ -344,10 +344,22 @@ func (a *taskAssignment) loadTargets(reconcile bool) {
 			return
 		}
 		targets, err := b.client.Targets(ctx, project)
+		targets = taskAgentTargets(targets)
 		b.dispatch(func() { a.finishTargets(project, task, op, targets, err) })
 	}) {
 		a.finishTargets(project, task, op, nil, fmt.Errorf("browser is closed"))
 	}
+}
+
+// taskAgentTargets drops chat agents, which never take a task.
+func taskAgentTargets(targets []storage.RegisteredTarget) []storage.RegisteredTarget {
+	var result []storage.RegisteredTarget
+	for _, target := range targets {
+		if target.Agent == nil || !target.Agent.Chat {
+			result = append(result, target)
+		}
+	}
+	return result
 }
 
 func (a *taskAssignment) finishTargets(project, task string, op uint64, targets []storage.RegisteredTarget, err error) {

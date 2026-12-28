@@ -65,7 +65,7 @@ func (c *Client) ResumeTask(ctx context.Context, project, id string) (*storage.T
 	}
 	expectedUserReview := "user_review"
 	return c.updateDesktopTask(ctx, project, id, storage.TaskWorkflowUpdate{Status: "todo", ExpectedStatus: &expectedUserReview}, func(task *storage.Task) error {
-		if task.ReviewAction != nil || task.OwnerAgentID != nil || task.OwnerOrigin != nil || task.StartedAt != nil || task.DoneAt != nil {
+		if task.Status != "todo" || task.ReviewAction != nil || task.StartedAt != nil || task.DoneAt != nil {
 			return fmt.Errorf("gateway did not acknowledge the task return to the queue")
 		}
 		return nil

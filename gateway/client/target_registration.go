@@ -14,6 +14,7 @@ import (
 
 type targetRegistrationBody struct {
 	Slot            *int    `json:"slot,omitempty"`
+	Chat            bool    `json:"chat,omitempty"`
 	Generation      string  `json:"generation"`
 	CanonicalRemote *string `json:"canonical_remote"`
 	DisplayName     *string `json:"display_name"`
@@ -34,7 +35,7 @@ func (c *Client) RegisterTarget(ctx context.Context, project string, request sto
 	body := targetRegistrationBody{
 		Generation: request.Generation, CanonicalRemote: request.CanonicalRemote,
 		DisplayName: request.DisplayName, Hostname: request.Hostname,
-		Slot: request.Slot,
+		Slot: request.Slot, Chat: request.Chat,
 	}
 	var registered storage.RegisteredTarget
 	if err := c.do(ctx, http.MethodPost, taskTargetsPath(project), body, origin, &registered); err != nil {
@@ -47,7 +48,7 @@ func (c *Client) RegisterTarget(ctx context.Context, project string, request sto
 		identity := registered.Agent
 		if identity == nil || uuid.Validate(identity.ID) != nil || uuid.Validate(identity.MachineID) != nil ||
 			(c.nodeID != "" && identity.MachineID != c.nodeID) || identity.DisplayName == "" ||
-			identity.Project != projectid.NormalizeIdent(project) || identity.Provider != origin.Provider || identity.Slot != *request.Slot {
+			identity.Project != projectid.NormalizeIdent(project) || identity.Provider != origin.Provider || identity.Slot != *request.Slot || identity.Chat != request.Chat {
 			return storage.RegisteredTarget{}, fmt.Errorf("invalid gateway agent identity for requested slot")
 		}
 	}

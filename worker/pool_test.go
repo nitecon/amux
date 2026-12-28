@@ -247,7 +247,7 @@ func TestPoolPresenceRetriesOnePersistedSequenceAndUsesCurrentRunOwner(t *testin
 			t.Fatal("missing captured presence request")
 		}
 	}
-	presence, err := remote.Presence(ctx, pool.Project)
+	presence, err := taskAgentPresence(ctx, remote, pool.Project)
 	if err != nil || len(presence) != 1 || presence[0].Origin != updatedRun.Owner || !presence[0].Busy || presence[0].AutoAssign {
 		t.Fatalf("reported presence = %+v, err = %v", presence, err)
 	}
@@ -396,7 +396,7 @@ func testRunPoolFollowUps(t *testing.T, streamed bool) {
 		}
 	}
 	waitFor("initial source presence", func() (bool, error) {
-		presence, err := remote.Presence(ctx, pool.Project)
+		presence, err := taskAgentPresence(ctx, remote, pool.Project)
 		return len(presence) == 1, err
 	})
 	if err = remote.ReconcileAssignments(ctx, time.Now()); err != nil {
@@ -449,7 +449,7 @@ func testRunPoolFollowUps(t *testing.T, streamed bool) {
 		if err != nil || len(fresh) != 1 || fresh[0].RunID != "" {
 			return false, err
 		}
-		presence, err := remote.Presence(ctx, pool.Project)
+		presence, err := taskAgentPresence(ctx, remote, pool.Project)
 		if err != nil {
 			return false, err
 		}
@@ -503,10 +503,16 @@ func testRunPoolFollowUps(t *testing.T, streamed bool) {
 	if err != nil || firstDetail.Task.Status != "user_review" {
 		t.Fatalf("follow-up changed task workflow: %+v, err = %v", firstDetail, err)
 	}
+	// The follow-up ran as the first task's agent. The slot then offers a new
+	// session, so the next task starts on a new agent.
 	waitFor("follow-up slot to return to idle", func() (bool, error) {
-		presence, err := remote.Presence(ctx, pool.Project)
+		fresh, err := local.WorkerPoolSlots(ctx, pool.ID)
+		if err != nil || len(fresh) != 1 || fresh[0].RunID != "" || fresh[0].Owner.SessionID == firstRun.Owner.SessionID {
+			return false, err
+		}
+		presence, err := taskAgentPresence(ctx, remote, pool.Project)
 		for _, agent := range presence {
-			if agent.Origin.SessionID == firstRun.Owner.SessionID && agent.AutoAssign && !agent.Busy {
+			if agent.Origin == fresh[0].Owner && agent.State == "idle" && agent.AutoAssign && !agent.Busy {
 				return true, nil
 			}
 		}
@@ -708,7 +714,7 @@ func TestPoolParksRunWhenProviderRejectsSavedConversation(t *testing.T) {
 			}
 		}
 	}
-	waitFor("presence", func() (bool, error) { p, e := remote.Presence(ctx, pool.Project); return len(p) == 1, e })
+	waitFor("presence", func() (bool, error) { p, e := taskAgentPresence(ctx, remote, pool.Project); return len(p) == 1, e })
 	if err = remote.ReconcileAssignments(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -895,7 +901,7 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 		release := firstRelease
 		if opens.Add(1) > 1 {
 			release = followRelease
-			entries, err := remote.Presence(ctx, pool.Project)
+			entries, err := taskAgentPresence(ctx, remote, pool.Project)
 			if err != nil {
 				return nil, err
 			}
@@ -960,7 +966,7 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 			}
 		}
 	}
-	wait("presence", func() (bool, error) { p, e := remote.Presence(ctx, pool.Project); return len(p) == 1, e })
+	wait("presence", func() (bool, error) { p, e := taskAgentPresence(ctx, remote, pool.Project); return len(p) == 1, e })
 	if err = remote.ReconcileAssignments(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -1075,7 +1081,7 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 		}
 		return len(slots) == 1 && slots[0].ReportSequence >= startSequence+3, nil
 	})
-	presence, err := remote.Presence(ctx, pool.Project)
+	presence, err := taskAgentPresence(ctx, remote, pool.Project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1111,23 +1117,24 @@ func testPoolFollowUpPresence(t *testing.T, interruption string) {
 		}
 	}()
 	wait("follow-up idle", func() (bool, error) {
-		entries, err := remote.Presence(ctx, pool.Project)
+		entries, err := taskAgentPresence(ctx, remote, pool.Project)
 		if err != nil {
 			return false, err
 		}
 		lastPresence = entries
+		// The resumed task agent leaves the slot, which offers a new session.
+		slots, err := local.WorkerPoolSlots(ctx, pool.ID)
+		if err != nil || len(slots) != 1 || slots[0].RunID != "" || slots[0].Owner.SessionID == resumed.Owner.SessionID {
+			return false, err
+		}
 		for _, entry := range entries {
-			if entry.Origin.SessionID == resumed.Owner.SessionID && !entry.Busy && entry.AutoAssign && entry.State == "idle" {
+			if entry.Origin == slots[0].Owner && !entry.Busy && entry.AutoAssign && entry.State == "idle" {
 				return true, nil
 			}
 		}
 		return false, nil
 	})
 	if interruption != "" && !questionMode {
-		slots, err := local.WorkerPoolSlots(ctx, pool.ID)
-		if err != nil || len(slots) != 1 || slots[0].Owner != resumed.Owner {
-			t.Fatalf("expected resumed owner in idle slot: %+v %v", slots, err)
-		}
 		followRelease = make(chan struct{})
 		followReleased = false
 		dropResume.Store(true)
@@ -1351,7 +1358,7 @@ func TestSuccessfulIdleFollowUpBacksOffAndReleasesCapacity(t *testing.T) {
 		}
 	}
 	wait("initial presence", func() (bool, error) {
-		presence, err := remote.Presence(ctx, pool.Project)
+		presence, err := taskAgentPresence(ctx, remote, pool.Project)
 		return err == nil && len(presence) == 1 && presence[0].AutoAssign, err
 	})
 	if err := remote.ReconcileAssignments(ctx, time.Now().Add(31*time.Second)); err != nil {
@@ -1408,16 +1415,7 @@ func TestSuccessfulIdleFollowUpBacksOffAndReleasesCapacity(t *testing.T) {
 	}
 	followUpDeadline <- retryTime
 	wait("idle follow-up capacity release", func() (bool, error) {
-		presence, err := remote.Presence(ctx, pool.Project)
-		if err != nil {
-			return false, err
-		}
-		for _, agent := range presence {
-			if agent.Origin == resumed.Owner && agent.State == "idle" && !agent.Busy && agent.AutoAssign {
-				return true, nil
-			}
-		}
-		return false, nil
+		return slotOffersNewSession(ctx, local, remote, pool, resumed.Owner.SessionID)
 	})
 	if got := followUpAttempts.Load(); got != 1 {
 		t.Fatalf("idle follow-up retried without backoff: attempts=%d", got)
@@ -1448,17 +1446,12 @@ func TestSuccessfulIdleFollowUpBacksOffAndReleasesCapacity(t *testing.T) {
 		if got := followUpAttempts.Load(); got != 1 {
 			t.Fatalf("no-progress follow-up reopened during retry backoff: attempts=%d", got)
 		}
-		presence, err := remote.Presence(ctx, pool.Project)
+		idle, err := slotOffersNewSession(ctx, local, remote, pool, resumed.Owner.SessionID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		idle := false
-		for _, agent := range presence {
-			if agent.Origin == resumed.Owner && agent.State == "idle" && !agent.Busy && agent.AutoAssign {
-				idle = true
-			}
-		}
 		if !idle {
+			presence, _ := taskAgentPresence(ctx, remote, pool.Project)
 			t.Fatalf("capacity stopped being available during no-progress backoff: %+v", presence)
 		}
 		commands, err := remote.ConversationCommands(ctx, pool.Project, initial.ConversationID, 0, 100)
@@ -1500,7 +1493,7 @@ observedBackoff:
 		diagnostic, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
 		task, taskErr := remote.Task(diagnostic, pool.Project, second.ID)
-		presence, presenceErr := remote.Presence(diagnostic, pool.Project)
+		presence, presenceErr := taskAgentPresence(diagnostic, remote, pool.Project)
 		slots, slotsErr := local.WorkerPoolSlots(diagnostic, pool.ID)
 		t.Logf("later assignment after %s: task=%+v taskErr=%v presence=%+v presenceErr=%v slots=%+v slotsErr=%v followUpAttempts=%d nativeOpens=%d", time.Since(started), task, taskErr, presence, presenceErr, slots, slotsErr, followUpAttempts.Load(), nativeOpens.Load())
 		t.Fatal("later task did not run after follow-up timeout")
@@ -1593,7 +1586,7 @@ func testFailedFollowUpDoesNotStarveAssignments(t *testing.T, streamed bool) {
 		}
 	}
 	wait("presence", func() bool {
-		p, e := remote.Presence(ctx, pool.Project)
+		p, e := taskAgentPresence(ctx, remote, pool.Project)
 		return e == nil && len(p) == 1 && p[0].AutoAssign
 	})
 	if err := remote.ReconcileAssignments(ctx, time.Now().Add(31*time.Second)); err != nil {
@@ -1640,16 +1633,8 @@ func testFailedFollowUpDoesNotStarveAssignments(t *testing.T, streamed bool) {
 		t.Fatalf("follow-up retried %d times during backoff", got)
 	}
 	wait("failed follow-up releases capacity", func() bool {
-		p, e := remote.Presence(ctx, pool.Project)
-		if e != nil {
-			return false
-		}
-		for _, agent := range p {
-			if agent.Origin == firstFailure.Owner && agent.State == "idle" && agent.AutoAssign && !agent.Busy {
-				return true
-			}
-		}
-		return false
+		released, e := slotOffersNewSession(ctx, local, remote, pool, firstFailure.Owner.SessionID)
+		return e == nil && released
 	})
 	retryNanos.Add(int64(2 * time.Second))
 	wait("follow-up retry after backoff", func() bool { return followUpAttempts.Load() >= 2 })
@@ -1659,16 +1644,8 @@ func testFailedFollowUpDoesNotStarveAssignments(t *testing.T, streamed bool) {
 		t.Fatal(err)
 	}
 	wait("idle presence", func() bool {
-		p, e := remote.Presence(ctx, pool.Project)
-		if e != nil {
-			return false
-		}
-		for _, agent := range p {
-			if agent.Origin == secondFailure.Owner && agent.State == "idle" && agent.AutoAssign && !agent.Busy {
-				return true
-			}
-		}
-		return false
+		released, e := slotOffersNewSession(ctx, local, remote, pool, secondFailure.Owner.SessionID)
+		return e == nil && released
 	})
 	if err := remote.ReconcileAssignments(ctx, time.Now().Add(31*time.Second)); err != nil {
 		t.Fatal(err)
@@ -1680,7 +1657,7 @@ func testFailedFollowUpDoesNotStarveAssignments(t *testing.T, streamed bool) {
 		diagnostic, stopDiagnostic := context.WithTimeout(t.Context(), 2*time.Second)
 		defer stopDiagnostic()
 		task, taskErr := remote.Task(diagnostic, pool.Project, second.ID)
-		presence, presenceErr := remote.Presence(diagnostic, pool.Project)
+		presence, presenceErr := taskAgentPresence(diagnostic, remote, pool.Project)
 		slots, slotsErr := local.WorkerPoolSlots(diagnostic, pool.ID)
 		saved, savedErr := local.WorkerRun(diagnostic, firstRun.ID)
 		t.Logf("assignment timeout after %s: task=%+v taskErr=%v presence=%+v presenceErr=%v slots=%+v slotsErr=%v saved=%+v savedErr=%v attempts=%d", time.Since(startedAt), task, taskErr, presence, presenceErr, slots, slotsErr, saved, savedErr, followUpAttempts.Load())
@@ -1788,7 +1765,7 @@ func TestNativeDeliveryUsesOneAdoptionPromptAndDeliversReminderAfterTurn(t *test
 		}
 	}
 	wait("pool source advertisement", func() (bool, error) {
-		agents, err := remote.Presence(ctx, pool.Project)
+		agents, err := taskAgentPresence(ctx, remote, pool.Project)
 		return len(agents) == 1 && agents[0].Origin == slot.Owner && agents[0].AutoAssign, err
 	})
 	// Evaluate the ordinary idle window without sleeping or starting work yet.
@@ -1823,7 +1800,7 @@ func TestNativeDeliveryUsesOneAdoptionPromptAndDeliversReminderAfterTurn(t *test
 		t.Fatal("initial assignment prompt did not start")
 	}
 	wait("current resumed native receiver", func() (bool, error) {
-		agents, err := remote.Presence(ctx, pool.Project)
+		agents, err := taskAgentPresence(ctx, remote, pool.Project)
 		if err != nil {
 			return false, err
 		}
@@ -2045,7 +2022,7 @@ func TestRunPoolCarriesSelectedGoalThroughAllocationAndSavedNativeRun(t *testing
 		}
 	}()
 	for {
-		agents, err := remote.Presence(ctx, pool.Project)
+		agents, err := taskAgentPresence(ctx, remote, pool.Project)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2320,8 +2297,10 @@ func TestRunPoolIsolatesFailedSlot(t *testing.T) {
 		t.Fatal("subsequent prompt did not execute")
 	}
 	task, err := remote.Task(ctx, pool.Project, third.ID)
-	if err != nil || task.Task.OwnerOrigin == nil || task.Task.OwnerOrigin.SessionID != slots[0].Owner.SessionID {
-		t.Fatalf("subsequent task: %+v %v", task, err)
+	current, slotErr := local.WorkerPoolSlots(ctx, pool.ID)
+	if err != nil || slotErr != nil || task.Task.OwnerOrigin == nil || task.Task.OwnerOrigin.SessionID == slots[0].Owner.SessionID ||
+		task.Task.OwnerOrigin.SessionID != current[0].Owner.SessionID {
+		t.Fatalf("subsequent task must run on the healthy slot's new session: %+v %v %v", task, err, slotErr)
 	}
 	stop()
 	close(transport.release)
@@ -2446,7 +2425,7 @@ func testPoolReassignedTaskResumesExistingNativeSession(t *testing.T, repository
 			}
 		}
 	}
-	wait("presence", func() (bool, error) { p, err := remote.Presence(ctx, pool.Project); return len(p) > 0, err })
+	wait("presence", func() (bool, error) { p, err := taskAgentPresence(ctx, remote, pool.Project); return len(p) > 0, err })
 	if err := remote.ReconcileAssignments(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -2490,7 +2469,7 @@ func testPoolReassignedTaskResumesExistingNativeSession(t *testing.T, repository
 		t.Fatal(err)
 	}
 	wait("idle owner", func() (bool, error) {
-		p, err := remote.Presence(ctx, pool.Project)
+		p, err := taskAgentPresence(ctx, remote, pool.Project)
 		for _, v := range p {
 			if v.State == "idle" && !v.Busy && v.AutoAssign {
 				return true, nil
@@ -2539,7 +2518,7 @@ func testPoolReassignedTaskResumesExistingNativeSession(t *testing.T, repository
 			t.Fatal("provider opened without checkout lease")
 		}
 	}
-	if second.ID == first.ID || second.ConversationID != first.ConversationID || second.NativeSessionID != "pool-native" || second.Owner.SessionID != first.Owner.SessionID || second.Owner.InstanceID == first.Owner.InstanceID {
+	if second.ID == first.ID || second.ConversationID != first.ConversationID || second.NativeSessionID != "pool-native" || second.Owner.SessionID != first.Owner.SessionID {
 		t.Fatalf("wrong resumed run: first=%+v second=%+v", first, second)
 	}
 	select {
@@ -2619,7 +2598,7 @@ func TestRunPoolRejectsChangedCheckoutWithoutLosingActiveWork(t *testing.T) {
 	if err != nil || detail.Task.Status != "in_progress" || detail.Task.OwnerOrigin == nil || *detail.Task.OwnerOrigin != slot.Owner {
 		t.Fatalf("registration rejection released active work: %+v %v", detail, err)
 	}
-	if agents, err := remote.Presence(ctx, pool.Project); err != nil || len(agents) != 1 || agents[0].State != "gone" {
+	if agents, err := taskAgentPresence(ctx, remote, pool.Project); err != nil || len(agents) != 1 || agents[0].State != "gone" {
 		t.Fatalf("failed resume left stale availability: %+v %v", agents, err)
 	}
 	if targets, err := remote.Targets(ctx, pool.Project, time.Now()); err != nil || len(targets) != 1 || !reflect.DeepEqual(targets, registered) {
@@ -2757,7 +2736,7 @@ func TestPoolPresenceRegistersAdHocAndMatchingRepositoryTargets(t *testing.T) {
 			if test.canonical != "" && (targets[0].CanonicalRemote == nil || *targets[0].CanonicalRemote != test.canonical) {
 				t.Fatalf("target binding=%v, want %q", targets[0].CanonicalRemote, test.canonical)
 			}
-			presence, err := remote.Presence(ctx, pool.Project)
+			presence, err := taskAgentPresence(ctx, remote, pool.Project)
 			if err != nil || len(presence) != 1 || presence[0].AutoAssign != true {
 				t.Fatalf("presence=%+v err=%v", presence, err)
 			}
@@ -2782,7 +2761,7 @@ func TestPoolPresenceRejectsWrongLocalRepositoryBeforeAdvertising(t *testing.T) 
 	if err := poolPresence(ctx, config, *pool, slot, false); err == nil {
 		t.Fatal("wrong local repository was accepted")
 	}
-	presence, err := remote.Presence(ctx, pool.Project)
+	presence, err := taskAgentPresence(ctx, remote, pool.Project)
 	if err != nil || len(presence) != 0 {
 		t.Fatalf("wrong binding advertised activity: presence=%+v err=%v", presence, err)
 	}
@@ -3041,7 +3020,7 @@ func TestProjectInboxSharedTickKeepsNudgesOutOfTaskWorker(t *testing.T) {
 		}
 	}()
 	for {
-		agents, err := remote.Presence(ctx, pool.Project)
+		agents, err := taskAgentPresence(ctx, remote, pool.Project)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -3087,7 +3066,7 @@ func TestProjectInboxSharedTickKeepsNudgesOutOfTaskWorker(t *testing.T) {
 		t.Fatal("initial prompt did not start")
 	}
 	for {
-		agents, err := remote.Presence(ctx, pool.Project)
+		agents, err := taskAgentPresence(ctx, remote, pool.Project)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -3347,7 +3326,7 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 		}
 	}
 	waitFor("pool review capability presence", func() (bool, error) {
-		presence, err := remote.Presence(ctx, pool.Project)
+		presence, err := taskAgentPresence(ctx, remote, pool.Project)
 		return hasOneLiveFreshReviewPresence(presence), err
 	})
 	if err = remote.ReconcileAssignments(ctx, time.Now().Add(31*time.Second)); err != nil {
@@ -3391,12 +3370,13 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 		return err == nil && len(slots) == 1 && slots[0].RunID == "", err
 	})
 	waitFor("fresh review capability re-advertised", func() (bool, error) {
-		presence, err := remote.Presence(ctx, pool.Project)
+		presence, err := taskAgentPresence(ctx, remote, pool.Project)
 		return hasOneLiveFreshReviewPresence(presence), err
 	})
 
-	// One eligible Codex slot is the source contributor and misses the preferred
-	// Claude provider. Its fresh-context capability allows it to take fallback.
+	// The only slot is Codex and misses the preferred Claude provider. It now
+	// offers a new task agent, never the contributor's session, and its
+	// fresh-context capability allows that agent to take fallback.
 	if err = remote.ReconcileAssignments(ctx, time.Now().Add(31*time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -3410,7 +3390,7 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 		}
 		claimed := 0
 		for _, review := range reviews {
-			if review.Status == "in_progress" && review.OwnerOrigin != nil && review.OwnerOrigin.SessionID == sourceDetail.Task.OwnerOrigin.SessionID {
+			if review.Status == "in_progress" && review.OwnerOrigin != nil && review.OwnerOrigin.SessionID != sourceDetail.Task.OwnerOrigin.SessionID {
 				claimed++
 			}
 		}
@@ -3516,4 +3496,277 @@ func hasOneLiveFreshReviewPresence(presence []storage.AgentPresence) bool {
 		ready = !agent.Busy && agent.AutoAssign && agent.ReviewContextClear
 	}
 	return live == 1 && ready
+}
+
+// taskAgentPresence reads the project's presence without the pool's chat
+// agent, which is advertised beside the slots and never takes a task.
+func taskAgentPresence(ctx context.Context, remote *storage.Store, project string) ([]storage.AgentPresence, error) {
+	all, err := remote.Presence(ctx, project)
+	agents := make([]storage.AgentPresence, 0, len(all))
+	for _, entry := range all {
+		if !strings.HasSuffix(entry.Source, "/chat") {
+			agents = append(agents, entry)
+		}
+	}
+	return agents, err
+}
+
+// slotOffersNewSession reports whether the pool's only slot is idle and
+// advertises a session other than the one that just ran on it.
+func slotOffersNewSession(ctx context.Context, local, remote *storage.Store, pool *storage.WorkerPool, previous string) (bool, error) {
+	slots, err := local.WorkerPoolSlots(ctx, pool.ID)
+	if err != nil || len(slots) != 1 || slots[0].RunID != "" || slots[0].Owner.SessionID == previous {
+		return false, err
+	}
+	presence, err := taskAgentPresence(ctx, remote, pool.Project)
+	for _, agent := range presence {
+		if agent.Origin == slots[0].Owner && agent.State == "idle" && agent.AutoAssign && !agent.Busy {
+			return true, nil
+		}
+	}
+	return false, err
+}
+
+// poolEnrollmentTransport sends an API-key client's registrations the way an
+// enrolled pool does: its slots as ordinal 1 and its saved chat session as the
+// chat agent. HTTP test gateways cannot carry enrolled client certificates.
+type poolEnrollmentTransport struct {
+	chatSession func() string
+}
+
+func (t poolEnrollmentTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/task-targets") {
+		forward, body, err := captureRequestBody(r)
+		if err != nil {
+			return nil, err
+		}
+		var registration map[string]json.RawMessage
+		if err := json.Unmarshal(body, &registration); err != nil {
+			return nil, err
+		}
+		delete(registration, "display_name")
+		registration["slot"] = json.RawMessage("1")
+		if r.Header.Get("X-Agent-Session-Id") == t.chatSession() {
+			registration["slot"], registration["chat"] = json.RawMessage("0"), json.RawMessage("true")
+		}
+		if body, err = json.Marshal(registration); err != nil {
+			return nil, err
+		}
+		forward.Body = io.NopCloser(bytes.NewReader(body))
+		forward.ContentLength = int64(len(body))
+		r = forward
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func TestRunPoolStartsEveryTaskOnANewAgentAndKeepsItsChatAgent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	remote, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "remote.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	if err = remote.InsertProject(ctx, storage.Project{Ident: "fixture", ChannelName: "fixture", Kind: "adhoc"}); err != nil {
+		t.Fatal(err)
+	}
+	gateway, err := server.NewHandler(remote, "fixture-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gateway.(interface{ ShutdownStreams(context.Context) error }).ShutdownStreams(context.Background())
+	machine := uuid.NewString()
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gateway.ServeHTTP(w, r.WithContext(auth.WithEnrolledMachine(r.Context(), machine)))
+	}))
+	defer host.Close()
+	local, err := openWorkerFixture(ctx, filepath.Join(t.TempDir(), "local.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	var poolID atomic.Value
+	client, err := gatewayclient.New(host.URL, "fixture-key", &http.Client{Transport: poolEnrollmentTransport{chatSession: func() string {
+		id, _ := poolID.Load().(string)
+		chat, _ := local.WorkerPoolChat(context.Background(), id)
+		return chat.Owner.SessionID
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	osName := runtime.GOOS
+	if osName == "darwin" {
+		osName = "macos"
+	}
+	pool, err := local.CreateWorkerPool(ctx, storage.WorkerPool{ID: uuid.NewString(), Server: host.URL, Project: "fixture", Directory: t.TempDir(), Provider: "codex", OS: osName, SlotCount: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	poolID.Store(pool.ID)
+	var tasks []*storage.Task
+	for _, title := range []string{"first", "second"} {
+		task, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: title, Reporter: "user"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tasks = append(tasks, task)
+	}
+	opened := make(chan storage.WorkerRun, 2)
+	open := func(ctx context.Context, run storage.WorkerRun, sink conversation.Sink) (providers.Session, error) {
+		release := make(chan struct{})
+		close(release)
+		if err := sink(ctx, conversation.Event{Kind: "session_ready", SessionID: "pool-native"}); err != nil {
+			return nil, err
+		}
+		opened <- run
+		return &poolFixtureSession{done: make(chan struct{}), sink: sink, started: make(chan string, 1), release: release}, nil
+	}
+	var done chan error
+	var stop context.CancelFunc
+	start := func() {
+		var poolCtx context.Context
+		poolCtx, stop = context.WithCancel(ctx)
+		done = make(chan error, 1)
+		go func() {
+			done <- RunPool(poolCtx, PoolConfig{Store: local, Client: client, resolvePresenceCheckout: resolveAdhocPoolCheckout, PoolID: pool.ID, Open: open, PollInterval: 10 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+		}()
+	}
+	halt := func() {
+		t.Helper()
+		stop()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("pool stopped with %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("pool did not stop")
+		}
+	}
+	wait := func(label string, check func() (bool, error)) {
+		t.Helper()
+		for {
+			ok, err := check()
+			if err != nil {
+				t.Fatalf("%s: %v", label, err)
+			}
+			if ok {
+				return
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("pool stopped during %s: %v", label, err)
+			case <-ctx.Done():
+				t.Fatalf("timed out waiting for %s", label)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	// chatAgent reads the one chat registration and its live presence.
+	chatAgent := func() (storage.RegisteredTarget, *storage.AgentPresence, error) {
+		targets, err := remote.Targets(ctx, pool.Project, time.Now())
+		if err != nil {
+			return storage.RegisteredTarget{}, nil, err
+		}
+		var chats []storage.RegisteredTarget
+		for _, target := range targets {
+			if target.Agent != nil && target.Agent.Chat {
+				chats = append(chats, target)
+			}
+		}
+		if len(chats) != 1 {
+			return storage.RegisteredTarget{}, nil, nil
+		}
+		presence, err := remote.Presence(ctx, pool.Project)
+		for i := range presence {
+			if presence[i].Source == pool.ID+"/chat" && presence[i].State != "gone" {
+				return chats[0], &presence[i], err
+			}
+		}
+		return chats[0], nil, err
+	}
+	var chat storage.RegisteredTarget
+	var chatPresence *storage.AgentPresence
+	waitChat := func(label string) {
+		t.Helper()
+		wait(label, func() (bool, error) {
+			var err error
+			chat, chatPresence, err = chatAgent()
+			return chatPresence != nil, err
+		})
+	}
+
+	start()
+	owners := make([]agent.Origin, 0, len(tasks))
+	agents := make([]string, 0, len(tasks))
+	previous := ""
+	for i, task := range tasks {
+		wait("idle task agent", func() (bool, error) { return slotOffersNewSession(ctx, local, remote, pool, previous) })
+		if err := remote.ReconcileAssignments(ctx, time.Now().Add(time.Duration(i)*31*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		wait("provider for "+task.Title, func() (bool, error) { return len(opened) > 0, nil })
+		run := <-opened
+		detail, err := remote.Task(ctx, pool.Project, task.ID)
+		if err != nil || detail.Task.OwnerOrigin == nil || detail.Task.OwnerOrigin.SessionID != run.Owner.SessionID {
+			t.Fatalf("%s owner %+v run %+v earlier %+v: %v", task.Title, detail.Task.OwnerOrigin, run, owners, err)
+		}
+		identity, err := remote.AgentForExecution(ctx, pool.Project, *detail.Task.OwnerOrigin)
+		if err != nil || identity == nil {
+			t.Fatalf("%s agent identity %+v: %v", task.Title, identity, err)
+		}
+		owners, agents, previous = append(owners, *detail.Task.OwnerOrigin), append(agents, identity.AgentID), run.Owner.SessionID
+		// A prompt still queued when the task finishes would be resumed as a follow-up.
+		wait("turn for "+task.Title, func() (bool, error) {
+			events, err := remote.ConversationEvents(ctx, pool.Project, run.ConversationID, 0, 100)
+			for _, event := range events {
+				if event.Event.Kind == "turn_completed" {
+					return true, err
+				}
+			}
+			return false, err
+		})
+		if _, err := remote.UpdateTaskWorkflow(ctx, pool.Project, task.ID, storage.TaskWorkflowUpdate{Status: "done", Changeset: json.RawMessage("null")}, detail.Task.OwnerOrigin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitChat("chat agent presence")
+	saved, err := local.WorkerPoolChat(ctx, pool.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{name: "second task runs on a new session", got: owners[0].SessionID == owners[1].SessionID, want: false},
+		{name: "second task runs as a new agent", got: agents[0] == agents[1], want: false},
+		{name: "chat agent uses the saved session", got: chat.Target.Origin, want: saved.Owner},
+		{name: "chat agent is not a task agent", got: chat.Agent.ID == agents[0] || chat.Agent.ID == agents[1], want: false},
+		{name: "chat presence names the chat agent", got: chatPresence.AgentID != nil && *chatPresence.AgentID == chat.Agent.ID, want: true},
+		{name: "chat presence reports the chat session", got: chatPresence.Origin, want: saved.Owner},
+		{name: "chat agent is not assignable", got: chatPresence.AutoAssign || chatPresence.Busy, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Errorf("%s\n Recv: %#v\n Want %#v", tt.name, tt.got, tt.want)
+			}
+		})
+	}
+
+	halt()
+	before := chat
+	start()
+	defer halt()
+	wait("chat report after restart", func() (bool, error) {
+		current, err := local.WorkerPoolChat(ctx, pool.ID)
+		return current.ReportSequence > saved.ReportSequence+1, err
+	})
+	waitChat("chat agent presence after restart")
+	restarted, err := local.WorkerPoolChat(ctx, pool.ID)
+	if err != nil || restarted.Owner != saved.Owner || chat.Target.Origin != saved.Owner || chat.Agent.ID != before.Agent.ID || chat.Agent.DisplayName != before.Agent.DisplayName {
+		t.Fatalf("restart changed the chat agent: saved=%+v restarted=%+v before=%+v after=%+v error=%v", saved, restarted, before.Agent, chat.Agent, err)
+	}
 }

@@ -36,8 +36,8 @@ func migrateFleetConversations(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// OpenFleetConversation opens an agent UUID on its enrolled host. Viewers on
-// another machine never replace the registered owner.
+// OpenFleetConversation opens a chat agent UUID on its enrolled host. Viewers on
+// another machine never replace the registered owner. Task agents have no chat.
 func (s *Store) OpenFleetConversation(ctx context.Context, project, id string, now time.Time) (*FleetConversation, error) {
 	project = projectid.NormalizeIdent(project)
 	if key, err := uuid.Parse(id); err != nil || key == uuid.Nil || key.String() != id {
@@ -60,7 +60,7 @@ func (s *Store) OpenFleetConversation(ctx context.Context, project, id string, n
 	err = tx.QueryRowContext(ctx, `SELECT a.session_id,a.instance_id,a.provider,a.os,s.principal,COALESCE(a.hostname,s.hostname,'')
  FROM amux_agents g JOIN amux_presence_agents a ON a.project_ident=g.project_ident AND a.session_id=g.active_session_id AND a.provider=g.provider
  JOIN amux_presence_sources s ON s.source=a.source AND s.principal=g.machine_id
- WHERE g.project_ident=? AND g.id=? AND a.state!='gone' AND a.seen_at>=?
+ WHERE g.project_ident=? AND g.id=? AND g.chat=1 AND a.state!='gone' AND a.seen_at>=?
  AND a.report_kind='native' AND a.sequence=s.sequence AND a.sequence=s.principal_sequence
  ORDER BY a.seen_at DESC,a.instance_id LIMIT 1`, project, id, now.UnixMilli()-presenceGoneAfter).
 		Scan(&origin.SessionID, &origin.InstanceID, &origin.Provider, &origin.OS, &principal, &hostname)
@@ -85,18 +85,6 @@ func (s *Store) OpenFleetConversation(ctx context.Context, project, id string, n
 	}
 	if current != nil && current.Owner.SessionID == origin.SessionID {
 		origin = current.Owner
-	}
-	var occupied bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE project_ident=? AND status IN ('todo','in_progress','stalled')
- AND json_extract(owner_origin_json,'$.session_id')=?)`, project, origin.SessionID).Scan(&occupied); err != nil {
-		return nil, err
-	}
-	if occupied {
-		if current != nil && current.TaskID == "" {
-			current.FleetHostname = &hostname
-			return &FleetConversation{Conversation: *current, Hostname: hostname}, nil
-		}
-		return nil, ErrFleetAgentUnavailable
 	}
 	info, err := openOwnedThread(ctx, tx, project, id, "", origin, principal)
 	if err != nil {

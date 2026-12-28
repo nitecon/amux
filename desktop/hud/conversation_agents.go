@@ -101,13 +101,15 @@ func (b *Browser) loadConversationAgents(project string, generation uint64) {
 		host, _ := os.Hostname()
 		agents, err := b.client.Presence(ctx, project)
 		sortConversationAgents(agents, host)
-		names := map[string]string{}
+		// Only chat agents get a tab. Task agents appear on their tasks.
+		names, chatAgents := map[string]string{}, map[string]bool{}
 		if err == nil && len(agents) > 0 {
-			if registrations, err := b.client.Targets(ctx, project); err == nil {
-				for _, registration := range registrations {
-					if registration.Agent != nil {
-						names[registration.Agent.ID] = registration.Agent.DisplayName
-					}
+			var registrations []storage.RegisteredTarget
+			registrations, err = b.client.Targets(ctx, project)
+			for _, registration := range registrations {
+				if registration.Agent != nil && registration.Agent.Chat {
+					chatAgents[registration.Agent.ID] = true
+					names[registration.Agent.ID] = registration.Agent.DisplayName
 				}
 			}
 		}
@@ -125,7 +127,7 @@ func (b *Browser) loadConversationAgents(project string, generation uint64) {
 			b.externalConversationAgents = make(map[string]conversationAgentTab)
 			options := []string{}
 			for _, agent := range agents {
-				if agent.State == "gone" || agent.AgentID == nil {
+				if agent.State == "gone" || agent.AgentID == nil || !chatAgents[*agent.AgentID] {
 					continue
 				}
 				local := isLocalConversationAgent(agent, host)

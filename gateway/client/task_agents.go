@@ -72,7 +72,8 @@ func selectLiveTaskTargets(directory storage.TargetDirectory, requiredOS string,
 		if generationErr != nil || generation == uuid.Nil || generation.String() != entry.Target.Generation || originErr != nil || origin == nil || *origin != entry.Target.Origin || entry.SeenAt <= 0 || entry.ExpiresAt <= entry.SeenAt || entry.ExpiresAt-entry.SeenAt > 120000 {
 			return nil, fmt.Errorf("invalid gateway target directory response")
 		}
-		if entry.ExpiresAt <= now || (requiredOS != "" && entry.Target.Origin.OS != requiredOS) {
+		// A chat agent is never a task recipient.
+		if entry.ExpiresAt <= now || (requiredOS != "" && entry.Target.Origin.OS != requiredOS) || (entry.Agent != nil && entry.Agent.Chat) {
 			continue
 		}
 		selected = append(selected, entry)

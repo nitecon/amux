@@ -27,7 +27,7 @@ type PoolConfig struct {
 	Open              Open
 	PollInterval      time.Duration
 	HeartbeatInterval time.Duration
-	// PresenceChanged wakes local fleet chat allocation after a slot report is accepted.
+	// PresenceChanged wakes local fleet chat allocation after the chat agent's report is accepted.
 	PresenceChanged func()
 	// ClientRun identifies this worker engine lifetime across transport retries.
 	ClientRun               string
@@ -39,8 +39,11 @@ type PoolConfig struct {
 var poolGuards sync.Map
 
 // RunPool drives every saved slot using the same durable worker engine as
-// Run. Slot state is the recovery record: active runs resume in place, while
-// idle slots may adopt one server assignment at a time.
+// Run. A slot is a unit of capacity: it runs one task agent at a time and
+// starts a new session after every run, so no session serves two tasks. Slot
+// state is the recovery record: active runs resume in place, while idle slots
+// may adopt one server assignment at a time. The pool also advertises its
+// persistent chat agent, which never takes a task.
 func RunPool(parent context.Context, config PoolConfig) error {
 	return runPool(parent, config, time.Now)
 }
@@ -83,6 +86,12 @@ func runPool(parent context.Context, config PoolConfig, retryNow func() time.Tim
 	var group sync.WaitGroup
 	poolDone := make(chan struct{})
 	results := make(chan error, len(slots))
+	// The chat agent stays up while any slot runs and never keeps the pool alive.
+	chatDone := make(chan struct{})
+	go func() {
+		defer close(chatDone)
+		runPoolChat(ctx, config, *pool)
+	}()
 	for _, slot := range slots {
 		slot := slot
 		group.Add(1)
@@ -102,6 +111,7 @@ func runPool(parent context.Context, config PoolConfig, retryNow func() time.Tim
 	}
 	cancel()
 	group.Wait()
+	<-chatDone
 	close(results)
 	var result error
 	for err := range results {
@@ -128,13 +138,54 @@ func poolPresence(ctx context.Context, config PoolConfig, pool storage.WorkerPoo
 	if config.ClientRun != "" {
 		report.ClientRun = &config.ClientRun
 	}
-	err = retry(ctx, func() error {
-		return registerAndReportPresence(ctx, config.Client, pool.Project, pool.Directory, current.Owner, hostname, current.Ordinal, report, config.resolvePresenceCheckout)
+	return retry(ctx, func() error {
+		return registerAndReportPresence(ctx, config.Client, pool.Project, pool.Directory, current.Owner, hostname, current.Ordinal, false, report, config.resolvePresenceCheckout)
 	})
-	if err == nil && config.PresenceChanged != nil {
-		config.PresenceChanged()
+}
+
+// runPoolChat keeps the pool's chat agent registered and present. The session
+// is saved with the pool, so the same agent answers across restarts. A failed
+// report is retried on the next heartbeat and never stops task work.
+func runPoolChat(ctx context.Context, config PoolConfig, pool storage.WorkerPool) {
+	machineOS, hostname := poolMachineMetadata()
+	source := pool.ID + "/chat"
+	send := func(rotate bool) error {
+		chat, err := config.Store.NextWorkerPoolChatReport(ctx, pool.ID, rotate)
+		if err != nil {
+			return err
+		}
+		entry := storage.PresenceAgent{ProjectIdent: pool.Project, Origin: chat.Owner, Generation: &chat.Owner.InstanceID, Hostname: hostname, Goal: pool.Goal}
+		report := storage.PresenceReport{Source: source, Sequence: chat.ReportSequence, OS: machineOS, Hostname: hostname, Agents: []storage.PresenceAgent{entry}}
+		if config.ClientRun != "" {
+			report.ClientRun = &config.ClientRun
+		}
+		return retry(ctx, func() error {
+			return registerAndReportPresence(ctx, config.Client, pool.Project, pool.Directory, chat.Owner, hostname, 0, true, report, config.resolvePresenceCheckout)
+		})
 	}
-	return err
+	heartbeat := time.NewTicker(config.HeartbeatInterval)
+	defer heartbeat.Stop()
+	for {
+		err := send(false)
+		if gatewayErrorCode(err, "agent_session_retired") || gatewayErrorCode(err, "agent_instance_retired") {
+			err = send(true)
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Warn().Str("project", pool.Project).Err(err).Msg("could not report the chat agent")
+		} else if err == nil && config.PresenceChanged != nil {
+			config.PresenceChanged()
+		}
+		select {
+		case <-ctx.Done():
+			omitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if chat, err := config.Store.NextWorkerPoolChatReport(omitCtx, pool.ID, false); err == nil {
+				omitPoolSource(omitCtx, config, storage.PresenceReport{Source: source, Sequence: chat.ReportSequence, OS: machineOS, Hostname: hostname})
+			}
+			return
+		case <-heartbeat.C:
+		}
+	}
 }
 
 func poolMachineMetadata() (string, *string) {
@@ -186,7 +237,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 	if slot.RunID != "" {
 		if _, err := config.Store.WorkerRun(ctx, slot.RunID); errors.Is(err, storage.ErrConversationNotFound) {
 			replacement := slot.Owner
-			replacement.InstanceID = uuid.NewString()
+			replacement.SessionID, replacement.InstanceID = uuid.NewString(), uuid.NewString()
 			if err := config.Store.ClearMissingWorkerPoolRun(ctx, pool.ID, slot.ID, slot.RunID, replacement); err != nil {
 				return err
 			}
@@ -196,6 +247,29 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			return err
 		}
 	}
+	// An idle slot offers a session no task has used. One that already has a
+	// saved run is left over from a resume that did not start, or from an
+	// earlier version, and is replaced.
+	offerNewSession := func() error {
+		var err error
+		if slot, err = poolSlot(ctx, config.Store, pool.ID, slot.ID); err != nil {
+			return err
+		}
+		used, err := config.Store.WorkerSessionUsed(ctx, slot.Owner.SessionID)
+		if err != nil || !used {
+			return err
+		}
+		if err := config.Store.RotateInactiveWorkerSlot(ctx, pool.ID, slot.ID, slot.Owner); err != nil {
+			return err
+		}
+		if slot, err = poolSlot(ctx, config.Store, pool.ID, slot.ID); err != nil {
+			return err
+		}
+		return report(ctx, slot, false)
+	}
+	// adoptTask names the queued task an idle slot waits for as the parked
+	// task agent it has taken over.
+	adoptTask := ""
 	var activeCancel context.CancelFunc
 	var activeDone chan error
 	activeTask := ""
@@ -264,8 +338,31 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		if err != nil {
 			return err
 		}
+		// The run continues as the task agent that started it, so the slot takes
+		// over that agent's session. Another slot may already have done so.
+		host := func(owner agent.Origin) (bool, error) {
+			err := config.Store.HostParkedWorkerRun(ctx, pool.ID, slot.ID, id, slot.Owner, owner)
+			if errors.Is(err, storage.ErrWorkerPoolConflict) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			slot.Owner = owner
+			return true, nil
+		}
 		if task.OwnerOrigin != nil && *task.OwnerOrigin == saved.Owner && storage.IsActiveTaskStatus(task.Status) {
 			if task.WaitingOnUser {
+				return nil
+			}
+			if hosted, err := host(saved.Owner); err != nil || !hosted {
+				return err
+			}
+			if saved.NativeSessionID == "" {
+				// Empty-thread recovery follows the normal adoption path, now
+				// that the slot runs as the task's agent.
+				adoptTask = task.ID
+				scan = ready
 				return nil
 			}
 			if err := config.Store.ResumeWaitingPoolRun(ctx, pool.ID, slot.ID, id, slot.Owner, saved.Owner); err != nil {
@@ -277,6 +374,18 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 		}
 		if answeredOnly {
 			return nil
+		}
+		if task.Status == "todo" && task.OwnerOrigin != nil && task.OwnerOrigin.SessionID == saved.Owner.SessionID {
+			// The task was queued again for the agent that ran it, for example
+			// after user review. Adopt it as that agent on the next pass.
+			if hosted, err := host(*task.OwnerOrigin); err != nil || !hosted {
+				return err
+			}
+			adoptTask = task.ID
+			return report(ctx, slot, false)
+		}
+		if hosted, err := host(saved.Owner); err != nil || !hosted {
+			return err
 		}
 		if err := report(ctx, slot, true); err != nil {
 			return err
@@ -345,6 +454,17 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			} else {
 				followUpDelay = 0
 				followUpRetryAt = time.Time{}
+			}
+			// The follow-up ran on its task agent's session. Offer a new one.
+			hosted, err := poolSlot(ctx, config.Store, pool.ID, slot.ID)
+			if err != nil {
+				return err
+			}
+			if err := config.Store.RotateInactiveWorkerSlot(ctx, pool.ID, slot.ID, hosted.Owner); err != nil {
+				return err
+			}
+			if slot, err = poolSlot(ctx, config.Store, pool.ID, slot.ID); err != nil {
+				return err
 			}
 			select {
 			case <-config.Drain:
@@ -467,6 +587,23 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			}
 			// An answered task keeps its saved run and takes the next idle turn
 			// ahead of a new assignment. Active work is handled above.
+			if adoptTask != "" {
+				task, err := config.Client.Task(ctx, pool.Project, adoptTask)
+				if err != nil {
+					if gatewayclient.Retryable(err) {
+						continue
+					}
+					return err
+				}
+				if task.Status != "todo" && task.Status != "in_progress" || task.OwnerOrigin == nil || *task.OwnerOrigin != slot.Owner {
+					adoptTask = ""
+				}
+			}
+			if adoptTask == "" {
+				if err := offerNewSession(); err != nil {
+					return err
+				}
+			}
 			if err := startFollowUp(true, true); err != nil {
 				return err
 			}
@@ -540,7 +677,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 					return err
 				}
 			}
-			slot.RunID = run.ID
+			slot.RunID, adoptTask = run.ID, ""
 			if err = report(ctx, slot, true); err != nil {
 				if reserved != nil {
 					_ = reserved.Close()
@@ -559,9 +696,10 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 	}
 }
 
-// Only resume conversations with a recovery journal on this host. A slot may
-// have processed other tasks since this run, so its current instance is only
-// used for discovery. Run takes over from the saved conversation instance.
+// Only resume conversations with a recovery journal on this host. The idle
+// slot's own session is only used for discovery: any slot of the pool can host
+// the task agent that owns a saved run, and Run takes over from the saved
+// conversation instance.
 func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.WorkerPool, slot storage.WorkerPoolSlot, answeredOnly bool) (string, error) {
 	ids, err := config.Client.PendingTaskConversations(ctx, pool.Project, slot.Owner)
 	var response *gatewayclient.HTTPError
@@ -570,6 +708,14 @@ func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.Wo
 	}
 	if err != nil {
 		return "", err
+	}
+	slots, err := config.Store.WorkerPoolSlots(ctx, pool.ID)
+	if err != nil {
+		return "", err
+	}
+	hosted := make(map[string]bool, len(slots))
+	for _, other := range slots {
+		hosted[other.Owner.SessionID] = true
 	}
 	for _, conversationID := range ids {
 		id, err := config.Store.ConversationWorkerRunID(ctx, pool.Server, pool.Project, conversationID)
@@ -583,7 +729,7 @@ func pendingPoolFollowUp(ctx context.Context, config PoolConfig, pool storage.Wo
 		if err != nil {
 			return "", err
 		}
-		if run.Owner.SessionID != slot.Owner.SessionID || run.Directory != pool.Directory || run.Owner.Provider != pool.Provider || run.Owner.OS != pool.OS {
+		if hosted[run.Owner.SessionID] || run.Directory != pool.Directory || run.Owner.Provider != pool.Provider || run.Owner.OS != pool.OS {
 			continue
 		}
 		if run.NativeSessionID == "" {
@@ -714,12 +860,16 @@ func omitPoolSlot(config PoolConfig, pool storage.WorkerPool, slot storage.Worke
 		return
 	}
 	machineOS, hostname := poolMachineMetadata()
-	report := storage.PresenceReport{Source: pool.ID + "/" + slot.ID, Sequence: reportSlot.ReportSequence, OS: machineOS, Hostname: hostname}
+	omitPoolSource(ctx, config, storage.PresenceReport{Source: pool.ID + "/" + slot.ID, Sequence: reportSlot.ReportSequence, OS: machineOS, Hostname: hostname})
+}
+
+// omitPoolSource reports a source with no agents, which marks them gone.
+func omitPoolSource(ctx context.Context, config PoolConfig, report storage.PresenceReport) {
 	if config.ClientRun != "" {
 		report.ClientRun = &config.ClientRun
 	}
 	for ctx.Err() == nil {
-		_, err = config.Client.ReportPresence(ctx, report)
+		_, err := config.Client.ReportPresence(ctx, report)
 		if err == nil || !gatewayclient.Retryable(err) {
 			return
 		}

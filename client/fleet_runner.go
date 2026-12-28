@@ -85,24 +85,20 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 			if directory := checkout(pool.Project, pool.Provider); directory == "" || directory != pool.Directory {
 				continue
 			}
-			slots, err := store.WorkerPoolSlots(ctx, pool.ID)
-			if err != nil {
+			// Chats run on the pool's chat agent, whatever its task slots are doing.
+			chat, err := store.WorkerPoolChat(ctx, pool.ID)
+			if err != nil || chat.Owner.SessionID == "" {
 				continue
 			}
-			for _, slot := range slots {
-				if slot.RunID == "" {
-					local[workerKey{pool.Project, slot.Owner.SessionID}] = pool
-				}
-			}
+			local[workerKey{pool.Project, chat.Owner.SessionID}] = pool
 		}
 		targets := map[string][]storage.RegisteredTarget{}
 		desired := make(map[string]bool)
 		for _, chat := range available {
 			pool, ok := local[workerKey{chat.ProjectIdent, chat.Owner.SessionID}]
 			if !ok {
-				// A restarted host may have registered a new execution for
-				// the same durable slot. Reopen on that slot, keeping the
-				// generation, agent UUID and transcript.
+				// The chat agent may have registered a new session. Reopen on
+				// it, keeping the generation, agent UUID and transcript.
 				if _, loaded := targets[chat.ProjectIdent]; !loaded {
 					targets[chat.ProjectIdent], _ = client.Targets(ctx, chat.ProjectIdent)
 				}
@@ -157,7 +153,7 @@ func runFleetConversations(ctx context.Context, store *storage.Store, client *ga
 			}
 			fresh := id == ""
 			if !fresh {
-				// After a failover (to another slot here, or away and back) the
+				// After a failover (to a new chat session here, or away and back) the
 				// gateway owner instance no longer matches the saved run, which also
 				// holds the dead thread: start a new run.
 				run, err := store.WorkerRun(ctx, id)

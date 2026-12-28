@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -163,5 +164,27 @@ func TestTargetRegistrationBindingConflictsAndMissingProject(t *testing.T) {
 	missing := taskRequest(handler, http.MethodPost, "/v1/projects/missing/task-targets", `{"generation":"cccccccc-cccc-4ccc-8ccc-cccccccccccc"}`, actor)
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("missing project status %d: %s", missing.Code, missing.Body.String())
+	}
+}
+
+func TestTargetRegistrationForwardsChatAgentFlag(t *testing.T) {
+	_, handler := taskAPI(t)
+	tests := []struct {
+		name string
+		body string
+		code int
+		want string
+	}{
+		{name: "task agent target registers without enrollment", body: `{"generation":"cccccccc-cccc-4ccc-8ccc-cccccccccccc"}`, code: http.StatusOK, want: `"target"`},
+		{name: "chat agent reaches the enrollment check", body: `{"generation":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","chat":true}`, code: http.StatusBadRequest, want: "invalid target registration"},
+		{name: "unknown fields are still refused at decoding", body: `{"generation":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","chatty":true}`, code: http.StatusBadRequest, want: "invalid request"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := taskRequest(handler, http.MethodPost, "/v1/projects/tasks/task-targets", tt.body, apiActor())
+			if got.Code != tt.code || !strings.Contains(got.Body.String(), tt.want) {
+				t.Errorf("register %s\n Recv: %#v\n Want %#v", tt.body, fmt.Sprint(got.Code, " ", got.Body.String()), fmt.Sprint(tt.code, " containing ", tt.want))
+			}
+		})
 	}
 }

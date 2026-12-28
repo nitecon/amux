@@ -253,7 +253,7 @@ func assignmentReadyCandidates(ctx context.Context, q queryer, observed int64) (
 	rows, err := q.QueryContext(ctx, `SELECT DISTINCT json_extract(owner_origin_json,'$.session_id') FROM tasks
  WHERE (status IN ('in_progress','stalled') OR (status='todo' AND EXISTS(SELECT 1 FROM assignment_offers o WHERE o.task_id=tasks.id))) AND owner_origin_json IS NOT NULL
  AND NOT EXISTS(SELECT 1 FROM task_questions q WHERE q.task_id=tasks.id AND q.answered_at IS NULL)
- UNION SELECT session_id FROM amux_fleet_threads`)
+ UNION SELECT s.session_id FROM amux_agent_sessions s JOIN amux_agents a ON a.id=s.agent_id WHERE a.chat=1`)
 	if err != nil {
 		return nil, err
 	}

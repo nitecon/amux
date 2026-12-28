@@ -87,11 +87,10 @@ type fleetFixture struct {
 	chat          *storage.Conversation
 	pool          string
 	principal     string
-	spare         agent.Origin
 }
 
-// report publishes live native presence for an agent, as a worker pool slot
-// ("<pool>/<slot>") does.
+// report publishes live native presence for an agent, as a worker pool does
+// for its chat agent ("<pool>/chat").
 func (f fleetFixture) report(t *testing.T, ctx context.Context, source, principal string, origin agent.Origin) {
 	t.Helper()
 	host := source + "-host"
@@ -184,15 +183,16 @@ func newFleetFixture(t *testing.T, ctx context.Context) fleetFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	slots, err := local.WorkerPoolSlots(ctx, pool.ID)
+	// Chats run on the pool's saved chat session, never on a task slot.
+	saved, err := local.NextWorkerPoolChatReport(ctx, pool.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := fleetFixture{principal: principal, remote: remote, local: local, client: client, snapshots: snapshots, failovers: failovers, directory: directory, pool: pool.ID, spare: slots[1].Owner}
-	f.report(t, ctx, pool.ID+"/0", principal, slots[0].Owner)
-	slot := 1
+	f := fleetFixture{principal: principal, remote: remote, local: local, client: client, snapshots: snapshots, failovers: failovers, directory: directory, pool: pool.ID}
+	f.report(t, ctx, pool.ID+"/chat", principal, saved.Owner)
+	slot := 0
 	target, err := remote.RegisterTarget(auth.WithEnrolledMachine(ctx, principal), "demo", storage.TargetRegistration{
-		Slot: &slot, Origin: slots[0].Owner, Generation: slots[0].Owner.InstanceID,
+		Slot: &slot, Chat: true, Origin: saved.Owner, Generation: saved.Owner.InstanceID,
 	}, time.Now())
 	if err != nil || target.Agent == nil {
 		t.Fatalf("register fleet agent: %+v %v", target, err)

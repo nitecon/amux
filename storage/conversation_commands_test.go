@@ -91,7 +91,8 @@ func TestPendingTaskConversationsUsesPendingPromptIndex(t *testing.T) {
 		case "os":
 			other.OS = "other-os"
 		}
-		check("tasks", other, false)
+		// Any session of the machine discovers the thread; its own journal decides.
+		check("tasks", other, field == "session")
 	}
 	for _, id := range []string{first, second} {
 		if _, err := s.ClaimConversationCommand(ctx, "tasks", c.ID, id, actor); err != nil {

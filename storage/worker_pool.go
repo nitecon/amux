@@ -245,8 +245,8 @@ func (s *Store) WorkerPoolSlots(ctx context.Context, poolID string) ([]WorkerPoo
 	return result, rows.Err()
 }
 
-// RotateInactiveWorkerSlot reinstates an explicitly resumed saved pool while
-// preserving its slot ordinal. It never replaces a session with recoverable work.
+// RotateInactiveWorkerSlot gives an idle slot a new session while preserving
+// its slot ordinal. It never replaces the session of an attached run.
 func (s *Store) RotateInactiveWorkerSlot(ctx context.Context, poolID, slotID string, previous agent.Origin) error {
 	current := previous
 	current.SessionID, current.InstanceID = uuid.NewString(), uuid.NewString()
@@ -459,12 +459,113 @@ func (s *Store) FinishWorkerPoolRun(ctx context.Context, poolID, slotID, runID s
 	if err != nil {
 		return err
 	}
+	// The run's session belongs to its task. The slot continues as a new one.
 	next := run.Owner
-	next.InstanceID = uuid.NewString()
+	next.SessionID, next.InstanceID = uuid.NewString(), uuid.NewString()
 	owner, _ := json.Marshal(next)
 	_, err = tx.ExecContext(ctx, `UPDATE amux_worker_pool_slots SET owner_json=?,run_id='',last_activity_at=? WHERE pool_id=? AND id=? AND run_id=?`, string(owner), now.UnixMilli(), poolID, slotID, runID)
 	if err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// HostParkedWorkerRun moves an idle slot onto the session of a saved run, so
+// the task agent that owns the run can continue on it. owner is that session's
+// execution to continue as. Each session runs on one slot at a time.
+func (s *Store) HostParkedWorkerRun(ctx context.Context, poolID, slotID, runID string, expected, owner agent.Origin) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	pool, err := readWorkerPool(ctx, tx, poolID)
+	if err != nil {
+		return err
+	}
+	slot, err := readWorkerPoolSlot(ctx, tx, poolID, slotID)
+	if err != nil {
+		return err
+	}
+	run, err := readWorkerRun(ctx, tx, runID)
+	if err != nil {
+		return err
+	}
+	var hosted bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_worker_pool_slots
+ WHERE run_id=? OR json_extract(owner_json,'$.session_id')=?)`, runID, run.Owner.SessionID).Scan(&hosted); err != nil {
+		return err
+	}
+	if hosted || slot.RunID != "" || slot.Owner != expected || !sameWorkerPoolRunConfig(pool, *run) ||
+		owner.SessionID != run.Owner.SessionID || owner.Provider != run.Owner.Provider || owner.OS != run.Owner.OS {
+		return ErrWorkerPoolConflict
+	}
+	encoded, _ := json.Marshal(owner)
+	if _, err := tx.ExecContext(ctx, "UPDATE amux_worker_pool_slots SET owner_json=? WHERE pool_id=? AND id=?", string(encoded), poolID, slotID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// WorkerSessionUsed reports whether a session already has a saved run.
+func (s *Store) WorkerSessionUsed(ctx context.Context, session string) (bool, error) {
+	var used bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM amux_thread_worker_runs WHERE json_extract(owner_json,'$.session_id')=?)", session).Scan(&used)
+	return used, err
+}
+
+// WorkerPoolChat is the pool's persistent chat session and its report sequence.
+type WorkerPoolChat struct {
+	Owner          agent.Origin `json:"owner"`
+	ReportSequence int64        `json:"report_sequence"`
+}
+
+// WorkerPoolChat reads the saved chat session. The owner is empty until the
+// pool has reported it once.
+func (s *Store) WorkerPoolChat(ctx context.Context, poolID string) (WorkerPoolChat, error) {
+	return readWorkerPoolChat(ctx, s.db, poolID)
+}
+
+func readWorkerPoolChat(ctx context.Context, q queryer, poolID string) (WorkerPoolChat, error) {
+	var chat WorkerPoolChat
+	var owner string
+	err := q.QueryRowContext(ctx, "SELECT chat_owner_json,chat_report_sequence FROM amux_worker_pools WHERE id=?", poolID).Scan(&owner, &chat.ReportSequence)
+	if errors.Is(err, sql.ErrNoRows) {
+		return chat, ErrWorkerPoolNotFound
+	}
+	if err != nil || owner == "" {
+		return chat, err
+	}
+	return chat, json.Unmarshal([]byte(owner), &chat.Owner)
+}
+
+// NextWorkerPoolChatReport allocates the next presence sequence for the chat
+// session, creating the session on first use. With rotate set it starts a new
+// session, which the gateway attaches to the same chat agent.
+func (s *Store) NextWorkerPoolChatReport(ctx context.Context, poolID string, rotate bool) (WorkerPoolChat, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return WorkerPoolChat{}, err
+	}
+	defer tx.Rollback()
+	pool, err := readWorkerPool(ctx, tx, poolID)
+	if err != nil {
+		return WorkerPoolChat{}, err
+	}
+	chat, err := readWorkerPoolChat(ctx, tx, poolID)
+	if err != nil {
+		return WorkerPoolChat{}, err
+	}
+	if rotate || chat.Owner.SessionID == "" {
+		chat.Owner = agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: pool.Provider, OS: pool.OS}
+	}
+	if chat.ReportSequence == 1<<63-1 {
+		return WorkerPoolChat{}, ErrWorkerPoolConflict
+	}
+	chat.ReportSequence++
+	owner, _ := json.Marshal(chat.Owner)
+	if _, err := tx.ExecContext(ctx, "UPDATE amux_worker_pools SET chat_owner_json=?,chat_report_sequence=? WHERE id=?", string(owner), chat.ReportSequence, poolID); err != nil {
+		return WorkerPoolChat{}, err
+	}
+	return chat, tx.Commit()
 }

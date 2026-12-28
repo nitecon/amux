@@ -39,7 +39,19 @@ func taskCreationRouting(ctx context.Context, tx queryer, project *Project, cano
 			return err
 		}
 	}
-	mode, owner, err := platform.ResolveCreationRoute(requestedMode, requiredOS, actor, project.Kind, project.CanonicalRemote != nil, readTarget, checkRemote)
+	// A task queued by an amux agent waits for a task agent of its own. Only an
+	// unregistered execution keeps the task it creates.
+	creator := actor
+	if actor != nil {
+		registered, err := readRegisteredAgentForSession(ctx, tx, project.Ident, *actor)
+		if err != nil {
+			return nil, nil, err
+		}
+		if registered != nil {
+			creator = nil
+		}
+	}
+	mode, owner, err := platform.ResolveCreationRoute(requestedMode, requiredOS, creator, project.Kind, project.CanonicalRemote != nil, readTarget, checkRemote)
 	if err != nil {
 		var input *platform.CreationRouteInputError
 		switch {
@@ -52,6 +64,9 @@ func taskCreationRouting(ctx context.Context, tx queryer, project *Project, cano
 		default:
 			return nil, nil, err
 		}
+	}
+	if err := rejectChatOwner(ctx, tx, owner); err != nil {
+		return nil, nil, err
 	}
 	routing.Mode = mode
 	encoded, err := json.Marshal(routing)

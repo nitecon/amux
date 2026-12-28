@@ -205,9 +205,23 @@ func (s *Store) UpdateTaskWorkflow(ctx context.Context, project, id string, upda
 			guided = true
 			return nil
 		}
+		var resume *RegisteredTargetIdentity
+		if t.Status == "user_review" && update.Status == "todo" && actor == nil {
+			if resume, err = resumeTarget(ctx, tx, t); err != nil {
+				return err
+			}
+		}
 		result, err = applyTaskWorkflow(ctx, tx, t, update, actor, s.routerReviews.Load())
 		if err != nil {
 			return err
+		}
+		if resume != nil && result.Status == "todo" {
+			if err := reserveResumedTask(ctx, tx, result, resume); err != nil {
+				return err
+			}
+			if result, err = readTask(ctx, tx, project, id); err != nil {
+				return err
+			}
 		}
 		if confirming {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM task_confirmations WHERE task_id=?", id); err != nil {

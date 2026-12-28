@@ -24,7 +24,9 @@ var ErrTargetInput = errors.New("invalid target registration")
 // TargetRegistration is an explicit manual routing advertisement. Presence
 // reports do not create or renew this lease.
 type TargetRegistration struct {
-	Slot            *int         `json:"slot,omitempty"`
+	Slot *int `json:"slot,omitempty"`
+	// Chat registers the persistent chat agent instead of a task agent.
+	Chat            bool         `json:"chat,omitempty"`
 	Origin          agent.Origin `json:"origin"`
 	Generation      string       `json:"generation"`
 	CanonicalRemote *string      `json:"canonical_remote,omitempty"`
@@ -185,7 +187,7 @@ func (s *Store) RegisterTarget(ctx context.Context, project string, request Targ
 		if request.Slot == nil || *request.Slot < 0 || *request.Slot > 32 {
 			return RegisteredTarget{}, fmt.Errorf("%w: enrolled targets require a slot ordinal from 0 through 32", ErrTargetInput)
 		}
-		identity, err = resolveAgentSlot(ctx, tx, project, machine, request.Origin, *request.Slot)
+		identity, err = resolveAgent(ctx, tx, project, machine, request.Origin, *request.Slot, request.Chat)
 		if err != nil {
 			return RegisteredTarget{}, err
 		}
@@ -199,7 +201,7 @@ func (s *Store) RegisterTarget(ctx context.Context, project string, request Targ
 			return RegisteredTarget{}, ErrAgentInstanceRetired
 		}
 		request.DisplayName = &identity.DisplayName
-	} else if request.Slot != nil {
+	} else if request.Slot != nil || request.Chat {
 		return RegisteredTarget{}, fmt.Errorf("%w: durable slots require machine enrollment", ErrTargetInput)
 	}
 	originJSON, err := json.Marshal(request.Origin)

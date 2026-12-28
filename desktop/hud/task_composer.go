@@ -353,6 +353,7 @@ func (c *taskComposer) loadRoutingTargets() {
 	c.refreshRoutingWidgets()
 	if !b.launch(func(ctx context.Context) {
 		targets, err := b.client.Targets(ctx, project)
+		targets = taskAgentTargets(targets)
 		b.dispatch(func() {
 			c.finishRoutingTargets(workspaceID, project, bindingGeneration, readGeneration, remote, targets, err)
 		})

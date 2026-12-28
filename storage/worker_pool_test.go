@@ -135,19 +135,49 @@ func TestWorkerPoolAttachRetryPreservesRunStateAndFinishKeepsReportHistory(t *te
 	}
 	finished, err := s.NextWorkerPoolReport(ctx, pool.ID, slot.ID)
 	if err != nil || finished.RunID != "" || finished.Owner.InstanceID == rotated ||
-		finished.Owner.SessionID != next.Owner.SessionID || finished.ReportSequence != 2 || finished.LastActivityAt != finishedAt.UnixMilli() {
-		t.Fatalf("finished slot %+v: %v", finished, err)
+		finished.Owner.SessionID == next.Owner.SessionID || finished.ReportSequence != 2 || finished.LastActivityAt != finishedAt.UnixMilli() {
+		t.Fatalf("finished slot must offer a new session %+v: %v", finished, err)
+	}
+	if used, err := s.WorkerSessionUsed(ctx, finished.Owner.SessionID); err != nil || used {
+		t.Fatalf("new slot session already has a run: %v, %v", used, err)
+	}
+	if used, err := s.WorkerSessionUsed(ctx, next.Owner.SessionID); err != nil || !used {
+		t.Fatalf("task agent session lost its run: %v, %v", used, err)
 	}
 	runOwner := next.Owner
-	if err := s.AdoptIdleFollowUpOwner(ctx, pool.ID, slot.ID, run.ID, next.Owner, runOwner); !errors.Is(err, ErrWorkerPoolConflict) {
+	if err := s.AdoptIdleFollowUpOwner(ctx, pool.ID, slot.ID, run.ID, finished.Owner, runOwner); !errors.Is(err, ErrWorkerPoolConflict) {
+		t.Fatalf("new session adopted another agent's run: %v", err)
+	}
+	if err := s.HostParkedWorkerRun(ctx, pool.ID, slot.ID, run.ID, next.Owner, runOwner); !errors.Is(err, ErrWorkerPoolConflict) {
 		t.Fatalf("stale expected owner accepted: %v", err)
 	}
 	unchanged := onlyPoolSlot(t, s, pool.ID)
 	if unchanged.Owner != finished.Owner {
-		t.Fatalf("stale adoption changed slot owner: %+v", unchanged.Owner)
+		t.Fatalf("stale hosting changed slot owner: %+v", unchanged.Owner)
 	}
-	if err := s.AdoptIdleFollowUpOwner(ctx, pool.ID, slot.ID, run.ID, finished.Owner, runOwner); err != nil {
-		t.Fatalf("current expected owner rejected: %v", err)
+	if err := s.HostParkedWorkerRun(ctx, pool.ID, slot.ID, run.ID, finished.Owner, runOwner); err != nil {
+		t.Fatalf("idle slot could not host the parked task agent: %v", err)
+	}
+	if err := s.HostParkedWorkerRun(ctx, pool.ID, slot.ID, run.ID, runOwner, runOwner); !errors.Is(err, ErrWorkerPoolConflict) {
+		t.Fatalf("task agent hosted twice: %v", err)
+	}
+	if err := s.AdoptIdleFollowUpOwner(ctx, pool.ID, slot.ID, run.ID, runOwner, runOwner); err != nil {
+		t.Fatalf("hosted task agent rejected: %v", err)
+	}
+	first, err := s.NextWorkerPoolChatReport(ctx, pool.ID, false)
+	if err != nil || first.ReportSequence != 1 || first.Owner.Provider != pool.Provider || first.Owner.OS != pool.OS {
+		t.Fatalf("first chat report %+v: %v", first, err)
+	}
+	again, err := s.NextWorkerPoolChatReport(ctx, pool.ID, false)
+	if err != nil || again.ReportSequence != 2 || again.Owner != first.Owner {
+		t.Fatalf("chat session changed between reports %+v: %v", again, err)
+	}
+	rotatedChat, err := s.NextWorkerPoolChatReport(ctx, pool.ID, true)
+	if err != nil || rotatedChat.ReportSequence != 3 || rotatedChat.Owner.SessionID == first.Owner.SessionID {
+		t.Fatalf("chat session did not rotate %+v: %v", rotatedChat, err)
+	}
+	if saved, err := s.WorkerPoolChat(ctx, pool.ID); err != nil || saved != rotatedChat {
+		t.Fatalf("saved chat session %+v: %v", saved, err)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -60,6 +61,16 @@ func TestConversationAgentPickerOpensRemoteChatThroughGateway(t *testing.T) {
 	remote := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}
 	local := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: localOS}
 	remoteID, localID := uuid.NewString(), uuid.NewString()
+	// A task agent working on this machine is present but gets no chat tab.
+	worker := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: localOS}
+	workerID := uuid.NewString()
+	registration := func(id string, origin agent.Origin, chat bool) storage.RegisteredTarget {
+		seen := time.Now().UnixMilli()
+		return storage.RegisteredTarget{
+			Agent:  &agent.Registered{ID: id, Project: "demo", Provider: origin.Provider, Chat: chat},
+			Target: storage.RegisteredTargetIdentity{Origin: origin, Generation: origin.InstanceID}, SeenAt: seen, ExpiresAt: seen + 120000,
+		}
+	}
 	chat := storage.Conversation{ID: remoteID, ProjectIdent: "demo", Provider: remote.Provider, Owner: remote, Generation: 1}
 	localChat := storage.Conversation{ID: localID, ProjectIdent: "demo", Provider: local.Provider, Owner: local, Generation: 1}
 	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler {
@@ -70,7 +81,12 @@ func TestConversationAgentPickerOpensRemoteChatThroughGateway(t *testing.T) {
 				_ = json.NewEncoder(w).Encode([]storage.AgentPresence{
 					{State: "idle", PresenceAgent: storage.PresenceAgent{ProjectIdent: "demo", Hostname: &remoteHost, Origin: remote, AgentID: &remoteID}},
 					{State: "idle", PresenceAgent: storage.PresenceAgent{ProjectIdent: "demo", Hostname: &host, Origin: local, AgentID: &localID}},
+					{State: "busy", PresenceAgent: storage.PresenceAgent{ProjectIdent: "demo", Hostname: &host, Origin: worker, AgentID: &workerID}},
 				})
+			case "/v1/projects/demo/task-targets":
+				_ = json.NewEncoder(w).Encode(storage.TargetDirectory{Targets: []storage.RegisteredTarget{
+					registration(remoteID, remote, true), registration(localID, local, true), registration(workerID, worker, false),
+				}})
 			case "/v1/projects/demo/fleet-agents/" + remoteID + "/conversation":
 				if r.Method != http.MethodPost {
 					w.WriteHeader(http.StatusMethodNotAllowed)

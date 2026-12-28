@@ -429,7 +429,11 @@ Workers need no change beyond the enrolled pool they already run.
 
 ## Worker pools
 
-Native worker pools advertise stable slots and consume ordinary and review assignments.
+Native worker pools consume ordinary and review assignments. A slot is a unit of
+capacity: the pool runs at most one task agent per slot. An idle slot advertises
+a session that no task has used, the server assigns it one task, and when that
+run ends the slot continues with a new session. Every task therefore starts on a
+new agent with a clean session, and the slot count bounds how many run at once.
 The server allocates eligible FIFO work on its 30-second tick; explicit native
 busy state keeps an active slot unavailable. Each assignment atomically creates
 one task conversation and initial prompt. Successful retries retain the run,
@@ -441,12 +445,19 @@ owner origin.
 The desktop and `amux headless` manage these pools from the configured projects,
 providers, fleet policy, device limits, and saved worker journal.
 
-After a slot releases a task, prompts in its task conversation can queue until
-the original slot is idle. With a gateway that supports follow-up discovery,
-the slot uses its saved run to resume the original provider session in the same
-checkout for one turn. The reply leaves the task status as it was. If the pool
-is stopped, restart `amux headless` with its original `--state` journal so the
-slot can pick up the queued prompt. Follow-up discovery
+A task agent keeps its identity and session for the life of its task. While the
+task waits for an answer from the user it holds no slot. When the answer
+arrives, or a prompt is queued in the task conversation, any idle slot of the
+same pool takes over that agent's session and uses its saved run to resume the
+original provider session in the same checkout. A follow-up prompt runs for one
+turn and leaves the task status as it was. A task returned to the queue from
+user review, by a user reply or **Return to queue**, is reserved for the task
+agent that ran it while its pool still reports task slots: an idle slot takes
+over that agent's session, receives the assignment, and resumes the same
+provider session and checkout. When the pool is gone the task is queued for a
+new task agent. Afterwards the slot continues with a
+new session. If the pool is stopped, restart `amux headless` with its original
+`--state` journal so a slot can pick up the queued prompt. Follow-up discovery
 only resumes task conversations created by the same enrolled client (the same
 authenticated principal). Task conversations created before the gateway recorded
 principals are not resumed automatically.
@@ -564,13 +575,27 @@ when workers need a specific task-tools executable.
 
 ### Enrolled worker identity
 
-The gateway assigns an agent UUID and display name to each combination of
-enrolled machine, project, provider, and slot ordinal. Pool slots use ordinals
-1 through 32. The standalone native worker uses ordinal 0 for its project and
-provider. Replacing a client journal while retaining the enrollment preserves
-these identities. Registering a fresh session for the same slot retires the
-previous session. A second pool for the same project and provider on the same
-machine claims the same ordinal slots.
+The gateway issues two kinds of agent identity to an enrolled machine.
+
+- The **chat agent** is one UUID and display name per machine, project, and
+  provider. Each pool saves its chat session and registers it as the chat
+  agent. Registering a new session keeps the identity and retires the previous
+  session, so replacing a client journal while retaining the enrollment
+  preserves the agent. A chat agent is never offered, assigned, or handed a
+  task, and cannot claim one.
+- A **task agent** is one UUID and display name per session. Pool slots
+  register with ordinals 1 through 32 and the standalone native worker with
+  ordinal 0; the ordinal records the capacity unit and does not identify the
+  agent. A new session on a slot is a new task agent, and an earlier task agent
+  keeps its identity for the task it still serves.
+
+A task queued by an amux agent is not reserved to its creator. It waits for a
+task agent of its own.
+
+Upgrading a gateway from slot identities keeps the lowest slot's agent of each
+machine, project, and provider as the chat agent, with its UUID, name, and
+transcript. Other slot identities and their chats are removed, and active work
+owned by slot sessions returns to the queue for new task agents.
 
 The session and instance still identify the exact execution that owns a task
 or conversation. Agent-authored task actions and comments keep their recorded
@@ -610,12 +635,14 @@ surfaces as a blocked prerequisite and keeps the inactivity clock paused.
 
 ### Server transcripts and agent sessions
 
-A task’s primary conversation uses its task UUID. An agent’s own conversation
-uses its registered agent UUID. Open that agent from any enrolled device with
-project access. The transcript comes from the gateway, and the provider runs on
-the agent’s enrolled host. An open own conversation reserves that agent slot
-until it closes. The host can resume a replacement execution for the same
-durable agent.
+A task’s primary conversation uses its task UUID. A chat agent’s own
+conversation uses its registered agent UUID. Open that agent from any enrolled
+device with project access. The transcript comes from the gateway, and the
+provider runs on the agent’s enrolled host. Chats and tasks use separate
+agents: a chat opens however many tasks are running on that machine, and an
+open chat takes no task capacity. The host can resume a replacement session for
+the same chat agent. Task agents have no chat of their own; they appear on
+their tasks.
 
 In the desktop **Agents** view, select the agent to reopen its existing
 conversation. **New session** requires confirmation on the owning node or an
@@ -670,7 +697,8 @@ from `~/.amux/config.yaml`, and machine settings come from
 has been saved.
 
 **Chat** is the first navigation tab and the startup view. Select a project to
-see automatic tabs for its available local agents. Choose an agent tab to chat;
+see automatic tabs for its available local chat agents, one per provider. Task
+agents are not listed. Choose an agent tab to chat;
 when no conversation is selected, the first local agent tab opens automatically.
 Saved conversation selection is restored, but the desktop starts in Chat even
 when a different view was previously selected.

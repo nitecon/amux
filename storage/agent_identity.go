@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,7 +20,7 @@ func migrateAgentIdentity(ctx context.Context, tx *sql.Tx) error {
  id TEXT PRIMARY KEY, display_name TEXT NOT NULL,
  machine_id TEXT NOT NULL, project_ident TEXT NOT NULL REFERENCES projects(ident) ON DELETE CASCADE,
  provider TEXT NOT NULL, slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 32), active_session_id TEXT,
- UNIQUE(machine_id,project_ident,provider,slot));
+ chat INTEGER NOT NULL DEFAULT 0 CHECK(chat IN(0,1)));
  CREATE TABLE IF NOT EXISTS amux_agent_sessions (
  project_ident TEXT NOT NULL REFERENCES projects(ident) ON DELETE CASCADE,
  session_id TEXT NOT NULL, agent_id TEXT NOT NULL REFERENCES amux_agents(id) ON DELETE CASCADE,
@@ -47,7 +48,7 @@ const actionAttributionSQL = `SELECT NEW.id, json_object('agent_id',a.id,'displa
  WHERE s.session_id=json_extract(NEW.origin_json,'$.session_id')
  AND a.provider=json_extract(NEW.origin_json,'$.provider')`
 
-const agentIdentityColumns = "a.id,a.display_name,a.machine_id,a.project_ident,a.provider,a.slot"
+const agentIdentityColumns = "a.id,a.display_name,a.machine_id,a.project_ident,a.provider,a.slot,a.chat"
 
 var (
 	ErrAgentSessionRetired  = errors.New("agent session has been superseded")
@@ -56,7 +57,7 @@ var (
 
 func scanRegisteredAgent(row scanner) (*agent.Registered, error) {
 	var identity agent.Registered
-	err := row.Scan(&identity.ID, &identity.DisplayName, &identity.MachineID, &identity.Project, &identity.Provider, &identity.Slot)
+	err := row.Scan(&identity.ID, &identity.DisplayName, &identity.MachineID, &identity.Project, &identity.Provider, &identity.Slot, &identity.Chat)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -185,15 +186,22 @@ func checkedAttribution(ctx context.Context, identity *agent.Registered, origin 
 	return &agent.Attribution{AgentID: identity.ID, DisplayName: identity.DisplayName, Origin: origin}, nil
 }
 
-func resolveAgentSlot(ctx context.Context, tx *sql.Tx, project, machine string, origin agent.Origin, slot int) (*agent.Registered, error) {
+// resolveAgent returns the identity a registering session acts as. The chat
+// agent is one durable identity per machine, project and provider, and its
+// newest session replaces the previous one. Any other session is a task agent
+// with an identity of its own; slot only records the capacity unit it runs on.
+func resolveAgent(ctx context.Context, tx *sql.Tx, project, machine string, origin agent.Origin, slot int, chat bool) (*agent.Registered, error) {
+	if !chat {
+		return resolveTaskAgent(ctx, tx, project, machine, origin, slot)
+	}
 	id := uuid.NewString()
-	name := fmt.Sprintf("%s (%d)", agent.DisplayName(agent.Origin{SessionID: id, Provider: origin.Provider}), slot)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO amux_agents(id,display_name,machine_id,project_ident,provider,slot)
- VALUES(?,?,?,?,?,?) ON CONFLICT(machine_id,project_ident,provider,slot) DO NOTHING`, id, name, machine, project, origin.Provider, slot); err != nil {
+	name := agent.DisplayName(agent.Origin{SessionID: id, Provider: origin.Provider})
+	if _, err := tx.ExecContext(ctx, `INSERT INTO amux_agents(id,display_name,machine_id,project_ident,provider,slot,chat)
+ VALUES(?,?,?,?,?,0,1) ON CONFLICT(machine_id,project_ident,provider) WHERE chat=1 DO NOTHING`, id, name, machine, project, origin.Provider); err != nil {
 		return nil, err
 	}
-	identity, err := scanRegisteredAgent(tx.QueryRowContext(ctx, "SELECT "+agentIdentityColumns+" FROM amux_agents a WHERE a.machine_id=? AND a.project_ident=? AND a.provider=? AND a.slot=?",
-		machine, project, origin.Provider, slot))
+	identity, err := scanRegisteredAgent(tx.QueryRowContext(ctx, "SELECT "+agentIdentityColumns+" FROM amux_agents a WHERE a.machine_id=? AND a.project_ident=? AND a.provider=? AND a.chat=1",
+		machine, project, origin.Provider))
 	if err != nil {
 		return nil, err
 	}
@@ -256,4 +264,143 @@ func (s *Store) ActiveAgentExecution(ctx context.Context, project, id string, no
 		return nil, err
 	}
 	return &result, nil
+}
+
+func resolveTaskAgent(ctx context.Context, tx *sql.Tx, project, machine string, origin agent.Origin, slot int) (*agent.Registered, error) {
+	var known bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM amux_agent_sessions WHERE session_id=?)", origin.SessionID).Scan(&known); err != nil {
+		return nil, err
+	}
+	if !known {
+		identity := &agent.Registered{ID: uuid.NewString(), DisplayName: agent.DisplayName(origin), MachineID: machine, Project: project, Provider: origin.Provider, Slot: slot}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO amux_agents(id,display_name,machine_id,project_ident,provider,slot,active_session_id)
+ VALUES(?,?,?,?,?,?,?)`, identity.ID, identity.DisplayName, machine, project, origin.Provider, slot, origin.SessionID); err != nil {
+			return nil, err
+		}
+		_, err := tx.ExecContext(ctx, "INSERT INTO amux_agent_sessions(project_ident,session_id,agent_id) VALUES(?,?,?)", project, origin.SessionID, identity.ID)
+		return identity, err
+	}
+	identity, err := readRegisteredAgentForSession(ctx, tx, project, origin)
+	if err != nil {
+		return nil, err
+	}
+	if identity == nil || identity.MachineID != machine || identity.Chat {
+		return nil, ErrTargetBinding
+	}
+	// A parked task agent can resume on another slot of its pool.
+	identity.Slot = slot
+	_, err = tx.ExecContext(ctx, "UPDATE amux_agents SET slot=? WHERE id=?", slot, identity.ID)
+	return identity, err
+}
+
+func chatAgentSession(ctx context.Context, q queryer, session string) (bool, error) {
+	var chat bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM amux_agent_sessions s JOIN amux_agents a ON a.id=s.agent_id
+ WHERE s.session_id=? AND a.chat=1)`, session).Scan(&chat)
+	return chat, err
+}
+
+// rejectChatOwner keeps chat agents out of task ownership. A task always runs
+// on a task agent of its own.
+func rejectChatOwner(ctx context.Context, q queryer, owner *agent.Origin) error {
+	if owner == nil {
+		return nil
+	}
+	chat, err := chatAgentSession(ctx, q, owner.SessionID)
+	if err == nil && chat {
+		return fmt.Errorf("%w: a chat agent cannot own a task; create or queue the task for a task agent", ErrTaskConflict)
+	}
+	return err
+}
+
+const taskAgentsMigration = 59
+
+// migrateTaskAgents separates chat agents from task agents. An upgraded
+// gateway keeps the first slot identity of each machine, project and provider
+// as its chat agent, drops the other slot identities with their chats, and
+// requeues the work their sessions owned for new task agents.
+func migrateTaskAgents(ctx context.Context, tx *sql.Tx) error {
+	separated, err := sqliteTableHasColumn(ctx, tx, "amux_agents", "chat")
+	if err != nil {
+		return fmt.Errorf("inspect agent identities: %w", err)
+	}
+	if !separated {
+		if err := requeueSlotAgentTasks(ctx, tx); err != nil {
+			return fmt.Errorf("requeue slot agent tasks: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `CREATE TABLE amux_chat_agents AS SELECT id,display_name,machine_id,project_ident,provider FROM amux_agents a
+ WHERE slot>0 AND NOT EXISTS(SELECT 1 FROM amux_agents b WHERE b.machine_id=a.machine_id AND b.project_ident=a.project_ident
+  AND b.provider=a.provider AND b.slot>0 AND b.slot<a.slot);
+ DELETE FROM amux_fleet_threads WHERE conversation_id NOT IN(SELECT id FROM amux_chat_agents);
+ DROP TRIGGER IF EXISTS amux_task_event_attribution;
+ DROP TRIGGER IF EXISTS amux_task_comment_attribution;
+ DROP TABLE amux_agent_sessions;
+ DROP TABLE amux_agents;`); err != nil {
+			return fmt.Errorf("retire slot agent identities: %w", err)
+		}
+		if err := migrateAgentIdentity(ctx, tx); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO amux_agents(id,display_name,machine_id,project_ident,provider,slot,chat)
+ SELECT id,display_name,machine_id,project_ident,provider,0,1 FROM amux_chat_agents;
+ DROP TABLE amux_chat_agents;`); err != nil {
+			return fmt.Errorf("keep chat agent identities: %w", err)
+		}
+	}
+	for _, column := range []string{"chat_owner_json TEXT NOT NULL DEFAULT ''", "chat_report_sequence INTEGER NOT NULL DEFAULT 0"} {
+		found, err := sqliteTableHasColumn(ctx, tx, "amux_worker_pools", strings.Fields(column)[0])
+		if err != nil {
+			return err
+		}
+		if !found {
+			if _, err := tx.ExecContext(ctx, "ALTER TABLE amux_worker_pools ADD COLUMN "+column); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = tx.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS amux_agents_chat
+ ON amux_agents(machine_id,project_ident,provider) WHERE chat=1;
+ INSERT OR IGNORE INTO amux_go_migrations(version) VALUES(?);`, taskAgentsMigration)
+	return err
+}
+
+func requeueSlotAgentTasks(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `SELECT project_ident,id FROM tasks WHERE status IN ('todo','in_progress','stalled')
+ AND json_extract(owner_origin_json,'$.session_id') IN(SELECT session_id FROM amux_agent_sessions) ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	var owned [][2]string
+	for rows.Next() {
+		var project, id string
+		if err := rows.Scan(&project, &id); err != nil {
+			rows.Close()
+			return err
+		}
+		owned = append(owned, [2]string{project, id})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	now := time.Now().UnixMilli()
+	for _, entry := range owned {
+		task, err := readTask(ctx, tx, entry[0], entry[1])
+		if err != nil {
+			return err
+		}
+		if err := commitTaskOwnerTransfer(ctx, tx, task, nil, now); err != nil {
+			return err
+		}
+		if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", "Requeued by the amux upgrade to task agents. A new task agent continues from published work.", nil, nil); err != nil {
+			return err
+		}
+	}
+	// A queued task routed to a slot session can no longer reach it.
+	_, err = tx.ExecContext(ctx, `UPDATE tasks SET routing_json='{"mode":"auto"}' WHERE status='todo' AND owner_origin_json IS NULL
+ AND json_extract(routing_json,'$.target.origin.session_id') IN(SELECT session_id FROM amux_agent_sessions)`)
+	return err
 }

@@ -135,9 +135,13 @@ inherit another session's ownership. Deliberate handoff is explicit and retains
 the earlier claimant's history. A provider label or machine-wide agent name is
 insufficient to distinguish those three agents.
 
-The [task continuity target](goals/tasks.md#target-state) adds a server-owned
-agent UUID and name per enrolled machine, project, provider, and slot. Each
-slot is its own agent. The exact session and instance remain execution fences. The task and its primary conversation share
+The [task continuity target](goals/tasks.md#target-state) adds server-owned
+agent UUIDs and names of two kinds. A **chat agent** is the persistent agent of
+an enrolled machine, project, and provider: it answers in Chat, keeps its UUID
+and name across sessions, and never owns a task. A **task agent** is created
+for one task: every assignment starts a new session with its own UUID and name,
+and no session serves two tasks. A pool slot is a unit of capacity that runs
+one task agent at a time. The exact session and instance remain execution fences. The task and its primary conversation share
 a UUID, and authorship stays with each recorded message or action when task
 ownership changes.
 

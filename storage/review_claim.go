@@ -107,6 +107,12 @@ func ensureReviewer(ctx context.Context, q queryer, task *Task, origin *agent.Or
 			}
 			continue
 		}
+		// A chat agent never reviews, so it is not an alternative reviewer.
+		if chat, err := chatAgentSession(ctx, q, peer.Origin.SessionID); err != nil {
+			return err
+		} else if chat {
+			continue
+		}
 		if selected.Contributor {
 			return fmt.Errorf("%w: another project session is online", ErrTaskConflict)
 		}

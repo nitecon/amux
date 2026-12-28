@@ -405,6 +405,11 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 	if err := requireEnrolledTaskExecution(ctx, tx, t.ProjectIdent, actor); err != nil {
 		return nil, err
 	}
+	if status == "in_progress" {
+		if err := rejectChatOwner(ctx, tx, actor); err != nil {
+			return nil, err
+		}
+	}
 	if policy.HumanRequest && actor != nil {
 		return nil, fmt.Errorf("%w: user controls require an ordinary human task request", ErrTaskConflict)
 	}

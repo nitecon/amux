@@ -12,8 +12,8 @@ import (
 
 type presenceCheckoutResolver func(context.Context, string) (projectid.Identity, error)
 
-func registerAndReportPresence(ctx context.Context, client *gatewayclient.Client, project, directory string, origin agent.Origin, hostname *string, slot int, report storage.PresenceReport, resolve presenceCheckoutResolver) error {
-	registered, err := registerTaskTargetWithResolver(ctx, client, project, directory, origin, hostname, slot, resolve)
+func registerAndReportPresence(ctx context.Context, client *gatewayclient.Client, project, directory string, origin agent.Origin, hostname *string, slot int, chat bool, report storage.PresenceReport, resolve presenceCheckoutResolver) error {
+	registered, err := registerTaskTargetWithResolver(ctx, client, project, directory, origin, hostname, slot, chat, resolve)
 	if err != nil {
 		return err
 	}
@@ -33,10 +33,10 @@ func RegisterTaskTarget(ctx context.Context, client *gatewayclient.Client, proje
 }
 
 func registerTaskTarget(ctx context.Context, client *gatewayclient.Client, project, directory string, origin agent.Origin, hostname *string, ordinal int) (storage.RegisteredTarget, error) {
-	return registerTaskTargetWithResolver(ctx, client, project, directory, origin, hostname, ordinal, nil)
+	return registerTaskTargetWithResolver(ctx, client, project, directory, origin, hostname, ordinal, false, nil)
 }
 
-func registerTaskTargetWithResolver(ctx context.Context, client *gatewayclient.Client, project, directory string, origin agent.Origin, hostname *string, ordinal int, resolve presenceCheckoutResolver) (storage.RegisteredTarget, error) {
+func registerTaskTargetWithResolver(ctx context.Context, client *gatewayclient.Client, project, directory string, origin agent.Origin, hostname *string, ordinal int, chat bool, resolve presenceCheckoutResolver) (storage.RegisteredTarget, error) {
 	if resolve == nil {
 		resolve = projectid.Resolve
 	}
@@ -49,7 +49,7 @@ func registerTaskTargetWithResolver(ctx context.Context, client *gatewayclient.C
 		CanonicalRemote: optionalNonEmpty(identity.Upstream), Hostname: hostname,
 	}
 	if client.UsesEnrollment() {
-		request.Slot = &ordinal
+		request.Slot, request.Chat = &ordinal, chat
 	} else {
 		name := agent.DisplayName(origin)
 		request.DisplayName = &name
@@ -86,7 +86,7 @@ func nextRunPresence(ctx context.Context, store *storage.Store, runID, clientRun
 }
 
 func sendRunPresence(ctx context.Context, client *gatewayclient.Client, run storage.WorkerRun, report storage.PresenceReport, hostname *string, resolve presenceCheckoutResolver) error {
-	return registerAndReportPresence(ctx, client, run.Project, run.Directory, run.Owner, hostname, 0, report, resolve)
+	return registerAndReportPresence(ctx, client, run.Project, run.Directory, run.Owner, hostname, 0, false, report, resolve)
 }
 
 func omitRunPresence(client *gatewayclient.Client, store *storage.Store, runID, clientRun string) {

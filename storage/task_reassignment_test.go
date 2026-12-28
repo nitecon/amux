@@ -130,6 +130,73 @@ func TestUserReviewCommentRequeuesForLivePreviousAgent(t *testing.T) {
 	}
 }
 
+func TestUserReviewResumeReturnsToParkedTaskAgent(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name     string
+		poolLive bool
+		comment  bool
+		want     bool
+	}{
+		{name: "user reply with live pool", poolLive: true, comment: true, want: true},
+		{name: "resume with live pool", poolLive: true, want: true},
+		{name: "user reply after pool left", comment: true},
+		{name: "resume after pool left"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Now()
+			s, task, actor, _ := reassignmentFixture(t, nil, now)
+			registered, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: actor, Generation: actor.InstanceID}, now.Add(-10*time.Minute))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{
+				Status: "user_review", ReviewAction: ptr("Choose the option"), Changeset: []byte("null"),
+			}, &actor); err != nil {
+				t.Fatal(err)
+			}
+			// The slot ran the task as actor and now offers a new session.
+			next := agent.Origin{SessionID: "99999999-9999-4999-8999-999999999999", InstanceID: "88888888-8888-4888-8888-888888888888", Provider: actor.Provider, OS: actor.OS}
+			reports := []struct {
+				agents []PresenceAgent
+				at     time.Time
+			}{
+				{agents: []PresenceAgent{{ProjectIdent: "tasks", Origin: actor, Busy: true}}, at: now.Add(-10 * time.Minute)},
+				{agents: []PresenceAgent{{ProjectIdent: "tasks", Origin: next, AutoAssign: true}}, at: now},
+			}
+			if !tt.poolLive {
+				reports[1].agents = nil
+			}
+			for i, report := range reports {
+				if ok, err := s.ReportPresence(ctx, PresenceReport{Source: "pool/slot-1", Sequence: int64(i + 1), Agents: report.agents}, report.at); err != nil || !ok {
+					t.Fatalf("presence report %d: %v, %v", i, ok, err)
+				}
+			}
+			if tt.comment {
+				_, err = s.AddTaskComment(ctx, "tasks", task.ID, "user", "user", "Use the first option", nil, nil)
+			} else {
+				_, err = s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{Status: "todo", Policy: TaskTransitionPolicy{HumanRequest: true}}, nil)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			detail, err := s.Task(ctx, "tasks", task.ID)
+			if err != nil || detail.Task.Status != "todo" {
+				t.Fatalf("task was not queued again: %+v, %v", detail, err)
+			}
+			var routing TaskRouting
+			if err := json.Unmarshal(detail.Task.Routing, &routing); err != nil {
+				t.Fatal(err)
+			}
+			got := detail.Task.OwnerOrigin != nil && *detail.Task.OwnerOrigin == actor && routing.Mode == "session" && routing.Target != nil && *routing.Target == registered.Target
+			if got != tt.want || (!tt.want && (detail.Task.OwnerOrigin != nil || routing.Mode != "auto")) {
+				t.Errorf("reserved for parked task agent\n Recv: %#v %s\n Want %#v", detail.Task.OwnerOrigin, detail.Task.Routing, tt.want)
+			}
+		})
+	}
+}
+
 func TestOperatorSelectingCurrentExecutionPreservesActiveTask(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now()
