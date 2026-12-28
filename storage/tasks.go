@@ -524,15 +524,17 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 	return updated, nil
 }
 
-// Direct claims also check prior direct ownership, which may have started
-// without opening a task thread. An offer alone is not evidence of execution.
+// Allocation checks live ownership and task threads. A closed offer can
+// retain its owner without ever having run. Direct claims also check prior
+// ownership, which may have started without opening a task thread.
 func taskSessionBoundElsewhere(ctx context.Context, q queryer, taskID, sessionID string, directClaim bool) (bool, error) {
 	var bound bool
 	err := q.QueryRowContext(ctx, `SELECT CASE WHEN EXISTS(
  SELECT 1 FROM amux_agent_sessions s JOIN amux_agents a ON a.id=s.agent_id
  WHERE s.session_id=?2 AND a.chat=0
  ) THEN
- EXISTS(SELECT 1 FROM tasks WHERE id<>?1 AND owner_agent_id=?2)
+ EXISTS(SELECT 1 FROM tasks WHERE id<>?1 AND owner_agent_id=?2
+   AND (?3 OR status IN ('todo','in_progress','stalled')))
  OR EXISTS(SELECT 1 FROM amux_threads WHERE task_id<>?1 AND json_extract(owner_json,'$.session_id')=?2)
  OR CASE WHEN ?3 THEN EXISTS(SELECT 1 FROM task_events WHERE kind='task_assigned'
    AND json_extract(task_json,'$.status') IN ('in_progress','stalled')

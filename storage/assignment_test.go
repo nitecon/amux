@@ -151,45 +151,64 @@ func TestRejectedDirectClaimLeavesTaskForFreshAssignment(t *testing.T) {
 	}
 }
 
-func TestWithdrawnOfferLeavesTaskSessionAvailable(t *testing.T) {
-	s := testStore(t)
-	ctx := t.Context()
-	if err := s.InsertProject(ctx, Project{Ident: "tasks", Kind: "adhoc", ChannelName: "internal"}); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	session := taskActor()
-	slot := 1
-	if _, err := s.RegisterTarget(auth.WithEnrolledMachine(ctx, session.SessionID), "tasks", TargetRegistration{
-		Origin: *session, Generation: session.InstanceID, Slot: &slot,
-	}, now); err != nil {
-		t.Fatal(err)
-	}
-	first := makeTask(t, s, nil)
-	encoded, err := json.Marshal(session)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.taskMutation(ctx, session, func(tx *sql.Tx, owner *agent.Origin) error {
-		_, err := reserveAssignment(ctx, tx, *first, *owner, encoded)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ApplyTaskTransition(ctx, "tasks", first.ID, "todo", nil, TaskTransitionPolicy{HumanRequest: true}); err != nil {
-		t.Fatal(err)
-	}
-	other := assignmentOrigin("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "codex", "linux")
-	if _, err := s.TransitionTask(ctx, "tasks", first.ID, "in_progress", &other); err != nil {
-		t.Fatal(err)
-	}
-	second := makeTask(t, s, nil)
-	reportAssignmentPresence(t, s, now, "workers", 1, idleAssignmentAgent("tasks", *session, now))
-	if err := s.ReconcileAssignments(ctx, now); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := s.Task(ctx, "tasks", second.ID); err != nil || got.Task.OwnerOrigin == nil || *got.Task.OwnerOrigin != *session {
-		t.Fatalf("withdrawn offer blocked a fresh assignment: %+v, %v", got, err)
+func TestUnadoptedOfferLeavesTaskSessionAvailable(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		complete bool
+	}{
+		{name: "withdrawn"},
+		{name: "completed before adoption", complete: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := testStore(t)
+			ctx := t.Context()
+			if err := s.InsertProject(ctx, Project{Ident: "tasks", Kind: "adhoc", ChannelName: "internal"}); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			session := taskActor()
+			slot := 1
+			if _, err := s.RegisterTarget(auth.WithEnrolledMachine(ctx, session.SessionID), "tasks", TargetRegistration{
+				Origin: *session, Generation: session.InstanceID, Slot: &slot,
+			}, now); err != nil {
+				t.Fatal(err)
+			}
+			first := makeTask(t, s, nil)
+			encoded, err := json.Marshal(session)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.taskMutation(ctx, session, func(tx *sql.Tx, owner *agent.Origin) error {
+				_, err := reserveAssignment(ctx, tx, *first, *owner, encoded)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tt.complete {
+				completed, err := s.UpdateTaskWorkflow(ctx, "tasks", first.ID, TaskWorkflowUpdate{
+					Status: "done", Changeset: json.RawMessage("null"), Policy: TaskTransitionPolicy{HumanRequest: true},
+				}, nil)
+				if err != nil || completed.Status != "done" || completed.OwnerOrigin == nil || *completed.OwnerOrigin != *session {
+					t.Fatalf("completion did not retain the offered owner: %+v, %v", completed, err)
+				}
+			} else {
+				if _, err := s.ApplyTaskTransition(ctx, "tasks", first.ID, "todo", nil, TaskTransitionPolicy{HumanRequest: true}); err != nil {
+					t.Fatal(err)
+				}
+				other := assignmentOrigin("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "codex", "linux")
+				if _, err := s.TransitionTask(ctx, "tasks", first.ID, "in_progress", &other); err != nil {
+					t.Fatal(err)
+				}
+			}
+			second := makeTask(t, s, nil)
+			reportAssignmentPresence(t, s, now, "workers", 1, idleAssignmentAgent("tasks", *session, now))
+			if err := s.ReconcileAssignments(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := s.Task(ctx, "tasks", second.ID); err != nil || got.Task.OwnerOrigin == nil || *got.Task.OwnerOrigin != *session {
+				t.Fatalf("ended offer blocked a fresh assignment: %+v, %v", got, err)
+			}
+		})
 	}
 }
 
