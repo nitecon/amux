@@ -53,11 +53,11 @@ func TestNativeProjectMessageMCPUsesBoundProjectAndSession(t *testing.T) {
 	reader := agent.Origin{SessionID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", InstanceID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", Provider: "codex", OS: "linux"}
 	directory := t.TempDir()
 	binding := worker.HandoffBinding{Project: "alpha", ConversationID: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", Owner: author, Directory: directory}
-	catalog := mcpTools(ctx, client, binding, directory, "", nil, false)
+	catalog := mcpTools(ctx, client, binding, directory, nil, false)
 	other := binding
 	other.Owner = reader
 	other.Directory = t.TempDir()
-	readerCatalog := mcpTools(ctx, client, other, other.Directory, "", nil, false)
+	readerCatalog := mcpTools(ctx, client, other, other.Directory, nil, false)
 	for _, spec := range projectMessageMCPTools {
 		found := false
 		for _, tool := range catalog.tools {
@@ -72,7 +72,7 @@ func TestNativeProjectMessageMCPUsesBoundProjectAndSession(t *testing.T) {
 			t.Fatalf("missing native tool %s", spec.Name)
 		}
 	}
-	local := mcpTools(ctx, nil, binding, directory, "", nil, true)
+	local := mcpTools(ctx, nil, binding, directory, nil, true)
 	for _, tool := range local.tools {
 		if isProjectMessageMCP(tool.Name) {
 			t.Fatalf("unbound local MCP exposes messaging: %s", tool.Name)

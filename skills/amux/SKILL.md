@@ -11,15 +11,17 @@ progress, and treat `task_ask` as the last resort: do what you can yourself,
 settle open points with the other agents on the project, and reassign a task you
 cannot complete. Ask the user only when no agent on the project can do or decide it.
 Use `task_agents` and `task_reassign` for an authorized handoff, and
-`submit_work` for the bound worker's submission when available. Check the
-registered tool schemas for arguments and availability.
+`complete_work` to finish a task whose changes are committed and pushed. Check
+the registered tool schemas for arguments and availability.
 
-Finishing depends on the CI this machine can see. When the project has visible CI,
-such as GitHub Actions workflows in the checkout or runs visible through `gh`,
-the task is complete only after a clean handoff: the work is reviewed and its CI
-run is green before it merges to main. With no visible CI, treat the project as
-offline: run its tests if it has any, merge to main once the work is complete,
-and close the task.
+Commit task changes yourself, without attribution lines, bring them onto the
+project's latest default branch and push. Finishing depends on the CI this
+machine can see. When the project has visible CI, such as GitHub Actions
+workflows in the checkout or runs visible through `gh`, wait for the run on your
+pushed commit and fix the work until it is green. With no visible CI, treat the
+project as offline and run its tests if it has any. Then call `complete_work`
+with the full hash of the pushed commit. The task stays in progress until then.
+A task that changed no files is finished with `task_done` and a null changeset.
 
 For checkout work, use `code_read`, `code_symbols`, `code_symbol`, `doc_outline`,
 and `doc_section`. A gateway-bound `code_symbol` can search the selected

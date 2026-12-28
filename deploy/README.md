@@ -136,7 +136,7 @@ Follow the upgrade steps above and restart the gateway before the desktop and
 headless clients. Release A uses the existing conversation records and requires
 no transcript migration. Confirm that a worker opens a test task in a managed
 worktree, that `git status -sb` shows its task branch tracking origin, and that
-the task stays pending until its integrated result passes independent evaluation.
+the task stays In Progress until the worker calls `complete_work`.
 
 The default size limit is 500,000,000 bytes (500 MB). It counts the shared Git
 directory and stored Git LFS data, including external LFS storage. Files in the
@@ -320,7 +320,7 @@ log; each run's work is in its task and conversation transcript.
 ### Agent tools on desktop and headless hosts
 
 Both entry points give Codex, Claude, and Antigravity the same project-scoped
-stdio MCP server registered by the local Amux client. Task operations and `submit_work` use the Go gateway.
+stdio MCP server registered by the local Amux client. Task operations use the Go gateway.
 The native code navigation and knowledge-graph tools read the checkout on the
 machine running the agent. The native memory tools use the configured gateway.
 

@@ -13,7 +13,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/nitecon/amux/desktop/hidewindow"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
@@ -27,22 +26,18 @@ type CleanupClient interface {
 	TaskSubtasks(context.Context, string, string) ([]storage.Task, error)
 	Conversation(context.Context, string, string) (*storage.Conversation, error)
 	TaskCheckoutBinding(context.Context, string, string) (*storage.TaskCheckoutBinding, error)
-	PendingTaskBranchRetirements(context.Context, string) ([]storage.TaskBranchRetirement, error)
-	BeginTaskBranchRetirement(context.Context, string, string, string, string) (*storage.TaskBranchRetirement, error)
-	FinishTaskBranchRetirement(context.Context, string, string, string, string, bool) error
 	OpenTaskQuestions(context.Context) ([]storage.TaskQuestion, error)
 	AskTaskQuestion(context.Context, string, string, string, []string, *agent.Origin) (json.RawMessage, error)
 }
 
 // CleanupOptions contains host and gateway state used only during cleanup.
 type CleanupOptions struct {
-	Client         CleanupClient
-	Root           string
-	Project        string
-	Slots          int
-	ManagedCount   int
-	Run            storage.WorkerRun
-	RetireBranches bool
+	Client       CleanupClient
+	Root         string
+	Project      string
+	Slots        int
+	ManagedCount int
+	Run          storage.WorkerRun
 }
 
 // Cleanup removes completed, remotely recoverable worktrees. Open tasks and
@@ -53,11 +48,6 @@ func (w *Worktrees) Cleanup(ctx context.Context, options CleanupOptions) error {
 	}
 	projectRoot := filepath.Join(options.Root, options.Project)
 	var errs []error
-	if options.RetireBranches {
-		if err := w.retireCompletedBranches(ctx, options); err != nil {
-			errs = append(errs, err)
-		}
-	}
 	entries, err := os.ReadDir(projectRoot)
 	if os.IsNotExist(err) {
 		return errors.Join(errs...)
@@ -107,91 +97,6 @@ func (w *Worktrees) Cleanup(ctx context.Context, options CleanupOptions) error {
 	if pressure && len(retained) > 0 {
 		if err := w.askCleanupQuestion(ctx, options, projectRoot, retained); err != nil {
 			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
-}
-
-func (w *Worktrees) retireCompletedBranches(ctx context.Context, options CleanupOptions) error {
-	refs, err := cleanupGit(ctx, w.directory, "ls-remote", "--heads", "origin")
-	if err != nil {
-		return err
-	}
-	branches := map[string]string{}
-	for _, line := range strings.Split(refs, "\n") {
-		_, ref, ok := strings.Cut(line, "\t")
-		branch, isBranch := strings.CutPrefix(ref, "refs/heads/")
-		if !ok || !isBranch || len(branch) < 36 {
-			continue
-		}
-		taskSuffix := branch[len(branch)-36:]
-		id, parseErr := uuid.Parse(taskSuffix)
-		if parseErr == nil && id.String() == taskSuffix {
-			branches[id.String()] = branch
-		}
-	}
-	pending, err := options.Client.PendingTaskBranchRetirements(ctx, options.Project)
-	if err != nil {
-		return err
-	}
-	for _, item := range pending {
-		branches[item.TaskID] = item.Branch
-	}
-	lease, err := New(w.directory).LockCheckout()
-	if err != nil {
-		return nil
-	}
-	defer lease.Close()
-	mutation, err := New(w.directory).LockCheckoutMutation()
-	if err != nil {
-		return nil
-	}
-	defer mutation.Close()
-	var errs []error
-	for id, remoteBranch := range branches {
-		task, err := options.Client.Task(ctx, options.Project, id)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if task == nil || !eligibleForBranchRetirement(*task) {
-			continue
-		}
-		binding, err := options.Client.TaskCheckoutBinding(ctx, options.Project, id)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if binding == nil || binding.Branch != remoteBranch {
-			continue
-		}
-		closedTree, err := w.closedTree(ctx, options, task.ID)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if !closedTree {
-			continue
-		}
-		// Recheck the durable completion record immediately before remote retirement.
-		task, err = options.Client.Task(ctx, options.Project, id)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if task == nil {
-			continue
-		}
-		closedTree, err = w.closedTree(ctx, options, task.ID)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if !closedTree || !eligibleForBranchRetirement(*task) {
-			continue
-		}
-		if err := w.retireBranch(ctx, options, *task); err != nil {
-			errs = append(errs, fmt.Errorf("retire task branch %s: %w", id, err))
 		}
 	}
 	return errors.Join(errs...)
@@ -279,76 +184,6 @@ func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions,
 		return false, "", err
 	}
 	return true, "", nil
-}
-
-func (w *Worktrees) retireBranch(ctx context.Context, options CleanupOptions, task storage.Task) error {
-	if !eligibleForBranchRetirement(task) {
-		return nil
-	}
-	binding, err := options.Client.TaskCheckoutBinding(ctx, options.Project, task.ID)
-	if err != nil {
-		return err
-	}
-	if binding == nil || binding.LargeRepository || binding.Remote != "origin" || task.Submission.Remote != binding.Remote || binding.Branch == binding.DefaultBranch || binding.Branch != task.Submission.Branch {
-		return nil
-	}
-	checkout := New(w.directory)
-	if err := checkout.ValidatePushRepository(ctx, binding.Repository); err != nil {
-		return err
-	}
-	if err := w.verifiedMergedTarget(ctx, task, binding); err != nil {
-		return err
-	}
-	intent, err := options.Client.BeginTaskBranchRetirement(ctx, options.Project, task.ID, binding.Branch, task.Submission.Commit)
-	if err != nil {
-		return err
-	}
-	if intent != nil && intent.State == "completed" {
-		return nil
-	}
-	if intent == nil || intent.State != "pending" {
-		return fmt.Errorf("unexpected task branch retirement state")
-	}
-	err = checkout.DeleteTaskRemoteBranch(ctx, binding.Branch, task.Submission.Commit)
-	if errors.Is(err, ErrTaskBranchMoved) {
-		if cancelErr := options.Client.FinishTaskBranchRetirement(ctx, options.Project, task.ID, binding.Branch, task.Submission.Commit, false); cancelErr != nil {
-			return errors.Join(err, cancelErr)
-		}
-		return err
-	}
-	if err != nil {
-		return err
-	} // Keep the durable fence for ambiguous failures; retry is idempotent.
-	return options.Client.FinishTaskBranchRetirement(ctx, options.Project, task.ID, binding.Branch, task.Submission.Commit, true)
-}
-
-func eligibleForBranchRetirement(task storage.Task) bool {
-	return task.Status == "done" && task.MergedCommit != "" && task.Submission != nil && !task.Submission.Large
-}
-
-func (w *Worktrees) verifiedMergedTarget(ctx context.Context, task storage.Task, binding *storage.TaskCheckoutBinding) error {
-	target := task.Submission.Target
-	if target == "" {
-		target = binding.DefaultBranch
-	}
-	targets := []string{target}
-	if binding.DefaultBranch != target {
-		targets = append(targets, binding.DefaultBranch)
-	}
-	for _, branch := range targets {
-		ref := "refs/heads/" + branch
-		if _, err := cleanupGit(ctx, w.directory, "ls-remote", "--exit-code", "--refs", "origin", ref); err != nil {
-			continue
-		}
-		tracking := "refs/remotes/origin/" + branch
-		if _, err := cleanupGit(ctx, w.directory, "fetch", "--no-tags", "origin", "+"+ref+":"+tracking); err != nil {
-			continue
-		}
-		if _, err := cleanupGit(ctx, w.directory, "merge-base", "--is-ancestor", task.MergedCommit, tracking); err == nil {
-			return nil
-		}
-	}
-	return fmt.Errorf("recorded integration commit is not reachable from the live target or default branch")
 }
 
 func candidateNote(task storage.Task, path, reason string) string {
@@ -449,10 +284,7 @@ func (w *Worktrees) recoverable(ctx context.Context, path string, task storage.T
 	}
 	sha, ref, ok := strings.Cut(remoteTip, "\t")
 	if !ok || ref != mergeRef || !validCommit(sha) {
-		if w.unpublishedReview(ctx, path, task, options) == nil {
-			return nil
-		}
-		return w.recoverableAfterMerge(ctx, path, branch, task, options)
+		return w.onRemoteTarget(ctx, path, task, options)
 	}
 	tracking := "refs/remotes/" + remote + "/" + strings.TrimPrefix(mergeRef, "refs/heads/")
 	if _, err := cleanupGit(ctx, path, "fetch", "--no-tags", remote, "+"+mergeRef+":"+tracking); err != nil {
@@ -481,26 +313,21 @@ func noGitOperation(ctx context.Context, path string) error {
 	return nil
 }
 
-// unpublishedReview accepts a review checkout that never left its required
-// commit, which ensureTaskCheckout leaves unpublished while it is on origin.
-func (w *Worktrees) unpublishedReview(ctx context.Context, path string, task storage.Task, options CleanupOptions) error {
-	if options.Client == nil {
+// onRemoteTarget accepts a checkout whose head is already on the remote base,
+// target or default branch, so removing the worktree loses no commits.
+func (w *Worktrees) onRemoteTarget(ctx context.Context, path string, task storage.Task, options CleanupOptions) error {
+	binding, err := options.Client.TaskCheckoutBinding(ctx, options.Project, task.ID)
+	if err != nil || binding == nil || binding.LargeRepository {
 		return fmt.Errorf("task checkout binding is unavailable")
 	}
-	binding, err := options.Client.TaskCheckoutBinding(ctx, options.Project, task.ID)
-	if err != nil || binding == nil || binding.LargeRepository || binding.RequiredCommit == "" {
-		return fmt.Errorf("task checkout binding has no required commit")
-	}
 	head, err := cleanupGit(ctx, path, "rev-parse", "--verify", "HEAD")
-	// An integration evaluation starts at the base branch tip, which may be
-	// ahead of the required commit; the origin check below still covers it.
-	if err != nil || head != binding.RequiredCommit && !task.IntegrationEvaluation {
-		return fmt.Errorf("worktree head is not the required commit")
+	if err != nil {
+		return err
 	}
 	if err := w.at(path).ValidatePushRepository(ctx, binding.Repository); err != nil {
 		return err
 	}
-	for _, branch := range []string{binding.BaseBranch, binding.IntegrationTarget} {
+	for _, branch := range []string{binding.BaseBranch, binding.IntegrationTarget, binding.DefaultBranch} {
 		if branch == "" {
 			continue
 		}
@@ -508,26 +335,7 @@ func (w *Worktrees) unpublishedReview(ctx context.Context, path string, task sto
 			return nil
 		}
 	}
-	return fmt.Errorf("required commit %s is not on origin", head)
-}
-
-func (w *Worktrees) recoverableAfterMerge(ctx context.Context, path, branch string, task storage.Task, options CleanupOptions) error {
-	if !eligibleForBranchRetirement(task) || task.Submission.Branch != branch {
-		return fmt.Errorf("task branch is not present on its remote")
-	}
-	head, err := cleanupGit(ctx, path, "rev-parse", "--verify", "HEAD")
-	if err != nil || head != task.Submission.Commit {
-		return fmt.Errorf("worktree head is not the verified submitted commit")
-	}
-	binding, err := options.Client.TaskCheckoutBinding(ctx, options.Project, task.ID)
-	if err != nil || binding == nil || binding.LargeRepository {
-		return fmt.Errorf("task checkout binding is unavailable")
-	}
-	checkout := New(path)
-	if err := checkout.ValidatePushRepository(ctx, binding.Repository); err != nil {
-		return err
-	}
-	return checkout.verifiedMergedTarget(ctx, task, binding)
+	return fmt.Errorf("commit %s is not on origin", head)
 }
 
 func cleanupGit(ctx context.Context, directory string, args ...string) (string, error) {

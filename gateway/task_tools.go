@@ -29,10 +29,10 @@ var agentTaskTools = []storage.TaskTool{
 	{Name: "task_started", Description: "Report that work on a claimed task has started.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"}},"required":["id"],"additionalProperties":false}`)},
 	{Name: "task_comment", Description: "Add a progress, evidence or question comment to a task.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"body":{"type":"string","description":"Comment text"}},"required":["id","body"],"additionalProperties":false}`)},
 	{Name: "task_ask", Description: "Last resort: ask the user a question that blocks an owned task. " + storage.EscalationGuidance + " The task keeps its owner and shows it is waiting on the user; the answer arrives as a user comment on the task.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"question":{"type":"string","description":"The decision you need, with enough context to answer without opening the conversation"},"options":{"type":"array","items":{"type":"string"},"maxItems":8,"description":"Optional suggested answers, one line each"}},"required":["id","question"],"additionalProperties":false}`)},
-	{Name: "task_release", Description: "Release an owned task. To decline a review, give a reason.", InputSchema: schema(`{"type":"object","properties":{"reason":{"type":"string","description":"Why you cannot review this submission."},"id":{"type":"string","description":"Task ID"},"changeset":{"description":"Every file mutated by this task, or null if no files were mutated.","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}]}},"required":["id"],"additionalProperties":false}`)},
+	{Name: "task_release", Description: "Release an owned task. To decline a review, give a reason.", InputSchema: schema(`{"type":"object","properties":{"reason":{"type":"string","description":"Why you cannot do this review."},"id":{"type":"string","description":"Task ID"},"changeset":{"description":"Every file mutated by this task, or null if no files were mutated.","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}]}},"required":["id"],"additionalProperties":false}`)},
 	{Name: "task_user_review", Description: "Last resort: park an owned task for a user decision that no agent on the project can make. Supply the specific action the user must take.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"action":{"type":"string","description":"Specific decision or action required from the user"},"changeset":{"description":"Every file mutated by this task, or null if no files were mutated.","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}]}},"required":["id","action"],"additionalProperties":false}`)},
 	{Name: "task_done", Description: "Complete a task regardless of its current status or owner. Confirm every mutated file (or null for none). Closing a delegated tracker does not complete unfinished target work.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"changeset":{"description":"Every file mutated by this task, or null if no files were mutated.","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}]}},"required":["id"],"additionalProperties":false}`)},
-	{Name: "task_finish_review", Description: "Finish the current submission review. Approve to close the parent, or request corrections from the implementer. Record unrelated actionable findings as separate queued tasks.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string"},"outcome":{"enum":["approved","changes_requested"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"details":{"type":"string"}},"required":["title","details"],"additionalProperties":false}}},"required":["id","outcome","summary"],"additionalProperties":false}`)},
+	{Name: "complete_work", Description: "Finish the task you own once its changes are committed and pushed. Give the full hash of the commit that holds the work; the task moves straight to done. For a task that changed no files, use task_done with changeset null instead.", InputSchema: schema(`{"type":"object","properties":{"commit":{"type":"string","description":"Full hash of the pushed commit that holds the work"},"id":{"type":"string","description":"Task ID; defaults to the task this conversation works on"}},"required":["commit"],"additionalProperties":false}`)},
 	{Name: "task_confirm_mutation", Description: "Confirm this task mutated files after its User review/completion question. Returns the changeset submission instruction; does not move the task yet.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"}},"required":["id"],"additionalProperties":false}`)},
 	{Name: "task_set_changeset", Description: "Supply every mutated file (or null for no mutations) and finish the pending User review/completion transition. Follow task_confirm_mutation first when files changed.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"changeset":{"description":"Every modified, added or deleted path, or null if no files were mutated.","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}]}},"required":["id","changeset"],"additionalProperties":false}`)},
 }
@@ -111,7 +111,7 @@ func (a *Gateway) callTaskTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, found := taskToolByName(req.Name); !found {
-		writeJSON(w, taskToolResult("Unknown task tool. Supported tools: task_get, project_message_thread, task_list, task_create, task_delegate, task_update_delegation, task_set_requester, task_claim, task_started, task_comment, task_ask, task_release, task_user_review, task_done, task_finish_review, task_confirm_mutation, task_set_changeset.", true))
+		writeJSON(w, taskToolResult("Unknown task tool. Supported tools: task_get, project_message_thread, task_list, task_create, task_delegate, task_update_delegation, task_set_requester, task_claim, task_started, task_comment, task_ask, task_release, task_user_review, task_done, complete_work, task_confirm_mutation, task_set_changeset.", true))
 		return
 	}
 	selectedGoal, err := selectedTaskGoal(r.Header)
@@ -556,6 +556,22 @@ func (a *Gateway) executeTaskTool(ctx context.Context, project string, actor *ag
 		value, e := a.store.AskTaskQuestion(ctx, project, id, question, options, actor)
 		return value, "", e
 	}
+	if name == "complete_work" {
+		fields, err := decodeTaskToolArgs(raw, "commit", "id")
+		if err != nil {
+			return nil, "", err
+		}
+		var commit string
+		if err := decodeField(fields, "commit", &commit, true); err != nil {
+			return nil, "", err
+		}
+		id := conversationTaskID
+		if err := decodeField(fields, "id", &id, false); err != nil {
+			return nil, "", err
+		}
+		value, err := a.store.CompleteTaskWork(ctx, project, id, strings.TrimSpace(commit), actor)
+		return value, "", err
+	}
 	allowed := map[string][]string{
 		"task_update_delegation": {"id", "title", "description", "specification", "details", "labels"},
 		"task_set_requester":     {"id", "clear"},
@@ -566,7 +582,6 @@ func (a *Gateway) executeTaskTool(ctx context.Context, project string, actor *ag
 		"task_done":              {"id", "changeset"},
 		"task_confirm_mutation":  {"id"},
 		"task_set_changeset":     {"id", "changeset"},
-		"task_finish_review":     {"id", "outcome", "summary", "findings"},
 	}
 	keys, ok := allowed[name]
 	if !ok {
@@ -624,23 +639,6 @@ func (a *Gateway) executeTaskTool(ctx context.Context, project string, actor *ag
 			return nil, "", storage.ErrTaskOwnership
 		}
 		return detail.Task, "", nil
-	case "task_finish_review":
-		if conversationTaskID != id {
-			return nil, "", storage.ErrTaskOwnership
-		}
-		var outcome, summary string
-		var findings []storage.ReviewFinding
-		if err := decodeField(fields, "outcome", &outcome, true); err != nil {
-			return nil, "", err
-		}
-		if err := decodeField(fields, "summary", &summary, true); err != nil {
-			return nil, "", err
-		}
-		if err := decodeField(fields, "findings", &findings, false); err != nil {
-			return nil, "", err
-		}
-		value, err := a.store.FinishSubmissionReview(ctx, project, id, outcome, summary, findings, actor)
-		return value, "", err
 	case "task_release", "task_user_review", "task_done":
 		status := map[string]string{"task_release": "todo", "task_user_review": "user_review", "task_done": "done"}[name]
 		update := storage.TaskWorkflowUpdate{Status: status}

@@ -42,19 +42,20 @@ Codex's configured developer instructions are preserved.
 Task assignments receive task identity, concise workflow hints and durable recall
 based on the task. Updates and results retain their existing ownership and
 informational boundaries. Hints cover reading and claiming work, fitting parent
-scope, cross-project delegation, submission through the `submit_work` MCP tool,
+scope, cross-project delegation, finishing with the `complete_work` MCP tool,
 and escalation. Asking the user is the last resort: an agent does what it can
 itself, settles open points with the other agents on the project through task
 comments and project messages, and reassigns a task it cannot complete. Only when
 no agent on the project can do or decide it does it ask with `task_ask` (rather
 than only a comment, conversation reply,
 or moving the task to User review).
-Hints also tie completion to visible CI. Where the project has CI the machine
-can see, such as GitHub Actions workflows in the checkout or runs visible through
-`gh`, a task is complete only after a clean handoff: reviewed work and a green CI
-run before it merges to main. Where no CI is visible, the agent treats the
-project as offline: it runs the tests if any exist, merges to main once the work
-is complete, and closes the task.
+Hints also tie completion to visible CI. The agent commits and pushes its own
+work onto the project's default branch. Where the project has CI the machine can
+see, such as GitHub Actions workflows in the checkout or runs visible through
+`gh`, it waits for a green run on the pushed commit. Where no CI is visible, it
+treats the project as offline and runs the tests if any exist. It then calls
+`complete_work` with the commit hash, which moves the task from in progress to
+done.
 Substantive untracked work should be associated with a fitting task. Use task tool
 responses directly rather than parsing command output.
 

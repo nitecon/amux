@@ -54,7 +54,7 @@ func newWorkSubmissionSettingsPanel(path string, browser *Browser) *workSubmissi
 	}
 	p.status = widget.NewLabel("")
 	p.status.Wrapping = fyne.TextWrapWord
-	intro := widget.NewLabel("Choose how completed task work is submitted. Saving does not start a worker or publish work.")
+	intro := widget.NewLabel("Choose the prefix for task branches. Saving does not start a worker or publish work.")
 	intro.Wrapping = fyne.TextWrapWord
 	p.save = widget.NewButton("Save", p.saveDraft)
 	p.cancel = widget.NewButton("Cancel", p.cancelDraft)
@@ -74,7 +74,7 @@ func newWorkSubmissionSettingsPanel(path string, browser *Browser) *workSubmissi
 	rulesIntro.Wrapping = fyne.TextWrapWord
 	p.content = container.NewVBox(
 		intro,
-		widget.NewForm(widget.NewFormItem("Submission mode", p.mode), widget.NewFormItem("Pull request branch prefix", p.prefix)),
+		widget.NewForm(widget.NewFormItem("Task branch prefix", p.prefix)),
 		container.NewHBox(p.save, p.cancel),
 		widget.NewSeparator(),
 		rulesIntro,

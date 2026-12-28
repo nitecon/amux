@@ -3363,23 +3363,12 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 	if err != nil || sourceDetail.Task.OwnerOrigin == nil || sourceDetail.Task.OwnerOrigin.Provider != "codex" {
 		t.Fatalf("source ownership = %+v, err = %v", sourceDetail, err)
 	}
-	changes := json.RawMessage(`["main.go"]`)
-	if _, err = remote.UpdateTaskWorkflow(ctx, pool.Project, source.ID, storage.TaskWorkflowUpdate{Status: "done", Changeset: changes}, sourceDetail.Task.OwnerOrigin); err == nil {
-		t.Fatal("native software assignment bypassed review via task completion")
-	}
 	implementer := sourceDetail.Task.OwnerOrigin
-	receipt, err := remote.AddTaskComment(ctx, pool.Project, source.ID, implementer.SessionID, "agent", "Work submitted: fixture commit", nil, implementer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	action := "Review the fixture commit."
-	if _, err = remote.UpdateTaskWorkflow(ctx, pool.Project, source.ID, storage.TaskWorkflowUpdate{
-		Status: "user_review", ReviewAction: &action, Changeset: changes, SubmissionCommentID: receipt.ID,
-	}, implementer); err != nil {
+	if _, err = remote.CompleteTaskWork(ctx, pool.Project, source.ID, strings.Repeat("a", 40), implementer); err != nil {
 		t.Fatal(err)
 	}
 	reviews, err := remote.TaskReviewChildren(ctx, pool.Project, source.ID)
-	if err != nil || len(reviews) != 1 {
+	if err != nil || len(reviews) != 2 {
 		t.Fatalf("source review children = %+v, err = %v", reviews, err)
 	}
 	for _, review := range reviews {
@@ -3443,12 +3432,12 @@ func TestRunPoolClaimsFallbackReviewWithFreshContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = remote.FinishSubmissionReview(ctx, pool.Project, reviewTask.ID, "approved", "Verified the fixture commit.", nil, currentReview.Task.OwnerOrigin); err != nil {
+	if _, err = remote.UpdateTaskWorkflow(ctx, pool.Project, reviewTask.ID, storage.TaskWorkflowUpdate{Status: "done", Changeset: json.RawMessage("null")}, currentReview.Task.OwnerOrigin); err != nil {
 		t.Fatal(err)
 	}
 	parent, err := remote.Task(ctx, pool.Project, source.ID)
 	if err != nil || parent.Task.Status != "done" {
-		t.Fatalf("fallback review did not close the software task: %+v %v", parent, err)
+		t.Fatalf("fallback review reopened the completed software task: %+v %v", parent, err)
 	}
 	children, err := remote.TaskReviewChildren(ctx, pool.Project, reviewTask.ID)
 	if err != nil || len(children) != 0 {

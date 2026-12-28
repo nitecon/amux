@@ -227,3 +227,10 @@ func TestSeparateProcessWritersKeepEveryUpdate(t *testing.T) {
 		t.Fatalf("acknowledged preference save lost: %+v, %v", preferences, err)
 	}
 }
+
+func requireIntegration(t *testing.T) {
+	t.Helper()
+	if os.Getenv("AMUX_INTEGRATION") != "1" {
+		t.Skip("set AMUX_INTEGRATION=1 to exercise real Git and process fixtures")
+	}
+}

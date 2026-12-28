@@ -2,13 +2,10 @@ package client
 
 import (
 	"context"
-	"errors"
 	"time"
 
-	"github.com/nitecon/amux/config"
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/tasks/submission"
 	"github.com/nitecon/amux/worker"
 	"github.com/nitecon/amux/worktrees"
 	"github.com/rs/zerolog/log"
@@ -27,18 +24,7 @@ func reconcileWorktrees(ctx context.Context, store *storage.Store, client *gatew
 	if err != nil {
 		return err
 	}
-	var failures []error
-	if run.ID == "" {
-		settings := config.Get()
-		for project, directory := range settings.Projects {
-			if !settings.ExcludedProjects[project] {
-				if err := submission.ReconcileExternalIntegrations(ctx, client, project, directory); err != nil {
-					failures = append(failures, err)
-				}
-			}
-		}
-	}
-	return errors.Join(append(failures, worktrees.CleanupHost(ctx, client, pools, run))...)
+	return worktrees.CleanupHost(ctx, client, pools, run)
 }
 
 func startWorktreeReconciliation(ctx context.Context, store *storage.Store, client *gatewayclient.Client) func() {

@@ -374,20 +374,13 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 		request.HandoffID = task.Handoff.OperationID
 		request.HandoffCommit = task.Handoff.PublishedCommit
 	}
-	if task.MergePending && task.Submission != nil && !binding.LargeRepository {
-		request.IntegrationCommit = task.Submission.Commit
-		request.IntegrationTarget = task.Submission.Target
-	}
-	request.ExactBase = slices.Contains(task.Labels, "task-review") && !task.IntegrationEvaluation
-	request.DeferPublication = request.ExactBase || task.IntegrationEvaluation
+	request.ExactBase = slices.Contains(task.Labels, "task-review")
+	request.DeferPublication = request.ExactBase
 	if request.ExactBase {
 		request.BaseFallback = binding.IntegrationTarget
 		if binding.RequiredCommit != "" {
 			request.RecoveryBranch, request.RecoveryCommit = binding.BaseBranch, binding.RequiredCommit
 		}
-	}
-	if task.Submission != nil {
-		request.RecoveryBranch, request.RecoveryCommit = binding.IntegrationTarget, task.Submission.Commit
 	}
 	if task.Handoff != nil && task.Handoff.PublishedCommit != "" {
 		request.RecoveryBranch, request.RecoveryCommit = binding.IntegrationTarget, task.Handoff.PublishedCommit

@@ -45,8 +45,8 @@ Replace embedded terminals and terminal injection with structured provider integ
 - Persist conversation events with ordering and stable identities. Retries must not create duplicate messages or execute a task twice.
 - Do not log provider credentials, authorization headers, or secrets in tool payloads.
 
-The native MCP surface currently has 16 tools: 15 server task/message tools
-(including `project_message_thread`) and local `submit_work`. A separate
+The native MCP surface has the server task and message tools
+(including `project_message_thread` and `complete_work`). A separate
 bundled catalog contains 12 non-task tools backed by pinned `agent-tools` and
 `memory` executables. Keep those counts and their boundaries explicit when
 documenting parity. The stdio transport limits inbound frames to 4 MiB;
