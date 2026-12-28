@@ -167,9 +167,10 @@ rather than linking local paths. Reports never include gateway keys.
 
 amux does not edit other repositories. These gaps are delegated to their owners:
 
-- **agent-gateway:** exact-session claims, session-targeted delegation, request
-  deduplication, recovery of accepted tasks with prior-claim history, and an
-  explicit cancellation that preserves the task.
+- **agent-gateway:** exact-session claims, session-targeted delegation
+  (historical: the current same-project handoff targets a machine and provider,
+  and cross-project delegation targets a project), request deduplication, recovery of
+  accepted tasks with prior-claim history, and an explicit cancellation that preserves the task.
 - **agent-tools:** resolving the identity of a Claude session started by another
   agent, so nested sessions can claim work.
 
