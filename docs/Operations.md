@@ -754,8 +754,11 @@ see one tab per provider for this machine's chat agents, in the order Codex,
 Claude, Agy. Each tab shows the provider's icon, the agent's name and its
 busy or idle state. A provider without a local chat agent for the project has
 no tab, and these tabs cannot be closed. Task agents are not listed. Choose a
-tab to chat; when no conversation is selected and none is opening, the first
-tab opens automatically.
+tab to chat. When you select a project or open the Chat view, the first tab on
+this machine opens automatically if no conversation is selected and none is
+opening. A choice you make while the agent list loads takes priority. Later
+refreshes do not retry the automatic open; choose a tab after a failed open or
+when a local tab appears later.
 Saved conversation selection is restored, but the desktop starts in Chat even
 when a different view was previously selected.
 
