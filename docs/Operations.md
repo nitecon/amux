@@ -101,8 +101,9 @@ current provider reply promptly after confirmation is accepted.
 Desktop assignment and exact task creation use the same machine and provider
 target. The gateway queues the task for that pool. The pool's idle
 slot adopts the task as a fresh task agent. Chat agents do not offer task
-capacity. For exact creation, use routing mode `machine` with a `target` object
-containing `machine_id` and `provider`.
+capacity. The desktop composer sets the gateway task-create request's `routing`
+field to mode `machine` with a `target` containing `machine_id` and `provider`
+when the user selects a machine and provider.
 
 Result subscriptions are available through `notify_results` on task creation
 and delegation or through `task_set_requester` with `id` and optional `clear`.

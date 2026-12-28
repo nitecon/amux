@@ -506,8 +506,8 @@ Rules carried over from the desktop:
 
 Enrolled machines register two kinds of agent. The chat agent of a machine,
 project and provider is persistent and is excluded from assignment: it is never
-a candidate, and claim, reservation, assignment and session-routed creation
-reject it as an owner. Every other registered session is a task agent with an
+a candidate for a machine and provider route, and claim, reservation and
+assignment reject it as an owner. Every other registered session is a task agent with an
 identity of its own, so an assignment always selects a session that has not run
 another task. An open chat is not an assignment input. A task that returns to
 the queue from user review is routed to the session of the task agent that ran

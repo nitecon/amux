@@ -153,8 +153,8 @@ retry. Source cleanup remains a separate verified step.
 `amux tools session --peers` lists currently advertised enrolled worker sessions
 for the bound or explicitly selected project across machines. `--json` returns
 the gateway target records. Expired and unenrolled targets are excluded.
-The existing bound MCP `task_agents` tool provides the native target directory;
-CMUX workspace and surface identifiers are not reproduced.
+The bound MCP `task_agents` tool lists free task slots by machine and provider
+for the current project.
 
 `amux memory copy --source-project SOURCE --target-project TARGET
 --base-revision REV [MEMORY_ID]` creates fresh IDs and leaves the sources

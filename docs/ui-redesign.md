@@ -86,15 +86,16 @@ binary installer and restart flow.
 ## Task routing
 
 The composer supports automatic project routing, queue unassigned, broadcast,
-and an exact live agent execution. The gateway recipient directory is scoped to
+and routing to a specific machine and provider. The composer lists each available
+pair with its free slot count. The gateway recipient directory is scoped to
 the workspace's canonical Git remote. Ordinary agent presence uses the existing
 URL/API key and the terminal's assigned native identity; no additional machine
 or session keys are required. Availability refreshes every 30 seconds and uses
 the gateway's 120-second lease. Closed agents stop advertising and expire there.
 
-Human task creation sends no agent origin headers. The selected session and
-generation come from the directory; stale or unavailable selections are never
-silently changed to automatic routing. Submission rechecks the actual Git
+Human task creation sends no agent origin headers. If the selected machine and provider
+lose their listed capacity, the composer prompts the user to refresh recipients
+or choose another route. Submission rechecks the actual Git
 remote and project, and explicit routing must be acknowledged by the gateway.
 Errors retain an uncertain receipt and never automatically replay a POST.
 

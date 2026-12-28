@@ -58,9 +58,9 @@ queued work without another activity or task event.
 For native pools, the server assigns the oldest eligible queued task to a fresh
 task session advertised by an idle slot. Creation time defines FIFO. Eligibility
 respects the project, OS label, goal, review and delegation rules, ownership,
-and the task agent limit on the machine. An explicit handoff selects a machine and
-provider. The slot starts a dedicated agent in a clean provider session, and
-the gateway records the exact execution that owns the task.
+and the task agent limit on the machine. Assignment also honors the selected
+machine and provider or an internal reservation for a specific session. The slot
+starts a dedicated agent in a clean provider session, and the gateway records the exact execution that owns the task.
 
 In the legacy desktop terminal delivery path, immediately before pasting a
 task notification, the desktop appends the
@@ -363,8 +363,8 @@ labels use the latest live registration for the session after a restart; task
 mutation and delivery authorization still require the exact execution identity.
 
 Use the desktop Agents view for local registrations and `task_agents` for
-connected agents in the current project. Gateway task MCP tools use the bound
-worker project and configured gateway. Amux owns assignment and registration.
+free task slots grouped by machine and provider in the current project. Gateway
+task MCP tools use the bound worker project and configured gateway. Amux owns assignment and registration.
 No agent-tools update, provider hook,
 or actor announcement is required. Notifications are filtered per native agent: assigned task creation, comments,
 and completion go only to the owner; unassigned TODO work waits for assignment to
