@@ -627,8 +627,10 @@ when workers need a specific task-tools executable.
 The gateway issues two kinds of agent identity to an enrolled machine.
 
 - The **chat agent** is one UUID and display name per machine, project, and
-  provider. Each pool saves its chat session and registers it as the chat
-  agent. Registering a new session keeps the identity and retires the previous
+  provider. Pools that use the same journal, gateway, project, and provider
+  share one saved chat session. One pool registers the session and sends its
+  heartbeats. When that pool stops, another running pool takes over with the
+  same session. Registering a new session keeps the identity and retires the previous
   session, so replacing a client journal while retaining the enrollment
   preserves the agent. A chat agent is never offered, assigned, or handed a
   task, and cannot claim one.
