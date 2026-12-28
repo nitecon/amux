@@ -13,11 +13,16 @@ import (
 	"github.com/nitecon/amux/fism"
 )
 
+// routerFixtureWait bounds event-driven fixture waits. It only catches a real
+// hang: the windows-2025 CI runner commits SQLite writes 10-70x slower than a
+// developer machine, so a router pass that takes 70ms locally can take seconds.
+const routerFixtureWait = time.Minute
+
 func waitRouterDeliveryState(t *testing.T, s *Store, seq int64, plugin, state string) {
 	t.Helper()
 	sub := s.EventBus().Subscribe(64)
 	defer sub.Unsubscribe()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), routerFixtureWait)
 	defer cancel()
 	for {
 		rows, err := s.RouterDeliveries(ctx, seq)
@@ -44,7 +49,7 @@ func awaitRouterSignal(t *testing.T, ch <-chan struct{}) {
 	t.Helper()
 	select {
 	case <-ch:
-	case <-time.After(5 * time.Second):
+	case <-time.After(routerFixtureWait):
 		t.Fatal("router signal timed out")
 	}
 }
@@ -68,7 +73,7 @@ func runOwnedRouterFixture(t *testing.T, run func(context.Context) error) contex
 				if err != nil {
 					t.Errorf("runtime shutdown: %v", err)
 				}
-			case <-time.After(5 * time.Second):
+			case <-time.After(routerFixtureWait):
 				t.Error("runtime did not join owned work")
 			}
 		})

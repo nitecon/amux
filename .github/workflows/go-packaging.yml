@@ -74,7 +74,7 @@ jobs:
       # Unit tests only: scenarios that need real Git, large file fixtures or
       # external processes run locally with AMUX_INTEGRATION=1.
       - name: Test Go packages
-        run: go test -count=1 -timeout 10m ./...
+        run: go test -count=1 -timeout 20m ./...
       - uses: actions/cache/save@v4
         if: github.ref == 'refs/heads/main'
         with:
