@@ -191,15 +191,12 @@ func (b *Browser) openStandaloneConversation(chat storage.Conversation) {
 		content := child.Content()
 		if chat.FleetHostname != nil {
 			identity := conversationOwnerName(chat) + " · " + providerConversationLabel(chat.Provider)
-			for _, tab := range b.conversationAgentTabs {
-				if *tab.agent.AgentID == chat.ID {
-					identity = tab.name + " · " + providerConversationLabel(chat.Provider)
-					if tab.external {
-						identity += " · External"
-					} else {
-						identity += " · This machine"
-					}
-					break
+			if tab, found := b.findConversationAgentTab(b.conversationAgentTabs, chat.ID); found {
+				identity = tab.name + " · " + providerConversationLabel(chat.Provider)
+				if tab.external {
+					identity += " · External"
+				} else {
+					identity += " · This machine"
 				}
 			}
 			if *chat.FleetHostname != "" {

@@ -1211,7 +1211,7 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 		return len(b.projectConversationItems) == 3
 	})
 	if b.root.Leading != rail || b.root.Offset != offset {
-		t.Fatal("Conversations changed the Projects rail or its width")
+		t.Fatal("Chat changed the Projects rail or its width")
 	}
 	for index, chat := range b.conversationHistory {
 		if chat.ID == c1.ID {
@@ -1220,7 +1220,7 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 		}
 	}
 	if b.mainView != "Chat" || b.standaloneChatHost.Objects[0] == firstChat.Content() {
-		t.Fatal("linked chat must stay in Conversations with a task link")
+		t.Fatal("linked chat must stay in Chat with a task link")
 	}
 	for i, chat := range b.conversationHistory {
 		if chat.ID == standalone.ID {
@@ -1229,7 +1229,7 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 		}
 	}
 	if b.mainView != "Chat" || b.chats[chatKey("demo", standalone.ID)] == nil {
-		t.Fatal("standalone chat did not open in the Conversations view")
+		t.Fatal("standalone chat did not open in the Chat view")
 	}
 	if err := s.InsertProject(ctx, storage.Project{Ident: "other", ChannelName: "internal", Kind: "adhoc"}); err != nil {
 		t.Fatal(err)

@@ -21,6 +21,15 @@ type conversationAgentTab struct {
 	external bool
 }
 
+func (b *Browser) findConversationAgentTab(tabs []conversationAgentTab, agentID string) (conversationAgentTab, bool) {
+	for _, tab := range tabs {
+		if *tab.agent.AgentID == agentID {
+			return tab, true
+		}
+	}
+	return conversationAgentTab{}, false
+}
+
 // External chats keep a warm color even while another chat is selected.
 type externalChatTheme struct{ fyne.Theme }
 
@@ -148,23 +157,14 @@ func (b *Browser) loadConversationAgents(project string, generation uint64) {
 						b.conversationAgentTabs = append(b.conversationAgentTabs, tab)
 						continue
 					}
-					for _, opened := range previous {
-						if *opened.agent.AgentID == *agent.AgentID {
-							b.conversationAgentTabs = append(b.conversationAgentTabs, tab)
-							break
-						}
+					if _, found := b.findConversationAgentTab(previous, *agent.AgentID); found {
+						b.conversationAgentTabs = append(b.conversationAgentTabs, tab)
 					}
 				}
 			}
 			// Keep an opened offline chat accessible; the gateway preserves its history.
 			for _, opened := range previous {
-				found := false
-				for _, current := range b.conversationAgentTabs {
-					if *current.agent.AgentID == *opened.agent.AgentID {
-						found = true
-						break
-					}
-				}
+				_, found := b.findConversationAgentTab(b.conversationAgentTabs, *opened.agent.AgentID)
 				if !found && b.chats[chatKey(project, *opened.agent.AgentID)] != nil {
 					b.conversationAgentTabs = append(b.conversationAgentTabs, opened)
 				}
@@ -208,14 +208,7 @@ func (b *Browser) openFleetAgentConversation(agent storage.AgentPresence) {
 				return
 			}
 			chat.Conversation.FleetHostname = &chat.Hostname
-			found := false
-			for _, tab := range b.conversationAgentTabs {
-				if *tab.agent.AgentID == *agent.AgentID {
-					found = true
-					break
-				}
-			}
-			if !found {
+			if _, found := b.findConversationAgentTab(b.conversationAgentTabs, *agent.AgentID); !found {
 				name := conversationOwnerName(chat.Conversation)
 				for _, candidate := range b.externalConversationAgents {
 					if *candidate.agent.AgentID == *agent.AgentID {

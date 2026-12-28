@@ -44,11 +44,9 @@ func (b *Browser) buildConversationView(controls fyne.Theme) fyne.CanvasObject {
 func (b *Browser) refreshConversationLaunchControls() {
 	if b.newChatButton != nil {
 		b.newChatButton.Hide()
-		for _, tab := range b.conversationAgentTabs {
-			if *tab.agent.AgentID == b.selection.ProjectConversation {
-				b.newChatButton.Show()
-				return
-			}
+		if _, found := b.findConversationAgentTab(b.conversationAgentTabs, b.selection.ProjectConversation); found {
+			b.newChatButton.Show()
+			return
 		}
 		for _, thread := range b.projectConversationItems {
 			if thread.ID == b.selection.ProjectConversation && thread.TaskID == "" && thread.FleetHostname != nil {
