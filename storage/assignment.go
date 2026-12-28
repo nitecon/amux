@@ -138,7 +138,7 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 			if !eligible {
 				continue
 			}
-			bound, err := taskSessionBoundElsewhere(ctx, tx, task.ID, origin.SessionID)
+			bound, err := taskSessionBoundElsewhere(ctx, tx, task.ID, origin.SessionID, false)
 			if err != nil {
 				return err
 			}

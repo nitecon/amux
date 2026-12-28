@@ -638,7 +638,9 @@ The gateway issues two kinds of agent identity to an enrolled machine.
   all register with ordinal 1 and the standalone native worker with
   ordinal 0; the gateway only records the ordinal, and it does not identify
   the agent. A new session on a slot is a new task agent, and an earlier task agent
-  keeps its identity for the task it still serves.
+  keeps its identity for the task it still serves. A task agent can reclaim its
+  own task, and a `task_claim` for another queued task returns a conflict and
+  leaves that task queued for a fresh task agent.
 
 A task queued by an amux agent is not reserved to its creator. It waits for a
 task agent of its own.

@@ -50,7 +50,9 @@ In a bound native MCP conversation, task tools include `task_list`, `task_get`,
 `task_create`, `task_delegate`, `task_update_delegation`, `task_set_requester`,
 `task_claim`, `task_started`, `task_comment`, `task_ask`, `task_release`,
 `task_user_review`, `task_done`, `complete_work`, `task_confirm_mutation`,
-and `task_set_changeset`. Tool arguments use `id` for an existing task. For
+and `task_set_changeset`. A task agent can reclaim its own task, and
+`task_claim` on another queued task returns a conflict and leaves that task
+queued for a fresh task agent. Tool arguments use `id` for an existing task. For
 example, `task_create` accepts `title`, optional `parent`, `root_reason`,
 `specification`, and `notify_results`. Normal work should provide a fitting
 `parent`. A root task is allowed only for an explicit user request
