@@ -109,8 +109,9 @@ Linux). Your settings and data are kept.
 
 1. **Choose a mode.** On first launch pick **Server** to host everything on
    this machine. That is all a single machine needs.
-2. **Add a project.** Point amux at a folder of repositories, attach an
-   existing checkout, or clone one from its Git URL.
+2. **Add a project.** Click **+** beside **Projects** to open **Add project**.
+   Choose **Add Existing Checkout**, or enter a **Git repository URL** and
+   choose **Clone in Projects Directory** or **Clone at Location**.
 3. **Queue work.** Choose **New task**, write a title and specification, and
    create it. amux starts an agent for each provider CLI it finds, and an idle
    one claims the task.

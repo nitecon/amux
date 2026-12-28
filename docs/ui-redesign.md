@@ -29,6 +29,11 @@ act on the pane that contains them. Tasks, Files and Git respect splits, so each
 pane keeps its own view. Pane controls scroll horizontally in narrow panes.
 Remote task workspaces show task actions and Check out locally.
 
+The **+** button beside **Projects** opens the **Add project** page. Pick an
+existing checkout or clone from a Git repository URL. Amux registers the project
+with the gateway, and the checkout must have a Git origin. **Clone in Projects
+Directory** is available after you set the projects directory in **Settings → Workspace**.
+
 Project stars pin favorites above the rest of the list and persist on this device
 with the saved layout. Added local projects sort alphabetically without changing
 workspace or session identity; unadded local checkouts remain before remote
