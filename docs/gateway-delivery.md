@@ -364,8 +364,8 @@ labels use the latest live registration for the session after a restart; task
 mutation and delivery authorization still require the exact execution identity.
 
 Use the desktop Agents view for local registrations and `task_agents` for
-free task slots grouped by machine and provider in the current project. Gateway
-task MCP tools use the bound worker project and configured gateway. Amux owns assignment and registration.
+every machine that runs task agents for the current project, busy machines
+included, with its providers and free capacity. Gateway task MCP tools use the bound worker project and configured gateway. Amux owns assignment and registration.
 No agent-tools update, provider hook,
 or actor announcement is required. Notifications are filtered per native agent: assigned task creation, comments,
 and completion go only to the owner; unassigned TODO work waits for assignment to
