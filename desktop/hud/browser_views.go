@@ -193,8 +193,8 @@ func (b *Browser) openStandaloneConversation(chat storage.Conversation) {
 			identity := conversationOwnerName(chat) + " · " + providerConversationLabel(chat.Provider)
 			for _, tab := range b.conversationAgentTabs {
 				if *tab.agent.AgentID == chat.ID {
-					// An agent without a display name is already named "<Provider> · <short id>".
-					if identity = tab.name; !strings.HasPrefix(tab.name, providerConversationLabel(chat.Provider)+" · ") {
+					identity = tab.name
+					if !tab.fallbackName {
 						identity += " · " + providerConversationLabel(chat.Provider)
 					}
 					if tab.external {

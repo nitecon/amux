@@ -16,9 +16,10 @@ import (
 )
 
 type conversationAgentTab struct {
-	agent    storage.AgentPresence
-	name     string
-	external bool
+	agent        storage.AgentPresence
+	name         string
+	fallbackName bool
+	external     bool
 }
 
 // External chats keep a warm color even while another chat is selected.
@@ -130,10 +131,11 @@ func (b *Browser) loadConversationAgents(project string, generation uint64) {
 				}
 				local := isLocalConversationAgent(agent, host)
 				name := names[*agent.AgentID]
-				if name == "" {
+				fallbackName := name == ""
+				if fallbackName {
 					name = providerConversationLabel(agent.Origin.Provider) + " · " + shortID(*agent.AgentID)
 				}
-				tab := conversationAgentTab{agent: agent, name: name, external: !local}
+				tab := conversationAgentTab{agent: agent, name: name, fallbackName: fallbackName, external: !local}
 				if local {
 					b.conversationAgentTabs = append(b.conversationAgentTabs, tab)
 				} else {
@@ -216,14 +218,15 @@ func (b *Browser) openFleetAgentConversation(agent storage.AgentPresence) {
 				}
 			}
 			if !found {
-				name := conversationOwnerName(chat.Conversation)
+				tab := conversationAgentTab{agent: agent, name: conversationOwnerName(chat.Conversation), external: !isLocalConversationAgent(agent, b.conversationAgentHost)}
 				for _, candidate := range b.externalConversationAgents {
 					if *candidate.agent.AgentID == *agent.AgentID {
-						name = candidate.name
+						tab.name = candidate.name
+						tab.fallbackName = candidate.fallbackName
 						break
 					}
 				}
-				b.conversationAgentTabs = append(b.conversationAgentTabs, conversationAgentTab{agent: agent, name: name, external: !isLocalConversationAgent(agent, b.conversationAgentHost)})
+				b.conversationAgentTabs = append(b.conversationAgentTabs, tab)
 			}
 			b.newConversationStatus.SetText("")
 			b.openStandaloneConversation(chat.Conversation)

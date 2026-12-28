@@ -57,6 +57,7 @@ func TestConversationAgentPickerOpensRemoteChatThroughGateway(t *testing.T) {
 		localOS = "macos"
 	}
 	remoteHost := "remote-linux"
+	localName := "Codex · Local agent"
 	remote := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: "linux"}
 	local := agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: "codex", OS: localOS}
 	remoteID, localID := uuid.NewString(), uuid.NewString()
@@ -66,6 +67,13 @@ func TestConversationAgentPickerOpensRemoteChatThroughGateway(t *testing.T) {
 		next = withoutComposerNavigationStream(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
+			case "/v1/projects/demo/task-targets":
+				_ = json.NewEncoder(w).Encode(storage.TargetDirectory{Targets: []storage.RegisteredTarget{{
+					Agent:     &agent.Registered{ID: localID, DisplayName: localName},
+					Target:    storage.RegisteredTargetIdentity{Origin: local, Generation: "1"},
+					SeenAt:    1,
+					ExpiresAt: 2,
+				}}})
 			case "/v1/projects/demo/worker-presence":
 				_ = json.NewEncoder(w).Encode([]storage.AgentPresence{
 					{State: "idle", PresenceAgent: storage.PresenceAgent{ProjectIdent: "demo", Hostname: &remoteHost, Origin: remote, AgentID: &remoteID}},
@@ -96,6 +104,9 @@ func TestConversationAgentPickerOpensRemoteChatThroughGateway(t *testing.T) {
 		t.Fatal("expected one automatic local agent tab")
 	}
 	localUI := b.chats[chatKey("demo", localChat.ID)]
+	if want := localName + " · Codex · This machine · " + host; localUI.heading.Text != want {
+		t.Fatalf("local chat heading\n Recv: %#v\n Want %#v", localUI.heading.Text, want)
+	}
 	localUI.composer.SetText("Keep this draft")
 	option := b.externalAgentSelect.Options[0]
 	if !strings.Contains(option, remoteHost) || !strings.Contains(option, "External") {
