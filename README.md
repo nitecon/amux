@@ -117,8 +117,8 @@ Linux). Your settings and data are kept.
    Choose **Add Existing Checkout**, or enter a **Git repository URL** and
    choose **Clone in Projects Directory** or **Clone at Location**.
 3. **Queue work.** Choose **New task**, write a title and specification, and
-   create it. amux starts an agent for each provider CLI it finds, and an idle
-   one claims the task.
+   create it. An idle worker pool slot starts a dedicated task agent with a
+   fresh provider session. Your persistent Chat agent stays available.
 4. **Drop in.** Open the task's conversation to watch, answer permission
    requests, or send the agent a message.
 

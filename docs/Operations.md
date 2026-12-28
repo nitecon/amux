@@ -605,8 +605,8 @@ registers with the server. **Resume saved pool** uses the saved pool ID and its
 original gateway, project, checkout, provider and goal; edits to the
 new-pool form do not replace that configuration. **Stop pool** preserves active
 run journals for recovery, and closing the desktop cancels and joins its workers.
-Use **Resume saved pool** with the original journal to let the pool
-pick up queued task conversation prompts. The same-client and pre-upgrade
+Use **Resume saved pool** with the original journal to let any idle slot in that pool
+resume the saved task agent when a conversation prompt is queued. The same-client and pre-upgrade
 limits of worker pool follow-up discovery described above apply.
 
 Set `worker_journal` in `~/.amux/device.yaml` to choose the companion client's
