@@ -130,17 +130,25 @@ arbitrary directory, and `--directory` selects the checkout to read without
 selecting a project. Project selection follows explicit `--project`, the bound
 worker (`AMUX_GATEWAY_PROJECT`), then the Amux-owned checkout containing the
 current working directory. Run from a registered project checkout or managed
-task worktree, the flag can be omitted:
+task worktree, `--project` can be omitted while `--import-directory` keeps the
+commands in explicit imported mode:
+
+```sh
+amux tools knowledge --import-directory knowledge/imported get RESOURCE_URI
+amux tools knowledge --import-directory knowledge/imported graph RESOURCE_URI
+```
+
+Omitting `--import-directory` is a separate choice that changes the mode, not
+the project: the commands then read the composed view instead of the import.
 
 ```sh
 amux tools knowledge get RESOURCE_URI
 amux tools knowledge graph RESOURCE_URI
 ```
 
-These two commands omit `--import-directory` and so read the composed view.
-In that view, when a project resolves, `knowledge get` and `knowledge graph`
-read through the gateway; when none resolves they read a fresh local snapshot
-of the selected checkout.
+In the composed view, when a project resolves, `knowledge get` and
+`knowledge graph` read through the gateway; when none resolves they read a
+fresh local snapshot of the selected checkout.
 
 Without `--import-directory`, these commands compose the selected checkout's
 authored `.agents/knowledge` bundle, tracked imports, Markdown, synthesized
