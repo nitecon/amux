@@ -338,9 +338,10 @@ project and provider, even when its session changes. Each new task session gets
 its own agent UUID and display name. The task agent keeps that identity when
 it resumes on another slot. Chat agents never receive task assignments.
 
-When the gateway creates a Chat or task identity, it uses the session ID to
-select a name from a built-in pool of 500 technology contributors, with Will
-Hattingh at entry 251. It displays the name with the provider, for example
+The gateway selects names from a built-in pool of 500 technology contributors,
+with Will Hattingh at entry 251. It uses the Chat agent’s UUID to select a Chat
+name and the task session ID to select a task agent’s name. It displays the
+name with the provider, for example
 `Alan Turing - Codex`. The saved name persists across restarts and slot changes.
 Names can repeat. Each agent has a distinct UUID.
 
