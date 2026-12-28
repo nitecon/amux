@@ -194,9 +194,12 @@ merge. Keep and report any worktree that still contains local-only work.
 Automatic host reconciliation retires every managed worktree no agent is using:
 it saves the work to the task branch on origin as described above and removes
 the worktree. The five-minute pass also deletes origin branches of done tasks
-whose tip is on the default branch, wherever they were created. A worktree that
-cannot be saved, for example because origin refuses the push or a Git operation
-is unfinished, is kept, named in the client log and retried; cleanup never opens
+whose tip is on the default branch, wherever they were created. An unfinished merge, rebase,
+cherry-pick or revert is aborted first, and the work before it is saved. Work
+that diverged from origin's task branch is pushed to a second branch named
+after the task branch and the commit. Local task branches whose commit origin
+already holds are deleted. A worktree that still cannot be saved is kept, named
+in the client log and retried; cleanup never opens
 a question on a task. Execution and Git locks are temporary: retry on a later
 pass.
 

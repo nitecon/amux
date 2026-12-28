@@ -101,6 +101,9 @@ func (w *Worktrees) retireCandidate(ctx context.Context, options CleanupOptions,
 
 // retire saves and removes one worktree. The caller holds its locks.
 func (w *Worktrees) retire(ctx context.Context, path, taskID string, done bool) error {
+	if err := abortGitOperations(ctx, path); err != nil {
+		return err
+	}
 	branch, _ := cleanupGit(ctx, path, "branch", "--show-current")
 	head, err := cleanupGit(ctx, path, "rev-parse", "--verify", "HEAD")
 	if err != nil {
@@ -135,16 +138,18 @@ func (w *Worktrees) retire(ctx context.Context, path, taskID string, done bool) 
 // saveToOrigin commits pending changes and pushes the task branch unless origin
 // already has the commit.
 func (w *Worktrees) saveToOrigin(ctx context.Context, path, branch, head string) error {
-	if err := noGitOperation(ctx, path); err != nil {
-		return err
-	}
 	status, err := cleanupGit(ctx, path, "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
 		return err
 	}
 	if status == "" {
-		if tip, _ := w.remoteBranchTip(ctx, w.directory, branch); branch != "" && tip == head {
-			return nil
+		if branch != "" {
+			// Origin has this commit when its task branch is at or ahead of it.
+			if tip, _ := w.remoteBranchTip(ctx, w.directory, branch); tip != "" {
+				if _, err := cleanupGit(ctx, w.directory, "merge-base", "--is-ancestor", head, tip); err == nil {
+					return nil
+				}
+			}
 		}
 		// A commit another origin branch holds, such as the default branch, is safe.
 		holders, err := cleanupGit(ctx, path, "branch", "--remotes", "--contains", head, "--format=%(refname:short)")
@@ -171,23 +176,51 @@ func (w *Worktrees) saveToOrigin(ctx context.Context, path, branch, head string)
 			return err
 		}
 	}
-	_, err = cleanupGit(ctx, path, "push", "origin", "HEAD:refs/heads/"+branch)
+	if _, err = cleanupGit(ctx, path, "push", "origin", "HEAD:refs/heads/"+branch); err == nil {
+		return nil
+	}
+	// Origin's task branch went another way. Keep both: this work goes to a
+	// branch of its own beside it.
+	head, headErr := cleanupGit(ctx, path, "rev-parse", "--verify", "HEAD")
+	if headErr != nil {
+		return err
+	}
+	_, err = cleanupGit(ctx, path, "push", "origin", "HEAD:refs/heads/"+branch+"-"+head[:12])
 	return err
+}
+
+// defaultTip fetches and returns the tip of origin's default branch.
+func (w *Worktrees) defaultTip(ctx context.Context) (string, error) {
+	branch, err := w.RemoteDefaultBranch(ctx)
+	if err != nil {
+		return "", err
+	}
+	return w.remoteBranchTip(ctx, w.directory, branch)
 }
 
 // onDefaultBranch reports whether origin's default branch holds the commit.
 func (w *Worktrees) onDefaultBranch(ctx context.Context, commit string) bool {
-	branch, err := w.RemoteDefaultBranch(ctx)
-	if err != nil {
+	tip, err := w.defaultTip(ctx)
+	return err == nil && w.reaches(ctx, tip, commit)
+}
+
+// reaches reports whether tip holds the commit. Both must be known locally.
+func (w *Worktrees) reaches(ctx context.Context, tip, commit string) bool {
+	if tip == "" || commit == "" {
 		return false
 	}
-	found, err := w.commitOnRemoteBranch(ctx, w.directory, branch, commit)
-	return err == nil && found
+	_, err := cleanupGit(ctx, w.directory, "merge-base", "--is-ancestor", commit, tip)
+	return err == nil
 }
 
 // retireMergedBranches deletes the task branches of finished tasks whose work
-// is on the default branch, wherever the branch was created.
+// is on the default branch, wherever the branch was created. A local branch
+// also goes when origin's branch of the same name already holds its commit.
 func (w *Worktrees) retireMergedBranches(ctx context.Context, options CleanupOptions) error {
+	defaultTip, err := w.defaultTip(ctx)
+	if err != nil {
+		return err
+	}
 	heads, err := cleanupGit(ctx, w.directory, "ls-remote", "--heads", "origin")
 	if err != nil {
 		return err
@@ -196,39 +229,98 @@ func (w *Worktrees) retireMergedBranches(ctx context.Context, options CleanupOpt
 	if err != nil {
 		return err
 	}
+	checkedOut += "\n"
+	done := make(map[string]bool)
+	finished := func(branch string) bool {
+		taskID := branchTask(branch)
+		if taskID == "" {
+			return false
+		}
+		if known, ok := done[taskID]; ok {
+			return known
+		}
+		task, err := options.Client.Task(ctx, options.Project, taskID)
+		done[taskID] = err == nil && task != nil && task.Status == "done"
+		return done[taskID]
+	}
+	origin := make(map[string]string)
 	var merged []string
 	for _, line := range strings.Split(heads, "\n") {
 		commit, ref, ok := strings.Cut(line, "\t")
 		branch, isBranch := strings.CutPrefix(ref, "refs/heads/")
-		if !ok || !isBranch || len(branch) < 36 || strings.Contains(checkedOut, "branch "+ref+"\n") || strings.HasSuffix(checkedOut, "branch "+ref) {
+		if !ok || !isBranch {
 			continue
 		}
-		taskID := branch[len(branch)-36:]
-		if id, err := uuid.Parse(taskID); err != nil || id.String() != taskID {
-			continue
+		origin[branch] = commit
+		if !strings.Contains(checkedOut, "branch "+ref+"\n") && w.reaches(ctx, defaultTip, commit) && finished(branch) {
+			merged = append(merged, ref)
+			delete(origin, branch)
 		}
-		task, err := options.Client.Task(ctx, options.Project, taskID)
-		if err != nil || task == nil || task.Status != "done" || !w.onDefaultBranch(ctx, commit) {
-			continue
-		}
-		_, _ = cleanupGit(ctx, w.directory, "branch", "-D", "--", branch)
-		merged = append(merged, ref)
 	}
-	if len(merged) == 0 {
-		return nil
+	locals, err := cleanupGit(ctx, w.directory, "for-each-ref", "--format=%(objectname)\t%(refname)", "refs/heads")
+	if err != nil {
+		return err
 	}
-	_, err = cleanupGit(ctx, w.directory, append([]string{"push", "origin", "--delete"}, merged...)...)
+	for _, line := range strings.Split(locals, "\n") {
+		commit, ref, ok := strings.Cut(line, "\t")
+		branch, isBranch := strings.CutPrefix(ref, "refs/heads/")
+		if !ok || !isBranch || strings.Contains(checkedOut, "branch "+ref+"\n") {
+			continue
+		}
+		// Fetching origin's branch makes its commit known here before comparing.
+		saved := false
+		if tip := origin[branch]; tip != "" && branchTask(branch) != "" {
+			if tip != commit {
+				tip, _ = w.remoteBranchTip(ctx, w.directory, branch)
+			}
+			saved = w.reaches(ctx, tip, commit)
+		}
+		if saved || w.reaches(ctx, defaultTip, commit) && finished(branch) {
+			_, _ = cleanupGit(ctx, w.directory, "branch", "-D", "--", branch)
+		}
+	}
+	// Origin refuses a long list in one request less often in small groups.
+	for len(merged) > 0 {
+		group := merged[:min(50, len(merged))]
+		merged = merged[len(group):]
+		if _, pushErr := cleanupGit(ctx, w.directory, append([]string{"push", "origin", "--delete"}, group...)...); pushErr != nil {
+			err = errors.Join(err, pushErr)
+		}
+	}
 	return err
 }
 
-func noGitOperation(ctx context.Context, path string) error {
-	for _, operation := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer"} {
-		gitPath, err := cleanupGit(ctx, path, "rev-parse", "--path-format=absolute", "--git-path", operation)
+// branchTask returns the task a task branch is named after, or an empty string
+// for any other branch.
+func branchTask(branch string) string {
+	if len(branch) < 36 {
+		return ""
+	}
+	taskID := branch[len(branch)-36:]
+	if id, err := uuid.Parse(taskID); err != nil || id.String() != taskID {
+		return ""
+	}
+	return taskID
+}
+
+// abortGitOperations returns a worktree whose agent stopped in the middle of a
+// merge, rebase, cherry-pick or revert to the commit it had before. The next
+// agent repeats the operation; a half-resolved one cannot be saved to a branch.
+func abortGitOperations(ctx context.Context, path string) error {
+	operations := []struct{ marker, command string }{
+		{"MERGE_HEAD", "merge"}, {"CHERRY_PICK_HEAD", "cherry-pick"}, {"REVERT_HEAD", "revert"},
+		{"rebase-apply", "rebase"}, {"rebase-merge", "rebase"},
+	}
+	for _, operation := range operations {
+		gitPath, err := cleanupGit(ctx, path, "rev-parse", "--path-format=absolute", "--git-path", operation.marker)
 		if err != nil {
 			return err
 		}
-		if _, err := os.Lstat(gitPath); !os.IsNotExist(err) {
-			return fmt.Errorf("Git operation %s is in progress", operation)
+		if _, err := os.Lstat(gitPath); os.IsNotExist(err) {
+			continue
+		}
+		if _, err := cleanupGit(ctx, path, operation.command, "--abort"); err != nil {
+			return err
 		}
 	}
 	return nil

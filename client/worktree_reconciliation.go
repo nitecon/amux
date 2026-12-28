@@ -55,7 +55,7 @@ func watchWorktreeReconciliation(parent context.Context, client *gatewayclient.C
 	go func() {
 		defer close(done)
 		run := func() {
-			workCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			workCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 			if err := reconcile(workCtx); err != nil && ctx.Err() == nil {
 				log.Warn().Err(err).Msg("reconcile managed worktrees")
 			}

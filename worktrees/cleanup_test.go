@@ -37,6 +37,8 @@ func TestCleanupSavesWorkToOriginAndRemovesIdleWorktrees(t *testing.T) {
 		// wantOrigin is the file origin's task branch must hold, "-" for a
 		// deleted branch and "" for a branch left at its base.
 		wantOrigin string
+		// wantSide is a file that must be on a second origin branch of the task.
+		wantSide string
 	}{
 		{name: "clean worktree of an open task", status: "in_progress", wantRemoved: true},
 		{name: "uncommitted work is committed and pushed", status: "in_progress", prepare: func(t *testing.T, project, path string) func() {
@@ -71,12 +73,40 @@ func TestCleanupSavesWorkToOriginAndRemovesIdleWorktrees(t *testing.T) {
 			}
 			return func() { _ = lease.Close() }
 		}},
-		{name: "work origin refuses is kept", status: "in_progress", prepare: func(t *testing.T, project, path string) func() {
+		{name: "work that diverged from origin goes to a branch beside it", status: "in_progress", prepare: func(t *testing.T, project, path string) func() {
 			runGitTest(t, project, "commit", "--allow-empty", "-m", "elsewhere")
 			runGitTest(t, project, "push", "origin", "HEAD:"+branch)
-			runGitTest(t, path, "commit", "--allow-empty", "-m", "local")
+			if err := os.WriteFile(filepath.Join(path, "side.txt"), []byte("side"), 0600); err != nil {
+				t.Fatal(err)
+			}
 			return nil
-		}},
+		}, wantRemoved: true, wantSide: "side.txt"},
+		{name: "worktree behind origin has nothing to save", status: "in_progress", prepare: func(t *testing.T, project, path string) func() {
+			runGitTest(t, project, "checkout", "-b", "ahead", branch)
+			if err := os.WriteFile(filepath.Join(project, "ahead.txt"), []byte("ahead"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			runGitTest(t, project, "add", "ahead.txt")
+			runGitTest(t, project, "commit", "-m", "ahead")
+			runGitTest(t, project, "push", "origin", "ahead:"+branch)
+			runGitTest(t, project, "checkout", "main")
+			return nil
+		}, wantRemoved: true, wantOrigin: "ahead.txt"},
+		{name: "unfinished merge is aborted and the work before it saved", status: "in_progress", prepare: func(t *testing.T, project, path string) func() {
+			for directory, body := range map[string]string{project: "main side", path: "task side"} {
+				if err := os.WriteFile(filepath.Join(directory, "file"), []byte(body), 0600); err != nil {
+					t.Fatal(err)
+				}
+				runGitTest(t, directory, "commit", "-am", body)
+			}
+			if err := os.WriteFile(filepath.Join(path, "kept.txt"), []byte("kept"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			runGitTest(t, path, "add", "kept.txt")
+			runGitTest(t, path, "commit", "-m", "kept")
+			_ = exec.Command("git", "-C", path, "merge", "main").Run()
+			return nil
+		}, wantRemoved: true, wantOrigin: "kept.txt"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -106,6 +136,18 @@ func TestCleanupSavesWorkToOriginAndRemovesIdleWorktrees(t *testing.T) {
 			}
 			if origin != tt.wantOrigin {
 				t.Errorf("origin task branch\n Recv: %#v\n Want %#v", origin, tt.wantOrigin)
+			}
+			if tt.wantSide != "" {
+				side := ""
+				for _, line := range strings.Split(runGitTest(t, project, "ls-remote", "--heads", "origin", branch+"-*"), "\n") {
+					if _, ref, ok := strings.Cut(line, "\t"); ok {
+						runGitTest(t, project, "fetch", "origin", ref)
+						side = runGitTest(t, project, "ls-tree", "-r", "--name-only", "FETCH_HEAD")
+					}
+				}
+				if !strings.Contains(side, tt.wantSide) {
+					t.Errorf("origin branch beside the task branch\n Recv: %#v\n Want it to hold %#v", side, tt.wantSide)
+				}
 			}
 		})
 	}
@@ -143,6 +185,12 @@ func TestCleanupDeletesOriginBranchesOfFinishedTasks(t *testing.T) {
 			deleted := strings.TrimSpace(runGitTest(t, project, "ls-remote", "--heads", "origin", branch)) == ""
 			if deleted != tt.wantDeleted {
 				t.Errorf("origin branch of the %s task deleted\n Recv: %#v\n Want %#v", tt.status, deleted, tt.wantDeleted)
+			}
+			// Origin held the local branch's commit in every case, so the periodic
+			// pass drops the local copy.
+			local := exec.Command("git", "-C", project, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil
+			if local == tt.branches {
+				t.Errorf("local branch kept\n Recv: %#v\n Want %#v", local, !tt.branches)
 			}
 		})
 	}
