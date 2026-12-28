@@ -321,6 +321,10 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 	if err != nil {
 		return nil, err
 	}
+	// The gateway accepts a checkout binding only from the owner of an active
+	// task. A follow-up on a finished task works in the same checkout without
+	// recording one.
+	active := storage.IsActiveTaskStatus(task.Status)
 	settings := config.Get()
 	large, err := ops.observeCheckoutSize(ctx, client, project, checkout, run.Owner)
 	if err != nil {
@@ -348,14 +352,23 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 			Repository: checkout.Upstream, Remote: "origin", DefaultBranch: currentDefault,
 			Branch: branch, Prefix: prefix, LargeRepository: large,
 		}
-		binding, err = client.BindTaskCheckout(ctx, run.Project, task.ID, newBinding, run.Owner)
-		if err != nil {
-			return nil, err
+		if active {
+			binding, err = client.BindTaskCheckout(ctx, run.Project, task.ID, newBinding, run.Owner)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			newBinding.BaseBranch = currentDefault
+			binding = &newBinding
 		}
 	} else if binding.BaseBranch == "" {
-		binding, err = client.BindTaskCheckout(ctx, run.Project, task.ID, *binding, run.Owner)
-		if err != nil {
-			return nil, err
+		if active {
+			binding, err = client.BindTaskCheckout(ctx, run.Project, task.ID, *binding, run.Owner)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			binding.BaseBranch = currentDefault
 		}
 	}
 	if binding == nil || binding.Repository != checkout.Upstream || binding.Remote != "origin" {
@@ -428,7 +441,7 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 		return nil, err
 	}
 	// An adopted worktree was not published; the agent resolves its state first.
-	if !binding.Published && (request.LargeRepository || worktrees.New(request.Path).CheckoutNote(ctx) == "") {
+	if active && !binding.Published && (request.LargeRepository || worktrees.New(request.Path).CheckoutNote(ctx) == "") {
 		binding.Published = true
 		if _, err := client.BindTaskCheckout(ctx, run.Project, task.ID, *binding, run.Owner); err != nil {
 			if lease != nil {

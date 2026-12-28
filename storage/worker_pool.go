@@ -295,6 +295,12 @@ func (s *Store) WorkerPoolSlots(ctx context.Context, poolID string) ([]WorkerPoo
 func (s *Store) RotateInactiveWorkerSlot(ctx context.Context, poolID, slotID string, previous agent.Origin) error {
 	current := previous
 	current.SessionID, current.InstanceID = uuid.NewString(), uuid.NewString()
+	return s.SetInactiveWorkerSlotOwner(ctx, poolID, slotID, previous, current)
+}
+
+// SetInactiveWorkerSlotOwner gives an idle slot the session it runs as next. It
+// never replaces the session of an attached run.
+func (s *Store) SetInactiveWorkerSlotOwner(ctx context.Context, poolID, slotID string, previous, current agent.Origin) error {
 	expected, _ := json.Marshal(previous)
 	replacement, _ := json.Marshal(current)
 	result, err := s.db.ExecContext(ctx, `UPDATE amux_worker_pool_slots SET owner_json=?

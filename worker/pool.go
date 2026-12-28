@@ -529,6 +529,10 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 	var activeDone chan error
 	activeTask := ""
 	var followUpDone chan error
+	// idleOwner is the unused session the slot offered before it hosted a task
+	// agent. The slot offers it again afterwards, so a follow-up does not
+	// register another agent.
+	var idleOwner agent.Origin
 	var followUpCancel context.CancelFunc
 	defer func() {
 		if activeCancel != nil {
@@ -604,6 +608,7 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			if err != nil {
 				return false, err
 			}
+			idleOwner = slot.Owner
 			slot.Owner = owner
 			return true, takeWork()
 		}
@@ -745,7 +750,21 @@ func runPoolSlot(ctx context.Context, config PoolConfig, pool storage.WorkerPool
 			if err != nil {
 				return err
 			}
-			if err := config.Store.RotateInactiveWorkerSlot(ctx, pool.ID, slot.ID, hosted.Owner); err != nil {
+			used := true
+			if idleOwner.SessionID != "" && idleOwner.SessionID != hosted.Owner.SessionID {
+				if used, err = config.Store.WorkerSessionUsed(ctx, idleOwner.SessionID); err != nil {
+					return err
+				}
+			}
+			if used {
+				err = config.Store.RotateInactiveWorkerSlot(ctx, pool.ID, slot.ID, hosted.Owner)
+			} else {
+				// A new execution of the same session keeps its registered agent.
+				idleOwner.InstanceID = uuid.NewString()
+				err = config.Store.SetInactiveWorkerSlotOwner(ctx, pool.ID, slot.ID, hosted.Owner, idleOwner)
+			}
+			idleOwner = agent.Origin{}
+			if err != nil {
 				return err
 			}
 			if slot, err = poolSlot(ctx, config.Store, pool.ID, slot.ID); err != nil {

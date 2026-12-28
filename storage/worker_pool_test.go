@@ -454,3 +454,43 @@ func TestDropWorkerPoolSlotDeletesBusySlot(t *testing.T) {
 		t.Errorf("dropped slot's run\n Recv: %v\n Want the run kept in the journal", err)
 	}
 }
+
+func TestSetInactiveWorkerSlotOwnerReplacesOnlyTheExpectedIdleSession(t *testing.T) {
+	tests := []struct {
+		name     string
+		attached bool
+		stale    bool
+		wantErr  error
+	}{
+		{name: "idle slot takes the given session"},
+		{name: "slot with another session is left alone", stale: true, wantErr: ErrWorkerPoolConflict},
+		{name: "slot with an attached run is left alone", attached: true, wantErr: ErrWorkerPoolConflict},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			s, pool, _ := workerPoolFixture(t)
+			createWorkerPool(t, s, pool)
+			slot := onlyPoolSlot(t, s, pool.ID)
+			previous, next := slot.Owner, slot.Owner
+			next.SessionID, next.InstanceID = uuid.NewString(), uuid.NewString()
+			if tt.stale {
+				previous.SessionID = uuid.NewString()
+			}
+			if tt.attached {
+				run := WorkerRun{ID: uuid.NewString(), Server: pool.Server, Project: pool.Project, ConversationID: uuid.NewString(), Directory: pool.Directory, Command: pool.Command, Owner: slot.Owner}
+				if err := s.AttachWorkerPoolRun(ctx, pool.ID, slot.ID, run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := s.SetInactiveWorkerSlotOwner(ctx, pool.ID, slot.ID, previous, next)
+			want := slot.Owner
+			if tt.wantErr == nil {
+				want = next
+			}
+			if got := onlyPoolSlot(t, s, pool.ID).Owner; !errors.Is(err, tt.wantErr) || got != want {
+				t.Errorf("SetInactiveWorkerSlotOwner()\n Recv: %#v, %v\n Want %#v, %v", got, err, want, tt.wantErr)
+			}
+		})
+	}
+}
