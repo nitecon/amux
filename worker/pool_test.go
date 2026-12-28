@@ -1992,9 +1992,8 @@ func TestPoolFixturePromptCancelsWhenStartNotificationIsFull(t *testing.T) {
 	}
 }
 
-// poolFixtureWait bounds event-driven pool waits. It only catches a real hang:
-// the windows-2025 CI runner commits SQLite writes 10-70x slower than a
-// developer machine, so a pool pass that takes a second locally can take 20s.
+// poolFixtureWait bounds worker tests that wait for multiple SQLite-backed
+// transitions. Loaded Windows CI runners have exceeded the old 20-second budget.
 const poolFixtureWait = 2 * time.Minute
 
 func TestRunPoolCarriesSelectedGoalThroughAllocationAndSavedNativeRun(t *testing.T) {

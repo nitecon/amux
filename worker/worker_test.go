@@ -605,7 +605,7 @@ func TestRestartJournalReplayAndBootstrapSurviveWorkerRestart(t *testing.T) {
 
 func TestRecoveredEmptyFollowUpRunsAfterJournalReopen(t *testing.T) {
 	_, _, client, run, thread := lifecycleGatewayFixture(t, nil)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), poolFixtureWait)
 	defer cancel()
 	journalPath := filepath.Join(t.TempDir(), "followup.db")
 	local, err := storage.Open(ctx, journalPath)

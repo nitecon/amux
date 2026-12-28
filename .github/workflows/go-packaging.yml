@@ -71,6 +71,15 @@ jobs:
       - name: Install Linux desktop build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev libwayland-dev libxkbcommon-dev xorg-dev
+      # Keep short-lived test databases and binaries on the runner work drive.
+      - name: Use the runner work drive for Windows test files
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $temp = Join-Path $env:RUNNER_TEMP 'go-test'
+          New-Item -ItemType Directory -Force $temp | Out-Null
+          Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$temp"
+          Add-Content -Path $env:GITHUB_ENV -Value "TMP=$temp"
       # Unit tests only: scenarios that need real Git, large file fixtures or
       # external processes run locally with AMUX_INTEGRATION=1.
       - name: Test Go packages

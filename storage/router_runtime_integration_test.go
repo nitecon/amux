@@ -13,9 +13,8 @@ import (
 	"github.com/nitecon/amux/fism"
 )
 
-// routerFixtureWait bounds event-driven fixture waits. It only catches a real
-// hang: the windows-2025 CI runner commits SQLite writes 10-70x slower than a
-// developer machine, so a router pass that takes 70ms locally can take seconds.
+// routerFixtureWait bounds event-driven waits for SQLite-backed router work.
+// Loaded Windows CI runners have exceeded the old five-second budget.
 const routerFixtureWait = time.Minute
 
 func waitRouterDeliveryState(t *testing.T, s *Store, seq int64, plugin, state string) {
