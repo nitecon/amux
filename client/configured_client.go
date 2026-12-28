@@ -313,6 +313,7 @@ func runConfiguredClient(parent context.Context, path, state string, desktop boo
 						Store: store, Client: client, PoolID: pool.ID, Open: open,
 						Maintenance: worktreeMaintenance(store, client), Drain: run.drain,
 						StreamAssignments: true, PresenceChanged: wakeFleet,
+						ReduceTaskAgentLimit: client.ReduceTaskAgentLimit,
 					})
 					exits <- configuredPoolExit{key, err}
 				}()
