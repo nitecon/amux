@@ -1992,9 +1992,14 @@ func TestPoolFixturePromptCancelsWhenStartNotificationIsFull(t *testing.T) {
 	}
 }
 
+// poolFixtureWait bounds event-driven pool waits. It only catches a real hang:
+// the windows-2025 CI runner commits SQLite writes 10-70x slower than a
+// developer machine, so a pool pass that takes a second locally can take 20s.
+const poolFixtureWait = 2 * time.Minute
+
 func TestRunPoolCarriesSelectedGoalThroughAllocationAndSavedNativeRun(t *testing.T) {
 	remote, local, client, host, base, _ := poolRegistrationFixture(t, t.Context(), "", false, http.DefaultTransport)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), poolFixtureWait)
 	defer cancel()
 	defer remote.Close()
 	defer local.Close()
@@ -2036,7 +2041,7 @@ func TestRunPoolCarriesSelectedGoalThroughAllocationAndSavedNativeRun(t *testing
 		stopPool()
 		select {
 		case <-done:
-		case <-time.After(3 * time.Second):
+		case <-time.After(poolFixtureWait):
 			t.Error("goal pool did not stop")
 		}
 	}()
@@ -2188,7 +2193,7 @@ func TestRunPoolIsolatesFailedSlot(t *testing.T) {
 		}
 	}
 	transport.source = pool.ID + "/" + slots[1].ID
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), poolFixtureWait)
 	defer cancel()
 	started := make(chan string, 2)
 	release := make(chan struct{})
@@ -2226,7 +2231,7 @@ func TestRunPoolIsolatesFailedSlot(t *testing.T) {
 		}
 		select {
 		case <-done:
-		case <-time.After(3 * time.Second):
+		case <-time.After(poolFixtureWait):
 			t.Error("pool did not stop")
 		}
 	}()
