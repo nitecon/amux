@@ -128,7 +128,7 @@ func runConfiguredClient(parent context.Context, path, state string, desktop boo
 		return err
 	}
 	defer store.Close()
-	stopWorktreeReconciliation := startWorktreeReconciliation(ctx, store, client)
+	stopWorktreeReconciliation := startWorktreeReconciliation(ctx, client)
 	defer stopWorktreeReconciliation()
 	if settings.HostedGateway != nil && client.Endpoint() == config.LocalGatewayEndpoint {
 		if err := store.UpgradeLoopbackWorkerOrigins(ctx); err != nil {
@@ -338,7 +338,7 @@ func runConfiguredClient(parent context.Context, path, state string, desktop boo
 				go func() {
 					err := worker.RunPool(ctx, worker.PoolConfig{
 						Store: store, Client: client, PoolID: pool.ID, Open: open,
-						Maintenance: worktreeMaintenance(store, client), Drain: run.drain,
+						Maintenance: worktreeMaintenance(client), Drain: run.drain,
 						StreamAssignments: true, PresenceChanged: wakeFleet,
 						ReduceTaskAgentLimit: client.ReduceTaskAgentLimit,
 					})

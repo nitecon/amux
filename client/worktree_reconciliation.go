@@ -12,24 +12,20 @@ import (
 )
 
 // worktreeMaintenance reconciles all configured worktree roots on this host.
-func worktreeMaintenance(store *storage.Store, client *gatewayclient.Client) worker.Maintenance {
+func worktreeMaintenance(client *gatewayclient.Client) worker.Maintenance {
 	return func(ctx context.Context, run storage.WorkerRun) error {
-		return reconcileWorktrees(ctx, store, client, run)
+		return reconcileWorktrees(ctx, client, run)
 	}
 }
 
 // reconcileWorktrees is shared by worker hooks and the configured-client timer.
-func reconcileWorktrees(ctx context.Context, store *storage.Store, client *gatewayclient.Client, run storage.WorkerRun) error {
-	pools, err := store.WorkerPools(ctx, client.Endpoint())
-	if err != nil {
-		return err
-	}
-	return worktrees.CleanupHost(ctx, client, pools, run)
+func reconcileWorktrees(ctx context.Context, client *gatewayclient.Client, run storage.WorkerRun) error {
+	return worktrees.CleanupHost(ctx, client, run)
 }
 
-func startWorktreeReconciliation(ctx context.Context, store *storage.Store, client *gatewayclient.Client) func() {
+func startWorktreeReconciliation(ctx context.Context, client *gatewayclient.Client) func() {
 	return watchWorktreeReconciliation(ctx, client, time.Second, func(ctx context.Context) error {
-		return reconcileWorktrees(ctx, store, client, storage.WorkerRun{})
+		return reconcileWorktrees(ctx, client, storage.WorkerRun{})
 	})
 }
 

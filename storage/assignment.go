@@ -126,6 +126,11 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 			return err
 		}
 		for _, task := range queued {
+			// A queued task with an unanswered question stays with its owner until
+			// the answer arrives. Offering it again each pass only repeats the offer.
+			if task.WaitingOnUser {
+				continue
+			}
 			eligible, err := assignmentEligible(ctx, tx, task, candidate)
 			if err != nil {
 				return err

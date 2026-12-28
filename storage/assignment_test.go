@@ -545,3 +545,50 @@ func TestReconcileAssignmentsRanksMachinesAndEnforcesTaskAgentLimits(t *testing.
 		})
 	}
 }
+
+func TestReconcileAssignmentsLeavesQueuedTaskWaitingOnAnAnswer(t *testing.T) {
+	tests := []struct {
+		name       string
+		answered   bool
+		wantStatus string
+	}{
+		{name: "unanswered question keeps the task queued", wantStatus: "todo"},
+		{name: "answered question lets the task start", answered: true, wantStatus: "in_progress"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := taskStore(t)
+			ctx := context.Background()
+			now := time.UnixMilli(1_800_000_000_000)
+			task := makeTask(t, s, nil)
+			a := taskActor()
+			reportAssignmentPresence(t, s, now, "workers", 1, idleAssignmentAgent("tasks", *a, now))
+			if err := s.ReconcileAssignments(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			question, err := s.AskTaskQuestion(ctx, "tasks", task.ID, "Which branch?", nil, a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The task returns to the queue while it is still reserved for its owner.
+			if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET status='todo',started_at=NULL WHERE id=?", task.ID); err != nil {
+				t.Fatal(err)
+			}
+			if tt.answered {
+				if _, err := s.AnswerTaskQuestion(ctx, "tasks", task.ID, question.ID, "main"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.ReconcileAssignments(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Task(ctx, "tasks", task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Task.Status != tt.wantStatus {
+				t.Errorf("status after reconcile\n Recv: %#v\n Want %#v", got.Task.Status, tt.wantStatus)
+			}
+		})
+	}
+}

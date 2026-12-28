@@ -283,8 +283,10 @@ func (ops taskCheckoutOps) waitForRecoveredTaskCheckout(ctx context.Context, cli
 			}
 		}
 		question := storage.CheckoutBlockQuestion(err.Error())
+		// A checkout held by another run frees itself, so the user has nothing to decide.
 		if !task.WaitingOnUser && question != lastQuestion && !gatewayclient.Retryable(err) &&
-			!errors.Is(err, storage.ErrTaskCheckoutPrerequisite) && !errors.Is(err, storage.ErrTaskCheckoutEvidence) {
+			!errors.Is(err, storage.ErrTaskCheckoutPrerequisite) && !errors.Is(err, storage.ErrTaskCheckoutEvidence) &&
+			!errors.Is(err, worktrees.ErrCheckoutInUse) {
 			if _, askErr := client.AskTaskQuestion(ctx, run.Project, task.ID, question, nil, &run.Owner); askErr == nil {
 				lastQuestion = question
 			} else {

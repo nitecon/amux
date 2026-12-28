@@ -85,7 +85,7 @@ func lockCheckout(directory, suffix string) (*os.File, error) {
 	}
 	if err := projectid.TryReservationLock(file); err != nil {
 		_ = file.Close()
-		return nil, fmt.Errorf("checkout is in use at %s: %w", directory, err)
+		return nil, fmt.Errorf("%w at %s: %w", ErrCheckoutInUse, directory, err)
 	}
 	return file, nil
 }

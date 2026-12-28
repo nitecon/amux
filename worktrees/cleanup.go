@@ -2,21 +2,16 @@ package worktrees
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/nitecon/amux/desktop/hidewindow"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worker/identity/agent"
 	"github.com/rs/zerolog/log"
 )
 
@@ -26,22 +21,19 @@ type CleanupClient interface {
 	TaskSubtasks(context.Context, string, string) ([]storage.Task, error)
 	Conversation(context.Context, string, string) (*storage.Conversation, error)
 	TaskCheckoutBinding(context.Context, string, string) (*storage.TaskCheckoutBinding, error)
-	OpenTaskQuestions(context.Context) ([]storage.TaskQuestion, error)
-	AskTaskQuestion(context.Context, string, string, string, []string, *agent.Origin) (json.RawMessage, error)
 }
 
 // CleanupOptions contains host and gateway state used only during cleanup.
 type CleanupOptions struct {
-	Client       CleanupClient
-	Root         string
-	Project      string
-	Slots        int
-	ManagedCount int
-	Run          storage.WorkerRun
+	Client  CleanupClient
+	Root    string
+	Project string
+	Run     storage.WorkerRun
 }
 
 // Cleanup removes completed, remotely recoverable worktrees. Open tasks and
-// parents with open descendants are retained even at the local pressure threshold.
+// parents with open descendants are retained. A closed task's worktree that
+// holds unpublished work is kept and logged; no task is asked about it.
 func (w *Worktrees) Cleanup(ctx context.Context, options CleanupOptions) error {
 	if w == nil || options.Client == nil || options.Root == "" || options.Project == "" || w.directory == "" {
 		return fmt.Errorf("worktree cleanup requires client, root, project and checkout")
@@ -55,20 +47,6 @@ func (w *Worktrees) Cleanup(ctx context.Context, options CleanupOptions) error {
 	if err != nil {
 		return err
 	}
-	managed := 0
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		path, pathErr := TaskWorktreePath(options.Root, options.Project, entry.Name())
-		if pathErr == nil && New(path).IsManagedWorktree(ctx) {
-			managed++
-		}
-	}
-	if options.ManagedCount > 0 {
-		managed = options.ManagedCount
-	}
-	pressure := pressureReached(managed, options.Slots)
 	currentTask := ""
 	if options.Run.Project == options.Project && options.Run.ConversationID != "" {
 		conversation, lookupErr := options.Client.Conversation(ctx, options.Run.Project, options.Run.ConversationID)
@@ -76,7 +54,6 @@ func (w *Worktrees) Cleanup(ctx context.Context, options CleanupOptions) error {
 			currentTask = conversation.TaskID
 		}
 	}
-	var retained []string
 	for _, entry := range entries {
 		if !entry.IsDir() || entry.Name() == currentTask {
 			continue
@@ -90,19 +67,11 @@ func (w *Worktrees) Cleanup(ctx context.Context, options CleanupOptions) error {
 			errs = append(errs, removeErr)
 		}
 		if !removed && note != "" {
-			retained = append(retained, note)
 			log.Warn().Ctx(ctx).Str("project", options.Project).Str("task_id", entry.Name()).Str("path", path).Msg(note)
-		}
-	}
-	if pressure && len(retained) > 0 {
-		if err := w.askCleanupQuestion(ctx, options, projectRoot, retained); err != nil {
-			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
 }
-
-func pressureReached(worktrees, slots int) bool { return slots > 0 && worktrees >= 2*slots }
 
 func (w *Worktrees) removeCandidate(ctx context.Context, options CleanupOptions, taskID, path string) (bool, string, error) {
 	task, err := options.Client.Task(ctx, options.Project, taskID)
@@ -190,55 +159,6 @@ func candidateNote(task storage.Task, path, reason string) string {
 	return fmt.Sprintf("%s (%s), %s: %s", task.Title, task.ID, path, reason)
 }
 
-func (w *Worktrees) askCleanupQuestion(ctx context.Context, options CleanupOptions, projectRoot string, candidates []string) error {
-	if options.Run.Owner.SessionID == "" {
-		return nil
-	}
-	sort.Strings(candidates)
-	question := "Amux cleanup at the configured worktree limit found candidates needing a decision:\n- " + strings.Join(candidates, "\n- ") + "\nChoose whether to preserve local work or publish/reconcile it so Amux can remove the worktree."
-	if len(question) > 4000 {
-		question = question[:4000] + "\nAdditional candidates were omitted; inspect managed worktrees under the configured worktree root."
-	}
-	fingerprint := sha256.Sum256([]byte(question))
-	encoded := hex.EncodeToString(fingerprint[:])
-	marker := filepath.Join(projectRoot, ".amux-cleanup-question")
-	if previous, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(previous)) == encoded {
-		return nil
-	}
-	conversation, err := options.Client.Conversation(ctx, options.Project, options.Run.ConversationID)
-	if err != nil {
-		return err
-	}
-	if conversation == nil || conversation.TaskID == "" {
-		return nil
-	}
-	taskID := conversation.TaskID
-	open, err := options.Client.OpenTaskQuestions(ctx)
-	if err != nil {
-		return err
-	}
-	for _, item := range open {
-		if item.ProjectIdent == options.Project && item.TaskID == taskID && item.Question == question {
-			return os.WriteFile(marker, []byte(encoded+"\n"), 0600)
-		}
-	}
-	if _, err := options.Client.AskTaskQuestion(ctx, options.Project, taskID, question,
-		[]string{"Keep these worktrees", "Publish or reconcile the work", "Review each candidate"}, &options.Run.Owner); err != nil {
-		// A concurrent run may have created the same unchanged-set question.
-		open, listErr := options.Client.OpenTaskQuestions(ctx)
-		if listErr != nil {
-			return err
-		}
-		for _, item := range open {
-			if item.ProjectIdent == options.Project && item.TaskID == taskID && item.Question == question {
-				return os.WriteFile(marker, []byte(encoded+"\n"), 0600)
-			}
-		}
-		return err
-	}
-	return os.WriteFile(marker, []byte(encoded+"\n"), 0600)
-}
-
 func (w *Worktrees) closedTree(ctx context.Context, options CleanupOptions, taskID string) (bool, error) {
 	return w.closedTreeInProject(ctx, options, options.Project, taskID)
 }
@@ -295,7 +215,9 @@ func (w *Worktrees) recoverable(ctx context.Context, path string, task storage.T
 		return fmt.Errorf("remote task branch moved during fetch")
 	}
 	if _, err := cleanupGit(ctx, path, "merge-base", "--is-ancestor", "HEAD", tracking); err != nil {
-		return fmt.Errorf("task commits are not recoverable from the live remote")
+		// Finished work is pushed to the target branch, which leaves the remote
+		// task branch at its base.
+		return w.onRemoteTarget(ctx, path, task, options)
 	}
 	return nil
 }

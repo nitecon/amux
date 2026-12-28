@@ -21,7 +21,7 @@ import (
 const taskOne = "11111111-1111-4111-8111-111111111111"
 const taskTwo = "22222222-2222-4222-8222-222222222222"
 
-func TestCleanupPreservesOpenTasksAndDescendantsUnderPressure(t *testing.T) {
+func TestCleanupPreservesOpenTasksAndDescendants(t *testing.T) {
 	for _, status := range []string{"todo", "in_progress", "stalled", "user_review", "done"} {
 		t.Run(status, func(t *testing.T) {
 			project, root, path := managedFixture(t, taskOne)
@@ -32,7 +32,7 @@ func TestCleanupPreservesOpenTasksAndDescendantsUnderPressure(t *testing.T) {
 				}
 				_ = json.NewEncoder(w).Encode(storage.Task{ID: taskOne, ProjectIdent: "demo", Status: status})
 			})
-			options := worktrees.CleanupOptions{Client: client, Root: root, Project: "demo", Slots: 1, ManagedCount: 2}
+			options := worktrees.CleanupOptions{Client: client, Root: root, Project: "demo"}
 			if err := worktrees.New(project).Cleanup(context.Background(), options); err != nil {
 				t.Fatal(err)
 			}
@@ -76,7 +76,7 @@ func TestReconcileCatchesTaskClosedWhileHostWasOffline(t *testing.T) {
 	}
 }
 
-func TestCleanupThresholdAndQuestionDeduplication(t *testing.T) {
+func TestCleanupKeepsUnpublishedWorkWithoutAskingATask(t *testing.T) {
 	ctx := context.Background()
 	project, root, path := managedFixture(t, taskOne)
 	if err := os.WriteFile(filepath.Join(path, "local.txt"), []byte("unpublished"), 0600); err != nil {
@@ -103,14 +103,14 @@ func TestCleanupThresholdAndQuestionDeduplication(t *testing.T) {
 	})
 	run := storage.WorkerRun{Project: "demo", ConversationID: taskTwo, Owner: agent.Origin{SessionID: "session", InstanceID: "instance"}}
 	checkouts := worktrees.New(project)
-	options := worktrees.CleanupOptions{Client: client, Root: root, Project: "demo", Slots: 1, ManagedCount: 2, Run: run}
+	options := worktrees.CleanupOptions{Client: client, Root: root, Project: "demo", Run: run}
 	for i := 0; i < 2; i++ {
 		if err := checkouts.Cleanup(ctx, options); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if questions.Load() != 1 {
-		t.Fatalf("cleanup questions=%d, want one for unchanged candidate set", questions.Load())
+	if questions.Load() != 0 {
+		t.Fatalf("cleanup asked a task about another task's worktree\n Recv: %d questions\n Want 0", questions.Load())
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("dirty candidate was removed: %v", err)
@@ -134,7 +134,7 @@ func TestCleanupRetriesLockedWorktreesWithoutBlockingAnotherTask(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(storage.Task{ID: taskOne, ProjectIdent: "demo", Status: "done"})
 		}
 	})
-	options := worktrees.CleanupOptions{Client: client, Root: root, Project: "demo", Slots: 1, ManagedCount: 2,
+	options := worktrees.CleanupOptions{Client: client, Root: root, Project: "demo",
 		Run: storage.WorkerRun{Project: "demo", ConversationID: taskTwo, Owner: agent.Origin{SessionID: "session", InstanceID: "instance"}}}
 	for _, lock := range []func() (*os.File, error){worktrees.New(path).LockCheckout, worktrees.New(path).LockCheckoutMutation} {
 		lease, err := lock()
@@ -260,6 +260,13 @@ func TestCleanupRemovesWorktreeWithoutRemoteBranchOnlyWhenHeadIsOnRemoteTarget(t
 			runGitTest(t, project, "commit", "--allow-empty", "-m", "later")
 			runGitTest(t, project, "push", "origin", "main")
 		}, wantRemoved: true},
+		{name: "task commit pushed to the default branch only", prepare: func(t *testing.T, project, path, branch string) {
+			runGitTest(t, path, "commit", "--allow-empty", "-m", "task work")
+			runGitTest(t, path, "push", "origin", "HEAD:main")
+		}, wantRemoved: true},
+		{name: "local commit beside the remote task branch", prepare: func(t *testing.T, project, path, branch string) {
+			runGitTest(t, path, "commit", "--allow-empty", "-m", "local only")
+		}, wantRemoved: false},
 		{name: "local commit never pushed", prepare: func(t *testing.T, project, path, branch string) {
 			runGitTest(t, project, "push", "origin", ":"+branch)
 			runGitTest(t, path, "commit", "--allow-empty", "-m", "local only")

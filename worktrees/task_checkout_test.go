@@ -48,6 +48,8 @@ func TestTaskCheckoutPublishesAndRecreatesManagedBranch(t *testing.T) {
 	if locked, err := New(path).LockCheckout(); err == nil {
 		_ = locked.Close()
 		t.Fatal("a second writer obtained the running checkout")
+	} else if !errors.Is(err, ErrCheckoutInUse) {
+		t.Fatalf("second writer error\n Recv: %v\n Want %v", err, ErrCheckoutInUse)
 	}
 	if err := lease.Close(); err != nil {
 		t.Fatal(err)
