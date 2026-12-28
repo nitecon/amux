@@ -115,7 +115,7 @@ func TestChatViewShowsTabsRosterAndToolBlocks(t *testing.T) {
 		{event: conversation.Event{Kind: "tool_update", SessionID: session, ToolCallID: "tool-1", Status: "completed", Data: json.RawMessage(`"{\n  \"title\": \"Release 0.18.0\",\n  \"status\": \"in_progress\",\n  \"comments\": 2\n}"`)}, author: author},
 		{event: conversation.Event{Kind: "tool_call", SessionID: session, ToolCallID: "tool-2", Title: "Bash", Data: json.RawMessage(`{"content":[{"type":"tool_use","id":"tool-2","input":{"command":"go test -count=1 ./gateway/..."}}]}`)}, author: author},
 		{event: conversation.Event{Kind: "tool_update", SessionID: session, ToolCallID: "tool-2", Status: "completed", Data: json.RawMessage(`"ok  \tgithub.com/nitecon/amux/gateway\t4.812s\nok  \tgithub.com/nitecon/amux/gateway/client\t2.107s"`)}, author: author},
-		{event: conversation.Event{Kind: "text_delta", SessionID: session, MessageID: "assistant-2", Text: "The release task lists the ranking change and the gateway tests pass."}, author: author},
+		{event: conversation.Event{Kind: "text_delta", SessionID: session, MessageID: "assistant-2", Text: "**The release task covers the ranking change** and the gateway tests pass. See the [task](https://example.test/task).\n\n| Package | Result |\n| --- | --- |\n| `gateway` | passed |\n| `storage` | passed |\n\n- Ranking is by machine\n- Limits are per machine"}, author: author},
 	}
 	firstFailure := "event-" + strconv.Itoa(len(entries)+1)
 	for _, delay := range []string{"2m0s", "4m0s", "8m0s", "15m0s"} {

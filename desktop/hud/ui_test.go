@@ -420,6 +420,23 @@ func messageLabel(object fyne.CanvasObject) *widget.Label {
 	return nil
 }
 
+// messageText returns the body text of a message card, plain or formatted.
+func messageText(object fyne.CanvasObject) string {
+	switch node := object.(type) {
+	case *widget.Label:
+		return node.Text
+	case *widget.RichText:
+		return node.String()
+	case *fyne.Container:
+		for _, child := range node.Objects {
+			if text := messageText(child); text != "" {
+				return text
+			}
+		}
+	}
+	return ""
+}
+
 func waitForUI(t *testing.T, callbacks *uiCallbacks, timeout time.Duration, condition func() bool) {
 	t.Helper()
 	if !callbacks.wait(timeout, condition) {
@@ -463,7 +480,7 @@ func TestTranscriptOpensAtTailAndReadsMore(t *testing.T) {
 			case *widget.Button:
 				buttons = append(buttons, node.Text)
 			case *fyne.Container:
-				lines = append(lines, messageLabel(node).Text)
+				lines = append(lines, messageText(node))
 			}
 		}
 		return lines, buttons
@@ -563,7 +580,7 @@ func TestTranscriptRefreshRebuildsOnlyChangedItems(t *testing.T) {
 	if view.toolButtons["tool-1"] != toolButton {
 		t.Fatal("a reused tool row lost its details button")
 	}
-	if body := messageLabel(after[2]).Text; body != "I will inspect the repository. Streaming more." {
+	if body := messageText(after[2]); body != "I will inspect the repository. Streaming more." {
 		t.Fatalf("streamed text\n Recv: %#v\n Want %#v", body, "I will inspect the repository. Streaming more.")
 	}
 }

@@ -799,10 +799,28 @@ func renderMessage(item chat.Item) fyne.CanvasObject {
 			header.Add(container.NewCenter(chatChip(nil, providerConversationLabel(provider), chatMuted, chatBackground, chatBorder)))
 		}
 	}
-	body := wrappedLabel(item.Text)
-	if item.Kind == "reasoning" {
-		body.TextStyle = fyne.TextStyle{Italic: true}
+	var body fyne.CanvasObject
+	switch {
+	case item.Kind == "reasoning":
+		label := wrappedLabel(item.Text)
+		label.TextStyle = fyne.TextStyle{Italic: true}
+		body = label
 		header.Add(container.NewCenter(chatText("reasoning", 10, chatDim, fyne.TextStyle{Monospace: true})))
+	case item.Role == "user":
+		body = wrappedLabel(item.Text)
+	default:
+		// Agents answer in GitHub-flavoured Markdown. Formatted text cannot be
+		// selected, so the card offers the source text for the clipboard.
+		body = markdownText(item.Text)
+		text := item.Text
+		copySource := widget.NewButtonWithIcon("", theme.ContentCopyIcon(), func() {
+			if app := fyne.CurrentApp(); app != nil {
+				app.Clipboard().SetContent(text)
+			}
+		})
+		copySource.Importance = widget.LowImportance
+		header.Add(layout.NewSpacer())
+		header.Add(copySource)
 	}
 	// The label pads its text, so the header is inset to line up with it.
 	content := container.New(layout.NewCustomPaddedVBoxLayout(2), container.New(layout.NewCustomPaddedLayout(0, 0, 6, 0), header), body)
