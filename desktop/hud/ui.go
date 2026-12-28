@@ -5,14 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/color"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/desktop/chat"
@@ -62,12 +66,17 @@ type UI struct {
 	commandRetryDelay time.Duration
 	pageEvents        int
 
-	root                    *fyne.Container
-	transcript              *fyne.Container
-	scroll                  *container.Scroll
-	connection              *widget.Label
-	heading                 *widget.Label
-	composer                *conversationComposer
+	root       *fyne.Container
+	transcript *fyne.Container
+	scroll     *container.Scroll
+	connection *widget.Label
+	heading    *widget.Label
+	composer   *conversationComposer
+	// header holds the identity, the connection state and the tools toggle. It
+	// is laid out again whenever one of them changes size.
+	header                  *fyne.Container
+	identity                *fyne.Container
+	toolsToggle             *widget.Button
 	sendButton              *widget.Button
 	cancelButton            *widget.Button
 	status                  *widget.Label
@@ -116,7 +125,7 @@ func New(config Config) (*UI, error) {
 		model: config.Model, dispatch: dispatch, commandRetryDelay: 200 * time.Millisecond, pageEvents: conversationPageEvents, lines: chat.WindowLines, empty: config.Empty, rendered: map[string]renderedItem{}, toolButtons: map[string]*widget.Button{}, permissionButtons: map[string]*widget.Button{}, permissionDetailButtons: map[string]*widget.Button{}, expandedPermissions: map[string]bool{},
 		toolApprovalsPath: config.ToolApprovalsPath, toolApprovalDirectory: config.ToolApprovalDirectory, approvalRuleDrafts: map[string]approvalRuleDraft{},
 		heading: selectableLabel(config.TaskTitle), connection: widget.NewLabel("Ready to connect"),
-		transcript: container.NewVBox(), status: wrappedLabel(""),
+		transcript: container.New(layout.NewCustomPaddedVBoxLayout(10)), status: wrappedLabel(""),
 	}
 	if strings.TrimSpace(config.TaskTitle) == "" {
 		u.heading.SetText(config.Project + " · " + shortID(config.ConversationID))
@@ -132,25 +141,67 @@ func New(config Config) (*UI, error) {
 		u.model.SetDraft(text)
 		u.updateButtons()
 	}
-	u.sendButton = widget.NewButton("Send", u.Submit)
+	u.sendButton = widget.NewButtonWithIcon("Send", theme.MailSendIcon(), u.Submit)
+	u.sendButton.IconPlacement = widget.ButtonIconTrailingText
 	u.cancelButton = widget.NewButton("Stop", u.CancelPrompt)
 	u.sendButton.Importance = widget.HighImportance
 	if u.empty == "" {
 		u.empty = "No messages yet. Start with a prompt below."
 	}
-	u.scroll = container.NewVScroll(u.transcript)
-	composerRow := container.NewBorder(nil, nil, nil, container.NewHBox(u.cancelButton, u.sendButton), u.composer)
+	u.scroll = container.NewVScroll(container.New(layout.NewCustomPaddedLayout(12, 12, 16, 16), u.transcript))
+	u.connection.Importance = widget.LowImportance
+	u.identity = container.NewStack(u.heading)
+	u.toolsToggle = widget.NewButton("Expand all tools", u.toggleAllTools)
+	u.toolsToggle.Hide()
+	u.header = container.NewStack(canvas.NewRectangle(chatPanel), container.New(layout.NewCustomPaddedLayout(2, 2, 12, 8),
+		container.NewBorder(nil, nil, nil, container.NewHBox(u.connection, container.NewCenter(u.toolsToggle)), u.identity)))
 	footer := container.NewVBox(u.status)
 	if !config.ReadOnly {
-		footer.Add(composerRow)
-		hint := widget.NewLabel("Enter to send · Shift+Enter for a new line")
-		hint.Importance = widget.LowImportance
-		footer.Add(hint)
+		footer.Add(u.composerBox())
 	}
-	u.root = container.NewBorder(container.NewVBox(u.heading, u.connection, widget.NewSeparator()), footer, nil, nil, browserPanel(u.scroll))
+	u.root = container.NewBorder(container.NewVBox(u.header, widget.NewSeparator()),
+		container.New(layout.NewCustomPaddedLayout(0, 10, 12, 12), footer), nil, nil,
+		container.NewStack(canvas.NewRectangle(chatBackground), u.scroll))
 	u.refresh()
 	u.updateButtons()
 	return u, nil
+}
+
+// composerBox is the bordered composer: the message entry above the key hint
+// and the Stop and Send buttons.
+func (u *UI) composerBox() fyne.CanvasObject {
+	surface := chatSurface(chatCard, chatBorder, 8)
+	u.composer.onFocus = func(focused bool) {
+		surface.StrokeColor = chatBorder
+		if focused {
+			surface.StrokeColor = tint(chatCyan, 153)
+		}
+		surface.Refresh()
+	}
+	u.composer.SetMinRowsVisible(2)
+	current := fyne.CurrentApp().Settings().Theme()
+	hint := container.New(layout.NewCustomPaddedHBoxLayout(8),
+		container.NewCenter(chatChip(nil, "Enter to send", chatMuted, chatPanel, chatBorder)),
+		container.NewCenter(chatText("Shift+Enter for newline", 11, chatDim, fyne.TextStyle{})))
+	actions := container.NewThemeOverride(container.NewHBox(u.cancelButton, u.sendButton), toolbarTheme{Theme: current})
+	return container.NewStack(surface, container.New(layout.NewCustomPaddedLayout(4, 6, 6, 8),
+		container.NewBorder(nil, container.NewBorder(nil, nil, container.New(layout.NewCustomPaddedLayout(0, 0, 6, 0), hint), actions), nil, nil,
+			container.NewThemeOverride(u.composer, composerTheme{Theme: current}))))
+}
+
+// setIdentity replaces the heading with the host's description of the agent
+// this conversation belongs to.
+func (u *UI) setIdentity(identity fyne.CanvasObject) {
+	u.identity.Objects = []fyne.CanvasObject{identity}
+	u.header.Refresh()
+}
+
+// toggleAllTools expands every loaded tool call, or collapses them when all
+// are already expanded.
+func (u *UI) toggleAllTools() {
+	total, expanded := u.model.Tools()
+	u.model.ExpandAll(expanded < total)
+	u.refreshTranscript()
 }
 
 func (u *UI) Content() fyne.CanvasObject { return u.root }
@@ -394,6 +445,22 @@ func (u *UI) resetTranscript(generation int64) {
 type conversationComposer struct {
 	pasteEntry
 	submit func()
+	// onFocus lets the surrounding composer surface show the focus.
+	onFocus func(focused bool)
+}
+
+func (e *conversationComposer) FocusGained() {
+	e.Entry.FocusGained()
+	if e.onFocus != nil {
+		e.onFocus(true)
+	}
+}
+
+func (e *conversationComposer) FocusLost() {
+	e.Entry.FocusLost()
+	if e.onFocus != nil {
+		e.onFocus(false)
+	}
 }
 
 func (e *conversationComposer) TypedKey(key *fyne.KeyEvent) {
@@ -561,8 +628,8 @@ type renderedItem struct {
 
 type itemKey struct {
 	role, text, title, command, status, author string
-	expanded                                   bool
-	details                                    int
+	expanded, amux                             bool
+	details, input                             int
 }
 
 func (u *UI) refresh() {
@@ -593,7 +660,7 @@ func (u *UI) refreshTranscript() {
 	}
 	for _, item := range snapshot.Items {
 		id := item.Kind + "\x00" + item.ID
-		key := itemKey{role: item.Role, text: item.Text, title: item.Title, command: item.Command, status: item.Status, expanded: item.Expanded, details: len(item.Details)}
+		key := itemKey{role: item.Role, text: item.Text, title: item.Title, command: item.Command, status: item.Status, expanded: item.Expanded, amux: item.Amux, details: len(item.Details), input: len(item.Input)}
 		if item.Author != nil {
 			key.author = item.Author.DisplayName
 		}
@@ -627,6 +694,16 @@ func (u *UI) refreshTranscript() {
 	}
 	if len(objects) == 0 {
 		objects = append(objects, widget.NewLabel(u.empty))
+	}
+	total, expanded := u.model.Tools()
+	caption := "Expand all tools"
+	if total > 0 && expanded == total {
+		caption = "Collapse all tools"
+	}
+	if u.toolsToggle.Text != caption || u.toolsToggle.Visible() != (total > 0) {
+		u.toolsToggle.Text = caption
+		u.toolsToggle.Hidden = total == 0
+		u.header.Refresh()
 	}
 	u.transcript.Objects = objects
 	u.transcript.Refresh()
@@ -667,62 +744,7 @@ func (u *UI) readMore() {
 func (u *UI) renderItem(item chat.Item) fyne.CanvasObject {
 	switch item.Kind {
 	case "tool":
-		label := item.Title
-		if item.Command != "" {
-			label = item.Command
-		}
-		if label == "" {
-			label = "Tool call"
-		}
-		label = toolPreview(label)
-		if item.Status != "" {
-			label += " · " + item.Status
-		}
-		caption := "Inspect details"
-		if item.Expanded {
-			caption = "Hide details"
-		}
-		button := widget.NewButton(caption, func() {
-			_ = u.model.SetExpanded(item.ToolCallID, !item.Expanded)
-			u.dispatch(u.refreshTranscript)
-		})
-		button.Importance = widget.LowImportance
-		u.toolButtons[item.ToolCallID] = button
-		preview := selectableLabel(label)
-		preview.Truncation = fyne.TextTruncateEllipsis
-		if item.Command != "" {
-			preview.TextStyle = fyne.TextStyle{Monospace: true}
-		}
-		row := container.NewBorder(nil, nil, selectableLabel("Tool"), button, preview)
-		if item.Expanded {
-			var details any
-			text := string(item.Details)
-			if json.Unmarshal(item.Details, &details) == nil {
-				if pretty, err := json.MarshalIndent(details, "", "  "); err == nil {
-					text = string(pretty)
-				}
-			}
-			detail := wrappedLabel(text)
-			detail.TextStyle = fyne.TextStyle{Monospace: true}
-			expanded := container.NewVBox(row)
-			if item.Command != "" {
-				command := wrappedLabel(item.Command)
-				command.TextStyle = fyne.TextStyle{Monospace: true}
-				expanded.Add(command)
-			}
-			if item.Text != "" {
-				output := wrappedLabel(item.Text)
-				output.TextStyle = fyne.TextStyle{Monospace: true}
-				expanded.Add(output)
-			}
-			if item.Text == "" {
-				expanded.Add(detail)
-			} else {
-				expanded.Add(widget.NewAccordion(widget.NewAccordionItem("Provider details", detail)))
-			}
-			return expanded
-		}
-		return row
+		return u.renderTool(item)
 	case "state":
 		if item.Text == "" && item.Title == "" &&
 			!strings.Contains(strings.ToLower(item.Status), "error") &&
@@ -739,31 +761,150 @@ func (u *UI) renderItem(item chat.Item) fyne.CanvasObject {
 		if strings.TrimSpace(text) == "" {
 			return nil
 		}
-		return wrappedLabel("•  " + text)
+		state := wrappedLabel("•  " + text)
+		state.Importance = widget.LowImportance
+		return state
 	default:
 		if strings.TrimSpace(item.Text) == "" {
 			return nil
 		}
-		role := item.Role
-		if role == "" {
-			role = "Assistant"
-		} else {
-			role = strings.ToUpper(role[:1]) + role[1:]
-		}
-		if item.Role == "assistant" && item.Author != nil && item.Author.DisplayName != "" {
-			role = item.Author.DisplayName
-		}
-		header := selectableLabel(role)
-		header.TextStyle = fyne.TextStyle{Bold: true}
-		body := wrappedLabel(item.Text)
-		if item.Kind == "reasoning" {
-			body.TextStyle = fyne.TextStyle{Italic: true}
-		}
-		if item.Status != "" {
-			return container.NewVBox(header, body, wrappedLabel(item.Status))
-		}
-		return container.NewVBox(header, body)
+		return renderMessage(item)
 	}
+}
+
+// renderMessage draws a message card: the user's own messages tinted and
+// indented, an agent's led by its provider icon and name.
+func renderMessage(item chat.Item) fyne.CanvasObject {
+	header := container.New(layout.NewCustomPaddedHBoxLayout(8))
+	fill, stroke := color.Color(chatCard), color.Color(chatBorder)
+	var indent float32
+	if item.Role == "user" {
+		header.Add(chatText("You", 11, chatCyanText, fyne.TextStyle{Bold: true}))
+		fill, stroke, indent = tint(chatCyan, 26), tint(chatCyan, 64), 64
+	} else {
+		name, provider := "Assistant", ""
+		if item.Role != "" {
+			name = strings.ToUpper(item.Role[:1]) + item.Role[1:]
+		}
+		if item.Author != nil {
+			provider = item.Author.Origin.Provider
+			if item.Role == "assistant" && item.Author.DisplayName != "" {
+				name = item.Author.DisplayName
+			}
+		}
+		if provider != "" {
+			header.Add(container.NewCenter(chatIcon(providerIcon(provider), 16)))
+		}
+		header.Add(container.NewCenter(chatText(name, 12, chatBright, fyne.TextStyle{Bold: true})))
+		if provider != "" {
+			header.Add(container.NewCenter(chatChip(nil, providerConversationLabel(provider), chatMuted, chatBackground, chatBorder)))
+		}
+	}
+	body := wrappedLabel(item.Text)
+	if item.Kind == "reasoning" {
+		body.TextStyle = fyne.TextStyle{Italic: true}
+		header.Add(container.NewCenter(chatText("reasoning", 10, chatDim, fyne.TextStyle{Monospace: true})))
+	}
+	// The label pads its text, so the header is inset to line up with it.
+	content := container.New(layout.NewCustomPaddedVBoxLayout(2), container.New(layout.NewCustomPaddedLayout(0, 0, 6, 0), header), body)
+	if item.Status != "" {
+		status := wrappedLabel(item.Status)
+		status.Importance = widget.LowImportance
+		content.Add(status)
+	}
+	card := container.NewStack(chatSurface(fill, stroke, 8), container.New(layout.NewCustomPaddedLayout(8, 6, 8, 8), content))
+	if indent > 0 {
+		return container.New(layout.NewCustomPaddedLayout(0, 0, indent, 0), card)
+	}
+	return card
+}
+
+// toolSummary names a tool call and gives the one line that describes it: the
+// shell command, or else the arguments it was called with.
+func toolSummary(item chat.Item) (name, summary string) {
+	name, summary = item.Title, item.Command
+	if name == "" {
+		name = "Tool call"
+	}
+	if summary == "" && string(item.Input) != "{}" {
+		summary = string(item.Input)
+	}
+	if name == summary {
+		// Codex titles a command execution with the command itself.
+		name = "shell"
+	}
+	return name, toolPreview(summary)
+}
+
+func prettyJSON(raw json.RawMessage) string {
+	var value any
+	if json.Unmarshal(raw, &value) == nil {
+		if pretty, err := json.MarshalIndent(value, "", "  "); err == nil {
+			return string(pretty)
+		}
+	}
+	return string(raw)
+}
+
+// codeBlock is a titled, inset block of selectable monospace text.
+func codeBlock(title, text string) fyne.CanvasObject {
+	code := wrappedLabel(text)
+	code.TextStyle = fyne.TextStyle{Monospace: true}
+	return container.New(layout.NewCustomPaddedVBoxLayout(3),
+		chatText(title, 10, chatMuted, fyne.TextStyle{Monospace: true}),
+		container.NewStack(chatSurface(chatInset, chatBorder, 4), code))
+}
+
+// renderTool draws a tool call as a block that is collapsed to one line until
+// opened: emerald for the amux MCP server's tools, orange for every other tool.
+func (u *UI) renderTool(item chat.Item) fyne.CanvasObject {
+	accent, accentText, badge, iconColor := chatOrange, chatOrangeText, "EXT", theme.ColorNameWarning
+	if item.Amux {
+		accent, accentText, badge, iconColor = chatEmerald, chatEmeraldText, "MCP", theme.ColorNameSuccess
+	}
+	toggle := func() {
+		_ = u.model.SetExpanded(item.ToolCallID, !item.Expanded)
+		u.dispatch(u.refreshTranscript)
+	}
+	caption, chevron, fill, stroke := "Inspect", theme.NavigateNextIcon(), tint(accent, 17), tint(accent, 74)
+	if item.Expanded {
+		caption, chevron, fill, stroke = "Hide", theme.MenuDropDownIcon(), tint(accent, 22), tint(accent, 130)
+	}
+	button := widget.NewButton(caption, toggle)
+	button.Importance = widget.LowImportance
+	u.toolButtons[item.ToolCallID] = button
+	name, summary := toolSummary(item)
+	preview := widget.NewLabel(summary)
+	preview.Truncation = fyne.TextTruncateEllipsis
+	preview.TextStyle = fyne.TextStyle{Monospace: true}
+	lead := container.New(layout.NewCustomPaddedHBoxLayout(8),
+		container.NewCenter(chatIcon(theme.NewColoredResource(chevron, iconColor), 14)),
+		container.NewCenter(chatChip(nil, badge, accentText, tint(accent, 38), tint(accent, 90))),
+		container.NewCenter(chatText(shorten(name, 48), 12, accentText, fyne.TextStyle{Monospace: true})))
+	trail := container.New(layout.NewCustomPaddedHBoxLayout(4))
+	if item.Status != "" {
+		trail.Add(container.NewCenter(chatText(item.Status, 11, accentText, fyne.TextStyle{Monospace: true})))
+	}
+	trail.Add(button)
+	row := newTapSurface(canvas.NewRectangle(color.Transparent),
+		container.New(layout.NewCustomPaddedLayout(0, 0, 8, 4), container.NewBorder(nil, nil, lead, trail, preview)), toggle)
+	block := container.New(layout.NewCustomPaddedVBoxLayout(0), row)
+	if item.Expanded {
+		drawer := container.New(layout.NewCustomPaddedVBoxLayout(8))
+		if input := item.Command; input != "" {
+			drawer.Add(codeBlock("COMMAND", input))
+		} else if len(item.Input) > 0 {
+			drawer.Add(codeBlock("INPUT / ARGUMENTS", prettyJSON(item.Input)))
+		}
+		if item.Text != "" {
+			drawer.Add(codeBlock("RESULT / OUTPUT", item.Text))
+		}
+		detail := wrappedLabel(prettyJSON(item.Details))
+		detail.TextStyle = fyne.TextStyle{Monospace: true}
+		drawer.Add(widget.NewAccordion(widget.NewAccordionItem("Provider details", detail)))
+		block.Add(container.New(layout.NewCustomPaddedLayout(2, 10, 12, 12), drawer))
+	}
+	return container.NewStack(chatSurface(fill, stroke, 6), block)
 }
 
 func toolPreview(text string) string {
@@ -818,8 +959,9 @@ func (u *UI) renderPermission(permission chat.Permission) fyne.CanvasObject {
 		detail.TextStyle = fyne.TextStyle{Monospace: true}
 		content = append(content, detail)
 	}
-	content = append([]fyne.CanvasObject{wrappedLabel(title)}, content...)
-	return widget.NewCard("Permission required", "", container.NewVBox(content...))
+	heading := container.New(layout.NewCustomPaddedLayout(0, 0, 6, 0), chatText("PERMISSION REQUIRED", 10, chatAmber, fyne.TextStyle{Monospace: true}))
+	content = append([]fyne.CanvasObject{heading, wrappedLabel(title)}, content...)
+	return container.NewStack(chatSurface(tint(chatAmber, 18), tint(chatAmber, 90), 8), container.New(layout.NewCustomPaddedLayout(8, 8, 8, 8), container.NewVBox(content...)))
 }
 
 // renderApprovalRule offers an editable "Always allow" rule prefilled with the
@@ -904,8 +1046,13 @@ func (u *UI) updateButtons() {
 	}
 }
 
-func (u *UI) setConnection(text string) { u.dispatch(func() { u.connection.SetText(text) }) }
-func (u *UI) setStatus(text string)     { u.dispatch(func() { u.status.SetText(text) }) }
+func (u *UI) setConnection(text string) {
+	u.dispatch(func() {
+		u.connection.SetText(text)
+		u.header.Refresh()
+	})
+}
+func (u *UI) setStatus(text string) { u.dispatch(func() { u.status.SetText(text) }) }
 
 // Snapshot exposes the thread-safe model view for host integrations and tests.
 func (u *UI) Snapshot() chat.Snapshot { return u.model.Snapshot() }

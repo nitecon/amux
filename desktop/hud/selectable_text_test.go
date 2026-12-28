@@ -1,8 +1,6 @@
 package hud
 
 import (
-	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/widget"
 	"github.com/nitecon/amux/desktop/chat"
 	"testing"
 
@@ -24,8 +22,8 @@ func TestRenderedConversationTextIsSelectable(t *testing.T) {
 	app := fynetest.NewApp()
 	defer app.Quit()
 	view := &UI{}
-	row := view.renderItem(chat.Item{Kind: "message", Role: "assistant", Text: "Copy part of this message"}).(*fyne.Container)
-	if !row.Objects[1].(*widget.Label).Selectable {
+	row := view.renderItem(chat.Item{Kind: "message", Role: "assistant", Text: "Copy part of this message"})
+	if !messageLabel(row).Selectable {
 		t.Fatal("conversation text cannot be selected")
 	}
 }

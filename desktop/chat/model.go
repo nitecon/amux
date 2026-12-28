@@ -38,8 +38,12 @@ type Item struct {
 	Status     string
 	ToolCallID string
 	Expanded   bool
-	Details    json.RawMessage
-	Author     *agent.Attribution
+	// Amux marks a call to a tool of the amux MCP server.
+	Amux bool
+	// Input is the arguments a tool was called with, when the provider reports them.
+	Input   json.RawMessage
+	Details json.RawMessage
+	Author  *agent.Attribution
 }
 
 type Permission struct {
@@ -284,6 +288,7 @@ func (m *Model) snapshot(items []Item) Snapshot {
 	for i, item := range items {
 		s.Items[i] = item
 		s.Items[i].Details = append(json.RawMessage(nil), item.Details...)
+		s.Items[i].Input = cloneRaw(item.Input)
 		s.Items[i].Expanded = item.Kind == "tool" && m.expanded[item.ToolCallID]
 		if item.Author != nil {
 			author := *item.Author
@@ -319,6 +324,33 @@ func (m *Model) SetExpanded(toolID string, expanded bool) error {
 	}
 	m.expanded[toolID] = expanded
 	return nil
+}
+
+// ExpandAll expands or collapses every loaded tool call.
+func (m *Model) ExpandAll(expanded bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, item := range m.items {
+		if item.Kind == "tool" {
+			m.expanded[item.ToolCallID] = expanded
+		}
+	}
+}
+
+// Tools counts the loaded tool calls and how many of them are expanded.
+func (m *Model) Tools() (total, expanded int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, item := range m.items {
+		if item.Kind != "tool" {
+			continue
+		}
+		total++
+		if m.expanded[item.ToolCallID] {
+			expanded++
+		}
+	}
+	return total, expanded
 }
 
 func (m *Model) SetDraft(text string) {
@@ -503,6 +535,12 @@ func (m *Model) reduceTool(e storage.ConversationEvent) error {
 		if command := toolCommand(ev.Data, nativeID); command != "" {
 			item.Command = command
 		}
+		if input := toolInput(ev.Data, nativeID); len(input) > 0 {
+			item.Input = input
+		}
+		if amuxTool(ev) {
+			item.Amux = true
+		}
 	}
 	if ev.Status != "" {
 		item.Status = ev.Status
@@ -556,6 +594,57 @@ func toolCommand(data json.RawMessage, toolID string) string {
 		}
 	}
 	return ""
+}
+
+// toolInput finds the arguments of a tool call in the shapes the providers
+// report: ACP "rawInput", a Codex item's "arguments" and a Claude "tool_use"
+// content block.
+func toolInput(data json.RawMessage, toolID string) json.RawMessage {
+	var payload struct {
+		RawInput json.RawMessage `json:"rawInput"`
+		Item     struct {
+			Arguments json.RawMessage `json:"arguments"`
+		} `json:"item"`
+		Content json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(data, &payload) != nil {
+		return nil
+	}
+	if len(payload.RawInput) > 0 {
+		return payload.RawInput
+	}
+	if len(payload.Item.Arguments) > 0 {
+		return payload.Item.Arguments
+	}
+	var blocks []struct {
+		Type  string          `json:"type"`
+		ID    string          `json:"id"`
+		Input json.RawMessage `json:"input"`
+	}
+	if json.Unmarshal(payload.Content, &blocks) != nil {
+		return nil
+	}
+	for _, block := range blocks {
+		if block.Type == "tool_use" && block.ID == toolID {
+			return block.Input
+		}
+	}
+	return nil
+}
+
+// amuxTool reports whether a tool call goes to the amux MCP server. Claude
+// names such a tool "mcp__amux__<tool>" and Codex reports the server beside the
+// tool. Every other call, shell and file edits included, is external.
+func amuxTool(event conversation.Event) bool {
+	if strings.HasPrefix(event.Title, "mcp__amux__") || strings.HasPrefix(event.Title, "amux_") {
+		return true
+	}
+	var payload struct {
+		Item struct {
+			Server string `json:"server"`
+		} `json:"item"`
+	}
+	return json.Unmarshal(event.Data, &payload) == nil && payload.Item.Server == "amux"
 }
 
 func anonymousDeltaKey(event conversation.Event) string {

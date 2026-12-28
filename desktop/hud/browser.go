@@ -99,8 +99,7 @@ type Browser struct {
 	conversationAgentTabs                                    []conversationAgentTab
 	conversationAgentProject                                 string
 	conversationAgentHost                                    string
-	externalAgentSelect                                      *widget.Select
-	externalConversationAgents                               map[string]conversationAgentTab
+	roster                                                   *agentRoster
 	newChatButton                                            *widget.Button
 	conversationHistory                                      []storage.Conversation
 	projectConversationItems                                 []storage.Conversation

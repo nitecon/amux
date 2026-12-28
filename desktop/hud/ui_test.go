@@ -209,7 +209,7 @@ func TestChatUIRendersAndSendsCommands(t *testing.T) {
 	}()
 
 	markup := fynetest.RenderToMarkup(window.Canvas())
-	if !strings.Contains(markup, "Inspect details") || !strings.Contains(markup, "rg --files") ||
+	if !strings.Contains(markup, "Inspect") || !strings.Contains(markup, "rg --files") ||
 		strings.Contains(markup, "path-at-end") || strings.Contains(markup, "found-config.go") ||
 		strings.Contains(markup, "message_stop") {
 		t.Fatalf("tool details should start collapsed; markup: %s", markup)
@@ -405,6 +405,21 @@ func captureHUDState(t *testing.T, name string, canvas fyne.Canvas) {
 	}
 }
 
+// messageLabel is the body of a rendered message card: its first label.
+func messageLabel(object fyne.CanvasObject) *widget.Label {
+	switch node := object.(type) {
+	case *widget.Label:
+		return node
+	case *fyne.Container:
+		for _, child := range node.Objects {
+			if label := messageLabel(child); label != nil {
+				return label
+			}
+		}
+	}
+	return nil
+}
+
 func waitForUI(t *testing.T, callbacks *uiCallbacks, timeout time.Duration, condition func() bool) {
 	t.Helper()
 	if !callbacks.wait(timeout, condition) {
@@ -448,7 +463,7 @@ func TestTranscriptOpensAtTailAndReadsMore(t *testing.T) {
 			case *widget.Button:
 				buttons = append(buttons, node.Text)
 			case *fyne.Container:
-				lines = append(lines, node.Objects[1].(*widget.Label).Text)
+				lines = append(lines, messageLabel(node).Text)
 			}
 		}
 		return lines, buttons
@@ -548,7 +563,7 @@ func TestTranscriptRefreshRebuildsOnlyChangedItems(t *testing.T) {
 	if view.toolButtons["tool-1"] != toolButton {
 		t.Fatal("a reused tool row lost its details button")
 	}
-	if body := after[2].(*fyne.Container).Objects[1].(*widget.Label).Text; body != "I will inspect the repository. Streaming more." {
+	if body := messageLabel(after[2]).Text; body != "I will inspect the repository. Streaming more." {
 		t.Fatalf("streamed text\n Recv: %#v\n Want %#v", body, "I will inspect the repository. Streaming more.")
 	}
 }
@@ -623,5 +638,29 @@ func TestTranscriptTextWrapsInsteadOfWideningThread(t *testing.T) {
 		if width := object.MinSize().Width; width > 400 {
 			t.Fatalf("object %d needs width %.0f; long text must wrap", i, width)
 		}
+	}
+}
+
+func TestToolSummaryNamesTheToolAndItsOneLine(t *testing.T) {
+	tests := []struct {
+		name        string
+		item        chat.Item
+		wantName    string
+		wantSummary string
+	}{
+		{name: "shell tool shows its command", item: chat.Item{Title: "Bash", Command: "go  test\n./...", Input: json.RawMessage(`{"command":"go test ./..."}`)}, wantName: "Bash", wantSummary: "go test ./..."},
+		{name: "Codex command execution is a shell call", item: chat.Item{Title: "go test ./...", Command: "go test ./..."}, wantName: "shell", wantSummary: "go test ./..."},
+		{name: "amux tool shows its arguments", item: chat.Item{Title: "mcp__amux__task_get", Amux: true, Input: json.RawMessage(`{"task_id":"t1"}`)}, wantName: "mcp__amux__task_get", wantSummary: `{"task_id":"t1"}`},
+		{name: "empty arguments add nothing", item: chat.Item{Title: "mcp__amux__task_list", Amux: true, Input: json.RawMessage(`{}`)}, wantName: "mcp__amux__task_list"},
+		{name: "untitled tool", item: chat.Item{}, wantName: "Tool call"},
+		{name: "long command is cut to one short line", item: chat.Item{Title: "Bash", Command: strings.Repeat("x", 120)}, wantName: "Bash", wantSummary: strings.Repeat("x", 79) + "…"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			name, summary := toolSummary(tt.item)
+			if name != tt.wantName || summary != tt.wantSummary {
+				t.Errorf("toolSummary()\n Recv: %#v, %#v\n Want %#v, %#v", name, summary, tt.wantName, tt.wantSummary)
+			}
+		})
 	}
 }

@@ -445,3 +445,73 @@ func TestLoadOlderOpensAtTailOnWholeTurns(t *testing.T) {
 		})
 	}
 }
+
+func TestToolCallsClassifyAmuxAndKeepInput(t *testing.T) {
+	tests := []struct {
+		name      string
+		event     conversation.Event
+		wantAmux  bool
+		wantInput string
+	}{
+		{name: "Claude amux MCP tool", event: conversation.Event{Title: "mcp__amux__task_get", Data: json.RawMessage(`{"content":[{"type":"tool_use","id":"call","input":{"task_id":"t1"}}]}`)}, wantAmux: true, wantInput: `{"task_id":"t1"}`},
+		{name: "amux prefixed tool", event: conversation.Event{Title: "amux_memory_search"}, wantAmux: true},
+		{name: "Codex amux MCP tool", event: conversation.Event{Title: "task_get", Data: json.RawMessage(`{"threadId":"thread","item":{"type":"mcpToolCall","server":"amux","tool":"task_get","arguments":{"task_id":"t1"}}}`)}, wantAmux: true, wantInput: `{"task_id":"t1"}`},
+		{name: "Codex tool of another MCP server", event: conversation.Event{Title: "search", Data: json.RawMessage(`{"item":{"type":"mcpToolCall","server":"docs","tool":"search","arguments":{"query":"amux"}}}`)}, wantInput: `{"query":"amux"}`},
+		{name: "Claude tool of another MCP server", event: conversation.Event{Title: "mcp__github__list_issues"}},
+		{name: "Claude shell", event: conversation.Event{Title: "Bash", Data: json.RawMessage(`{"content":[{"type":"tool_use","id":"other","input":{"command":"ls"}},{"type":"tool_use","id":"call","input":{"command":"go test ./..."}}]}`)}, wantInput: `{"command":"go test ./..."}`},
+		{name: "Codex shell", event: conversation.Event{Title: "go test ./...", Data: json.RawMessage(`{"item":{"type":"commandExecution","command":"go test ./..."}}`)}},
+		{name: "ACP tool with raw input", event: conversation.Event{Title: "Edit file", Data: json.RawMessage(`{"sessionUpdate":"tool_call","rawInput":{"path":"a.go"},"content":[{"type":"content"}]}`)}, wantInput: `{"path":"a.go"}`},
+		{name: "tool that mentions amux", event: conversation.Event{Title: "grep amux_"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.event.Kind, tt.event.SessionID, tt.event.ToolCallID = "tool_call", "session", "call"
+			model := New()
+			if err := model.Apply(storage.ConversationEvent{ID: "event", ConversationID: "conversation", Sequence: 1, Event: tt.event}); err != nil {
+				t.Fatal(err)
+			}
+			item := model.Snapshot().Items[0]
+			if item.Amux != tt.wantAmux || string(item.Input) != tt.wantInput {
+				t.Errorf("tool call\n Recv: %#v, %#v\n Want %#v, %#v", item.Amux, string(item.Input), tt.wantAmux, tt.wantInput)
+			}
+		})
+	}
+}
+
+func TestExpandAllCoversEveryLoadedToolCall(t *testing.T) {
+	model := New()
+	for i, event := range []conversation.Event{
+		{Kind: "user_message", MessageID: "user", Text: "Run both"},
+		{Kind: "tool_call", ToolCallID: "first", Title: "Bash"},
+		{Kind: "tool_call", ToolCallID: "second", Title: "mcp__amux__task_get"},
+	} {
+		event.SessionID = "session"
+		if err := model.Apply(storage.ConversationEvent{ID: fmt.Sprint("event-", i), ConversationID: "conversation", Sequence: int64(i + 1), Event: event}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	steps := []struct {
+		name                    string
+		act                     func()
+		wantTotal, wantExpanded int
+	}{
+		{name: "tool calls start collapsed", act: func() {}, wantTotal: 2},
+		{name: "one tool call expanded", act: func() { _ = model.SetExpanded("first", true) }, wantTotal: 2, wantExpanded: 1},
+		{name: "expand all", act: func() { model.ExpandAll(true) }, wantTotal: 2, wantExpanded: 2},
+		{name: "collapse all", act: func() { model.ExpandAll(false) }, wantTotal: 2},
+		{name: "a reset forgets expanded tool calls", act: func() { model.ExpandAll(true); model.ResetTranscript() }},
+	}
+	for _, step := range steps {
+		step.act()
+		total, expanded := model.Tools()
+		shown := 0
+		for _, item := range model.Snapshot().Items {
+			if item.Expanded {
+				shown++
+			}
+		}
+		if total != step.wantTotal || expanded != step.wantExpanded || shown != step.wantExpanded {
+			t.Fatalf("%s\n Recv: %#v tools, %#v expanded, %#v shown expanded\n Want %#v tools, %#v expanded", step.name, total, expanded, shown, step.wantTotal, step.wantExpanded)
+		}
+	}
+}

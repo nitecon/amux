@@ -6,16 +6,14 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/container"
 	fynetest "fyne.io/fyne/v2/test"
-	"fyne.io/fyne/v2/theme"
-	"fyne.io/fyne/v2/widget"
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/worker/identity/agent"
@@ -74,9 +72,14 @@ func TestConversationAgentPickerOpensRemoteChatThroughGateway(t *testing.T) {
 	}
 	chat := storage.Conversation{ID: remoteID, ProjectIdent: "demo", Provider: remote.Provider, Owner: remote, Generation: 1}
 	localChat := storage.Conversation{ID: localID, ProjectIdent: "demo", Provider: local.Provider, Owner: local, Generation: 1}
+	// remoteRequests counts the requests that mutate the remote chat.
+	var remoteRequests atomic.Int32
 	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler {
 		next = withoutComposerNavigationStream(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet && strings.Contains(r.URL.Path, remoteID) {
+				remoteRequests.Add(1)
+			}
 			switch r.URL.Path {
 			case "/v1/projects/demo/worker-presence":
 				_ = json.NewEncoder(w).Encode([]storage.AgentPresence{
@@ -107,38 +110,40 @@ func TestConversationAgentPickerOpensRemoteChatThroughGateway(t *testing.T) {
 		t.Fatalf("default view = %q, want Chat", b.mainView)
 	}
 	waitBrowser(t, fixture.callbacks, func() bool {
-		return b.selection.ProjectConversation == localChat.ID && len(b.externalAgentSelect.Options) == 1
+		return b.selection.ProjectConversation == localChat.ID && len(b.roster.agents) == 1
 	})
 	if len(b.conversationAgentTabs) != 1 || b.conversationAgentTabs[0].external {
 		t.Fatal("expected one automatic local agent tab")
 	}
 	localUI := b.chats[chatKey("demo", localChat.ID)]
 	localUI.composer.SetText("Keep this draft")
-	option := b.externalAgentSelect.Options[0]
-	if want := remoteHost + " / Codex"; option != want {
-		t.Fatalf("remote option\n Recv: %#v\n Want %#v", option, want)
+	machines := rosterMachines(b.roster.agents, "")
+	if len(machines) != 1 || machines[0].host != remoteHost || machines[0].platform != "linux" || len(machines[0].agents) != 1 {
+		t.Fatalf("network agents\n Recv: %#v\n Want one agent on %#v", machines, remoteHost)
 	}
-	if local := b.conversationAgents.Objects[0].(*widget.Button).Text; local != "Codex" {
-		t.Fatalf("local tab\n Recv: %#v\n Want %#v", local, "Codex")
+	if b.roster.count.Text != "1" || !b.roster.pane.Visible() {
+		t.Fatalf("roster count %q, visible %v; want 1 and shown", b.roster.count.Text, b.roster.pane.Visible())
 	}
-	b.externalAgentSelect.SetSelected(option)
+	if tabs := tapSurfaces(b.conversationAgents); len(tabs) != 1 {
+		t.Fatalf("tab surfaces\n Recv: %#v\n Want %#v", len(tabs), 1)
+	}
+	fynetest.Tap(tapSurfaces(b.roster.machines)[0])
 	waitBrowser(t, fixture.callbacks, func() bool { return b.selection.ProjectConversation == chat.ID })
 	opened := b.chats[chatKey(chat.ProjectIdent, chat.ID)]
 	if opened == nil || opened.client != b.client {
 		t.Fatal("remote chat did not use the gateway transport")
 	}
 	if len(b.conversationAgentTabs) != 2 || !b.conversationAgentTabs[1].external || !b.newChatButton.Visible() {
-		t.Fatal("remote dropdown did not open a persistent external agent tab")
+		t.Fatal("network agent did not open a persistent external agent tab")
 	}
-	warmTab := b.conversationAgents.Objects[1].(*container.ThemeOverride).Content.(*widget.Button)
-	if want := remoteHost + " / Codex"; warmTab.Text != want {
-		t.Fatalf("external tab\n Recv: %#v\n Want %#v", warmTab.Text, want)
+	fleetChat := chat
+	fleetChat.FleetHostname = &remoteHost
+	identity := conversationIdentity(fleetChat, b.conversationAgentTabs, b.conversationAgentHost)
+	if want := (chatIdentity{name: "Codex · " + shortID(remoteID), provider: "codex", host: remoteHost, platform: "linux", external: true}); identity != want {
+		t.Fatalf("external chat identity\n Recv: %#v\n Want %#v", identity, want)
 	}
-	if theme.ColorForWidget(theme.ColorNamePrimary, warmTab) == theme.ColorForWidget(theme.ColorNamePrimary, b.conversationAgents.Objects[0].(*widget.Button)) {
-		t.Fatal("external tab does not use a distinct color")
-	}
-	if want := "Codex · " + shortID(remoteID) + " · External · " + remoteHost; opened.heading.Text != want {
-		t.Fatalf("external chat heading\n Recv: %#v\n Want %#v", opened.heading.Text, want)
+	if opened.identity.Objects[0] == fyne.CanvasObject(opened.heading) {
+		t.Fatal("external chat header does not show the agent identity")
 	}
 	opened.composer.SetText("Remote draft")
 	window := fynetest.NewWindow(b.Content())
@@ -150,10 +155,33 @@ func TestConversationAgentPickerOpensRemoteChatThroughGateway(t *testing.T) {
 	if b.selection.ProjectConversation != chat.ID || opened.composer.Text != "Remote draft" {
 		t.Fatal("presence refresh changed the selected chat or draft")
 	}
-	fynetest.Tap(b.conversationAgents.Objects[0].(*widget.Button))
+	// Tab surfaces: the local tab, the external tab and its close control.
+	fynetest.Tap(tapSurfaces(b.conversationAgents)[0])
 	waitBrowser(t, fixture.callbacks, func() bool { return b.selection.ProjectConversation == localChat.ID })
 	if b.chats[chatKey("demo", localChat.ID)] != localUI || localUI.composer.Text != "Keep this draft" {
 		t.Fatal("switching subtabs replaced the cached local chat or its draft")
+	}
+	// Clicking the agent again focuses its tab instead of opening a second one.
+	fynetest.Tap(tapSurfaces(b.roster.machines)[0])
+	waitBrowser(t, fixture.callbacks, func() bool { return b.selection.ProjectConversation == chat.ID })
+	if len(b.conversationAgentTabs) != 2 {
+		t.Fatalf("tabs after focusing an open agent\n Recv: %#v\n Want %#v", len(b.conversationAgentTabs), 2)
+	}
+	// Closing the external tab only removes the tab.
+	remoteRequests.Store(0)
+	fynetest.Tap(tapSurfaces(b.conversationAgents)[2])
+	waitBrowser(t, fixture.callbacks, func() bool { return b.selection.ProjectConversation == localChat.ID })
+	b.loadProjectConversations()
+	waitBrowser(t, fixture.callbacks, func() bool { return !b.projectConversationsLoading })
+	fixture.callbacks.wait(200*time.Millisecond, func() bool { return false })
+	if len(b.conversationAgentTabs) != 1 || b.conversationAgentTabs[0].external || len(b.roster.agents) != 1 {
+		t.Fatalf("after close: %d tabs, %d network agents; want 1 and 1", len(b.conversationAgentTabs), len(b.roster.agents))
+	}
+	if b.chats[chatKey(chat.ProjectIdent, chat.ID)] != opened || opened.composer.Text != "Remote draft" {
+		t.Fatal("closing the tab discarded the chat or its draft")
+	}
+	if got := remoteRequests.Load(); got != 0 {
+		t.Fatalf("gateway requests for the closed chat\n Recv: %#v\n Want %#v", got, 0)
 	}
 }
 
@@ -180,7 +208,11 @@ func TestConversationAgentTabsFollowProviderOrder(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := []string{}
 			for _, ordered := range orderConversationAgentTabs(tt.tabs) {
-				got = append(got, conversationAgentLabel(ordered))
+				label := providerConversationLabel(ordered.agent.Origin.Provider)
+				if ordered.external {
+					label = agentHostname(ordered.agent) + " / " + label
+				}
+				got = append(got, label)
 			}
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("orderConversationAgentTabs()\n Recv: %#v\n Want %#v", got, tt.want)
@@ -237,13 +269,13 @@ func TestConversationAgentRefreshKeepsTabTheUserIsOpening(t *testing.T) {
 	})
 	t.Cleanup(open)
 	b := fixture.browser
-	waitBrowser(t, fixture.callbacks, func() bool { return len(b.conversationAgents.Objects) == 2 })
-	tabs := []string{b.conversationAgents.Objects[0].(*widget.Button).Text, b.conversationAgents.Objects[1].(*widget.Button).Text}
+	waitBrowser(t, fixture.callbacks, func() bool { return len(b.conversationAgentTabs) == 2 })
+	tabs := []string{providerConversationLabel(b.conversationAgentTabs[0].agent.Origin.Provider), providerConversationLabel(b.conversationAgentTabs[1].agent.Origin.Provider)}
 	if want := []string{"Codex", "Claude"}; !slices.Equal(tabs, want) {
 		t.Fatalf("local tabs\n Recv: %#v\n Want %#v", tabs, want)
 	}
 	// The first local agent is opening automatically when the user picks Claude.
-	fynetest.Tap(b.conversationAgents.Objects[1].(*widget.Button))
+	fynetest.Tap(tapSurfaces(b.conversationAgents)[1])
 	// A periodic refresh lands before either chat has opened.
 	loaded := directories.Load()
 	b.loadConversationAgents(b.selectedProject, b.projectConversationGeneration)
@@ -256,5 +288,70 @@ func TestConversationAgentRefreshKeepsTabTheUserIsOpening(t *testing.T) {
 	fixture.callbacks.wait(200*time.Millisecond, func() bool { return false })
 	if b.selection.ProjectConversation != claudeID {
 		t.Fatalf("opened chat\n Recv: %#v\n Want %#v", b.selection.ProjectConversation, claudeID)
+	}
+}
+
+// tapSurfaces lists the tappable surfaces below an object in drawing order. A
+// surface's own content follows it, so a tab comes before its close control.
+func tapSurfaces(object fyne.CanvasObject) []*tapSurface {
+	var found []*tapSurface
+	switch node := object.(type) {
+	case *tapSurface:
+		found = append(append(found, node), tapSurfaces(node.content)...)
+	case *fyne.Container:
+		for _, child := range node.Objects {
+			found = append(found, tapSurfaces(child)...)
+		}
+	}
+	return found
+}
+
+func TestAgentTabsOpenFocusAndClose(t *testing.T) {
+	tab := func(id string, external bool) conversationAgentTab {
+		return conversationAgentTab{agent: storage.AgentPresence{PresenceAgent: storage.PresenceAgent{AgentID: &id}}, external: external}
+	}
+	ids := func(tabs []conversationAgentTab) []string {
+		got := []string{}
+		for _, tab := range tabs {
+			got = append(got, *tab.agent.AgentID)
+		}
+		return got
+	}
+	local := []conversationAgentTab{tab("codex", false), tab("claude", false)}
+	withRemotes := append(slices.Clone(local), tab("remote-a", true), tab("remote-b", true), tab("remote-c", true))
+	tests := []struct {
+		name     string
+		tabs     []conversationAgentTab
+		open     string
+		close    string
+		selected string
+		want     []string
+		wantNext string
+	}{
+		{name: "opening a network agent adds its tab last", tabs: local, open: "remote-a", want: []string{"codex", "claude", "remote-a"}},
+		{name: "opening an open agent keeps one tab", tabs: withRemotes, open: "remote-b", want: []string{"codex", "claude", "remote-a", "remote-b", "remote-c"}},
+		{name: "closing a background tab keeps the selection", tabs: withRemotes, close: "remote-b", selected: "codex", want: []string{"codex", "claude", "remote-a", "remote-c"}},
+		{name: "closing the selected tab selects the tab before it", tabs: withRemotes, close: "remote-c", selected: "remote-c", want: []string{"codex", "claude", "remote-a", "remote-b"}, wantNext: "remote-b"},
+		{name: "closing the first external tab selects the next one", tabs: withRemotes, close: "remote-a", selected: "remote-a", want: []string{"codex", "claude", "remote-b", "remote-c"}, wantNext: "remote-b"},
+		{name: "closing the last external tab selects the first local tab", tabs: append(slices.Clone(local), tab("remote-a", true)), close: "remote-a", selected: "remote-a", want: []string{"codex", "claude"}, wantNext: "codex"},
+		{name: "closing the only tab selects nothing", tabs: []conversationAgentTab{tab("remote-a", true)}, close: "remote-a", selected: "remote-a", want: []string{}},
+		{name: "a local tab cannot be closed", tabs: withRemotes, close: "codex", selected: "codex", want: []string{"codex", "claude", "remote-a", "remote-b", "remote-c"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, next := tt.tabs, ""
+			if tt.open != "" {
+				got = openAgentTab(got, tab(tt.open, true))
+			}
+			if tt.close != "" {
+				var agent *storage.AgentPresence
+				if got, agent = closeAgentTab(got, tt.close, tt.selected); agent != nil {
+					next = *agent.AgentID
+				}
+			}
+			if !slices.Equal(ids(got), tt.want) || next != tt.wantNext {
+				t.Errorf("tabs and next selection\n Recv: %#v, %#v\n Want %#v, %#v", ids(got), next, tt.want, tt.wantNext)
+			}
+		})
 	}
 }

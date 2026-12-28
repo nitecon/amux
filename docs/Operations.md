@@ -746,16 +746,24 @@ has been saved.
 
 **Chat** is the first navigation tab and the startup view. Select a project to
 see one tab per provider for this machine's chat agents, in the order Codex,
-Claude, Agy. A provider without a local chat agent for the project has no tab.
-Task agents are not listed. Choose a tab to chat; when no conversation is
-selected and none is opening, the first tab opens automatically.
+Claude, Agy. Each tab shows the provider's icon, the agent's name and its
+busy or idle state. A provider without a local chat agent for the project has
+no tab, and these tabs cannot be closed. Task agents are not listed. Choose a
+tab to chat; when no conversation is selected and none is opening, the first
+tab opens automatically.
 Saved conversation selection is restored, but the desktop starts in Chat even
 when a different view was previously selected.
 
-Use **Other agents…** to drop in on a chat agent on another machine. Entries
-read `hostname / provider`. Selecting one opens its chat and adds an orange tab
-with the same label. Use **History** to show or hide the project's chat
-history and select a previous chat. History lists chat threads only.
+**Network Agents**, the panel on the right, lists the chat agents on other
+machines, grouped by machine with its operating system and hostname. The
+filter box narrows the list by machine, agent name or provider. Click an agent
+to open its chat in a tab after the divider, or to return to that tab when it
+is already open. The **Network Agents** button in the Chat toolbar shows or
+hides the panel and counts the listed agents. The × on such a tab closes the
+tab only: the conversation stays on the gateway, and opening the agent again
+resumes it. The header under the tabs names the open chat's agent, provider and
+machine. Use **History** to show or hide the project's chat history and select
+a previous chat. History lists chat threads only.
 
 ### Pasted image attachments
 
@@ -793,6 +801,14 @@ Chats and task output open on about the last 50 lines of text. **Read more**
 reveals 50 more lines above, fetching older events from the gateway when the
 loaded ones run out, and **Jump to latest** returns to the newest lines. The
 view follows new output until you choose **Read more** or scroll up.
+
+A tool call is one collapsed line: green for a tool of the amux MCP server,
+orange for every other tool, such as a shell command, a file edit or a tool
+of another MCP server. Click the line to see its command or arguments and its
+output. **Expand all tools** in the transcript header opens every tool call,
+and **Collapse all tools** closes them. A call is green when its tool is named
+`mcp__amux__…` or `amux_…`, or when Codex reports `amux` as its MCP server; a
+call that carries neither is orange.
 
 The desktop reads the conversation's watermark, fetches the page that ends
 there, and streams from the watermark. It no longer replays a transcript from

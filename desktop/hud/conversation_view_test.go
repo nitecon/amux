@@ -1,10 +1,23 @@
 package hud
 
 import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
+	"fyne.io/fyne/v2"
+	fynetest "fyne.io/fyne/v2/test"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/google/uuid"
+	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/conversation"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
 
@@ -36,4 +49,181 @@ func TestConversationLabelShowsMachineAgentProviderAndTime(t *testing.T) {
 			}
 		})
 	}
+}
+
+// captureChatView writes a PNG of the canvas when AMUX_CHAT_SNAPSHOT_DIR names
+// a directory, so a restyle can be reviewed without a display.
+func captureChatView(t *testing.T, name string, canvas fyne.Canvas) {
+	t.Helper()
+	directory := os.Getenv("AMUX_CHAT_SNAPSHOT_DIR")
+	if directory == "" {
+		return
+	}
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeHUDPNG(canvas, filepath.Join(directory, name+".png")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChatViewShowsTabsRosterAndToolBlocks(t *testing.T) {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		t.Fatalf("read test hostname: %q, %v", host, err)
+	}
+	localOS := runtime.GOOS
+	if localOS == "darwin" {
+		localOS = "macos"
+	}
+	type fleetAgent struct {
+		id, name, host, state string
+		origin                agent.Origin
+	}
+	var agents []fleetAgent
+	add := func(name, provider, hostname, platform, state string) fleetAgent {
+		created := fleetAgent{id: uuid.NewString(), name: name, host: hostname, state: state,
+			origin: agent.Origin{SessionID: uuid.NewString(), InstanceID: uuid.NewString(), Provider: provider, OS: platform}}
+		agents = append(agents, created)
+		return created
+	}
+	add("Mira Chen", "codex", host, localOS, "idle")
+	claude := add("Tomas Reed", "claude", host, localOS, "idle")
+	add("Ines Kaya", "antigravity", host, localOS, "busy")
+	add("Jonas Wirth", "codex", "build-linux-01", "linux", "idle")
+	add("Priya Nair", "claude", "build-linux-01", "linux", "busy")
+	remote := add("Leo Brandt", "antigravity", "build-linux-01", "linux", "idle")
+	add("Sara Holm", "codex", "ci-windows", "windows", "idle")
+	add("Noor Aziz", "claude", "studio-mac", "macos", "idle")
+
+	author := &agent.Attribution{AgentID: claude.id, DisplayName: claude.name, Origin: claude.origin}
+	session := claude.origin.SessionID
+	var transcript []storage.ConversationEvent
+	for i, entry := range []struct {
+		event  conversation.Event
+		author *agent.Attribution
+	}{
+		{event: conversation.Event{Kind: "user_message", SessionID: session, MessageID: "user-1", Text: "Check that the release task covers the gateway ranking change, then run the gateway tests."}},
+		{event: conversation.Event{Kind: "text_delta", SessionID: session, MessageID: "assistant-1", Text: "I will read the release task first and then run the tests."}, author: author},
+		{event: conversation.Event{Kind: "tool_call", SessionID: session, ToolCallID: "tool-1", Title: "mcp__amux__task_get", Data: json.RawMessage(`{"content":[{"type":"tool_use","id":"tool-1","input":{"task_id":"0b6f2a1e","include_comments":true}}]}`)}, author: author},
+		{event: conversation.Event{Kind: "tool_update", SessionID: session, ToolCallID: "tool-1", Status: "completed", Data: json.RawMessage(`"{\n  \"title\": \"Release 0.18.0\",\n  \"status\": \"in_progress\",\n  \"comments\": 2\n}"`)}, author: author},
+		{event: conversation.Event{Kind: "tool_call", SessionID: session, ToolCallID: "tool-2", Title: "Bash", Data: json.RawMessage(`{"content":[{"type":"tool_use","id":"tool-2","input":{"command":"go test -count=1 ./gateway/..."}}]}`)}, author: author},
+		{event: conversation.Event{Kind: "tool_update", SessionID: session, ToolCallID: "tool-2", Status: "completed", Data: json.RawMessage(`"ok  \tgithub.com/nitecon/amux/gateway\t4.812s\nok  \tgithub.com/nitecon/amux/gateway/client\t2.107s"`)}, author: author},
+		{event: conversation.Event{Kind: "text_delta", SessionID: session, MessageID: "assistant-2", Text: "The release task lists the ranking change and the gateway tests pass."}, author: author},
+	} {
+		transcript = append(transcript, storage.ConversationEvent{ID: "event-" + strconv.Itoa(i+1), ConversationID: claude.id, Sequence: int64(i + 1), Event: entry.event, Author: entry.author})
+	}
+
+	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler {
+		next = withoutComposerNavigationStream(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v1/projects/demo/worker-presence":
+				var presence []storage.AgentPresence
+				for _, a := range agents {
+					presence = append(presence, storage.AgentPresence{State: a.state, PresenceAgent: storage.PresenceAgent{ProjectIdent: "demo", Hostname: &a.host, Origin: a.origin, AgentID: &a.id}})
+				}
+				_ = json.NewEncoder(w).Encode(presence)
+				return
+			case "/v1/projects/demo/task-targets":
+				var targets []storage.RegisteredTarget
+				seen := time.Now().UnixMilli()
+				for _, a := range agents {
+					targets = append(targets, storage.RegisteredTarget{
+						Agent:  &agent.Registered{ID: a.id, DisplayName: a.name, Project: "demo", Provider: a.origin.Provider, Chat: true},
+						Target: storage.RegisteredTargetIdentity{Origin: a.origin, Generation: a.origin.InstanceID}, SeenAt: seen, ExpiresAt: seen + 120000,
+					})
+				}
+				_ = json.NewEncoder(w).Encode(storage.TargetDirectory{Targets: targets})
+				return
+			}
+			for _, a := range agents {
+				chat := storage.Conversation{ID: a.id, ProjectIdent: "demo", Provider: a.origin.Provider, Owner: a.origin, Generation: 1}
+				events := []storage.ConversationEvent{}
+				if a.id == claude.id {
+					events = transcript
+				}
+				chat.Watermark = int64(len(events))
+				switch r.URL.Path {
+				case "/v1/projects/demo/fleet-agents/" + a.id + "/conversation":
+					_ = json.NewEncoder(w).Encode(storage.FleetConversation{Conversation: chat, Hostname: a.host})
+					return
+				case "/v1/projects/demo/conversations/" + a.id:
+					_ = json.NewEncoder(w).Encode(chat)
+					return
+				case "/v1/projects/demo/conversations/" + a.id + "/events":
+					_ = json.NewEncoder(w).Encode(events)
+					return
+				case "/v1/projects/demo/conversations/" + a.id + "/stream":
+					conn, err := websocket.Accept(w, r, nil)
+					if err != nil {
+						return
+					}
+					defer conn.CloseNow()
+					if wsjson.Write(r.Context(), conn, gatewayclient.Frame{Type: "ready", Version: 1, ConversationID: a.id, Generation: 1, Owner: &a.origin}) != nil {
+						return
+					}
+					for {
+						if _, _, err := conn.Read(r.Context()); err != nil {
+							return
+						}
+					}
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	b := fixture.browser
+	waitBrowser(t, fixture.callbacks, func() bool { return len(b.conversationAgentTabs) == 3 && len(b.roster.agents) == 5 })
+	window := fynetest.NewWindow(b.Content())
+	defer window.Close()
+	window.Resize(fyne.NewSize(1400, 900))
+	// Tab surfaces: Codex, Claude and Antigravity for this machine.
+	fynetest.Tap(tapSurfaces(b.conversationAgents)[1])
+	var view *UI
+	waitBrowser(t, fixture.callbacks, func() bool {
+		view = b.chats[chatKey("demo", claude.id)]
+		return b.selection.ProjectConversation == claude.id && view != nil && len(view.toolButtons) == 2 && view.connection.Text == "Gateway connected"
+	})
+	captureChatView(t, "chat-default", window.Canvas())
+
+	steps := []struct {
+		name         string
+		snapshot     string
+		act          func()
+		wantExpanded int
+		wantCaption  string
+		wantRoster   bool
+	}{
+		{name: "tool blocks start collapsed", act: func() {}, wantCaption: "Expand all tools", wantRoster: true},
+		{name: "one tool block expands", snapshot: "chat-tool-expanded", act: func() { fynetest.Tap(view.toolButtons["tool-2"]) }, wantExpanded: 1, wantCaption: "Expand all tools", wantRoster: true},
+		{name: "expand all opens the rest", snapshot: "chat-tools-expanded-all", act: func() { fynetest.Tap(view.toolsToggle) }, wantExpanded: 2, wantCaption: "Collapse all tools", wantRoster: true},
+		{name: "collapse all closes them", act: func() { fynetest.Tap(view.toolsToggle) }, wantCaption: "Expand all tools", wantRoster: true},
+		{name: "the toolbar button hides the roster", snapshot: "chat-roster-hidden", act: func() { fynetest.Tap(b.roster.toggle) }, wantCaption: "Expand all tools"},
+		{name: "the toolbar button shows the roster again", act: func() { fynetest.Tap(b.roster.toggle) }, wantCaption: "Expand all tools", wantRoster: true},
+	}
+	for _, step := range steps {
+		step.act()
+		fixture.callbacks.pump()
+		_, expanded := view.model.Tools()
+		if expanded != step.wantExpanded || view.toolsToggle.Text != step.wantCaption || b.roster.pane.Visible() != step.wantRoster {
+			t.Fatalf("%s\n Recv: %#v expanded, caption %#v, roster shown %#v\n Want %#v expanded, caption %#v, roster shown %#v",
+				step.name, expanded, view.toolsToggle.Text, b.roster.pane.Visible(), step.wantExpanded, step.wantCaption, step.wantRoster)
+		}
+		if step.snapshot != "" {
+			captureChatView(t, step.snapshot, window.Canvas())
+		}
+	}
+
+	// Network agent rows follow the machines and, on one machine, the provider
+	// names: the Linux machine's Antigravity agent is first.
+	fynetest.Tap(tapSurfaces(b.roster.machines)[0])
+	waitBrowser(t, fixture.callbacks, func() bool {
+		opened := b.chats[chatKey("demo", remote.id)]
+		return b.selection.ProjectConversation == remote.id && opened != nil && opened.connection.Text == "Gateway connected"
+	})
+	if len(b.conversationAgentTabs) != 4 || !b.conversationAgentTabs[3].external || b.conversationAgentTabs[3].name != remote.name {
+		t.Fatalf("external tab\n Recv: %#v\n Want a fourth tab for %#v", b.conversationAgentTabs, remote.name)
+	}
+	captureChatView(t, "chat-external-tab", window.Canvas())
 }

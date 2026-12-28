@@ -112,10 +112,9 @@ func (b *Browser) loadProjectConversations() {
 		if b.conversationAgents != nil {
 			b.conversationAgents.RemoveAll()
 		}
-		b.externalConversationAgents = nil
-		if b.externalAgentSelect != nil {
-			b.externalAgentSelect.Options = nil
-			b.externalAgentSelect.Disable()
+		if b.roster != nil {
+			b.roster.agents = nil
+			b.roster.show(nil, "")
 		}
 	}
 	b.loadConversationAgents(project, generation)
@@ -193,25 +192,7 @@ func (b *Browser) openStandaloneConversation(chat storage.Conversation) {
 		}
 		content := child.Content()
 		if chat.FleetHostname != nil {
-			identity := conversationOwnerName(chat) + " · " + providerConversationLabel(chat.Provider)
-			for _, tab := range b.conversationAgentTabs {
-				if *tab.agent.AgentID == chat.ID {
-					// An agent without a display name is already named "<Provider> · <short id>".
-					if identity = tab.name; !strings.HasPrefix(tab.name, providerConversationLabel(chat.Provider)+" · ") {
-						identity += " · " + providerConversationLabel(chat.Provider)
-					}
-					if tab.external {
-						identity += " · External"
-					} else {
-						identity += " · This machine"
-					}
-					break
-				}
-			}
-			if *chat.FleetHostname != "" {
-				identity += " · " + *chat.FleetHostname
-			}
-			child.heading.SetText(identity)
+			child.setIdentity(chatIdentityRow(conversationIdentity(chat, b.conversationAgentTabs, b.conversationAgentHost)))
 		}
 		b.refreshConversationLaunchControls()
 		b.standaloneChatHost.Objects = []fyne.CanvasObject{content}
