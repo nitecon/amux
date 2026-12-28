@@ -698,7 +698,18 @@ the same committed transcript.
 Launch `amux` to open the project browser. Gateway connectivity comes
 from `~/.amux/config.yaml`, and machine settings come from
 `~/.amux/device.yaml`. First launch opens gateway setup when no configuration
-has been saved. Choose projects and conversations in the browser.
+has been saved.
+
+**Chat** is the first navigation tab and the startup view. Select a project to
+see automatic tabs for its available local agents. Choose an agent tab to chat;
+when no conversation is selected, the first local agent tab opens automatically.
+Saved conversation selection is restored, but the desktop starts in Chat even
+when a different view was previously selected.
+
+Use **Other agents…** to choose an agent on another machine. Selecting one opens
+its chat and adds an orange tab labeled **External**, with the hostname when
+available. Use **History** to show or hide the project's conversation history
+and select a previous conversation.
 
 ### Tool approval rules
 
@@ -769,7 +780,7 @@ gates remain separate.
 | Task-board drag/reorder | **Implemented in the dev build.** Three board lanes use the transactional reorder endpoint; same-column acknowledgements update visible rank immediately. Review drops open the required review-action flow. `desktop/hud/browser_test.go` covers cross-lane, User Review and Done reorders; `desktop/hud/task_board_test.go` checks rank display. A native devtest app confirmed Done→Done rank movement and the guided review drop. | Re-run the native interaction check on the final rebuilt package. |
 | Re-cancelling a reopened task | **Implemented and verified.** A later cancellation replaces the prior report while keeping one database row. Evidence: `storage/task_cancellation_test.go::TestCancelAgainAfterCompleteAndReopenReplacesCancellation`; a live HTTP check returned the latest reason and one row. | This confirms report replacement; it does not establish that an external executor stopped. |
 | Go release, upgrade and startup UI | **Partial.** Go bundles are packaged and checksummed; `update/release.go` and `update/stage.go` validate candidate assets and stage verified bytes. App controls include launch-at-sign-in and a portable-bundle update flow that verifies an update, downloads it, and offers explicit install/restart. On Linux amd64, a locally built Go candidate was overlaid on the published Rust 0.0.82 baseline; all checksums matched and the packaged GUI booted its gateway under Xvfb. The production CLI applied and relaunched a staged v0.0.83→v0.0.84 synthetic-version update, with all four replacement hashes matching. A fresh macOS arm64 package install/overlay passed. Isolated macOS updater tests passed for fixture A→B apply/relaunch and no-args relaunch. Windows amd64 executables were cross-built, bundled tools fetched, and the archive overlaid on a verified Rust 0.0.82 baseline with hashes checked. | Stable Go release publication and native Windows verification remain deferred follow-ups. |
-| Conversational workspace/provider controls | **Implemented in the dev build.** Workspace-scoped navigation preferences restore the view and conversation selection. Claude exposes model and agent settings, while Codex exposes a model setting. Evidence: `desktop/hud/conversation_launch_test.go` and `desktop/hud/browser_test.go::TestBrowserRestoresConversationViewAndSelection`. A native macOS amux devtest restored the Conversations view, selected a task conversation, and saved the Claude model and persona. | Live provider launch was not exercised in that devtest. |
+| Conversational workspace/provider controls | **Implemented in the dev build.** Chat is the first navigation tab and the startup view; workspace-scoped navigation preferences restore conversation selection. Claude exposes model and agent settings, while Codex exposes a model setting. Current evidence: `desktop/hud/conversation_launch_test.go` and `desktop/hud/browser_test.go::TestBrowserStartsInChatAndRestoresConversationSelection`. Historical evidence from the 2026-11-22 native macOS amux devtest: it restored the then-current Conversations view, selected a task conversation, and saved the Claude model and persona. | Live provider launch was not exercised in that devtest. |
 
 **KISS/YAGNI/DRY check:** Gateway setup reuses the existing preference and
 pairing paths; board interactions reuse Fyne lists and the atomic reorder API;
