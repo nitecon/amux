@@ -19,6 +19,10 @@ const DefaultMaxRepositoryBytes int64 = 500_000_000
 
 const managedWorktreeMarker = "amux-managed-worktree"
 
+// checkoutNoteFile sits in a worktree's Git directory while the agent has to
+// resolve the state Amux found there.
+const checkoutNoteFile = "amux-checkout-note"
+
 type TaskCheckoutRequest struct {
 	Path, Branch, BaseBranch, BaseCommit string
 	Published, LargeRepository           bool
@@ -290,7 +294,101 @@ func (w *Worktrees) EnsureTaskCheckout(ctx context.Context, request TaskCheckout
 		_ = lease.Close()
 		return nil, err
 	}
+	if !request.LargeRepository {
+		if gitDir, err := w.gitValue(ctx, request.Path, "rev-parse", "--absolute-git-dir"); err == nil {
+			_ = os.Remove(filepath.Join(gitDir, checkoutNoteFile))
+		}
+	}
 	return lease, nil
+}
+
+// AdoptTaskCheckout starts the task in a worktree EnsureTaskCheckout could not
+// bring to the expected state. An existing worktree is kept as it is; a missing
+// one is created from the task branch or the fallback base. The reason is saved
+// for the agent, which resolves it as part of the task. It returns the reason
+// when no worktree of this repository can be offered.
+func (w *Worktrees) AdoptTaskCheckout(ctx context.Context, request TaskCheckoutRequest, reason error) (*os.File, error) {
+	if request.LargeRepository || ctx.Err() != nil || projectid.IsGitContextError(reason) || errors.Is(reason, ErrCheckoutInUse) {
+		return nil, reason
+	}
+	lease, err := New(request.Path).LockCheckout()
+	if err != nil {
+		return nil, reason
+	}
+	if err := w.adoptTaskCheckout(ctx, request, lease, reason); err != nil {
+		_ = lease.Close()
+		return nil, err
+	}
+	return lease, nil
+}
+
+func (w *Worktrees) adoptTaskCheckout(ctx context.Context, request TaskCheckoutRequest, lease *os.File, reason error) error {
+	mutation, err := New(request.Path).LockCheckoutMutation()
+	if err != nil {
+		return reason
+	}
+	defer mutation.Close()
+	directory, path, branch := w.directory, request.Path, request.Branch
+	if _, statErr := os.Lstat(path); errors.Is(statErr, fs.ErrNotExist) {
+		args := []string{"worktree", "add"}
+		if _, err := w.gitValue(ctx, directory, "rev-parse", "--verify", "refs/heads/"+branch); err == nil {
+			args = append(args, "--", path, branch)
+		} else {
+			// Saved work on the task branch comes first.
+			base := ""
+			for _, candidate := range []string{branch, request.BaseFallback, request.BaseBranch} {
+				if candidate != "" && base == "" {
+					base, _ = w.remoteBranchTip(ctx, directory, candidate)
+				}
+			}
+			if base == "" {
+				return reason
+			}
+			args = append(args, "-b", branch, "--", path, base)
+		}
+		if _, err := w.gitValue(ctx, directory, args...); err != nil {
+			return reason
+		}
+	} else if statErr != nil {
+		return reason
+	}
+	main, err := w.commonGitDirectory(ctx, directory)
+	if err != nil {
+		return reason
+	}
+	if linked, err := w.commonGitDirectory(ctx, path); err != nil || linked != main || linked == "" {
+		return reason
+	}
+	gitDir, err := w.gitValue(ctx, path, "rev-parse", "--absolute-git-dir")
+	if err != nil || gitDir == main {
+		return reason
+	}
+	if err := w.markManagedWorktree(ctx, path); err != nil {
+		return reason
+	}
+	// A half-finished creation no longer applies to the adopted worktree.
+	_, _ = w.gitValue(ctx, directory, "worktree", "unlock", path)
+	if err := storage.WriteLockedFile(lease, nil); err != nil {
+		return reason
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, checkoutNoteFile), []byte(reason.Error()+"\n"), 0600); err != nil {
+		return reason
+	}
+	return nil
+}
+
+// CheckoutNote returns why Amux could not prepare this worktree as expected, or
+// an empty string for a worktree it prepared.
+func (w *Worktrees) CheckoutNote(ctx context.Context) string {
+	gitDir, err := w.gitValue(ctx, w.directory, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return ""
+	}
+	note, err := os.ReadFile(filepath.Join(gitDir, checkoutNoteFile))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(note))
 }
 
 // ReserveDefaultCheckout checks the existing checkout before a worker adopts a
@@ -419,7 +517,8 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 		}
 		recovered = request.RecoveryCommit
 	}
-	if tip == "" && recovered == "" && (request.Published && !request.DeferPublication || request.LargeRepository) {
+	// A finished task loses its branch on origin; reopened work starts again from the base.
+	if tip == "" && recovered == "" && request.LargeRepository {
 		return fmt.Errorf("published branch %q is missing from origin", branch)
 	}
 	publishedTip := tip

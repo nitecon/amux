@@ -37,7 +37,11 @@ func ContextForCheckout(project string, tools Tools, memories string) string {
 // CheckoutInstruction returns guidance only for a recognized managed task worktree.
 func CheckoutInstruction(project string) string {
 	if managedTaskWorktree(project) {
-		return "\nYou are already in this task’s worktree. Work in this checkout and use its existing task branch. Do not create another worktree."
+		instruction := "\nYou are already in this task’s worktree. Work in this checkout and use its existing task branch. Do not create another worktree."
+		if note := worktrees.New(filepath.Clean(project)).CheckoutNote(context.Background()); note != "" {
+			instruction += " Amux could not bring this worktree to the expected state: " + note + ". Inspect it with Git first, keep work that belongs to this task, resolve the state yourself and then continue with the task."
+		}
+		return instruction
 	}
 	return ""
 }

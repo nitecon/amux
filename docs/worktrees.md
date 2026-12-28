@@ -9,11 +9,12 @@ Status: Release A implementation is complete. Task worktree provisioning,
 managed-worktree startup guidance, and cleanup are implemented. The configured
 client reconciles on startup, after gateway change broadcasts and reconnects,
 and every five minutes, including while idle. Worker runs reconcile before and
-after execution. It removes closed-task worktrees whose exact HEAD is still
-recoverable from the live remote task, base or default branch. A closed task's
-worktree with unpublished work is kept and logged; cleanup never asks a task
-about it. Open tasks, including User review, and parents with open descendants
-retain their worktrees. This
+after execution. A task worktree lives only while an agent runs in it. When the
+agent stops, Amux commits pending changes as "Stop hook on <commit>", pushes the
+task branch to origin and removes the worktree and the local branch; the next
+agent, on any machine, gets a new worktree from that branch. Once a task is done
+and its work is on the default branch, its branch is deleted on origin too. A
+worktree Amux cannot save is kept and retried. This
 document records the contract for Release A of the
 [task continuity milestones](goals/tasks.md#milestones). The design-time code
 baseline is listed under [historical foundations](goals/tasks.md#historical-foundations).
@@ -190,18 +191,25 @@ has no uncommitted changes and that its commits are recoverable from a remote
 branch or the merged result. Retire the task branch only after a successful
 merge. Keep and report any worktree that still contains local-only work.
 
-Automatic host reconciliation removes closed-task worktrees whose changes are
-committed and recoverable remotely. A worktree with local-only work is kept and
-named in the client log with its task, path and reason; cleanup never opens a
-question on a task. Open tasks, User review tasks and parents with open
-descendants are preserved. Execution and Git locks are temporary: retain the
-worktree and retry on a later pass.
+Automatic host reconciliation retires every managed worktree no agent is using:
+it saves the work to the task branch on origin as described above and removes
+the worktree. The five-minute pass also deletes origin branches of done tasks
+whose tip is on the default branch, wherever they were created. A worktree that
+cannot be saved, for example because origin refuses the push or a Git operation
+is unfinished, is kept, named in the client log and retried; cleanup never opens
+a question on a task. Execution and Git locks are temporary: retry on a later
+pass.
+
+When Amux cannot bring a task worktree to the state it expects, the agent still
+starts: an existing worktree is used as it is, a missing one is created from the
+task branch or the default branch, and the agent's startup guidance names what
+Amux found so the agent resolves it as part of the task.
 
 Use the same local checkout lock for startup and cleanup. Immediately before
 removal, recheck the task's completion conditions, execution leases, Git
 status, and recoverability of the exact commit. Keep unfamiliar worktrees,
 untracked user files, and in-progress Git operations for review. The maintenance hook
-removes local worktrees only; remote branches are left alone.
+leaves every branch alone that still holds work missing from the default branch.
 
 When launching an agent in a task worktree, include this instruction in its
 startup guidance: “You are already in this task’s worktree. Work in this

@@ -186,6 +186,11 @@ func (r fixtureCheckoutRepository) EnsureTaskCheckout(ctx context.Context, reque
 	return lease, nil
 }
 
+// AdoptTaskCheckout keeps the fixture strict: it offers no worktree it could not prepare.
+func (r fixtureCheckoutRepository) AdoptTaskCheckout(_ context.Context, _ worktrees.TaskCheckoutRequest, reason error) (*os.File, error) {
+	return nil, reason
+}
+
 func (r fixtureCheckoutRepository) prepareManaged(request worktrees.TaskCheckoutRequest) error {
 	f := r.fixture
 	f.mu.Lock()
@@ -343,6 +348,9 @@ func testNativeWorkerOpensPublishedTaskWorktree(t *testing.T, realGit bool) {
 	}
 	for _, mode := range []string{"missing session", "different session", "different generation"} {
 		t.Run("new assignment with "+mode, func(t *testing.T) {
+			if !realGit {
+				t.Skip("the fixture repository offers no worktree it could not prepare")
+			}
 			attempt := *saved
 			switch mode {
 			case "missing session":
@@ -354,45 +362,18 @@ func testNativeWorkerOpensPublishedTaskWorktree(t *testing.T, realGit bool) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
-			finished := make(chan error, 1)
-			go func() {
-				lease, err := checkouts.taskCheckout(ctx, client, &attempt, nil, false)
-				if lease != nil {
-					lease.Close()
-				}
-				finished <- err
-			}()
-			ticker := time.NewTicker(10 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				current, err := client.Task(ctx, pool.Project, task.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if current.CheckoutBlock != nil {
-					if !strings.Contains(*current.CheckoutBlock, "pending changes") {
-						t.Fatalf("unexpected block: %s", *current.CheckoutBlock)
-					}
-					break
-				}
-				select {
-				case err := <-finished:
-					t.Fatalf("new assignment bypassed dirty checkout: %v", err)
-				case <-ctx.Done():
-					t.Fatal("checkout block not reported")
-				case <-ticker.C:
-				}
+			// The new agent starts in the worktree as it is and is told what Amux found.
+			lease, err := checkouts.taskCheckout(ctx, client, &attempt, nil, false)
+			if err != nil {
+				t.Fatalf("new assignment on a dirty checkout\n Recv: %v\n Want a worktree", err)
 			}
-			cancel()
-			if err := <-finished; !errors.Is(err, context.Canceled) {
-				t.Fatalf("blocked checkout did not stop: %v", err)
-			}
-			if err := client.SetTaskCheckoutBlock(t.Context(), pool.Project, task.ID, saved.Owner, ""); err != nil {
-				t.Fatal(err)
+			lease.Close()
+			if note := worktrees.New(taskDirectory).CheckoutNote(ctx); !strings.Contains(note, "pending changes") {
+				t.Fatalf("note for the new agent\n Recv: %q\n Want the pending changes named", note)
 			}
 			body, err := os.ReadFile(filepath.Join(taskDirectory, "pending-work"))
 			if err != nil || string(body) != "same task pending work\n" {
-				t.Fatalf("blocked assignment changed work: %q %v", body, err)
+				t.Fatalf("new assignment changed work: %q %v", body, err)
 			}
 		})
 	}

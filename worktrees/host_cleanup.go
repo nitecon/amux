@@ -5,11 +5,11 @@ import (
 	"errors"
 
 	"github.com/nitecon/amux/config"
-	"github.com/nitecon/amux/storage"
 )
 
-// CleanupHost removes the finished task worktrees of every project checkout on this host.
-func CleanupHost(ctx context.Context, client CleanupClient, run storage.WorkerRun) error {
+// CleanupHost retires the idle task worktrees of every project checkout on this host.
+// branches also deletes the origin branches of finished tasks.
+func CleanupHost(ctx context.Context, client CleanupClient, branches bool) error {
 	settings := config.Get()
 	root, err := WorktreeRoot(settings.ProjectsDirectory, settings.WorktreesDirectory)
 	if err != nil {
@@ -26,10 +26,7 @@ func CleanupHost(ctx context.Context, client CleanupClient, run storage.WorkerRu
 	var errs []error
 	for _, root := range roots {
 		for project, checkout := range settings.Projects {
-			options := CleanupOptions{Client: client, Root: root, Project: project}
-			if project == run.Project {
-				options.Run = run
-			}
+			options := CleanupOptions{Client: client, Root: root, Project: project, Branches: branches}
 			if err := New(checkout).Cleanup(ctx, options); err != nil {
 				errs = append(errs, err)
 			}

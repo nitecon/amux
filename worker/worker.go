@@ -33,8 +33,8 @@ var errFollowUpNoProgress = errors.New("task conversation follow-up expired befo
 // EventObserver receives journal events after the gateway acknowledges them.
 type EventObserver func(storage.WorkerRun, string, conversation.Event)
 
-// Maintenance runs after provider shutdown so a finished agent cannot race
-// checkout cleanup. It is also invoked by host startup reconciliation.
+// Maintenance retires idle task worktrees. It runs before a run prepares its
+// worktree and after the run has released it.
 type Maintenance func(context.Context, storage.WorkerRun) error
 
 type Config struct {
@@ -263,12 +263,19 @@ func Run(parent context.Context, config Config) (runErr error) {
 		if checkoutLease != nil {
 			_ = checkoutLease.Close()
 		}
+		// The agent has stopped and released its worktree: save its work to the
+		// task branch and remove the worktree.
+		if config.Maintenance != nil {
+			maintenanceCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Minute)
+			_ = config.Maintenance(maintenanceCtx, *r)
+			cancel()
+		}
 	}()
 	if config.Observe != nil {
 		defer config.Observe(*r, "", conversation.Event{Kind: "closed"})
 	}
 	if config.Maintenance != nil {
-		maintenanceCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 15*time.Second)
+		maintenanceCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Minute)
 		_ = config.Maintenance(maintenanceCtx, *r)
 		cancel()
 	}
@@ -295,11 +302,6 @@ func Run(parent context.Context, config Config) (runErr error) {
 			session.Close()
 		}
 		group.Wait()
-		if config.Maintenance != nil {
-			maintenanceCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 15*time.Second)
-			_ = config.Maintenance(maintenanceCtx, *r)
-			cancel()
-		}
 		if config.AdvertisePresence {
 			omitRunPresence(config.Client, config.Store, r.ID, clientRun)
 		}

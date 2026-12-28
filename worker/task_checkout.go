@@ -27,6 +27,7 @@ type taskCheckoutRepository interface {
 	ValidatePushRepository(context.Context, string) error
 	ValidateTaskBranch(context.Context, string) error
 	EnsureTaskCheckout(context.Context, worktrees.TaskCheckoutRequest) (*os.File, error)
+	AdoptTaskCheckout(context.Context, worktrees.TaskCheckoutRequest, error) (*os.File, error)
 	UpdateReservedDefaultCheckout(context.Context, worktrees.TaskCheckoutRequest, *os.File) error
 }
 
@@ -417,11 +418,17 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 		err = repository.UpdateReservedDefaultCheckout(ctx, request, reserved)
 	} else {
 		lease, err = repository.EnsureTaskCheckout(ctx, request)
+		if err != nil {
+			// Amux owns the worktree, so the agent starts in what is there and is
+			// told what Amux found.
+			lease, err = repository.AdoptTaskCheckout(ctx, request, err)
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
-	if !binding.Published {
+	// An adopted worktree was not published; the agent resolves its state first.
+	if !binding.Published && (request.LargeRepository || worktrees.New(request.Path).CheckoutNote(ctx) == "") {
 		binding.Published = true
 		if _, err := client.BindTaskCheckout(ctx, run.Project, task.ID, *binding, run.Owner); err != nil {
 			if lease != nil {
