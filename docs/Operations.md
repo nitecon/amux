@@ -589,6 +589,9 @@ and late replies cannot clear another task's draft. If the outcome is unknown,
 post is allowed; the draft remains available for review. These composer drafts
 and receipts are in memory and do not survive application restart.
 
+Paste an image into the **New task** specification or a task comment to attach
+it. Both use the same [pasted image attachments](#pasted-image-attachments) as Chat.
+
 The task details panel now offers **Close task**, **Send to user review** with a
 specific review request, and **Return to queue** for parked work. The requested
 decision is shown separately from any local draft. These controls act as the
@@ -749,6 +752,28 @@ Use **Other agents…** to drop in on a chat agent on another machine. Entries
 read `hostname / provider`. Selecting one opens its chat and adds an orange tab
 with the same label. Use **History** to show or hide the project's chat
 history and select a previous chat. History lists chat threads only.
+
+### Pasted image attachments
+
+Paste an image into the Chat composer to attach it. If the clipboard also
+contains text, the composer pastes the text. An image paste uploads the image
+to the gateway and inserts `Item_paste-N` at the cursor. Each composer numbers
+its images from 1 across drafts for the life of the window.
+
+On submit, the `Attachments:` trailer maps each remaining placeholder to
+`amux-attachment:<id>`. Delete the placeholder before submitting to omit that
+image. In worker prompts and MCP task results, agents receive a local file path
+under `<temp dir>/amux-attachments/` ending in `<id>.png` or `<id>.jpg`. If
+the download fails, the agent sees the original reference.
+
+The gateway accepts PNG and JPEG images up to 3 MiB each. The desktop tries
+an oversized PNG as a quality-85 JPEG and rejects it if it still exceeds the
+limit. On failure, the composer shows `Pasted image was not attached:` and the
+reason.
+
+The gateway-wide routes are `POST /v1/attachments` for upload and
+`GET /v1/attachments/{id}` for download. The gateway keeps uploaded images
+in its database indefinitely, with no automatic cleanup.
 
 ### Task output
 
