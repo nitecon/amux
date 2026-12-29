@@ -87,8 +87,13 @@ operation.
 
 Files browses actual workspace directories and previews text. Git shows the
 history of a branch or tag as a commit graph with each commit's committer, hash
-and commit date. It opens on the default branch; the references panel on the right lists
-branches, every configured remote with its fetched branches, and tags. Selecting a commit shows its author,
+and commit date. It opens on the default branch as the checkout records it, without contacting
+a remote: the local branch named by `origin/HEAD`, else that remote branch,
+else local `main`, `master`, the checked-out branch, then the first local
+branch. The references panel on the right lists branches, every configured
+remote with its fetched branches, and tags. Each group lists up to 200
+references; the filter above them narrows every group by name to reach the
+rest. Selecting a commit shows its author,
 message and changed files, plus the committer when its name, email or time
 differs from the author's. Uncommitted changes lead the checked-out branch.
 History loads 1000 commits at a time as the list is scrolled. Every graph
