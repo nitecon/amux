@@ -70,3 +70,42 @@ func TestExternalAdhocRegistrationHealsRepositoryWithoutChannelPlugin(t *testing
 		t.Fatalf("repository healing changed room or required a plugin: %+v", healed)
 	}
 }
+
+func TestRepositoryURLMapping(t *testing.T) {
+	store, handler := taskAPI(t)
+	ctx := context.Background()
+	for _, ident := range []string{"inara", "other"} {
+		if err := store.InsertProject(ctx, storage.Project{Ident: ident, ChannelName: "internal", RoomID: ident, Kind: "repo"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		name, ident, body, wantRemote string
+		status                        int
+	}{
+		{"bind legacy project", "inara", `{"repo_url":"git@github.com:Example/Inara.git"}`, "github.com/example/inara", 200},
+		{"invalid URL preserves binding", "inara", `{"repo_url":"/tmp/repo"}`, "github.com/example/inara", 400},
+		{"empty URL preserves binding", "inara", `{"repo_url":""}`, "github.com/example/inara", 400},
+		{"duplicate rejected", "other", `{"repo_url":"https://github.com/example/inara.git"}`, "", 409},
+		{"replace mapping", "inara", `{"repo_url":"https://gitlab.com/group/inara.git"}`, "gitlab.com/group/inara", 200},
+		{"missing project", "missing", `{"repo_url":"https://github.com/example/missing.git"}`, "", 404},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			response := taskRequest(handler, http.MethodPatch, "/v1/projects/"+tt.ident+"/repo", tt.body, nil)
+			if response.Code != tt.status {
+				t.Fatalf("Recv: %d %s\n Want: %d", response.Code, response.Body.String(), tt.status)
+			}
+			mapped, err := store.Project(ctx, tt.ident)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantRemote != "" {
+				if mapped == nil || mapped.CanonicalRemote == nil || *mapped.CanonicalRemote != tt.wantRemote || mapped.Kind != "repo" || mapped.RoomID != tt.ident {
+					t.Fatalf("incorrect stored mapping: %+v", mapped)
+				}
+			} else if mapped != nil && mapped.CanonicalRemote != nil {
+				t.Fatalf("failed request saved a mapping: %+v", mapped)
+			}
+		})
+	}
+}

@@ -161,6 +161,15 @@ func (s *Store) RegisterProject(ctx context.Context, p Project, recreate bool) e
 }
 
 func (s *Store) UpdateRepoMapping(ctx context.Context, ident, provider, namespace, name string) (*Project, error) {
+	return s.updateRepoMapping(ctx, ident, provider, namespace, name, nil)
+}
+
+// UpdateRepository stores a complete, explicitly selected repository binding.
+func (s *Store) UpdateRepository(ctx context.Context, ident string, repo projectid.RepoRef) (*Project, error) {
+	return s.updateRepoMapping(ctx, ident, repo.Provider, repo.Namespace, repo.Name, &repo.Canonical)
+}
+
+func (s *Store) updateRepoMapping(ctx context.Context, ident, provider, namespace, name string, canonical *string) (*Project, error) {
 	ident = projectid.NormalizeIdent(ident)
 	provider = projectid.NormalizeIdent(provider)
 	namespace = projectid.NormalizeIdent(namespace)
@@ -188,7 +197,7 @@ func (s *Store) UpdateRepoMapping(ctx context.Context, ident, provider, namespac
 	if err := mappingAvailable(ctx, tx, ident, p, full); err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE projects SET repo_provider=?,repo_namespace=?,repo_name=?,repo_full_name=?,kind=? WHERE ident=?", p, ns, n, full, kind, ident); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE projects SET repo_provider=?,repo_namespace=?,repo_name=?,repo_full_name=?,kind=?,canonical_remote=COALESCE(?,canonical_remote) WHERE ident=?", p, ns, n, full, kind, canonical, ident); err != nil {
 		return nil, err
 	}
 	result, err := getProject(ctx, tx, ident)

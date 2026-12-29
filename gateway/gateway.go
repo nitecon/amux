@@ -24,6 +24,7 @@ import (
 	"github.com/nitecon/amux/auth/authn"
 	"github.com/nitecon/amux/config"
 	"github.com/nitecon/amux/controllers"
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/social"
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/update"
@@ -203,9 +204,10 @@ func New(store *storage.Store, apiKey string, config HandlerConfig) (*Gateway, e
 	}
 	mux.HandleFunc("PATCH /v1/projects/{ident}/repo", func(w http.ResponseWriter, r *http.Request) {
 		var req *struct {
-			Provider  string `json:"provider"`
-			Namespace string `json:"namespace"`
-			RepoName  string `json:"repo_name"`
+			RepoURL   *string `json:"repo_url"`
+			Provider  string  `json:"provider"`
+			Namespace string  `json:"namespace"`
+			RepoName  string  `json:"repo_name"`
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 65536)
 		decoder := json.NewDecoder(r.Body)
@@ -216,6 +218,20 @@ func New(store *storage.Store, apiKey string, config HandlerConfig) (*Gateway, e
 		var extra any
 		if err := decoder.Decode(&extra); err != io.EOF {
 			writeError(w, http.StatusBadRequest, "request must contain one JSON object")
+			return
+		}
+		if req.RepoURL != nil {
+			repo, err := projectid.ParseRemote(*req.RepoURL)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "unsupported Git repository URL")
+				return
+			}
+			project, err := store.UpdateRepository(r.Context(), r.PathValue("ident"), repo)
+			if err != nil {
+				writeError(w, http.StatusConflict, "repository mapping could not be saved; check whether another project already uses it")
+				return
+			}
+			respondProject(w, project, nil)
 			return
 		}
 		if (strings.TrimSpace(req.Namespace) == "") != (strings.TrimSpace(req.RepoName) == "") {

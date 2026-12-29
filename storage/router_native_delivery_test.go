@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -646,4 +647,71 @@ func TestNativeDeliveryExpiredUnadoptedOfferCanCompensateWithoutStartingWork(t *
 	assertEqual(t, s.db, "SELECT status FROM tasks WHERE id='"+task.ID+"'", "todo")
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_threads", int64(0))
 	assertEqual(t, s.db, "SELECT COUNT(*) FROM amux_thread_commands", int64(0))
+}
+
+func TestNativeDeliveryFinishedTaskDropsItsUnrunNotices(t *testing.T) {
+	tests := []struct {
+		name   string
+		reopen bool
+	}{
+		{name: "completed task"},
+		{name: "reopened task keeps later prompts", reopen: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := taskStore(t)
+			actor := taskActor()
+			if _, err := s.db.ExecContext(ctx, "UPDATE projects SET kind='adhoc'"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: *actor, Generation: actor.InstanceID}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			task := ownedInProgressTask(t, s, actor)
+			c, err := s.CreateConversation(ctx, "tasks", task.ID, actor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if task, err = readTask(ctx, s.db, "tasks", task.ID); err != nil {
+				t.Fatal(err)
+			}
+			reportNativeDeliveryAgent(t, s, actor, 1, false)
+			r := nativeDeliveryRegistry(t)
+			notice := emitNativeNotice(t, s, r, task, "plugin:reminder", "assigned", true)
+			if pending, err := s.ReconcileNativeDelivery(ctx, r, notice); err != nil || pending {
+				t.Fatalf("notice delivery: pending=%t err=%v", pending, err)
+			}
+			typed, err := s.EnqueueConversationCommand(ctx, "tasks", c.ID, uuid.NewString(), conversation.Command{Kind: "prompt", Text: "Also update the changelog."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.CompleteTaskWork(ctx, "tasks", task.ID, strings.Repeat("a", 40), actor); err != nil {
+				t.Fatal(err)
+			}
+			state := "SELECT state FROM amux_thread_commands WHERE conversation_id='" + c.ID + "' AND id='"
+			assertEqual(t, s.db, state+notice.UID+"'", "interrupted")
+			assertEqual(t, s.db, state+typed.ID+"'", "queued")
+			if !tt.reopen {
+				return
+			}
+			reviewer := machineSession(7)
+			comment, err := s.ReopenTaskWithComment(ctx, "tasks", task.ID, reviewer.SessionID, "agent", "Fix the failing tests.", nil, &reviewer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.TransitionTask(ctx, "tasks", task.ID, "in_progress", actor); err != nil {
+				t.Fatal(err)
+			}
+			adopted, err := s.AdoptWorkerAssignment(ctx, "tasks", actor)
+			if err != nil || adopted == nil {
+				t.Fatalf("adopt reopened task %+v: %v", adopted, err)
+			}
+			var queued int
+			if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id=? AND kind='prompt' AND state='queued' AND created_at>=?", c.ID, comment.CreatedAt).Scan(&queued); err != nil || queued == 0 {
+				t.Errorf("prompts queued after the reopen\n Recv: %#v (%v)\n Want at least 1", queued, err)
+			}
+			assertEqual(t, s.db, state+notice.UID+"'", "interrupted")
+		})
+	}
 }

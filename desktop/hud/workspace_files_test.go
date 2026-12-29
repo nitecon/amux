@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -124,8 +125,8 @@ func TestWorkspaceFilesBindClearsPriorWorkspaceSelectionAndPreview(t *testing.T)
 	})
 
 	pane.Bind("workspace-two", second)
-	if pane.workspace != "workspace-two" || pane.directory != "." || pane.selected != "" || pane.preview.Text != "" {
-		t.Fatalf("workspace switch retained prior file state: id=%q directory=%q selected=%q preview=%q", pane.workspace, pane.directory, pane.selected, pane.preview.Text)
+	if pane.workspace != "workspace-two" || pane.selected != "" || pane.preview.Text != "" {
+		t.Fatalf("workspace switch retained prior file state: id=%q selected=%q preview=%q", pane.workspace, pane.selected, pane.preview.Text)
 	}
 	waitBrowser(t, callbacks, func() bool {
 		return len(pane.entries) == 1 && pane.entries[0].name == "second.md"
@@ -246,30 +247,74 @@ func TestWorkspaceFilesDiscardStalePreviewWithinSameWorkspace(t *testing.T) {
 	}
 }
 
-func TestWorkspaceFilesNavigationHistoryAndFailedPath(t *testing.T) {
+func TestWorkspaceFilesFoldersOpenInline(t *testing.T) {
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "nested folder"), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "docs", "nested"), 0755); err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range []string{"docs/nested/notes.md", "readme.md"} {
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(name)), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	callbacks := newUICallbacks()
 	pane := newWorkspaceFilesPane(callbacks.dispatch)
 	t.Cleanup(pane.Close)
 	pane.Bind("workspace", root)
-	waitBrowser(t, callbacks, func() bool { return pane.directory == "." && len(pane.entries) == 1 })
+	waitBrowser(t, callbacks, func() bool { return len(pane.visible) == 2 })
 
-	pane.navigate("nested folder", true)
-	waitBrowser(t, callbacks, func() bool { return pane.directory == "nested folder" })
-	pane.moveHistory(-1)
-	waitBrowser(t, callbacks, func() bool { return pane.directory == "." && pane.historyAt == 0 })
-	pane.moveHistory(1)
-	waitBrowser(t, callbacks, func() bool { return pane.directory == "nested folder" && pane.historyAt == 1 })
-	pane.goUp()
-	waitBrowser(t, callbacks, func() bool { return pane.directory == "." && pane.historyAt == 2 })
-
-	pane.navigate("../outside", true)
-	if pane.directory != "." || !strings.Contains(pane.status.Text, "inside the attached checkout") {
-		t.Fatalf("failed navigation changed directory or omitted error: directory=%q status=%q", pane.directory, pane.status.Text)
+	tests := []struct {
+		name string
+		act  func()
+		want []workspaceFileRow
+	}{
+		{
+			name: "open directory beside sibling",
+			act:  func() { pane.list.Select(0) },
+			want: []workspaceFileRow{
+				{workspaceFileEntry: workspaceFileEntry{name: "docs", relative: "docs", directory: true}},
+				{workspaceFileEntry: workspaceFileEntry{name: "nested", relative: "docs/nested", directory: true}, depth: 1},
+				{workspaceFileEntry: workspaceFileEntry{name: "readme.md", relative: "readme.md"}},
+			},
+		},
+		{
+			name: "click same directory to close",
+			act:  func() { pane.list.Select(0) },
+			want: []workspaceFileRow{
+				{workspaceFileEntry: workspaceFileEntry{name: "docs", relative: "docs", directory: true}},
+				{workspaceFileEntry: workspaceFileEntry{name: "readme.md", relative: "readme.md"}},
+			},
+		},
+		{
+			name: "expand all includes nested files",
+			act:  pane.expand.OnTapped,
+			want: []workspaceFileRow{
+				{workspaceFileEntry: workspaceFileEntry{name: "docs", relative: "docs", directory: true}},
+				{workspaceFileEntry: workspaceFileEntry{name: "nested", relative: "docs/nested", directory: true}, depth: 1},
+				{workspaceFileEntry: workspaceFileEntry{name: "notes.md", relative: "docs/nested/notes.md"}, depth: 2},
+				{workspaceFileEntry: workspaceFileEntry{name: "readme.md", relative: "readme.md"}},
+			},
+		},
+		{
+			name: "collapse all leaves checkout root",
+			act:  pane.collapse.OnTapped,
+			want: []workspaceFileRow{
+				{workspaceFileEntry: workspaceFileEntry{name: "docs", relative: "docs", directory: true}},
+				{workspaceFileEntry: workspaceFileEntry{name: "readme.md", relative: "readme.md"}},
+			},
+		},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.act()
+			if !callbacks.wait(5*time.Second, func() bool { return slices.Equal(pane.visible, tt.want) }) {
+				t.Fatalf("visible rows\n Recv: %#v\n Want: %#v", pane.visible, tt.want)
+			}
+		})
+	}
+
+	pane.list.Select(1)
+	waitBrowser(t, callbacks, func() bool { return pane.preview.Text == "readme.md" })
 }
 
 func waitApplied(t *testing.T, callbacks *uiCallbacks, applied *atomic.Int32, want int32) {

@@ -36,6 +36,31 @@ func migrateNativeDelivery(ctx context.Context, tx *sql.Tx) error {
 	);
 	CREATE INDEX IF NOT EXISTS idx_native_delivery_open ON amux_native_delivery_receipts(status,expires_at);
 	INSERT OR IGNORE INTO amux_go_migrations(version) VALUES(32);`)
+	if err != nil {
+		return err
+	}
+	return settleTerminalTaskPrompts(ctx, tx)
+}
+
+// settleTerminalTaskPrompts keeps a finished task from replaying its backlog.
+// Task notices and adoption prompts are queued in the task conversation and
+// follow it across owners, so the ones nobody ran would otherwise be delivered
+// one by one after completion, each hosting the agent again with a snapshot
+// that predates the result. Prompts queued after the task finished, and every
+// prompt of a reopened task, are left alone, as are prompts the gateway did
+// not generate. The last statement settles backlogs that already exist.
+func settleTerminalTaskPrompts(ctx context.Context, tx *sql.Tx) error {
+	const now = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)"
+	const settle = "UPDATE amux_thread_commands SET state='interrupted',updated_at=" + now + " WHERE kind='prompt' AND state='queued' AND (conversation_id,id) IN "
+	_, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_native_delivery_task ON amux_native_delivery_receipts(task_id);
+	DROP TRIGGER IF EXISTS amux_terminal_task_prompts;
+	CREATE TRIGGER amux_terminal_task_prompts BEFORE UPDATE OF status ON tasks
+	WHEN NEW.status IN ('done','cancelled') AND OLD.status NOT IN ('done','cancelled') BEGIN
+	`+settle+`(SELECT conversation_id,command_id FROM amux_native_delivery_receipts WHERE task_id=NEW.id AND command_id IS NOT NULL);
+	`+settle+`(SELECT conversation_id,prompt_id FROM amux_thread_runs WHERE task_id=NEW.id);
+	END;
+	`+settle+`(SELECT r.conversation_id,r.command_id FROM amux_native_delivery_receipts r JOIN tasks t ON t.id=r.task_id
+	 WHERE t.status='done' AND r.created_at<t.done_at AND r.command_id IS NOT NULL);`)
 	return err
 }
 

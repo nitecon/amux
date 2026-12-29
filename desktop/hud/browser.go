@@ -75,6 +75,10 @@ type Browser struct {
 	taskWindowFactory                                        func(string) fyne.Window
 	taskWindowToggle                                         *widget.Button
 	projectSearch, taskSearch                                *widget.Entry
+	repositoryEntry                                          *widget.Entry
+	repositoryProject, repositoryStatus                      *widget.Label
+	repositorySave                                           *widget.Button
+	repositorySelection                                      string
 	workspaceName                                            *widget.Entry
 	workspaceSelect                                          *widget.Select
 	workspacePeerSelect                                      *widget.Select

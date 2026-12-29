@@ -641,17 +641,24 @@ to is not running agents for the project, no online machine meets its platform
 requirement, or the machine it is routed to does not meet that requirement.
 Delegated tasks that only wait for a busy or idle agent, and queued tasks that
 were not delegated, are not listed. Each row shows the project, the number of
-blocked tasks, the projects they were delegated from, how long the oldest has
-waited, why (or `several` when the reasons differ) and the hostname and age of
-the last task agent seen for the project, or `never`. Rows are ordered by the
-oldest blocked task. Selecting a row lists that project's blocked tasks under
-the table, and selecting a task opens it in its project. The button reads
+blocked tasks, the projects they were delegated from, the time since the oldest
+listed task was created (not how long it has lacked a runner), why (or
+`several` when the reasons differ) and the hostname and age of the last task
+agent seen for the project, or `never`. Rows are ordered by the creation time
+of their oldest listed task. Selecting a row lists that project's blocked tasks
+under the table, and selecting a task opens it in its project. The button reads
 `Issues · N` for N listed projects and stays orange on every view until the
-list is empty; it refreshes with Questions. The view reads
-`GET /v1/task-issues`; against a gateway without that route it shows
-`Issues unavailable` and the button is not highlighted. To clear a row, enrol
-a machine for the project in its `device.yaml`, or reroute, close or cancel the
-task.
+list is empty. Issues is read again on the desktop's general navigation
+refresh, when the Issues view is opened, and after a question is answered in
+Questions; opening Questions or another view does not refresh it. The view
+reads `GET /v1/task-issues`; against a gateway without that route it shows
+`Issues unavailable` and the button is not highlighted. A row clears on the
+next refresh once none of the project's delegated tasks qualifies any more:
+each has a live, eligible task agent that matches its routing and platform
+requirement, or has been assigned, closed or cancelled. Enrolling a machine for
+the project in its `device.yaml` clears a task only if that machine is online,
+is the machine the task is routed to when it names one, and meets the task's
+`os:` label; rerouting clears it only if the new target has such an agent.
 
 The task details accordion includes a metadata editor with explicit Save/Cancel.
 Drafts remain in memory per task across navigation and incoming detail updates;
@@ -663,7 +670,9 @@ Open **New task** to enter a title, specification and optional goal. After a
 successful create, the submitted inputs are cleared (edits typed while the
 request was pending are kept), the drawer closes, and a "Task <id> submitted."
 notice appears below the task list. **Submit a new task** dismisses the notice
-and reopens the drawer. An unconfirmed (unknown) create keeps its draft and
+and reopens the drawer. If you instead reopen **New task** and enter a valid
+draft while the notice is still shown, **Create task** dismisses the notice and
+submits that draft in one click. An unconfirmed (unknown) create keeps its draft and
 receipt across refreshes and offers **New task request**; it is never
 automatically submitted again.
 

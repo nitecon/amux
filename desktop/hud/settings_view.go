@@ -72,6 +72,7 @@ func (b *Browser) settingsView() fyne.CanvasObject {
 		container.NewHBox(saveDirectory, layout.NewSpacer()), directoryStatus, b.localCheckoutSummary, widget.NewSeparator(),
 		widget.NewLabel("Workspace"), container.NewBorder(nil, nil, nil, b.workspaceClose, b.workspaceSelect),
 		widget.NewLabel("Workspace name"), b.workspaceName,
+		b.repositorySettings(),
 		container.NewHBox(b.workspaceAdd, b.taskWindowToggle, layout.NewSpacer()))
 	sections = append(sections,
 		section{"Workspace", theme.FolderIcon(), settingsCard(workspace)},
