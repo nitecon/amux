@@ -72,15 +72,19 @@ cannot accompany a parent. Otherwise, ask the user to create the root. Review
 findings and cross-project handoffs still require fitting parents.
 
 Available MCP tools determine the tools-first block near the top of session
-startup and task assignment instructions. Agents are directed to use Amux MCP
-tools first for project file operations and keep shell use focused on builds,
-tests, Git, and operations unsupported by Amux MCP: code exploration uses
-`code_search`, `code_symbols`, `code_symbol`, and `code_read`; file search and
-editing use `grep`, `sed` (previewing substitutions before writes), and
-`file_ops`; Markdown documentation uses `doc_outline` then `doc_section`; and
-knowledge lookup uses `memory_context`, `memory_search`, `memory_get`,
-`memory_okf_list`, and (when bound to the gateway) `pattern_search`, alongside
-`memory_store` and `memory_update` for durable lessons.
+startup instructions (derived from the registered MCP catalog for MCP servers
+and from the bound project configuration for Codex developer instructions).
+Task assignment prompts always include the fixed full tools-first checklist near
+the top, including for reviews and delegated completion inspections. Agents are
+directed to use Amux MCP tools first for project file operations and keep shell
+use focused on builds, tests, Git, and operations unsupported by Amux MCP: code
+exploration uses `code_search`, `code_symbols`, `code_symbol`, and `code_read`;
+file search and editing use `grep`, `sed` (previewing substitutions before
+writes), and `file_ops`; Markdown documentation uses `doc_outline` then
+`doc_section`; and knowledge lookup uses `memory_context`, `memory_search`,
+`memory_get`, `memory_okf_list`, and (when bound to the gateway)
+`pattern_search`, alongside `memory_store` and `memory_update` for durable
+lessons.
 
 Task creation no longer asks agents to select General or Software. On completion,
 release, User review or cancellation, the tool workflow asks whether files were
