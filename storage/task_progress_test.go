@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/worker/conversation"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func TestTaskProgressTwoPingsRequeueAndAssignAnotherAgent(t *testing.T) {
@@ -513,6 +514,80 @@ func TestTaskProgressReleasesReservedDelegationWaitingOnItsTarget(t *testing.T) 
 			if tt.kind == "delegated" {
 				assertReclaimValue(t, s, "SELECT owner_origin_json FROM tasks WHERE id=?", nil, task.ID)
 				assertReclaimValue(t, s, "SELECT COUNT(*) FROM task_comments WHERE task_id=? AND content LIKE 'This task waits for its delegated task%'", int64(1), task.ID)
+			}
+		})
+	}
+}
+
+func TestTaskProgressCIWaitHoldsRecoveryForConnectedOwner(t *testing.T) {
+	tests := []struct {
+		name       string
+		minutes    int
+		connected  bool
+		wantStatus string
+		wantPings  int
+	}{
+		{name: "declared wait holds a connected owner", minutes: 30, connected: true, wantStatus: "in_progress", wantPings: 0},
+		{name: "declared wait does not hold a disconnected owner", minutes: 30, connected: false, wantStatus: "stalled", wantPings: 1},
+		{name: "ended wait restores recovery", minutes: 0, connected: true, wantStatus: "stalled", wantPings: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := taskStore(t)
+			now := time.Now().UTC().Truncate(time.Millisecond)
+			owner := assignmentOrigin(uuid.NewString(), uuid.NewString(), "claude", "linux")
+			task := reminderInProgressTask(t, s, &owner, now.UnixMilli())
+			if err := s.SetTaskCIWait(ctx, "tasks", task.ID, owner, 30); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetTaskCIWait(ctx, "tasks", task.ID, owner, tt.minutes); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.Exec("UPDATE tasks SET updated_at=? WHERE id=?", now.UnixMilli(), task.ID); err != nil {
+				t.Fatal(err)
+			}
+			at := now.Add(6 * time.Minute)
+			var agents []PresenceAgent
+			if tt.connected {
+				agents = append(agents, idleAssignmentAgent("tasks", owner, at))
+			}
+			reportAssignmentPresence(t, s, at, "ci-wait", 1, agents...)
+			if err := s.ReconcileRouterProgress(ctx, reminderTestRegistry(t), reminderClock(at)); err != nil {
+				t.Fatal(err)
+			}
+			var status string
+			if err := s.db.QueryRow("SELECT status FROM tasks WHERE id=?", task.ID).Scan(&status); err != nil {
+				t.Fatal(err)
+			}
+			if pings := reminderNoticeCount(t, s); status != tt.wantStatus || pings != tt.wantPings {
+				t.Errorf("SetTaskCIWait(%d) connected=%v\n Recv: %#v\n Want %#v", tt.minutes, tt.connected, []any{status, pings}, []any{tt.wantStatus, tt.wantPings})
+			}
+		})
+	}
+}
+
+func TestSetTaskCIWaitRejectsForeignExecutionAndLongWaits(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	owner := assignmentOrigin(uuid.NewString(), uuid.NewString(), "claude", "linux")
+	other := assignmentOrigin(uuid.NewString(), uuid.NewString(), "codex", "linux")
+	task := reminderInProgressTask(t, s, &owner, time.Now().UTC().UnixMilli())
+	tests := []struct {
+		name    string
+		actor   agent.Origin
+		minutes int
+		want    error
+	}{
+		{name: "another execution", actor: other, minutes: 10, want: ErrTaskOwnership},
+		{name: "longer than the limit", actor: owner, minutes: MaxCIWaitMinutes + 1, want: ErrTaskConflict},
+		{name: "negative", actor: owner, minutes: -1, want: ErrTaskConflict},
+		{name: "owner at the limit", actor: owner, minutes: MaxCIWaitMinutes, want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := s.SetTaskCIWait(ctx, "tasks", task.ID, tt.actor, tt.minutes); !errors.Is(got, tt.want) {
+				t.Errorf("SetTaskCIWait(%d)\n Recv: %#v\n Want %#v", tt.minutes, got, tt.want)
 			}
 		})
 	}

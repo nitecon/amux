@@ -29,6 +29,7 @@ var agentTaskTools = []storage.TaskTool{
 	{Name: "task_started", Description: "Report that work on a claimed task has started.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"}},"required":["id"],"additionalProperties":false}`)},
 	{Name: "task_comment", Description: "Add a progress, evidence or question comment to any task of this project, your own or another agent's. A comment on a task another agent is working on is delivered to that agent.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"body":{"type":"string","description":"Comment text"},"reopen":{"type":"boolean","description":"Set true when this comment reports a problem the task's agent must fix; a completed task returns to work and its original agent is started again with its history."}},"required":["id","body"],"additionalProperties":false}`)},
 	{Name: "task_ask", Description: "Last resort: ask the user a question that blocks an owned task. " + storage.EscalationGuidance + " The task keeps its owner and shows it is waiting on the user; the answer arrives as a user comment on the task.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"question":{"type":"string","description":"The decision you need, with enough context to answer without opening the conversation"},"options":{"type":"array","items":{"type":"string"},"maxItems":8,"description":"Optional suggested answers, one line each"}},"required":["id","question"],"additionalProperties":false}`)},
+	{Name: "task_ci_wait", Description: "Declare that you are about to block on CI for an owned task. amux holds stalled-work nudges and reassignment for the given minutes (at most 60) so the wait is not interrupted. Call it before a blocking watch such as `gh run watch <run-id> --exit-status`, again to extend, or with minutes 0 to end the wait.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"minutes":{"type":"integer","minimum":0,"maximum":60,"description":"How long the CI run may take; 0 ends the wait"}},"required":["id","minutes"],"additionalProperties":false}`)},
 	{Name: "task_release", Description: "Release an owned task. To decline a review, give a reason.", InputSchema: schema(`{"type":"object","properties":{"reason":{"type":"string","description":"Why you cannot do this review."},"id":{"type":"string","description":"Task ID"},"changeset":{"description":"Every file mutated by this task, or null if no files were mutated.","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}]}},"required":["id"],"additionalProperties":false}`)},
 	{Name: "task_user_review", Description: "Last resort: park an owned task for a user decision that no agent on the project can make. Supply the specific action the user must take.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"action":{"type":"string","description":"Specific decision or action required from the user"},"changeset":{"description":"Every file mutated by this task, or null if no files were mutated.","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}]}},"required":["id","action"],"additionalProperties":false}`)},
 	{Name: "task_done", Description: "Complete a task regardless of its current status or owner. Confirm every mutated file (or null for none). Closing a delegated tracker does not complete unfinished target work.", InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string","description":"Task ID"},"changeset":{"description":"Every file mutated by this task, or null if no files were mutated.","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}]}},"required":["id"],"additionalProperties":false}`)},
@@ -111,7 +112,7 @@ func (a *Gateway) callTaskTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, found := taskToolByName(req.Name); !found {
-		writeJSON(w, taskToolResult("Unknown task tool. Supported tools: task_get, project_message_thread, task_list, task_create, task_delegate, task_update_delegation, task_set_requester, task_claim, task_started, task_comment, task_ask, task_release, task_user_review, task_done, complete_work, task_confirm_mutation, task_set_changeset.", true))
+		writeJSON(w, taskToolResult("Unknown task tool. Supported tools: task_get, project_message_thread, task_list, task_create, task_delegate, task_update_delegation, task_set_requester, task_claim, task_started, task_comment, task_ask, task_ci_wait, task_release, task_user_review, task_done, complete_work, task_confirm_mutation, task_set_changeset.", true))
 		return
 	}
 	selectedGoal, err := selectedTaskGoal(r.Header)
@@ -583,6 +584,7 @@ func (a *Gateway) executeTaskTool(ctx context.Context, project string, actor *ag
 		"task_set_requester":     {"id", "clear"},
 		"task_claim":             {"id"},
 		"task_started":           {"id"},
+		"task_ci_wait":           {"id", "minutes"},
 		"task_release":           {"id", "changeset", "reason"},
 		"task_user_review":       {"id", "action", "changeset"},
 		"task_done":              {"id", "changeset"},
@@ -645,6 +647,18 @@ func (a *Gateway) executeTaskTool(ctx context.Context, project string, actor *ag
 			return nil, "", storage.ErrTaskOwnership
 		}
 		return detail.Task, "", nil
+	case "task_ci_wait":
+		var minutes int
+		if err = decodeField(fields, "minutes", &minutes, true); err != nil {
+			return nil, "", err
+		}
+		if e := a.store.SetTaskCIWait(ctx, project, id, *actor, minutes); e != nil {
+			return nil, "", e
+		}
+		if minutes == 0 {
+			return nil, "CI wait ended. Stalled-work recovery applies again.", nil
+		}
+		return nil, fmt.Sprintf("CI wait recorded for %d minutes. amux holds stalled-work nudges and reassignment until then. Block on the run now, for example `gh run watch <run-id> --exit-status`, fix the work if it fails, and finish with complete_work once it is green. Call task_ci_wait again to extend the wait.", minutes), nil
 	case "task_release", "task_user_review", "task_done":
 		status := map[string]string{"task_release": "todo", "task_user_review": "user_review", "task_done": "done"}[name]
 		update := storage.TaskWorkflowUpdate{Status: status}

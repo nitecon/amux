@@ -69,7 +69,7 @@ The person at an enrolled device uses the desktop task interface or
 documented in [gateway-cli.md](gateway-cli.md). Task tools include
 `task_list`, `task_get`, `task_create`, `task_delegate`,
 `task_update_delegation`, `task_set_requester`, `task_claim`, `task_started`,
-`task_comment`, `task_ask`, `task_release`, `task_user_review`, `task_done`,
+`task_comment`, `task_ask`, `task_ci_wait`, `task_release`, `task_user_review`, `task_done`,
 `complete_work`, `task_confirm_mutation`, and `task_set_changeset`.
 Routing tools include `task_agents` and managed-run `task_reassign`.
 

@@ -19,7 +19,7 @@ import (
 
 func TestAgentTaskToolsCatalogSchemas(t *testing.T) {
 	tools := AgentTaskTools()
-	want := []string{"task_get", "project_message_thread", "task_list", "task_create", "task_delegate", "task_update_delegation", "task_set_requester", "task_claim", "task_started", "task_comment", "task_ask", "task_release", "task_user_review", "task_done", "complete_work", "task_confirm_mutation", "task_set_changeset"}
+	want := []string{"task_get", "project_message_thread", "task_list", "task_create", "task_delegate", "task_update_delegation", "task_set_requester", "task_claim", "task_started", "task_comment", "task_ask", "task_ci_wait", "task_release", "task_user_review", "task_done", "complete_work", "task_confirm_mutation", "task_set_changeset"}
 	if len(tools) != len(want) {
 		t.Fatalf("catalog length %d", len(tools))
 	}
@@ -202,6 +202,12 @@ func TestTaskToolLifecycleAndStrictArguments(t *testing.T) {
 	}
 	if got := call("task_started", `{"id":"`+id+`"}`); got.IsError {
 		t.Fatalf("started: %+v", got)
+	}
+	if got := call("task_ci_wait", `{"id":"`+id+`","minutes":20}`); got.IsError || !strings.Contains(got.Content[0].Text, "CI wait recorded for 20 minutes") {
+		t.Fatalf("ci wait: %+v", got)
+	}
+	if got := call("task_ci_wait", `{"id":"`+id+`","minutes":61}`); !got.IsError || !strings.Contains(got.Content[0].Text, "minutes must be between 0 and 60") {
+		t.Fatalf("long ci wait: %+v", got)
 	}
 	if got := call("task_done", `{"id":"`+id+`"}`); !got.IsError || !strings.Contains(got.Content[0].Text, "Did this task mutate any files?") {
 		t.Fatalf("guided question: %+v", got)

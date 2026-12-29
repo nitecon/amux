@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/eventbus"
 	"github.com/nitecon/amux/fism"
+	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/worker/identity/agent"
 )
 
@@ -152,6 +154,11 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 			}
 			last = min(now, last)
 			waiting := task.WaitingOnUser || task.CheckoutBlock != nil
+			if !waiting {
+				if waiting, err = ciWaitActive(ctx, tx, task, string(ownerJSON), owner.SessionID, agents, now); err != nil {
+					return err
+				}
+			}
 			if waiting && pausedAt == 0 {
 				pausedAt = now
 			} else if !waiting && pausedAt != 0 {
@@ -190,7 +197,7 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 					return err
 				}
 				heading := "Stalled task: progress requested"
-				instructions := fmt.Sprintf("No agent action has been observed for five minutes. Recovery nudge %d of 2. Continue task %s, or hand it to another agent with task_agents and task_reassign if you cannot complete it. Ask the user with task_ask only as a last resort. With no new activity the task will be reassigned five minutes after the second nudge.", pings+1, task.ID)
+				instructions := fmt.Sprintf("No agent action has been observed for five minutes. Recovery nudge %d of 2. Continue task %s, or hand it to another agent with task_agents and task_reassign if you cannot complete it. Ask the user with task_ask only as a last resort. If you are waiting on CI, call task_ci_wait with the minutes you expect and then block on the run; amux holds nudges and reassignment for that long. With no new activity the task will be reassigned five minutes after the second nudge.", pings+1, task.ID)
 				if task.Status == "todo" {
 					heading = "Queued task reservation"
 					instructions = fmt.Sprintf("Task %s is reserved to you but has not started. Reservation reminder %d of 2. Claim the task or release the reservation so an available agent can take it.", task.ID, pings+1)
@@ -224,6 +231,9 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 			 ON CONFLICT(task_id) DO UPDATE SET owner_json=excluded.owner_json,activity_at=excluded.activity_at,ping_count=excluded.ping_count,ping_at=excluded.ping_at,paused_at=excluded.paused_at`, task.ID, string(ownerJSON), last, pings, pingAt, pausedAt); err != nil {
 				return err
 			}
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM task_ci_waits WHERE until_at<=?", now); err != nil {
+			return err
 		}
 		_, err = tx.ExecContext(ctx, "DELETE FROM task_progress WHERE task_id IN (SELECT id FROM tasks WHERE status NOT IN ('todo','in_progress','stalled') OR (status='todo' AND owner_origin_json IS NULL AND owner_agent_id IS NULL))")
 		return err
@@ -308,4 +318,56 @@ func releaseWaitingDelegation(ctx context.Context, tx *sql.Tx, task *Task) error
 	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM task_progress WHERE task_id=?", task.ID)
 	return err
+}
+
+// MaxCIWaitMinutes bounds one declared CI wait; the owner extends it by asking again.
+const MaxCIWaitMinutes = 60
+
+// SetTaskCIWait records that the exact owner blocks on CI for the given minutes.
+// Stalled-work recovery pauses until then. Zero minutes ends the wait.
+func (s *Store) SetTaskCIWait(ctx context.Context, project, id string, actor agent.Origin, minutes int) error {
+	if minutes < 0 || minutes > MaxCIWaitMinutes {
+		return fmt.Errorf("%w: minutes must be between 0 and %d", ErrTaskConflict, MaxCIWaitMinutes)
+	}
+	project = projectid.NormalizeIdent(project)
+	return s.taskMutation(ctx, &actor, func(tx *sql.Tx, normalized *agent.Origin) error {
+		task, err := readTask(ctx, tx, project, id)
+		if err != nil {
+			return err
+		}
+		if task == nil {
+			return ErrTaskNotFound
+		}
+		if task.OwnerOrigin == nil || *task.OwnerOrigin != *normalized || !IsActiveTaskStatus(task.Status) {
+			return ErrTaskOwnership
+		}
+		if minutes == 0 {
+			_, err = tx.ExecContext(ctx, "DELETE FROM task_ci_waits WHERE task_id=?", id)
+			return err
+		}
+		raw, err := json.Marshal(normalized)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO task_ci_waits(task_id,owner_json,until_at) VALUES(?,?,?)
+ ON CONFLICT(task_id) DO UPDATE SET owner_json=excluded.owner_json,until_at=excluded.until_at`,
+			id, string(raw), time.Now().UTC().Add(time.Duration(minutes)*time.Minute).UnixMilli())
+		return err
+	})
+}
+
+// ciWaitActive reports whether this exact owner declared a CI wait that has not
+// ended. A wait holds only while the owner's client is connected, so an agent
+// that died mid-wait is still recovered.
+func ciWaitActive(ctx context.Context, tx *sql.Tx, task *Task, ownerJSON, session string, agents []AgentPresence, now int64) (bool, error) {
+	var until int64
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(until_at),0) FROM task_ci_waits WHERE task_id=? AND owner_json=?", task.ID, ownerJSON).Scan(&until); err != nil || until <= now {
+		return false, err
+	}
+	for _, peer := range agents {
+		if peer.ProjectIdent == task.ProjectIdent && peer.Origin.SessionID == session {
+			return true, nil
+		}
+	}
+	return false, nil
 }

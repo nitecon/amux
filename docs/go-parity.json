@@ -6792,6 +6792,7 @@
       "task_claim",
       "task_started",
       "task_comment",
+      "task_ci_wait",
       "task_release",
       "task_user_review",
       "task_done",

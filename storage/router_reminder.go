@@ -19,7 +19,7 @@ const EscalationGuidance = "Asking the user is the last resort. Never ask for so
 
 // CompletionGuidance ties finishing a task to the CI the machine can see: a green
 // run where CI exists, and the local tests where it does not.
-const CompletionGuidance = "Check whether the project has CI this machine can see, such as GitHub Actions workflows in the checkout or runs visible through gh. With visible CI, wait for the run on your pushed commit and fix the work until it is green. With no visible CI, treat the project as offline and run its tests if it has any. Then finish the task with complete_work and the full hash of the pushed commit."
+const CompletionGuidance = "Check whether the project has CI this machine can see, such as GitHub Actions workflows in the checkout or runs visible through gh. With visible CI, call task_ci_wait before you block on the run so amux does not interrupt or reassign you, wait for the run on your pushed commit and fix the work until it is green. With no visible CI, treat the project as offline and run its tests if it has any. Then finish the task with complete_work and the full hash of the pushed commit."
 
 // userDecisionGuidance keeps every owner-facing prompt on that policy and on the Questions
 // workflow: a justified question keeps ownership instead of parking the task.
@@ -44,6 +44,10 @@ func migrateRouterReminders(ctx context.Context, tx *sql.Tx) error {
  CREATE TABLE IF NOT EXISTS task_progress (
  task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
  owner_json TEXT NOT NULL, activity_at INTEGER NOT NULL, ping_count INTEGER NOT NULL DEFAULT 0, ping_at INTEGER NOT NULL DEFAULT 0
+ );
+ CREATE TABLE IF NOT EXISTS task_ci_waits (
+ task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+ owner_json TEXT NOT NULL, until_at INTEGER NOT NULL
  );
  CREATE TABLE IF NOT EXISTS thread_revoked (
  conversation_id TEXT PRIMARY KEY REFERENCES amux_threads(id) ON DELETE CASCADE, revoked_at INTEGER NOT NULL
@@ -115,8 +119,9 @@ func (s *Store) remindQuietTasks(ctx context.Context, tx *sql.Tx, registry *fism
 	}
 	query := fmt.Sprintf(`SELECT %s FROM tasks t
 		LEFT JOIN reminder_nudges n ON n.task_id=t.id
-		WHERE t.status='in_progress' AND NOT EXISTS(SELECT 1 FROM task_progress p WHERE p.task_id=t.id) AND ? - MAX(t.updated_at,COALESCE(n.sent_at,0)) >= ?`, taskSnapshotSQL("t"))
-	tasks, err := readReminderTasks(ctx, tx, query, event.EmittedAt, reminderQuietForMS)
+		WHERE t.status='in_progress' AND NOT EXISTS(SELECT 1 FROM task_progress p WHERE p.task_id=t.id)
+		AND NOT EXISTS(SELECT 1 FROM task_ci_waits w WHERE w.task_id=t.id AND w.owner_json=t.owner_origin_json AND w.until_at>?) AND ? - MAX(t.updated_at,COALESCE(n.sent_at,0)) >= ?`, taskSnapshotSQL("t"))
+	tasks, err := readReminderTasks(ctx, tx, query, event.EmittedAt, event.EmittedAt, reminderQuietForMS)
 	if err != nil {
 		return false, fmt.Errorf("read quiet in-progress tasks: %w", err)
 	}
