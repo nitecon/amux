@@ -978,6 +978,22 @@ its first event. `GET /v1/projects/PROJECT/conversations/ID/events` accepts
 ascending order, with the same `limit`, `generation` and size bounds as
 `after`. A request names `after` or `before`, not both.
 
+### Files
+
+**Files** follows the same layout as **Chat**: the main panel displays open
+files in tabs above a read-only preview (capped at 64 KiB), and **Project
+Files** sits on the right with the checkout's inline-expanding directory tree,
+file filter, **Collapse All**, **Expand All** and **Hidden** controls. The
+**Project Files** button in the toolbar shows or hides the right-hand tree and
+counts the listed items.
+
+No file opens automatically when a project or checkout is selected; the main
+panel prompts you to select a file from the tree on the right to start. Click
+a file in the tree to open it in a tab (or switch to its tab if already open),
+and click the × on a tab to close it. Open tabs automatically contract as more
+files are opened to fit the available width, falling back to horizontal
+scrolling once tabs reach their minimum width.
+
 ### Tool approval rules
 
 In desktop browser mode, a permission card offers **Always allow…** for local

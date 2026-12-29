@@ -920,7 +920,7 @@ func (b *Browser) buildUI() {
 			browserPanel(container.NewThemeOverride(container.NewHBox(newTaskButton, b.taskComposer.releasePrepare), controls)), nil, nil, nil, b.taskPaneHost,
 		),
 		"Chat":  conversationView,
-		"Files": container.NewHScroll(b.workspaceFiles.Content()),
+		"Files": b.workspaceFiles.Content(),
 		"Git":   container.NewBorder(nil, nil, nil, nil, container.NewVBox(browserSectionHeading("GIT"), b.worktreeStatus.accordion)),
 	}
 	b.taskBoard = newTaskBoard(b)

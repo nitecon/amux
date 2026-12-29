@@ -3,6 +3,8 @@ package hud
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"fyne.io/fyne/v2"
+	fynetest "fyne.io/fyne/v2/test"
 )
 
 func TestWorkspaceFilesSkipNamedPipe(t *testing.T) {
@@ -407,5 +412,316 @@ func waitApplied(t *testing.T, callbacks *uiCallbacks, applied *atomic.Int32, wa
 	t.Helper()
 	if !callbacks.wait(5*time.Second, func() bool { return applied.Load() >= want }) {
 		t.Fatalf("processed callbacks=%d, want at least %d", applied.Load(), want)
+	}
+}
+
+func captureFilesView(t *testing.T, name string, canvas fyne.Canvas) {
+	t.Helper()
+	directory := os.Getenv("AMUX_FILES_SNAPSHOT_DIR")
+	if directory == "" {
+		return
+	}
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeHUDPNG(canvas, filepath.Join(directory, name+".png")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestContractingTabWidths(t *testing.T) {
+	tests := []struct {
+		name      string
+		preferred []float32
+		available float32
+		gap       float32
+		minW      float32
+		maxW      float32
+		want      []float32
+	}{
+		{
+			name:      "empty tabs",
+			available: 600, gap: 6, minW: 68, maxW: 220,
+			want: nil,
+		},
+		{
+			name:      "fits within available width and clamps min and max",
+			preferred: []float32{40, 150, 300},
+			available: 800, gap: 6, minW: 68, maxW: 220,
+			want: []float32{68, 150, 220},
+		},
+		{
+			name:      "wide tabs contract while short tab keeps preferred width",
+			preferred: []float32{90, 200, 220, 180, 210},
+			available: 600, gap: 6, minW: 68, maxW: 220,
+			want: []float32{90, 121.5, 121.5, 121.5, 121.5},
+		},
+		{
+			name:      "many tabs contract evenly above floor",
+			preferred: []float32{160, 170, 180, 190, 200, 210},
+			available: 600, gap: 6, minW: 68, maxW: 220,
+			want: []float32{95, 95, 95, 95, 95, 95},
+		},
+		{
+			name:      "overflowing tabs floor at min width",
+			preferred: []float32{150, 150, 150, 150, 150, 150, 150, 150, 150, 150},
+			available: 600, gap: 6, minW: 68, maxW: 220,
+			want: []float32{68, 68, 68, 68, 68, 68, 68, 68, 68, 68},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := contractingTabWidths(tt.preferred, tt.available, tt.gap, tt.minW, tt.maxW)
+			if len(got) != len(tt.want) {
+				t.Fatalf("contractingTabWidths(%v)\n Recv: %#v\n Want %#v", tt.preferred, got, tt.want)
+			}
+			for i := range got {
+				if math.Abs(float64(got[i]-tt.want[i])) > 0.01 {
+					t.Errorf("contractingTabWidths(%v)[%d]\n Recv: %#v\n Want %#v", tt.preferred, i, got, tt.want)
+					break
+				}
+			}
+		})
+	}
+}
+
+func TestFileTabLabels(t *testing.T) {
+	tab := func(name, relative string) *workspaceFileTab {
+		return &workspaceFileTab{entry: workspaceFileEntry{name: name, relative: relative}}
+	}
+	tests := []struct {
+		name string
+		tabs []*workspaceFileTab
+		want []string
+	}{
+		{
+			name: "unique basenames",
+			tabs: []*workspaceFileTab{tab("README.md", "README.md"), tab("browser.go", "desktop/hud/browser.go")},
+			want: []string{"README.md", "browser.go"},
+		},
+		{
+			name: "duplicate basenames add parent folder",
+			tabs: []*workspaceFileTab{tab("main.go", "cmd/main.go"), tab("main.go", "cmd/amux-release/main.go")},
+			want: []string{"cmd/main.go", "amux-release/main.go"},
+		},
+		{
+			name: "duplicate parent and basename fall back to full path",
+			tabs: []*workspaceFileTab{tab("main.go", "a/sub/main.go"), tab("main.go", "b/sub/main.go")},
+			want: []string{"a/sub/main.go", "b/sub/main.go"},
+		},
+		{
+			name: "empty entry name derives basename",
+			tabs: []*workspaceFileTab{tab("", "docs/Operations.md")},
+			want: []string{"Operations.md"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fileTabLabels(tt.tabs); !slices.Equal(got, tt.want) {
+				t.Errorf("fileTabLabels()\n Recv: %#v\n Want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFitTabLabel(t *testing.T) {
+	tests := []struct {
+		name  string
+		text  string
+		avail float32
+		check func(t *testing.T, got string)
+	}{
+		{
+			name:  "zero width returns empty",
+			text:  "workspace_files.go",
+			avail: 0,
+			check: func(t *testing.T, got string) {
+				if got != "" {
+					t.Errorf("fitTabLabel()\n Recv: %#v\n Want %#v", got, "")
+				}
+			},
+		},
+		{
+			name:  "ample width keeps full label",
+			text:  "README.md",
+			avail: 200,
+			check: func(t *testing.T, got string) {
+				if got != "README.md" {
+					t.Errorf("fitTabLabel()\n Recv: %#v\n Want %#v", got, "README.md")
+				}
+			},
+		},
+		{
+			name:  "narrow width truncates with ellipsis within budget",
+			text:  "conversation_agents_test.go",
+			avail: 72,
+			check: func(t *testing.T, got string) {
+				if !strings.HasSuffix(got, "…") || len(got) >= len("conversation_agents_test.go") {
+					t.Errorf("fitTabLabel()\n Recv: %#v\n Want truncated label ending in ellipsis", got)
+				}
+				if w := measureTabText(got, 12, fyne.TextStyle{}).Width; w > 72 {
+					t.Errorf("fitTabLabel() width\n Recv: %v\n Want <= 72", w)
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.check(t, fitTabLabel(tt.text, tt.avail, 12, fyne.TextStyle{}))
+		})
+	}
+}
+
+func TestWorkspaceFilesLayoutTabsAndEmptyState(t *testing.T) {
+	app := fynetest.NewApp()
+	app.Settings().SetTheme(WorkspaceTheme())
+	t.Cleanup(app.Quit)
+
+	root := t.TempDir()
+	files := []string{
+		"README.md",
+		"workspace_files.go",
+		"conversation_agents.go",
+		"conversation_roster.go",
+		"conversation_view.go",
+		"navigation_model.go",
+		"project_checkout.go",
+		"task_workflow.go",
+		"worktree_status.go",
+		"settings_view.go",
+	}
+	if err := os.MkdirAll(filepath.Join(root, "docs"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs", "notes.md"), []byte("# Notes\nNested file content.\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		body := fmt.Sprintf("// %s\npackage hud\n\nfunc Example() string {\n\treturn %q\n}\n", name, name)
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	callbacks := newUICallbacks()
+	pane := newWorkspaceFilesPane(callbacks.dispatch)
+	t.Cleanup(pane.Close)
+	window := fynetest.NewWindow(pane.Content())
+	defer window.Close()
+	window.Resize(fyne.NewSize(1200, 760))
+
+	pane.Bind("workspace", root)
+	waitBrowser(t, callbacks, func() bool { return len(pane.visible) == len(files)+1 })
+
+	// No file should auto-open; the main panel shows the prompt pointing to the right-hand tree.
+	if len(pane.tabs) != 0 || pane.selected != "" {
+		t.Fatalf("Bind auto-opened a file\n Recv: tabs=%d selected=%q\n Want 0 tabs and empty selection", len(pane.tabs), pane.selected)
+	}
+	if pane.viewerHost.Objects[0] != pane.emptyView || pane.emptyMessage.Text != workspaceFilesEmptyHint {
+		t.Fatalf("empty state\n Recv: view=%T message=%q\n Want emptyView with %q", pane.viewerHost.Objects[0], pane.emptyMessage.Text, workspaceFilesEmptyHint)
+	}
+
+	// Tree sits on the right side of the viewer, mirroring Chat's Network Agents panel.
+	driver := app.Driver()
+	viewerX := driver.AbsolutePositionForObject(pane.viewerHost).X
+	treeX := driver.AbsolutePositionForObject(pane.treePane).X
+	if treeX <= viewerX {
+		t.Fatalf("tree position\n Recv: treeX=%v viewerX=%v\n Want tree to the right of viewer", treeX, viewerX)
+	}
+	captureFilesView(t, "files-empty", window.Canvas())
+
+	// Open two files and verify tabs + duplicate guard + tab switching.
+	pane.openPreview(workspaceFileEntry{name: files[0], relative: files[0]})
+	pane.openPreview(workspaceFileEntry{name: files[1], relative: files[1]})
+	waitBrowser(t, callbacks, func() bool { return strings.Contains(pane.preview.Text, files[1]) })
+	if len(pane.tabs) != 2 || pane.viewerHost.Objects[0] != pane.fileView {
+		t.Fatalf("two open files\n Recv: tabs=%d view=%T\n Want 2 tabs and fileView", len(pane.tabs), pane.viewerHost.Objects[0])
+	}
+	// Opening an already-open file switches to its tab without creating a duplicate.
+	pane.openPreview(workspaceFileEntry{name: files[0], relative: files[0]})
+	if len(pane.tabs) != 2 || pane.selected != files[0] || !strings.Contains(pane.preview.Text, files[0]) {
+		t.Fatalf("reopening existing tab\n Recv: tabs=%d selected=%q preview=%q\n Want 2 tabs, selected=%q", len(pane.tabs), pane.selected, pane.preview.Text, files[0])
+	}
+	window.Resize(fyne.NewSize(1200, 760))
+	twoTabWidth := pane.tabBar.Objects[1].Size().Width
+	captureFilesView(t, "files-open", window.Canvas())
+
+	// Open remaining files so there are 10 tabs; tabs must contract to fit.
+	for _, name := range files[2:] {
+		pane.openPreview(workspaceFileEntry{name: name, relative: name})
+	}
+	waitBrowser(t, callbacks, func() bool { return strings.Contains(pane.preview.Text, files[len(files)-1]) })
+	window.Resize(fyne.NewSize(1200, 760))
+	tenTabWidth := pane.tabBar.Objects[1].Size().Width
+	if tenTabWidth >= twoTabWidth {
+		t.Errorf("tabs did not contract as more files opened\n Recv: twoTabWidth=%v tenTabWidth=%v\n Want tenTabWidth < twoTabWidth", twoTabWidth, tenTabWidth)
+	}
+	captureFilesView(t, "files-contracted", window.Canvas())
+
+	// Tap a tab to switch, then tap its close button to close it.
+	secondTab := pane.tabBar.Objects[1].(*fileTabWidget)
+	fynetest.Tap(secondTab)
+	if pane.selected != files[1] {
+		t.Fatalf("tapping tab\n Recv: %q\n Want %q", pane.selected, files[1])
+	}
+	activeTab := pane.tabBar.Objects[1].(*fileTabWidget)
+	fynetest.Tap(activeTab.closeBtn)
+	if len(pane.tabs) != len(files)-1 || pane.selected != files[0] {
+		t.Fatalf("closing active tab\n Recv: tabs=%d selected=%q\n Want %d tabs, selected=%q", len(pane.tabs), pane.selected, len(files)-1, files[0])
+	}
+
+	// Close all remaining tabs and verify return to the empty state.
+	for len(pane.tabs) > 0 {
+		pane.closeTab(pane.tabs[0].entry.relative)
+	}
+	if pane.selected != "" || pane.preview.Text != "" || pane.viewerHost.Objects[0] != pane.emptyView {
+		t.Fatalf("after closing last tab\n Recv: selected=%q preview=%q view=%T\n Want emptyView", pane.selected, pane.preview.Text, pane.viewerHost.Objects[0])
+	}
+
+	// Toggle the right-hand tree panel via the toolbar button.
+	fynetest.Tap(pane.treeToggle)
+	if pane.treePane.Visible() {
+		t.Errorf("tree toggle hide\n Recv: visible=true\n Want false")
+	}
+	fynetest.Tap(pane.treeToggle)
+	if !pane.treePane.Visible() {
+		t.Errorf("tree toggle show\n Recv: visible=false\n Want true")
+	}
+}
+
+func TestWorkspaceFilesCloseTabCancelsInFlightPreview(t *testing.T) {
+	callbacks := newUICallbacks()
+	var applied atomic.Int32
+	pane := newWorkspaceFilesPane(func(fn func()) {
+		callbacks.dispatch(func() { fn(); applied.Add(1) })
+	})
+	t.Cleanup(pane.Close)
+
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	pane.readPreview = func(ctx context.Context, _, _ string) (string, error) {
+		close(started)
+		<-ctx.Done()
+		close(canceled)
+		return "late content", nil
+	}
+	pane.Bind("workspace", t.TempDir())
+	waitApplied(t, callbacks, &applied, 1)
+
+	pane.openPreview(workspaceFileEntry{name: "slow.txt", relative: "slow.txt"})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("preview read did not start")
+	}
+	pane.closeTab("slow.txt")
+	select {
+	case <-canceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("closing tab did not cancel in-flight preview read")
+	}
+	waitApplied(t, callbacks, &applied, 2)
+	if pane.selected != "" || pane.preview.Text != "" || len(pane.tabs) != 0 {
+		t.Errorf("late preview mutated closed tab state\n Recv: selected=%q preview=%q tabs=%d\n Want empty", pane.selected, pane.preview.Text, len(pane.tabs))
 	}
 }
