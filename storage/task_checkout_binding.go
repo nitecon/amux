@@ -130,15 +130,25 @@ func (s *Store) BindTaskCheckout(ctx context.Context, project, id string, b Task
 		if err != nil {
 			return err
 		}
+		switchToMain := old != nil && !old.LargeRepository && b.LargeRepository && b.Prefix == ""
+		if switchToMain {
+			switchToMain, err = isLargeProjectRepository(ctx, tx, project, b.Repository)
+			if err != nil {
+				return err
+			}
+		}
 		if old != nil {
-			if old.Repository != b.Repository || old.Remote != b.Remote || old.Branch != b.Branch ||
-				old.Prefix != b.Prefix || old.DefaultBranch != b.DefaultBranch || old.LargeRepository != b.LargeRepository {
+			if old.Repository != b.Repository || old.Remote != b.Remote || old.DefaultBranch != b.DefaultBranch ||
+				!switchToMain && (old.Branch != b.Branch || old.Prefix != b.Prefix || old.LargeRepository != b.LargeRepository) {
 				return fmt.Errorf("%w: checkout destination is already bound", ErrTaskConflict)
 			}
 			b.Published = b.Published || old.Published
 		}
 		if old != nil && old.BaseBranch != "" {
 			b.BaseBranch, b.RequiredCommit, b.IntegrationTarget = old.BaseBranch, old.RequiredCommit, old.IntegrationTarget
+			if switchToMain {
+				b.IntegrationTarget = b.DefaultBranch
+			}
 		} else if err := resolveTaskCheckout(ctx, tx, task, &b); err != nil {
 			if errors.Is(err, errMissingReviewSubmission) {
 				parked = err
@@ -162,7 +172,7 @@ func (s *Store) BindTaskCheckout(ctx context.Context, project, id string, b Task
 			}
 		}
 		if old != nil {
-			_, err = tx.ExecContext(ctx, "UPDATE task_checkout_bindings SET published=? WHERE task_id=?", b.Published, id)
+			_, err = tx.ExecContext(ctx, "UPDATE task_checkout_bindings SET published=?,branch=?,prefix=?,large_repository=? WHERE task_id=?", b.Published, b.Branch, b.Prefix, b.LargeRepository, id)
 		} else {
 			_, err = tx.ExecContext(ctx, `INSERT INTO task_checkout_bindings(task_id,repository,remote,branch,prefix,default_branch,large_repository,published) VALUES(?,?,?,?,?,?,?,?)`, id, b.Repository, b.Remote, b.Branch, b.Prefix, b.DefaultBranch, b.LargeRepository, b.Published)
 		}
@@ -170,7 +180,7 @@ func (s *Store) BindTaskCheckout(ctx context.Context, project, id string, b Task
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO task_checkout_resolution(task_id,base_branch,required_commit,integration_target) VALUES(?,?,?,?)
- ON CONFLICT(task_id) DO NOTHING`, id, b.BaseBranch, b.RequiredCommit, b.IntegrationTarget)
+ ON CONFLICT(task_id) DO UPDATE SET integration_target=excluded.integration_target`, id, b.BaseBranch, b.RequiredCommit, b.IntegrationTarget)
 		return err
 	})
 	if err != nil {

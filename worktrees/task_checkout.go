@@ -107,6 +107,22 @@ func (w *Worktrees) commonGitDirectory(ctx context.Context, directory string) (s
 	return projectid.CanonicalDirectory(path)
 }
 
+// MainCheckoutDirectory returns Git's primary working tree, including when
+// the worker resumes from a linked task worktree.
+func (w *Worktrees) MainCheckoutDirectory(ctx context.Context) (string, error) {
+	list, err := w.readGit(ctx, w.directory, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return "", err
+	}
+	record, _, _ := strings.Cut(list, "\x00\x00")
+	first, attrs, _ := strings.Cut(record, "\x00")
+	path, ok := strings.CutPrefix(first, "worktree ")
+	if !ok || !filepath.IsAbs(path) || strings.Contains("\x00"+attrs+"\x00", "\x00bare\x00") {
+		return "", fmt.Errorf("Git did not report a primary checkout")
+	}
+	return projectid.CanonicalDirectory(path)
+}
+
 // RepositoryExceedsLimit counts only Git data and external LFS storage. It
 // stops once the limit is exceeded, since larger repositories use the same path.
 func (w *Worktrees) RepositoryExceedsLimit(ctx context.Context, limit int64) (bool, error) {

@@ -137,6 +137,10 @@ type fixtureCheckoutRepository struct {
 	directory string
 }
 
+func (r fixtureCheckoutRepository) MainCheckoutDirectory(ctx context.Context) (string, error) {
+	return r.directory, ctx.Err()
+}
+
 func (r fixtureCheckoutRepository) RepositoryExceedsLimit(ctx context.Context, _ int64) (bool, error) {
 	return r.fixture.sources[r.directory], ctx.Err()
 }
@@ -582,6 +586,8 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 		small = canonical
 		runGit(t, small, "config", "url."+filepath.ToSlash(origin)+".insteadOf", "git@github.com:example/native-pool.git")
 		runGit(t, small, "remote", "set-url", "origin", "git@github.com:example/native-pool.git")
+		// A shared repository may contain unpublished work when an agent starts.
+		runGit(t, small, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "unpublished work")
 	}
 	prior, err := remote.InsertTask(ctx, storage.TaskInsert{Project: pool.Project, Title: "preexisting worktree", Reporter: "test"}, nil)
 	if err != nil {
@@ -652,6 +658,9 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	if err != nil || lease != nil || !run.LargeRepository || run.Directory != small {
 		t.Fatalf("second host did not provision on default: run=%+v lease=%v err=%v", run, lease, err)
 	}
+	if realGit {
+		runGit(t, small, "merge-base", "--is-ancestor", "origin/main", "HEAD^")
+	}
 	binding, err := remote.TaskCheckoutBinding(ctx, pool.Project, second.ID)
 	if err != nil || binding == nil || !binding.LargeRepository || binding.Branch != "main" || !binding.Published {
 		t.Fatalf("second task has the wrong branch binding: %+v, %v", binding, err)
@@ -660,13 +669,24 @@ func TestLargeCheckoutObservationAppliesToOtherHostAndTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := checkouts.provisionTaskCheckout(ctx, client, &run, project, priorTask, nil, false); err == nil || !strings.Contains(err.Error(), priorBinding.Branch) {
-		t.Fatalf("existing small binding did not report that its branch needs resolution: %v", err)
+	if err := secondLease.Close(); err != nil {
+		t.Fatal(err)
 	}
+	if realGit {
+		linked := filepath.Join(t.TempDir(), "previous-task-checkout")
+		runGit(t, small, "worktree", "add", "-b", priorBinding.Branch, linked)
+		run.Directory = linked
+	}
+	lease, err = checkouts.provisionTaskCheckout(ctx, client, &run, project, priorTask, nil, false)
+	if err != nil || lease == nil || run.Directory != small {
+		t.Fatalf("existing task did not start in the shared repository: directory=%q lease=%v err=%v", run.Directory, lease, err)
+	}
+	defer lease.Close()
 	recorded, err := remote.TaskCheckoutBinding(ctx, pool.Project, prior.ID)
+	priorBinding.Branch, priorBinding.Prefix, priorBinding.LargeRepository = "main", "", true
 	priorBinding.BaseBranch, priorBinding.IntegrationTarget = "main", "main"
 	if err != nil || recorded == nil || *recorded != priorBinding {
-		t.Fatalf("large repository policy changed an existing branch binding: %+v, %v", recorded, err)
+		t.Fatalf("shared repository binding\n Recv: %+v, %v\n Want %+v", recorded, err, priorBinding)
 	}
 }
 

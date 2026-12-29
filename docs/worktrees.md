@@ -68,10 +68,8 @@ delegation sender inspects the receiving task’s outcome.
 
 A review is its own task. Its branch and worktree start from the submitted
 commit of the task under review, so the reviewer checks committed work only.
-In a repository above the worktree size limit, an exact-revision review can
-use the shared default checkout only while its tip matches the submitted SHA.
-If the tip has advanced, the worker reports the required SHA and preserves
-the shared checkout.
+Above the worktree size limit, reviewers inspect the submitted SHA directly
+from the main repository, even after its default branch advances.
 When the author pushes changes in response to the review, the review branch
 fast-forwards to the new submitted commit.
 
@@ -104,11 +102,10 @@ this measurement.
 A larger repository stays on its default branch on every machine. It has no
 task branches. No agent may create a worktree, a branch, or a pull request
 there. Agents commit and push to the default branch from the existing project
-checkout. Leave the task queued until an eligible agent has an available
-existing checkout on the default branch. Keep one writer at a time in a shared
-checkout. On assignment, tell the agent to use the existing checkout and stay
-on the default branch. Waiting for an eligible checkout does not count as agent
-inactivity.
+checkout. Amux reserves that directory for one agent at a time and starts the
+agent with the existing files and HEAD. When a project crosses the limit,
+previously bound tasks also start in the main repository. Their previous
+branches and worktrees remain available for inspecting earlier work.
 
 ## Ensuring a worktree
 
@@ -240,8 +237,8 @@ checkout and use its existing task branch. Do not create another worktree.”
 - **Size and scheduling.** The default limit is 500 MB and can be configured.
   Measure the bare or shared Git directory including Git LFS. Exclude builds
   and ignored checkout files. Above the limit, Amux disables worktrees and
-  leaves the task queued until an eligible agent has an available checkout on
-  the default branch. No agent creates a worktree, branch, or pull request in
+  leaves the task queued until an eligible agent can reserve the main
+  checkout. No agent creates a worktree, branch, or pull request in
   that repository. Waiting for a checkout does not count toward inactivity
   reassignment.
 - **Branch origins.** A top-level task branches from the default branch. A

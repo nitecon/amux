@@ -79,7 +79,7 @@ func OpenWithNativeTools(config NativeToolsConfig) Open {
 			Hostname string `json:"hostname"`
 			Arch     string `json:"arch"`
 		}{Origin: run.Owner, Hostname: host.Hostname, Arch: host.Arch})
-		return &identitySession{Session: session, identity: string(identity)}, nil
+		return &identitySession{Session: session, identity: string(identity), largeRepository: run.LargeRepository}, nil
 	}
 	return OpenWithToolApprovals(open, config.WorkPreferencesPath)
 }
@@ -128,12 +128,16 @@ func OpenWithToolApprovals(open Open, preferencesPath string) Open {
 
 type identitySession struct {
 	providers.Session
-	identity string
+	identity        string
+	largeRepository bool
 }
 
 // Attach current execution and host facts to this provider process's first prompt.
 func (s *identitySession) Prompt(ctx context.Context, text string) (string, error) {
 	if s.identity != "" && ctx.Err() == nil && strings.TrimSpace(text) != "" {
+		if s.largeRepository {
+			text = "This repository exceeds the worktree size limit. Work directly in the main repository. Inspect its current branch and local changes before editing, preserve existing work, and publish to the default branch. For a review, inspect the requested commit explicitly. Skip task branches and worktrees.\n\n" + text
+		}
 		text = "[Current Amux worker identity]\n" + s.identity +
 			"\nUse these execution values for task actions. Query the amux MCP agent_identity tool for registered agent details.\n\n" + text
 		s.identity = ""

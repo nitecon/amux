@@ -21,14 +21,13 @@ import (
 )
 
 type taskCheckoutRepository interface {
+	MainCheckoutDirectory(context.Context) (string, error)
 	RepositoryExceedsLimit(context.Context, int64) (bool, error)
-	ReserveDefaultCheckout(context.Context, string) (*os.File, error)
 	RemoteDefaultBranch(context.Context) (string, error)
 	ValidatePushRepository(context.Context, string) error
 	ValidateTaskBranch(context.Context, string) error
 	EnsureTaskCheckout(context.Context, worktrees.TaskCheckoutRequest) (*os.File, error)
 	AdoptTaskCheckout(context.Context, worktrees.TaskCheckoutRequest, error) (*os.File, error)
-	UpdateReservedDefaultCheckout(context.Context, worktrees.TaskCheckoutRequest, *os.File) error
 }
 
 type taskCheckoutOps struct {
@@ -139,23 +138,14 @@ func (ops taskCheckoutOps) reserveLargeCheckout(ctx context.Context, client *gat
 	if err != nil {
 		return nil, err
 	}
-	repository := ops.openRepository(checkout.Directory)
-	if binding != nil {
-		if !binding.LargeRepository {
-			// An existing branch requires a checkout question if the project
-			// crossed the limit. Allow the owner to report the blocked task.
-			return nil, nil
-		}
-		return repository.ReserveDefaultCheckout(ctx, binding.DefaultBranch)
-	}
-	if !large {
+	if !large && (binding == nil || !binding.LargeRepository) {
 		return nil, nil
 	}
-	branch, err := repository.RemoteDefaultBranch(ctx)
+	main, err := ops.openRepository(checkout.Directory).MainCheckoutDirectory(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return repository.ReserveDefaultCheckout(ctx, branch)
+	return worktrees.New(main).LockCheckout()
 }
 
 func (ops taskCheckoutOps) observeCheckoutSize(ctx context.Context, client *gatewayclient.Client, project *storage.ProjectOverview, checkout projectid.Identity, actor agent.Origin) (bool, error) {
@@ -309,6 +299,26 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 		return nil, err
 	}
 	repository := ops.openRepository(checkout.Directory)
+	large, err := ops.observeCheckoutSize(ctx, client, project, checkout, run.Owner)
+	if err != nil {
+		return nil, err
+	}
+	if large {
+		main, err := repository.MainCheckoutDirectory(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if main != checkout.Directory {
+			checkout, err = ops.resolveCheckout(ctx, main)
+			if err != nil {
+				return nil, err
+			}
+			if err := projectid.ValidateBinding(project.Kind, project.CanonicalRemote, checkout); err != nil {
+				return nil, err
+			}
+			repository = ops.openRepository(checkout.Directory)
+		}
+	}
 	// Explicit push URLs must point at the same repository as fetch URLs.
 	if err := repository.ValidatePushRepository(ctx, checkout.Upstream); err != nil {
 		return nil, err
@@ -326,11 +336,7 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 	// recording one.
 	active := storage.IsActiveTaskStatus(task.Status)
 	settings := config.Get()
-	large, err := ops.observeCheckoutSize(ctx, client, project, checkout, run.Owner)
-	if err != nil {
-		return nil, err
-	}
-	if binding == nil {
+	if binding == nil || large && !binding.LargeRepository {
 		prefix := ""
 		branch := currentDefault
 		if !large {
@@ -373,9 +379,6 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 	}
 	if binding == nil || binding.Repository != checkout.Upstream || binding.Remote != "origin" {
 		return nil, fmt.Errorf("checkout does not match the recorded task repository")
-	}
-	if large && !binding.LargeRepository {
-		return nil, fmt.Errorf("the project now exceeds the worktree size limit; task branch %q needs to be resolved before work can continue on %q", binding.Branch, binding.DefaultBranch)
 	}
 	if binding.DefaultBranch != currentDefault {
 		return nil, fmt.Errorf("origin default branch changed from %q to %q", binding.DefaultBranch, currentDefault)
@@ -427,8 +430,12 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 		}
 	}
 	var lease *os.File
-	if request.LargeRepository && reserved != nil {
-		err = repository.UpdateReservedDefaultCheckout(ctx, request, reserved)
+	if request.LargeRepository {
+		// The worker uses the existing project directory as-is. Serialize agents
+		// sharing it without running managed-worktree Git operations there.
+		if reserved == nil {
+			lease, err = worktrees.New(request.Path).LockCheckout()
+		}
 	} else {
 		lease, err = repository.EnsureTaskCheckout(ctx, request)
 		if err != nil {
