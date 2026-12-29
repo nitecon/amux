@@ -464,6 +464,32 @@ func scheduleMachineOptions(machines []storage.TaskMachineCapacity, saved string
 // scheduleLabelText shows labels one per line, as the editor reads them back.
 func scheduleLabelText(labels []string) string { return strings.Join(labels, "\n") }
 
+// scheduleLabels reads the label field back. A saved label the operator kept is
+// returned exactly as saved, spaces and line breaks included, so editing one
+// label never changes another; a new line is trimmed.
+func scheduleLabels(text string, saved []string) []string {
+	labels := []string{}
+	for text != "" {
+		kept := ""
+		for _, label := range saved {
+			if len(label) > len(kept) && (text == label || strings.HasPrefix(text, label+"\n")) {
+				kept = label
+			}
+		}
+		if kept != "" {
+			labels = append(labels, kept)
+			text = strings.TrimPrefix(strings.TrimPrefix(text, kept), "\n")
+			continue
+		}
+		line, rest, _ := strings.Cut(text, "\n")
+		if line = strings.TrimSpace(line); line != "" {
+			labels = append(labels, line)
+		}
+		text = rest
+	}
+	return labels
+}
+
 // scheduleEdit is the change that turns the saved schedule into the edited
 // form. Fields left as they were are not sent.
 func scheduleEdit(saved storage.TaskSchedule, cron, timezone, machine, title, labels, specification string) storage.TaskScheduleUpdate {
@@ -484,12 +510,7 @@ func scheduleEdit(saved storage.TaskSchedule, cron, timezone, machine, title, la
 	// An untouched label field sends no labels, so saving another field never
 	// rewrites them.
 	if labels != scheduleLabelText(saved.Labels) {
-		edited := []string{}
-		for _, label := range strings.Split(labels, "\n") {
-			if label = strings.TrimSpace(label); label != "" {
-				edited = append(edited, label)
-			}
-		}
+		edited := scheduleLabels(labels, saved.Labels)
 		if !slices.Equal(edited, saved.Labels) {
 			update.Labels = &edited
 		}

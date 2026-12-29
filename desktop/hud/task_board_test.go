@@ -134,6 +134,10 @@ func TestScheduleEditSendsOnlyChangedFields(t *testing.T) {
 			want: storage.TaskScheduleUpdate{Title: text("Daily")}},
 		{name: "edited lines are trimmed", cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: " os:linux \n\n sre2 ", specification: "Run it.",
 			want: storage.TaskScheduleUpdate{Labels: &[]string{"os:linux", "sre2"}}},
+		{name: "editing one label keeps another exactly as saved", savedLabels: []string{" os:linux", "sre"}, cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: " os:linux\nops", specification: "Run it.",
+			want: storage.TaskScheduleUpdate{Labels: &[]string{" os:linux", "ops"}}},
+		{name: "label with a line break stays one label", savedLabels: []string{"two\nlines", "sre"}, cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: "two\nlines\nops", specification: "Run it.",
+			want: storage.TaskScheduleUpdate{Labels: &[]string{"two\nlines", "ops"}}},
 		{name: "label with a comma stays one label", savedLabels: []string{"a,b"}, cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: "a,b\nc", specification: "Run it.",
 			want: storage.TaskScheduleUpdate{Labels: &[]string{"a,b", "c"}}},
 	}
