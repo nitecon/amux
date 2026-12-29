@@ -16,19 +16,6 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
-const releaseTaskTitle = "Prepare and publish a new release"
-const releaseTaskSpecification = `Prepare and publish a new release for this project using its documented release process.
-
-Honor the additional notes below, including any changes or tickets that must land before releasing.
-
-Verify that all CI for the recent changes and final release commit is green; wait for pending checks and resolve failures before tagging. Update all required versions consistently, including manifests, lockfiles, containers and packager metadata where applicable.
-
-Once verified, cut the new release, publish it with an accurate changelog, and verify that release builds and publishing complete successfully with the expected artifacts. Keep this task in progress until verification is complete.
-
-Additional notes / directives (optional):
-`
-const releaseTaskStatus = "Review the release request and add any notes before submitting."
-
 type taskCreateState uint8
 
 const (
@@ -75,6 +62,7 @@ type taskComposer struct {
 	createSpec              *pasteEntry
 	createSubmit            *widget.Button
 	releasePrepare          *widget.Button
+	releaseUpdating         map[string]bool
 	createStatus            *widget.Label
 	createdLabel            *widget.Label
 	createdNotice           *fyne.Container
@@ -100,7 +88,8 @@ type taskComposer struct {
 
 func newTaskComposer(browser *Browser) *taskComposer {
 	return &taskComposer{
-		browser: browser, createDrafts: make(map[string]*taskCreateDraft), workspaceReceipts: make(map[string]string),
+		releaseUpdating: make(map[string]bool),
+		browser:         browser, createDrafts: make(map[string]*taskCreateDraft), workspaceReceipts: make(map[string]string),
 		commentDrafts:  make(map[string]*taskCommentDraft),
 		routingChoices: make(map[string]gatewayclient.TaskRouting),
 	}
@@ -121,7 +110,7 @@ func (c *taskComposer) buildNewTaskAccordion() *widget.Accordion {
 	c.routingStatus = widget.NewLabel("")
 	c.routingStatus.Wrapping = fyne.TextWrapWord
 	c.createSubmit = widget.NewButton("Create task", c.handleCreateButton)
-	c.releasePrepare = widget.NewButton("New Release", c.prepareReleaseTask)
+	c.releasePrepare = widget.NewButton("New Release", c.toggleReleaseWait)
 	c.createdLabel = widget.NewLabel("")
 	c.createdLabel.Wrapping = fyne.TextWrapWord
 	c.submitAnother = widget.NewButton("Submit a new task", c.newTaskRequest)
@@ -637,42 +626,66 @@ func (c *taskComposer) refreshWidgets() {
 			c.commentRefresh.Enable()
 		}
 	}
-	if c.releasePrepare != nil {
-		c.releasePrepare.Disable()
-		if c.canPrepareRelease() {
-			c.releasePrepare.Enable()
-		}
-	}
+	c.refreshReleaseButton()
 	c.refreshRoutingWidgets()
 }
 
-func (c *taskComposer) canPrepareRelease() bool {
-	project := c.activeProject
-	if project == "" {
-		return false
+func (c *taskComposer) releaseProject() *storage.ProjectOverview {
+	for i := range c.browser.projectItems {
+		item := &c.browser.projectItems[i]
+		if item.Ident == c.activeProject && item.ArchivedAt == nil {
+			return item
+		}
 	}
-	workspaceID := c.workspaceID()
-	if c.receiptDraft(workspaceID) != nil {
-		return false
-	}
-	draft := c.createDraftFor(workspaceID, project)
-	return !draft.inFlight && draft.state == taskCreateReady && draft.title == "" && draft.specification == "" && draft.goal == ""
+	return nil
 }
 
-func (c *taskComposer) prepareReleaseTask() {
-	if !c.canPrepareRelease() {
+func (c *taskComposer) refreshReleaseButton() {
+	if c.releasePrepare == nil {
 		return
 	}
-	draft := c.createDraft(c.activeProject)
-	draft.title = releaseTaskTitle
-	draft.specification = releaseTaskSpecification
-	draft.revision++
-	draft.status = releaseTaskStatus
-	c.updating = true
-	c.createTitle.SetText(draft.title)
-	c.createSpec.SetText(draft.specification)
-	c.updating = false
-	c.refreshWidgets()
+	item := c.releaseProject()
+	label := "New Release"
+	if item != nil && item.ReleasePending {
+		label = "Cancel release wait"
+	}
+	c.releasePrepare.SetText(label)
+	if item == nil || c.releaseUpdating[c.activeProject] {
+		c.releasePrepare.Disable()
+	} else {
+		c.releasePrepare.Enable()
+	}
+}
+
+func (c *taskComposer) toggleReleaseWait() {
+	item := c.releaseProject()
+	if item == nil || c.releaseUpdating[item.Ident] {
+		return
+	}
+	project, pending := item.Ident, !item.ReleasePending
+	b := c.browser
+	c.releaseUpdating[project] = true
+	c.refreshReleaseButton()
+	if !b.launch(func(ctx context.Context) {
+		err := b.client.SetReleasePending(ctx, project, pending)
+		b.dispatch(func() {
+			delete(c.releaseUpdating, project)
+			if err != nil {
+				b.browserStatus.SetText("Release wait for " + project + ": " + err.Error())
+			} else {
+				for i := range b.projectItems {
+					if b.projectItems[i].Ident == project {
+						b.projectItems[i].ReleasePending = pending
+					}
+				}
+			}
+			c.refreshReleaseButton()
+			b.refreshOnUI()
+		})
+	}) {
+		delete(c.releaseUpdating, project)
+		c.refreshReleaseButton()
+	}
 }
 
 func (c *taskComposer) handleCreateButton() {

@@ -208,6 +208,10 @@ func (s *Store) migrate(ctx context.Context) error {
 			}
 		}
 	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS project_release_waits (
+ project_ident TEXT PRIMARY KEY REFERENCES projects(ident) ON DELETE CASCADE, pending INTEGER NOT NULL)`); err != nil {
+		return err
+	}
 	// Match Rust's fail-closed migration behavior: do not silently rename legacy
 	// projects, which would disconnect foreign keys, task identities and history.
 	existing, err := readProjects(ctx, tx, false)

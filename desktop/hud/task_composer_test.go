@@ -337,108 +337,26 @@ func TestTaskComposerRoutingUnavailableSelectionAndCallbackFence(t *testing.T) {
 	})
 }
 
-func TestTaskComposerPreparesReleaseWithoutReplacingDraftOrReceipt(t *testing.T) {
+func TestReleaseButtonReflectsProjectWait(t *testing.T) {
 	app := fynetest.NewApp()
 	t.Cleanup(app.Quit)
-	browser := &Browser{prefKey: "release-test", activeWorkspaceID: "workspace-1", selectedProject: "demo", workspaceIDs: []string{"workspace-1"}}
-	composer := newTaskComposer(browser)
-	composer.buildNewTaskAccordion()
-	composer.buildCommentComposer()
-	composer.selectProject("demo")
-	draft := composer.createDraft("demo")
-
-	t.Run("empty draft prepares the exact editable request", func(t *testing.T) {
-		if composer.releasePrepare.Disabled() {
-			t.Fatal("New Release should be enabled for an empty composer")
+	b := &Browser{projectItems: []storage.ProjectOverview{{Project: storage.Project{Ident: "demo"}}}}
+	c := newTaskComposer(b)
+	c.buildNewTaskAccordion()
+	c.createDraft("demo").title = "unfinished draft"
+	for _, tt := range []struct {
+		project  string
+		pending  bool
+		label    string
+		disabled bool
+	}{
+		{"demo", false, "New Release", false}, {"demo", true, "Cancel release wait", false}, {"", false, "New Release", true},
+	} {
+		c.activeProject = tt.project
+		b.projectItems[0].ReleasePending = tt.pending
+		c.refreshReleaseButton()
+		if c.releasePrepare.Text != tt.label || c.releasePrepare.Disabled() != tt.disabled {
+			t.Errorf("release button for %q\n Recv: %s %t\n Want %s %t", tt.project, c.releasePrepare.Text, c.releasePrepare.Disabled(), tt.label, tt.disabled)
 		}
-		fynetest.Tap(composer.releasePrepare)
-		if draft.title != releaseTaskTitle || draft.specification != releaseTaskSpecification || draft.status != releaseTaskStatus {
-			t.Fatalf("release draft title=%q specification=%q status=%q", draft.title, draft.specification, draft.status)
-		}
-		if draft.state != taskCreateReady || draft.inFlight || draft.routing.Mode != gatewayclient.TaskRoutingAuto || len(composer.workspaceReceipts) != 0 {
-			t.Fatalf("preparation changed submission state: %+v receipts=%v", draft, composer.workspaceReceipts)
-		}
-		if composer.createTitle.Text != releaseTaskTitle || composer.createSpec.Text != releaseTaskSpecification {
-			t.Fatal("release request was not placed into the editable composer")
-		}
-	})
-
-	t.Run("repeat preparation preserves appended notes", func(t *testing.T) {
-		notes := "Wait for ticket ABC-123 before releasing."
-		context := releaseTaskSpecification + notes
-		composer.createSpec.SetText(context)
-		composer.prepareReleaseTask()
-		if draft.specification != context || composer.createSpec.Text != context {
-			t.Fatalf("release preparation replaced appended notes: %q", draft.specification)
-		}
-	})
-
-	t.Run("title context and goal edits each guard the template", func(t *testing.T) {
-		for _, field := range []string{"title", "context", "goal"} {
-			t.Run(field, func(t *testing.T) {
-				draft.title, draft.specification, draft.goal = "", "", ""
-				composer.updating = true
-				composer.createTitle.SetText("")
-				composer.createSpec.SetText("")
-				composer.createGoal.SetText("")
-				composer.updating = false
-				kept := "Keep this " + field
-				switch field {
-				case "title":
-					draft.title = kept
-					composer.createTitle.SetText(kept)
-				case "context":
-					draft.specification = kept
-					composer.createSpec.SetText(kept)
-				case "goal":
-					draft.goal = kept
-					composer.createGoal.SetText(kept)
-				}
-				composer.refreshWidgets()
-				if !composer.releasePrepare.Disabled() {
-					t.Fatal("New Release remained enabled over an existing draft")
-				}
-				composer.prepareReleaseTask()
-				switch field {
-				case "title":
-					if draft.title != kept {
-						t.Fatalf("release preparation replaced title: %+v", draft)
-					}
-				case "context":
-					if draft.specification != kept {
-						t.Fatalf("release preparation replaced context: %+v", draft)
-					}
-				case "goal":
-					if draft.goal != kept {
-						t.Fatalf("release preparation replaced goal: %+v", draft)
-					}
-				}
-			})
-		}
-	})
-
-	t.Run("any workspace receipt guards preparation", func(t *testing.T) {
-		for _, state := range []taskCreateState{taskCreatePending, taskCreateAccepted, taskCreateUnknown} {
-			draft.title, draft.specification, draft.goal, draft.state = "", "", "", taskCreateReady
-			composer.updating = true
-			composer.createTitle.SetText("")
-			composer.createSpec.SetText("")
-			composer.createGoal.SetText("")
-			composer.updating = false
-			workspaceID := composer.workspaceID()
-			receipt := composer.createDraftFor(workspaceID, "other")
-			receipt.state = state
-			composer.workspaceReceipts[workspaceID] = workspaceID + "\x00other"
-			composer.refreshWidgets()
-			if !composer.releasePrepare.Disabled() {
-				t.Fatalf("New Release enabled with workspace receipt state %d", state)
-			}
-			composer.prepareReleaseTask()
-			if draft.title != "" || draft.specification != "" || draft.state != taskCreateReady {
-				t.Fatalf("receipt state %d changed active project draft: %+v", state, draft)
-			}
-			delete(composer.workspaceReceipts, workspaceID)
-			receipt.state = taskCreateReady
-		}
-	})
+	}
 }

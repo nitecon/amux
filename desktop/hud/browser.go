@@ -832,12 +832,7 @@ func (b *Browser) buildUI() {
 			newTaskButton.SetText("Close")
 		}
 	})
-	b.taskComposer.releasePrepare.OnTapped = func() {
-		b.taskComposer.prepareReleaseTask()
-		b.newTaskAccordion.Open(0)
-		b.newTaskAccordion.Show()
-		newTaskButton.SetText("Close")
-	}
+
 	b.taskComposer.onCreated = func() {
 		b.newTaskAccordion.Close(0)
 		b.newTaskAccordion.Hide()
@@ -850,7 +845,7 @@ func (b *Browser) buildUI() {
 		newTaskButton.SetText("Close")
 	}
 	newTaskButton.Importance = widget.HighImportance
-	b.taskComposer.releasePrepare.Importance = widget.LowImportance
+	b.taskComposer.releasePrepare.Importance = widget.MediumImportance
 	b.statusShortcuts = make(map[string]*widget.Button)
 	filters := container.NewGridWithColumns(3)
 	for _, status := range []string{browserStatusActive, browserStatusUserReview, browserStatusCompleted} {
@@ -1318,6 +1313,7 @@ func (b *Browser) applyProjects(items []storage.ProjectOverview, err error) {
 		return
 	}
 	b.projectItems = items
+	b.taskComposer.refreshReleaseButton()
 	if b.reconcileWorkspaceProjectFavorites() {
 		b.persist()
 	}

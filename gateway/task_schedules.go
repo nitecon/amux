@@ -13,6 +13,23 @@ import (
 )
 
 func (a *Gateway) registerTaskScheduleRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("PUT /v1/projects/{ident}/release-wait", func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Pending *bool `json:"pending"`
+		}
+		if !readTaskRequest(w, r, &request) {
+			return
+		}
+		if request.Pending == nil {
+			writeError(w, http.StatusBadRequest, "pending is required")
+			return
+		}
+		if err := a.store.SetReleasePending(r.Context(), r.PathValue("ident"), *request.Pending); err != nil {
+			taskError(w, err)
+			return
+		}
+		writeJSON(w, request)
+	})
 	mux.HandleFunc("GET /v1/projects/{ident}/schedules", a.listTaskSchedules)
 	mux.HandleFunc("POST /v1/projects/{ident}/schedules", a.createTaskSchedule)
 	mux.HandleFunc("PATCH /v1/projects/{ident}/schedules/{name}", a.updateTaskSchedule)
@@ -118,6 +135,8 @@ func reconcileTaskSchedules(store *storage.Store) func(context.Context, int64) e
 			}
 			entry.Msg("task schedule occurrence settled")
 		}
-		return err
+		return errors.Join(err, store.CreateReadyReleaseTasks(ctx, "Prepare and publish a new release", releaseSpecification))
 	}
 }
+
+const releaseSpecification = `Follow this repository's documented release requirements. Verify that checks on the release commit pass, apply any required version and changelog updates, publish the release, and verify the expected artifacts. If the repository has no release instructions, inspect its existing tags, choose the next appropriate semantic version (vMAJOR.MINOR.PATCH), create a new tag on the verified release commit, push the tag, and verify it on the remote. Preserve existing tags.`

@@ -26,15 +26,16 @@ type Project struct {
 	Kind            string  `json:"kind"`
 	ArchivedAt      *int64  `json:"archived_at"`
 	CanonicalRemote *string `json:"canonical_remote"`
+	ReleasePending  bool    `json:"release_pending,omitempty"`
 }
 
-const projectColumns = "ident,channel_name,room_id,last_msg_id,created_at,repo_provider,repo_namespace,repo_name,repo_full_name,COALESCE(kind,'repo'),archived_at,canonical_remote"
+const projectColumns = "ident,channel_name,room_id,last_msg_id,created_at,repo_provider,repo_namespace,repo_name,repo_full_name,COALESCE(kind,'repo'),archived_at,canonical_remote,COALESCE((SELECT pending FROM project_release_waits WHERE project_ident=projects.ident),0)"
 
 type scanner interface{ Scan(...any) error }
 
 func scanProject(row scanner) (*Project, error) {
 	var p Project
-	err := row.Scan(&p.Ident, &p.ChannelName, &p.RoomID, &p.LastMsgID, &p.CreatedAt, &p.RepoProvider, &p.RepoNamespace, &p.RepoName, &p.RepoFullName, &p.Kind, &p.ArchivedAt, &p.CanonicalRemote)
+	err := row.Scan(&p.Ident, &p.ChannelName, &p.RoomID, &p.LastMsgID, &p.CreatedAt, &p.RepoProvider, &p.RepoNamespace, &p.RepoName, &p.RepoFullName, &p.Kind, &p.ArchivedAt, &p.CanonicalRemote, &p.ReleasePending)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -46,6 +47,55 @@ func scanProject(row scanner) (*Project, error) {
 func getProject(ctx context.Context, q queryer, ident string) (*Project, error) {
 	return scanProject(q.QueryRowContext(ctx, "SELECT "+projectColumns+" FROM projects WHERE ident=?", projectid.NormalizeIdent(ident)))
 }
+func (s *Store) SetReleasePending(ctx context.Context, project string, pending bool) error {
+	result, err := s.db.ExecContext(ctx, `INSERT INTO project_release_waits(project_ident,pending)
+ SELECT ident,? FROM projects WHERE ident=? AND archived_at IS NULL
+ ON CONFLICT(project_ident) DO UPDATE SET pending=excluded.pending`, pending, project)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count == 0 {
+		return ErrTaskNotFound
+	}
+	return err
+}
+
+// CreateReadyReleaseTasks consumes idle projects' release requests and records
+// their tasks in the same transaction as the final queue check.
+func (s *Store) CreateReadyReleaseTasks(ctx context.Context, title, specification string) error {
+	tx, err := s.BeginTaskScheduleTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.tx.QueryContext(ctx, `DELETE FROM project_release_waits
+ WHERE pending=1 AND NOT EXISTS (SELECT 1 FROM tasks
+ WHERE tasks.project_ident=project_release_waits.project_ident AND status NOT IN ('done','cancelled')) RETURNING project_ident`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var projects []string
+	for rows.Next() {
+		var project string
+		if err := rows.Scan(&project); err != nil {
+			return err
+		}
+		projects = append(projects, project)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, project := range projects {
+		_, insertErr, txErr := tx.InsertTask(ctx, TaskInsert{Project: project, Title: title, Details: &specification, Reporter: "user"}, TaskRouting{Mode: "auto"})
+		if err := errors.Join(insertErr, txErr); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) Project(ctx context.Context, ident string) (*Project, error) {
 	return getProject(ctx, s.db, ident)
 }
@@ -264,6 +314,11 @@ func (s *Store) SetProjectArchived(ctx context.Context, ident string, archived b
 		return nil, err
 	}
 	defer tx.Rollback()
+	if archived {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM project_release_waits WHERE project_ident=?", projectid.NormalizeIdent(ident)); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "UPDATE projects SET archived_at=? WHERE ident=?", at, strings.ToLower(strings.TrimSpace(ident))); err != nil {
 		return nil, err
 	}

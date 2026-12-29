@@ -269,8 +269,8 @@
       "line": 3833,
       "test": "release_button_prepares_an_editable_workspace_task_without_submitting",
       "status": "ported",
-      "go_test": "desktop/hud/task_composer_test.go::TestTaskComposerPreparesReleaseWithoutReplacingDraftOrReceipt",
-      "disposition": "New Release prefills an editable workspace draft and preserves its ready state without starting a request. Repeat preparation preserves appended notes."
+      "go_test": "desktop/hud/task_composer_test.go::TestReleaseButtonReflectsProjectWait",
+      "disposition": "New Release now toggles a persistent project release wait. The gateway creates the release task after active and review work clears."
     },
     {
       "source": "src/desktop.rs",

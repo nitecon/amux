@@ -47,6 +47,50 @@ func requireProject(t *testing.T, s *Store, ident string) Project {
 	return *p
 }
 
+func TestReleaseWaitCreatesOneTaskAfterProjectDrains(t *testing.T) {
+	for _, status := range []string{"todo", "in_progress", "stalled", "user_review"} {
+		t.Run(status, func(t *testing.T) {
+			s, ctx := testStore(t), t.Context()
+			if err := s.InsertProject(ctx, fixtureProject("demo")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.ExecContext(ctx, "INSERT INTO tasks(id,project_ident,title,status,reporter,created_at,updated_at) VALUES('blocker','demo','work',?,'user',1,1)", status); err != nil {
+				t.Fatal(err)
+			}
+			set := func(pending bool) {
+				t.Helper()
+				if err := s.SetReleasePending(ctx, "demo", pending); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(pending bool, want int) {
+				t.Helper()
+				if err := s.CreateReadyReleaseTasks(ctx, "Release", "Publish"); err != nil {
+					t.Fatal(err)
+				}
+				var count int
+				if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks WHERE title='Release' AND details='Publish'").Scan(&count); err != nil {
+					t.Fatal(err)
+				}
+				got := requireProject(t, s, "demo").ReleasePending
+				if got != pending || count != want {
+					t.Fatalf("release state\n Recv: %t %d\n Want %t %d", got, count, pending, want)
+				}
+			}
+			set(true)
+			check(true, 0)
+			set(false)
+			if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET status='done' WHERE id='blocker'"); err != nil {
+				t.Fatal(err)
+			}
+			check(false, 0)
+			set(true)
+			check(false, 1)
+			check(false, 1)
+		})
+	}
+}
+
 // Rust db.rs::project_insert_and_lookup_normalize_ident_to_lowercase.
 func TestProjectNormalization(t *testing.T) {
 	s := testStore(t)

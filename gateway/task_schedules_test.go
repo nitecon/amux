@@ -12,6 +12,28 @@ import (
 	"github.com/nitecon/amux/tasks/schedule"
 )
 
+func TestReleaseWaitHTTP(t *testing.T) {
+	s, handler := taskAPI(t)
+	for _, tt := range []struct {
+		body    string
+		code    int
+		pending bool
+	}{
+		{`{"pending":true}`, http.StatusOK, true},
+		{`{}`, http.StatusBadRequest, true},
+		{`{"pending":false}`, http.StatusOK, false},
+	} {
+		res := taskRequest(handler, http.MethodPut, "/v1/projects/tasks/release-wait", tt.body, nil)
+		p, err := s.Project(t.Context(), "tasks")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Code != tt.code || p.ReleasePending != tt.pending {
+			t.Fatalf("set release wait %s\n Recv: %d %t\n Want %d %t", tt.body, res.Code, p.ReleasePending, tt.code, tt.pending)
+		}
+	}
+}
+
 func TestTaskScheduleHTTPLifecycle(t *testing.T) {
 	_, handler := taskAPI(t)
 	base := "/v1/projects/tasks/schedules"

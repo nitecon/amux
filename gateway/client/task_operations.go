@@ -84,6 +84,10 @@ func userCommentAcknowledgement(raw json.RawMessage, taskID, content string) (*s
 	return &comment, nil
 }
 
+func (c *Client) SetReleasePending(ctx context.Context, project string, pending bool) error {
+	return c.do(ctx, "PUT", "/v1/projects/"+url.PathEscape(project)+"/release-wait", map[string]bool{"pending": pending}, nil, nil)
+}
+
 func taskPath(project string) string { return "/v1/projects/" + url.PathEscape(project) + "/tasks" }
 
 func (c *Client) TaskList(ctx context.Context, project string, options TaskListOptions, origin *agent.Origin, goal *string) ([]storage.TaskSummary, error) {
