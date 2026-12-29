@@ -796,9 +796,12 @@ Cross-project delegation continues to create its own linked task.
 Timed handoff fences the previous execution even when no eligible agent is
 available. The task remains queued until another worker can take it. Recovery
 uses the published branch and can discard unpublished changes in a managed
-worktree once the previous worker releases its checkout lease. Shared default
-checkouts must be clean. A missing branch, changed commit, or checkout conflict
+worktree once the previous worker releases its checkout lease. In a managed
+worktree, a missing branch, changed commit, or checkout conflict
 surfaces as a blocked prerequisite and keeps the inactivity clock paused.
+For repositories above the size limit, the successor reserves the main
+repository as it stands and inspects the current branch and local changes
+before editing.
 
 ### Server transcripts and agent sessions
 

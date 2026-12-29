@@ -161,12 +161,12 @@ Set a short absolute `worktrees_directory` if Git on Windows cannot create the
 full path under the normal root.
 
 When a host measures a repository above its configured limit, the gateway
-records that size class for the project. Other hosts use the default branch
-even if their local clones have less Git data. A new task waits until an
-eligible worker can reserve a clean existing checkout of the default branch.
-One worker writes in each shared checkout at a time. Tasks with an existing
-task branch surface a checkout question and retain their branch and local
-changes for resolution.
+records that size class for the project. All hosts then run tasks in their
+main repository, even if a local clone has less Git data. A task waits until
+an eligible worker can reserve that directory for exclusive use. The agent
+starts with the current branch, HEAD, and local changes as it finds them.
+Tasks previously bound to a task branch also start in the main repository.
+Their earlier branches and worktrees remain available for inspection.
 
 To roll back Release A, stop the gateway and all clients, restore the
 pre-upgrade server and client-state backups, and reinstall the prior matching
