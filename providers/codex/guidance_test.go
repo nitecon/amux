@@ -116,11 +116,58 @@ func TestDeveloperInstructionsAdvertiseAvailableNativeTools(t *testing.T) {
 	if err := os.Unsetenv("AMUX_DESKTOP_GUIDANCE"); err != nil {
 		t.Fatal(err)
 	}
-	got := DeveloperInstructions(context.Background(), project, "", nil, false)
-	if !strings.Contains(got, "code_symbols") || !strings.Contains(got, "code_search") {
-		t.Fatalf("missing native checkout guidance: %q", got)
+	tests := []struct {
+		name         string
+		projectID    string
+		managed      bool
+		wantContains []string
+		wantAbsent   []string
+	}{
+		{
+			name:      "unmanaged without gateway project advertises checkout tools only",
+			projectID: "",
+			managed:   false,
+			wantContains: []string{
+				"- Use Amux MCP tools first for project file operations. Use shell commands only when the built-in tools cannot perform the required operation.",
+				"- Explore code before reading entire files: use code_search, code_symbols, and code_symbol; use code_read for specific files or line ranges.",
+				"- Search and edit files with grep, sed, and file_ops. Preview substitutions before applying writes.",
+				"- Read Markdown documentation with doc_outline, then doc_section for the relevant headings.",
+				"- Keep shell use focused on builds, tests, Git, and operations unsupported by Amux MCP.",
+				"Use the configured amux MCP server for task tracking.",
+			},
+			wantAbsent: []string{"memory_search", "memory_context", "memory_okf_list", "pattern_search"},
+		},
+		{
+			name:      "managed bound project advertises full tools-first block near top",
+			projectID: "bound-project",
+			managed:   true,
+			wantContains: []string{
+				"- Use Amux MCP tools first for project file operations. Use shell commands only when the built-in tools cannot perform the required operation.",
+				"- Explore code before reading entire files: use code_search, code_symbols, and code_symbol; use code_read for specific files or line ranges.",
+				"- Search and edit files with grep, sed, and file_ops. Preview substitutions before applying writes.",
+				"- Read Markdown documentation with doc_outline, then doc_section for the relevant headings.",
+				"- Consult existing knowledge with memory_context, memory_search, and memory_get; use memory_okf_list for OKF documents and pattern_search for established patterns.",
+				"- Keep shell use focused on builds, tests, Git, and operations unsupported by Amux MCP.",
+				"Use the configured amux MCP server for task tracking.",
+			},
+		},
 	}
-	if strings.Contains(got, "memory_search") {
-		t.Fatalf("advertised missing memory helper: %q", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := DeveloperInstructions(context.Background(), project, tt.projectID, nil, tt.managed)
+			for _, want := range tt.wantContains {
+				if !strings.Contains(got, want) {
+					t.Errorf("DeveloperInstructions(%q, %v) missing %q in %q", tt.projectID, tt.managed, want, got)
+				}
+			}
+			for _, absent := range tt.wantAbsent {
+				if strings.Contains(got, absent) {
+					t.Errorf("DeveloperInstructions(%q, %v) unexpectedly contained %q in %q", tt.projectID, tt.managed, absent, got)
+				}
+			}
+			if toolsIdx, coordIdx := strings.Index(got, "- Use Amux MCP tools first"), strings.Index(got, "Use the configured amux MCP server for task tracking."); toolsIdx < 0 || coordIdx < 0 || toolsIdx >= coordIdx {
+				t.Errorf("tools-first block (%d) should precede coordination guidance (%d) in %q", toolsIdx, coordIdx, got)
+			}
+		})
 	}
 }

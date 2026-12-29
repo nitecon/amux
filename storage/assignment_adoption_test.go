@@ -67,7 +67,7 @@ func TestAdoptWorkerAssignmentIsDurableAndIdempotent(t *testing.T) {
 	}
 	promptID := commands[0].ID
 	text := commands[0].Command.Text
-	for _, part := range []string{task.ID, task.Title, "evaluate this task", "perform", EscalationGuidance} {
+	for _, part := range []string{task.ID, task.Title, ToolsFirstGuidance, "evaluate this task", "perform", EscalationGuidance} {
 		if !strings.Contains(text, part) {
 			t.Fatalf("initial prompt %q omitted %q", text, part)
 		}
@@ -225,5 +225,75 @@ func TestAdoptWorkerAssignmentCreatesFreshBindingForNewClaim(t *testing.T) {
 	commands, err := s.ConversationCommands(ctx, "tasks", first.Conversation.ID, 0, 10)
 	if err != nil || len(commands) != 2 || commands[0].Command.Kind != "prompt" || commands[1].Command.Kind != "prompt" {
 		t.Fatalf("canonical conversation prompt count %d: %v", len(commands), err)
+	}
+}
+
+func TestAssignmentPromptIncludesToolsFirstGuidanceNearTop(t *testing.T) {
+	targetProject := "other-project"
+	targetTaskID := "target-task-1"
+	tests := []struct {
+		name         string
+		task         *Task
+		wantContains []string
+		wantAfter    string
+	}{
+		{
+			name: "standard task prompt",
+			task: &Task{ID: "task-1", Title: "Fix parser"},
+			wantContains: []string{
+				AssignmentMCPIntro,
+				ToolsFirstGuidance,
+				EscalationGuidance,
+				CompletionGuidance,
+				"Task ID: task-1",
+			},
+			wantAfter: "Please evaluate this task and perform it.",
+		},
+		{
+			name: "task review prompt",
+			task: &Task{ID: "task-2", Title: "Review parser", Labels: []string{"task-review"}},
+			wantContains: []string{
+				AssignmentMCPIntro,
+				ToolsFirstGuidance,
+				EscalationGuidance,
+				"Task ID: task-2",
+			},
+			wantAfter: "Please evaluate this task and perform it.",
+		},
+		{
+			name: "delegated completion inspection prompt",
+			task: &Task{
+				ID:                      "task-3",
+				Title:                   "Inspect delegated work",
+				Kind:                    "delegated",
+				DelegationReady:         true,
+				DelegatedToProjectIdent: &targetProject,
+				DelegatedToTaskID:       &targetTaskID,
+			},
+			wantContains: []string{
+				AssignmentMCPIntro,
+				ToolsFirstGuidance,
+				"[Amux delegated completion inspection]",
+				"Target task ID: target-task-1",
+			},
+			wantAfter: "[Amux delegated completion inspection]",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := AssignmentPrompt(tt.task)
+			for _, want := range tt.wantContains {
+				if !strings.Contains(got, want) {
+					t.Errorf("AssignmentPrompt(%s) missing %q in %q", tt.task.ID, want, got)
+				}
+			}
+			introIdx := strings.Index(got, AssignmentMCPIntro)
+			toolsIdx := strings.Index(got, ToolsFirstGuidance)
+			afterIdx := strings.Index(got, tt.wantAfter)
+			if introIdx < 0 || toolsIdx <= introIdx || afterIdx <= toolsIdx {
+				t.Errorf("AssignmentPrompt(%s) ordering mismatch: intro=%d tools=%d body=%d in %q", tt.task.ID, introIdx, toolsIdx, afterIdx, got)
+			}
+		})
 	}
 }

@@ -19,8 +19,15 @@ func DeveloperInstructions(ctx context.Context, directory, project string, trans
 		memories = memory.StartupRecall(ctx, transport, project)
 	}
 
-	memoryTools := transport != nil && project != ""
-	return startup.ContextForCheckout(directory, startup.Tools{Code: true, Search: true, Memory: memoryTools}, memories)
+	gatewayTools := (transport != nil || managed) && project != ""
+	return startup.ContextForCheckout(directory, startup.Tools{
+		Code:     true,
+		Search:   true,
+		Files:    true,
+		Memory:   gatewayTools,
+		Patterns: gatewayTools,
+		Messages: gatewayTools,
+	}, memories)
 }
 
 func codexConfigHasDeveloperInstructions(project string) bool {

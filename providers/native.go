@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	"github.com/nitecon/amux/memory"
@@ -103,5 +104,19 @@ func codexInstructions(ctx context.Context, options StartOptions) string {
 	if client, err := gatewayclient.FromConfig(); err == nil {
 		transport = client
 	}
-	return codex.DeveloperInstructions(ctx, options.Directory, options.MCP.Env["AMUX_GATEWAY_PROJECT"], transport, true)
+	project := options.MCP.Env["AMUX_GATEWAY_PROJECT"]
+	if project == "" {
+		project = envValue(options.Env, "AMUX_GATEWAY_PROJECT")
+	}
+	return codex.DeveloperInstructions(ctx, options.Directory, project, transport, true)
+}
+
+func envValue(env []string, key string) string {
+	prefix := key + "="
+	for i := len(env) - 1; i >= 0; i-- {
+		if value, ok := strings.CutPrefix(env[i], prefix); ok {
+			return value
+		}
+	}
+	return ""
 }

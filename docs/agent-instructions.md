@@ -71,12 +71,16 @@ record the request or finding, evidence and bounded acceptance criteria. Reasons
 cannot accompany a parent. Otherwise, ask the user to create the root. Review
 findings and cross-project handoffs still require fitting parents.
 
-Available MCP tools determine tool hints. Memory supports the `memory_search`,
-`memory_get`, `memory_store` and `memory_update` MCP tools; they currently use the
-bundled memory helper. Code exploration uses the `code_search`, `code_symbols`,
-`code_symbol`, `code_read`, `doc_outline` and `doc_section` MCP tools. Sessions
-without amux MCP receive CLI hints only for present bundled executables. Templates
-are visible in Settings.
+Available MCP tools determine the tools-first block near the top of session
+startup and task assignment instructions. Agents are directed to use Amux MCP
+tools first for project file operations and keep shell use focused on builds,
+tests, Git, and operations unsupported by Amux MCP: code exploration uses
+`code_search`, `code_symbols`, `code_symbol`, and `code_read`; file search and
+editing use `grep`, `sed` (previewing substitutions before writes), and
+`file_ops`; Markdown documentation uses `doc_outline` then `doc_section`; and
+knowledge lookup uses `memory_context`, `memory_search`, `memory_get`,
+`memory_okf_list`, and (when bound to the gateway) `pattern_search`, alongside
+`memory_store` and `memory_update` for durable lessons.
 
 Task creation no longer asks agents to select General or Software. On completion,
 release, User review or cancellation, the tool workflow asks whether files were

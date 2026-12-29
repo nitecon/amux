@@ -85,35 +85,118 @@ func TestMCPStartupInstructionsRespectCodexAndDesktopPrecedence(t *testing.T) {
 func TestMCPStartupGuidanceMatchesHelperFreeCatalog(t *testing.T) {
 	project := t.TempDir()
 	t.Setenv("AMUX_BUNDLED_DIR", filepath.Join(project, "no-helpers"))
-	t.Setenv("AMUX_AGENT_PROVIDER", "claude")
 	t.Setenv("AMUX_DESKTOP_GUIDANCE", "")
 	if err := os.Unsetenv("AMUX_DESKTOP_GUIDANCE"); err != nil {
 		t.Fatal(err)
 	}
-	binding := worker.HandoffBinding{Directory: project, Owner: agent.Origin{Provider: "claude"}}
-	for _, tc := range []struct {
-		name       string
-		client     *gatewayclient.Client
-		wantSearch bool
+	tests := []struct {
+		name         string
+		provider     string
+		client       *gatewayclient.Client
+		standalone   bool
+		wantEmpty    bool
+		wantContains []string
+		wantAbsent   []string
+		wantBefore   string
+		wantAfter    string
 	}{
-		{"local", nil, true}, {"gateway", &gatewayclient.Client{}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			catalog := mcpTools(context.Background(), tc.client, binding, project, nil, tc.client == nil)
-			if !strings.Contains(catalog.instructions, "code_symbols") || !strings.Contains(catalog.instructions, "doc_outline") {
-				t.Fatalf("missing native checkout hints: %q", catalog.instructions)
+		{
+			name:       "unbound local catalog omits gateway-only tools",
+			provider:   "claude",
+			client:     nil,
+			standalone: true,
+			wantContains: []string{
+				"- Use Amux MCP tools first for project file operations. Use shell commands only when the built-in tools cannot perform the required operation.",
+				"- Explore code before reading entire files: use code_search, code_symbols, and code_symbol; use code_read for specific files or line ranges.",
+				"- Search and edit files with grep, sed, and file_ops. Preview substitutions before applying writes.",
+				"- Read Markdown documentation with doc_outline, then doc_section for the relevant headings.",
+				"- Consult existing knowledge with memory_context, memory_search, and memory_get; use memory_okf_list for OKF documents.",
+				"- Keep shell use focused on builds, tests, Git, and operations unsupported by Amux MCP.",
+			},
+			wantAbsent: []string{"task_claim", "task_create", "complete_work", "pattern_search", "authorized project communication"},
+			wantBefore: "- Use Amux MCP tools first for project file operations.",
+			wantAfter:  "Explore the selected checkout with the available tools.",
+		},
+		{
+			name:       "claude gateway task session includes full tools-first block near top",
+			provider:   "claude",
+			client:     &gatewayclient.Client{},
+			standalone: false,
+			wantContains: []string{
+				"- Use Amux MCP tools first for project file operations. Use shell commands only when the built-in tools cannot perform the required operation.",
+				"- Explore code before reading entire files: use code_search, code_symbols, and code_symbol; use code_read for specific files or line ranges.",
+				"- Search and edit files with grep, sed, and file_ops. Preview substitutions before applying writes.",
+				"- Read Markdown documentation with doc_outline, then doc_section for the relevant headings.",
+				"- Consult existing knowledge with memory_context, memory_search, and memory_get; use memory_okf_list for OKF documents and pattern_search for established patterns.",
+				"- Keep shell use focused on builds, tests, Git, and operations unsupported by Amux MCP.",
+				"complete_work",
+				"authorized project communication",
+			},
+			wantBefore: "- Use Amux MCP tools first for project file operations.",
+			wantAfter:  "Use the configured amux MCP server for task tracking.",
+		},
+		{
+			name:       "antigravity gateway task session includes full tools-first block near top",
+			provider:   "antigravity",
+			client:     &gatewayclient.Client{},
+			standalone: false,
+			wantContains: []string{
+				"- Use Amux MCP tools first for project file operations. Use shell commands only when the built-in tools cannot perform the required operation.",
+				"- Search and edit files with grep, sed, and file_ops. Preview substitutions before applying writes.",
+				"- Consult existing knowledge with memory_context, memory_search, and memory_get; use memory_okf_list for OKF documents and pattern_search for established patterns.",
+				"complete_work",
+			},
+			wantBefore: "- Use Amux MCP tools first for project file operations.",
+			wantAfter:  "Use the configured amux MCP server for task tracking.",
+		},
+		{
+			name:       "standalone local conversation includes full tools-first block near top",
+			provider:   "claude",
+			client:     &gatewayclient.Client{},
+			standalone: true,
+			wantContains: []string{
+				"- Use Amux MCP tools first for project file operations. Use shell commands only when the built-in tools cannot perform the required operation.",
+				"- Consult existing knowledge with memory_context, memory_search, and memory_get; use memory_okf_list for OKF documents and pattern_search for established patterns.",
+				"Local conversations can inspect tasks",
+			},
+			wantBefore: "- Use Amux MCP tools first for project file operations.",
+			wantAfter:  "Local conversations can inspect tasks",
+		},
+		{
+			name:       "codex suppresses duplicate MCP startup instructions",
+			provider:   "codex",
+			client:     &gatewayclient.Client{},
+			standalone: false,
+			wantEmpty:  true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AMUX_AGENT_PROVIDER", tt.provider)
+			binding := worker.HandoffBinding{Directory: project, Owner: agent.Origin{Provider: tt.provider}}
+			catalog := mcpTools(context.Background(), tt.client, binding, project, nil, tt.standalone)
+			if tt.wantEmpty {
+				if catalog.instructions != "" {
+					t.Errorf("mcpTools(%s).instructions\n Recv: %#v\n Want %#v", tt.provider, catalog.instructions, "")
+				}
+				return
 			}
-			if got := strings.Contains(catalog.instructions, "code_search"); got != tc.wantSearch {
-				t.Fatalf("search hint=%v, want %v: %q", got, tc.wantSearch, catalog.instructions)
+			for _, want := range tt.wantContains {
+				if !strings.Contains(catalog.instructions, want) {
+					t.Errorf("missing %q in %q", want, catalog.instructions)
+				}
 			}
-			if got := strings.Contains(catalog.instructions, "memory_get"); !got {
-				t.Fatalf("native memory guidance=%v, client=%v: %q", got, tc.client != nil, catalog.instructions)
+			for _, absent := range tt.wantAbsent {
+				if strings.Contains(catalog.instructions, absent) {
+					t.Errorf("unexpected %q in %q", absent, catalog.instructions)
+				}
 			}
-			if tc.client == nil && (strings.Contains(catalog.instructions, "task_claim") || strings.Contains(catalog.instructions, "task_create") || strings.Contains(catalog.instructions, "complete_work")) {
-				t.Fatalf("unbound instructions mention unavailable task mutations: %q", catalog.instructions)
-			}
-			if got := strings.Contains(catalog.instructions, "authorized project communication"); got != (tc.client != nil) {
-				t.Fatalf("message guidance=%v, client=%v: %q", got, tc.client != nil, catalog.instructions)
+			if tt.wantBefore != "" && tt.wantAfter != "" {
+				before := strings.Index(catalog.instructions, tt.wantBefore)
+				after := strings.Index(catalog.instructions, tt.wantAfter)
+				if before < 0 || after < 0 || before >= after {
+					t.Errorf("ordering mismatch: %q (%d) should precede %q (%d) in %q", tt.wantBefore, before, tt.wantAfter, after, catalog.instructions)
+				}
 			}
 		})
 	}

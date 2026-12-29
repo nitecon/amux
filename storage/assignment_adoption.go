@@ -215,10 +215,18 @@ func (s *Store) AdoptWorkerTask(ctx context.Context, project, taskID string, ori
 
 const AssignmentMCPIntro = "Use the configured amux MCP server for task work."
 
+const ToolsFirstGuidance = "- Use Amux MCP tools first for project file operations. Use shell commands only when the built-in tools cannot perform the required operation.\n" +
+	"- Explore code before reading entire files: use code_search, code_symbols, and code_symbol; use code_read for specific files or line ranges.\n" +
+	"- Search and edit files with grep, sed, and file_ops. Preview substitutions before applying writes.\n" +
+	"- Read Markdown documentation with doc_outline, then doc_section for the relevant headings.\n" +
+	"- Consult existing knowledge with memory_context, memory_search, and memory_get; use memory_okf_list for OKF documents and pattern_search for established patterns.\n" +
+	"- Keep shell use focused on builds, tests, Git, and operations unsupported by Amux MCP."
+
 // AssignmentPrompt describes the work assigned to a task worker.
 func AssignmentPrompt(task *Task) string {
 	var prompt strings.Builder
 	prompt.WriteString(AssignmentMCPIntro + " Start with task_get to read this task and its comments. Use agent_identity for your current name, hostname, and provider. For a handoff, use task_agents to find the recipient and task_reassign to transfer this task. If amux MCP is unavailable, report that in this conversation.\n\n")
+	prompt.WriteString(ToolsFirstGuidance + "\n\n")
 	if task.Kind == "delegated" && task.DelegationReady {
 		fmt.Fprintf(&prompt, "[Amux delegated completion inspection]\nTask ID: %s\nTitle: %s\nTarget project: %s\nTarget task ID: %s\n\nThe delegated project has completed the linked target task. Inspect that target task, its comments, and acceptance evidence before deciding whether this source tracking task is complete. Keep this source task open until inspection confirms completion. Do not redo the delegated implementation. If it is incomplete, comment with concrete clarification and settle it with the agents on the project; ask the user only as a last resort.\n", task.ID, task.Title, valueOrEmpty(task.DelegatedToProjectIdent), valueOrEmpty(task.DelegatedToTaskID))
 	} else {

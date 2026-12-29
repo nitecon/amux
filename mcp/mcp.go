@@ -372,16 +372,21 @@ func nativeMCPStartupInstructions(ctx context.Context, checkoutDirectory string,
 
 func mcpStartupCapabilities(tools []storage.TaskTool) startup.Tools {
 	capabilities := startup.Tools{}
+	fileTools := 0
 	memoryTools := 0
 	for _, tool := range tools {
 		capabilities.Code = capabilities.Code || tool.Name == "code_symbols"
 		capabilities.Search = capabilities.Search || tool.Name == "code_search"
 		switch tool.Name {
+		case "grep", "sed", "file_ops":
+			fileTools++
 		case "memory_search", "memory_get", "memory_store", "memory_update":
 			memoryTools++
 		}
+		capabilities.Patterns = capabilities.Patterns || tool.Name == "pattern_search"
 		capabilities.Messages = capabilities.Messages || tool.Name == "project_message_send"
 	}
+	capabilities.Files = fileTools == 3
 	capabilities.Memory = memoryTools == 4
 	return capabilities
 }
