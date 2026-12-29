@@ -48,7 +48,25 @@ func Run(ctx context.Context, version string, args []string) error {
 		}
 		return relaunchDesktop(executable, args)
 	}
+	if err != nil {
+		recordDesktopExit(err)
+	}
 	return err
+}
+
+// recordDesktopExit keeps why the desktop stopped next to its crash traces. A
+// desktop opened from the application menu has no terminal to print it to.
+func recordDesktopExit(reason error) {
+	path, err := config.DefaultClientPath()
+	if err != nil {
+		return
+	}
+	file, err := os.OpenFile(filepath.Join(filepath.Dir(path), "desktop-crash.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	fmt.Fprintf(file, "--- amux exited %s: %v\n", time.Now().Format(time.RFC3339), reason)
 }
 
 // GLFW's desktop driver runs once per process. Relaunch after run has released
@@ -60,7 +78,7 @@ func relaunchDesktop(executable string, args []string) error {
 	return nil
 }
 
-func run(parent context.Context, version string, args []string) error {
+func run(parent context.Context, version string, args []string) (err error) {
 	serverURL, enrolledProfile := "", ""
 	keyEnv := "GATEWAY_API_KEY"
 	configDirectory, err := os.UserConfigDir()
@@ -136,6 +154,18 @@ func run(parent context.Context, version string, args []string) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	managedClient := false
+	// Nothing of amux keeps running once its desktop has gone, however it ended,
+	// unless the client hosts the server other machines depend on. A restarting
+	// desktop keeps the client for the window that reopens. On macOS a client
+	// left behind also counts as the running app, so the app cannot be opened.
+	defer func() {
+		if !managedClient || errors.Is(err, errRestartDesktop) || config.Get().HostedGateway != nil {
+			return
+		}
+		if stopErr := stopDesktopClient(context.Background(), clientConfigPath); stopErr != nil {
+			log.Warn().Err(stopErr).Msg("stop local client on close")
+		}
+	}()
 	attachClient := func(endpoint string, hosted *config.HostedGateway) error {
 		if !existingClientConfig {
 			if err := writeClientConfig(ctx, clientConfigPath, enrolledProfile, endpoint, preferences, "", true, hosted); err != nil {
@@ -310,14 +340,6 @@ func run(parent context.Context, version string, args []string) error {
 	view.Close()
 	cancel()
 	view.Wait()
-	if !restartRequested && config.Get().HostedGateway == nil {
-		// Nothing of amux keeps running once its window has closed, unless the
-		// client hosts the server other machines depend on. A restarting
-		// desktop keeps the client for the window that reopens.
-		if err := stopDesktopClient(context.Background(), clientConfigPath); err != nil {
-			log.Warn().Err(err).Msg("stop local client on close")
-		}
-	}
 	if restartRequested {
 		return errRestartDesktop
 	}
