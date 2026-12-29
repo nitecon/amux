@@ -19,6 +19,7 @@ import (
 
 const (
 	maxWorkspaceFileEntries  = 2000
+	maxWorkspaceTreeEntries  = 20000
 	maxWorkspacePreviewBytes = 64 << 10
 )
 
@@ -26,6 +27,17 @@ type workspaceFileEntry struct {
 	name      string
 	relative  string
 	directory bool
+	linkedDir bool
+}
+
+type workspaceFileRow struct {
+	workspaceFileEntry
+	depth int
+}
+
+type workspaceFileBranch struct {
+	entries []workspaceFileEntry
+	cancel  context.CancelFunc
 }
 
 type workspaceFilesPane struct {
@@ -37,15 +49,12 @@ type workspaceFilesPane struct {
 	rootPath        string
 	workspace       string
 	generation      uint64
-	navRevision     uint64
 	previewRevision uint64
-	directory       string
 	entries         []workspaceFileEntry
-	visible         []workspaceFileEntry
-	history         []string
-	historyAt       int
+	visible         []workspaceFileRow
+	branches        map[string]*workspaceFileBranch
+	expandAllCancel context.CancelFunc
 	selected        string
-	truncated       bool
 	showHidden      bool
 
 	// These operations are replaceable in tests to gate stale workspace results.
@@ -57,9 +66,8 @@ type workspaceFilesPane struct {
 	filter   *widget.Entry
 	list     *widget.List
 	preview  *widget.Label
-	back     *widget.Button
-	forward  *widget.Button
-	up       *widget.Button
+	collapse *widget.Button
+	expand   *widget.Button
 	rootView fyne.CanvasObject
 }
 
@@ -69,7 +77,7 @@ func newWorkspaceFilesPane(dispatches ...func(func())) *workspaceFilesPane {
 		dispatch = dispatches[0]
 	}
 	p := &workspaceFilesPane{
-		dispatch: dispatch, directory: ".", showHidden: true,
+		dispatch: dispatch, showHidden: true,
 		readDirectory: readWorkspaceDirectoryPath,
 		readPreview:   readWorkspacePreviewPath,
 		location:      widget.NewLabel("No checkout attached"),
@@ -78,39 +86,46 @@ func newWorkspaceFilesPane(dispatches ...func(func())) *workspaceFilesPane {
 	}
 	p.location.Truncation = fyne.TextTruncateClip
 	p.filter.SetPlaceHolder("Filter files")
-	p.back = widget.NewButton("Back", func() { p.moveHistory(-1) })
-	p.forward = widget.NewButton("Forward", func() { p.moveHistory(1) })
-	p.up = widget.NewButton("Up", p.goUp)
+	p.collapse = widget.NewButton("Collapse All", p.collapseAll)
+	p.expand = widget.NewButton("Expand All", p.expandAll)
+	p.updateTreeButtons()
 	hidden := widget.NewCheck("Hidden", func(show bool) {
 		p.showHidden = show
 		p.refreshVisible()
 	})
-	hidden.SetChecked(true)
+
 	p.filter.OnChanged = func(string) { p.refreshVisible() }
 	p.list = widget.NewList(func() int { return len(p.visible) }, func() fyne.CanvasObject { return widget.NewLabel("file") }, func(id widget.ListItemID, obj fyne.CanvasObject) {
 		if id < 0 || id >= len(p.visible) {
 			return
 		}
-		entry := p.visible[id]
-		label := obj.(*widget.Label)
-		if entry.directory {
-			label.SetText("▸  " + entry.name)
+		row := p.visible[id]
+		prefix := strings.Repeat("    ", row.depth)
+		if row.directory {
+			if p.branches[row.relative] != nil {
+				prefix += "▾  "
+			} else {
+				prefix += "▸  "
+			}
 		} else {
-			label.SetText(entry.name)
+			prefix += "    "
 		}
+		obj.(*widget.Label).SetText(prefix + row.name)
 	})
 	p.list.OnSelected = func(id widget.ListItemID) {
 		if id < 0 || id >= len(p.visible) {
 			return
 		}
-		entry := p.visible[id]
+		entry := p.visible[id].workspaceFileEntry
+		p.list.Unselect(id)
 		if entry.directory {
-			p.navigate(entry.relative, true)
+			p.toggleDirectory(entry.relative)
 			return
 		}
 		p.openPreview(entry)
 	}
-	toolbar := container.NewBorder(nil, nil, container.NewHBox(p.back, p.forward, p.up), hidden, p.location)
+	hidden.SetChecked(true)
+	toolbar := container.NewBorder(nil, nil, container.NewHBox(p.collapse, p.expand), hidden, p.location)
 	left := container.NewBorder(container.NewVBox(toolbar, p.filter, p.status), nil, nil, nil, p.list)
 	p.preview.Wrapping = fyne.TextWrapWord
 	split := container.NewVSplit(left, container.NewVScroll(p.preview))
@@ -135,74 +150,62 @@ func (b *Browser) syncWorkspaceFiles() {
 	}
 }
 
-// Bind replaces the pane's checkout authority and clears prior navigation and
-// preview state. Old jobs are canceled and their callbacks are fenced by token.
+// Bind replaces the checkout and cancels its pending tree and preview reads.
 func (p *workspaceFilesPane) Bind(workspaceID, checkout string) {
-	if p.opCancel != nil {
-		p.opCancel()
-		p.opCancel = nil
-	}
+	p.cancelOperation()
+	p.cancelExpandAll()
 	if p.cancel != nil {
 		p.cancel()
 	}
 	p.ctx, p.cancel = context.WithCancel(context.Background())
 	p.generation++
-	p.navRevision++
 	p.previewRevision++
 	p.workspace = workspaceID
 	p.rootPath = ""
-	p.directory = "."
 	p.entries = nil
 	p.visible = nil
-	p.history = nil
-	p.historyAt = -1
+	p.branches = make(map[string]*workspaceFileBranch)
 	p.selected = ""
-	p.truncated = false
 	p.preview.SetText("")
 	p.filter.SetText("")
 	p.list.Refresh()
 	if strings.TrimSpace(workspaceID) == "" || strings.TrimSpace(checkout) == "" {
 		p.location.SetText("No checkout attached")
 		p.status.SetText("Attach a checkout to this workspace to browse files.")
-		p.updateNavigationButtons()
+		p.updateTreeButtons()
 		return
 	}
 	rootPath, err := canonicalWorkspaceRoot(checkout)
 	if err != nil {
 		p.location.SetText(checkout)
 		p.status.SetText("Checkout unavailable: " + err.Error())
-		p.updateNavigationButtons()
+		p.updateTreeButtons()
 		return
 	}
 	p.rootPath = rootPath
 	p.location.SetText(rootPath)
-	p.navigate(".", true)
+	p.loadDirectory(".")
 }
 
 func (p *workspaceFilesPane) Close() {
-	if p.opCancel != nil {
-		p.opCancel()
-		p.opCancel = nil
-	}
+	p.cancelOperation()
+	p.cancelExpandAll()
 	if p.cancel != nil {
 		p.cancel()
 		p.cancel = nil
 	}
 	p.ctx = nil
 	p.generation++
-	p.navRevision++
 	p.previewRevision++
 	p.workspace = ""
 	p.rootPath = ""
 	p.entries = nil
 	p.visible = nil
-	p.history = nil
-	p.historyAt = -1
-	p.directory = "."
+	p.branches = make(map[string]*workspaceFileBranch)
 	p.selected = ""
-	p.truncated = false
 	p.preview.SetText("")
 	p.list.Refresh()
+	p.updateTreeButtons()
 }
 
 func canonicalWorkspaceRoot(checkout string) (string, error) {
@@ -279,7 +282,12 @@ func listWorkspaceDirectoryContext(ctx context.Context, root *os.Root, relative 
 		if err != nil || (!info.IsDir() && !info.Mode().IsRegular()) {
 			continue
 		}
-		entries = append(entries, workspaceFileEntry{name: name, relative: child, directory: info.IsDir()})
+		entry := workspaceFileEntry{name: name, relative: child, directory: info.IsDir()}
+		if entry.directory {
+			link, err := root.Lstat(child)
+			entry.linkedDir = err != nil || !link.IsDir()
+		}
+		entries = append(entries, entry)
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].directory != entries[j].directory {
@@ -390,62 +398,144 @@ func validWorkspaceRelative(relative string) bool {
 	return !filepath.IsAbs(native) && filepath.VolumeName(native) == ""
 }
 
-func (p *workspaceFilesPane) navigate(relative string, record bool) {
-	if p.ctx == nil || p.rootPath == "" || !validWorkspaceRelative(relative) {
-		p.status.SetText("Choose a directory inside the attached checkout.")
+func (p *workspaceFilesPane) toggleDirectory(relative string) {
+	p.cancelExpandAll()
+	if branch := p.branches[relative]; branch != nil {
+		for name, child := range p.branches {
+			if name == relative || strings.HasPrefix(name, relative+"/") {
+				if child.cancel != nil {
+					child.cancel()
+				}
+				delete(p.branches, name)
+			}
+		}
+		p.refreshVisible()
 		return
 	}
-	p.requestDirectory(relative, record, nil)
+	p.loadDirectory(relative)
 }
 
-func (p *workspaceFilesPane) requestDirectory(relative string, record bool, historyIndex *int) {
-	p.cancelOperation()
-	workspaceCtx := p.ctx
-	ctx, cancel := context.WithCancel(workspaceCtx)
-	p.opCancel = cancel
-	p.navRevision++
-	p.previewRevision++
-	p.selected = ""
-	p.preview.SetText("")
+func (p *workspaceFilesPane) loadDirectory(relative string) {
+	if p.ctx == nil || p.rootPath == "" || !validWorkspaceRelative(relative) {
+		return
+	}
+	ctx, cancel := context.WithCancel(p.ctx)
+	branch := &workspaceFileBranch{cancel: cancel}
+	p.branches[relative] = branch
 	p.status.SetText("Loading workspace files…")
-	p.updateNavigationButtons()
-	workspace, rootPath := p.workspace, p.rootPath
-	generation, revision := p.generation, p.navRevision
-	reader := p.readDirectory
+	p.refreshVisible()
+	rootPath, reader := p.rootPath, p.readDirectory
 	go func() {
 		entries, truncated, err := reader(ctx, rootPath, relative)
 		p.dispatch(func() {
-			if ctx.Err() != nil || p.ctx != workspaceCtx || p.workspace != workspace || p.rootPath != rootPath || p.generation != generation || p.navRevision != revision {
+			if ctx.Err() != nil || p.branches[relative] != branch {
 				return
 			}
-			p.opCancel = nil
 			cancel()
+			branch.cancel = nil
 			if err != nil {
-				p.status.SetText("Cannot browse this workspace folder: " + err.Error())
-				p.updateNavigationButtons()
-				return
-			}
-			p.directory = relative
-			p.entries = entries
-			p.truncated = truncated
-			if historyIndex != nil {
-				p.historyAt = *historyIndex
-			} else if record {
-				p.history = p.history[:p.historyAt+1]
-				if len(p.history) == 0 || p.history[len(p.history)-1] != relative {
-					p.history = append(p.history, relative)
+				delete(p.branches, relative)
+				p.status.SetText("Cannot browse " + relative + ": " + err.Error())
+			} else {
+				branch.entries = entries
+				if relative == "." {
+					p.entries = entries
 				}
-				p.historyAt = len(p.history) - 1
+				status := fmt.Sprintf("%d items", len(entries))
+				if truncated {
+					status += " · showing first 2000"
+				}
+				p.status.SetText(status)
 			}
-			p.location.SetText(p.rootPath)
-			if relative != "." {
-				p.location.SetText(filepath.Join(p.rootPath, filepath.FromSlash(relative)))
-			}
-			p.status.SetText(fmt.Sprintf("%d items%s", len(entries), map[bool]string{true: " · showing first 2000", false: ""}[truncated]))
 			p.refreshVisible()
-			p.updateNavigationButtons()
 		})
 	}()
+}
+
+func (p *workspaceFilesPane) collapseAll() {
+	p.cancelExpandAll()
+	for name, branch := range p.branches {
+		if name != "." {
+			if branch.cancel != nil {
+				branch.cancel()
+			}
+			delete(p.branches, name)
+		}
+	}
+	p.status.SetText("")
+	p.refreshVisible()
+}
+
+func (p *workspaceFilesPane) expandAll() {
+	if p.ctx == nil || p.expandAllCancel != nil || p.expand.Disabled() {
+		return
+	}
+	ctx, cancel := context.WithCancel(p.ctx)
+	p.expandAllCancel = cancel
+	p.status.SetText("Expanding workspace folders…")
+	p.updateTreeButtons()
+	rootPath, reader, entries := p.rootPath, p.readDirectory, p.entries
+	go func() {
+		branches := make(map[string]*workspaceFileBranch)
+		remaining := maxWorkspaceTreeEntries - len(entries)
+		limited, unreadable := false, false
+		var expand func([]workspaceFileEntry)
+		expand = func(entries []workspaceFileEntry) {
+			for _, entry := range entries {
+				if ctx.Err() != nil {
+					return
+				}
+				// Linked directories can point to an ancestor. They can still be opened individually.
+				if !entry.directory || entry.linkedDir {
+					continue
+				}
+				if remaining <= 0 {
+					limited = true
+					return
+				}
+				children, truncated, err := reader(ctx, rootPath, entry.relative)
+				if err != nil {
+					unreadable = true
+					continue
+				}
+				if len(children) > remaining {
+					children = children[:remaining]
+					limited = true
+				}
+				remaining -= len(children)
+				limited = limited || truncated
+				branches[entry.relative] = &workspaceFileBranch{entries: children}
+				expand(children)
+			}
+		}
+		expand(entries)
+		p.dispatch(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			p.cancelExpandAll()
+			p.status.SetText("")
+			for name, branch := range branches {
+				if current := p.branches[name]; current != nil && current.cancel != nil {
+					current.cancel()
+				}
+				p.branches[name] = branch
+			}
+			if limited {
+				p.status.SetText("Some folders exceeded the expansion limit.")
+			} else if unreadable {
+				p.status.SetText("Some folders could not be opened.")
+			}
+			p.refreshVisible()
+		})
+	}()
+}
+
+func (p *workspaceFilesPane) cancelExpandAll() {
+	if p.expandAllCancel != nil {
+		p.expandAllCancel()
+		p.expandAllCancel = nil
+	}
 }
 
 func (p *workspaceFilesPane) openPreview(entry workspaceFileEntry) {
@@ -482,32 +572,24 @@ func (p *workspaceFilesPane) openPreview(entry workspaceFileEntry) {
 func (p *workspaceFilesPane) refreshVisible() {
 	query := strings.ToLower(strings.TrimSpace(p.filter.Text))
 	p.visible = p.visible[:0]
-	for _, entry := range p.entries {
-		if !p.showHidden && strings.HasPrefix(entry.name, ".") {
-			continue
+	var appendRows func([]workspaceFileEntry, int)
+	appendRows = func(entries []workspaceFileEntry, depth int) {
+		for _, entry := range entries {
+			if !p.showHidden && strings.HasPrefix(entry.name, ".") {
+				continue
+			}
+			if !entry.directory && !strings.Contains(strings.ToLower(entry.name), query) {
+				continue
+			}
+			p.visible = append(p.visible, workspaceFileRow{workspaceFileEntry: entry, depth: depth})
+			if branch := p.branches[entry.relative]; branch != nil {
+				appendRows(branch.entries, depth+1)
+			}
 		}
-		if query != "" && !strings.Contains(strings.ToLower(entry.name), query) {
-			continue
-		}
-		p.visible = append(p.visible, entry)
 	}
-	if p.list != nil {
-		p.list.Refresh()
-	}
-}
-
-func (p *workspaceFilesPane) moveHistory(delta int) {
-	next := p.historyAt + delta
-	if next < 0 || next >= len(p.history) {
-		return
-	}
-	p.requestDirectory(p.history[next], false, &next)
-}
-
-func (p *workspaceFilesPane) goUp() {
-	if p.directory != "." {
-		p.navigate(path.Dir(p.directory), true)
-	}
+	appendRows(p.entries, 0)
+	p.list.Refresh()
+	p.updateTreeButtons()
 }
 
 func (p *workspaceFilesPane) cancelOperation() {
@@ -517,20 +599,18 @@ func (p *workspaceFilesPane) cancelOperation() {
 	}
 }
 
-func (p *workspaceFilesPane) updateNavigationButtons() {
-	p.back.Disable()
-	p.forward.Disable()
-	p.up.Disable()
-	if p.ctx == nil || p.rootPath == "" {
-		return
+func (p *workspaceFilesPane) updateTreeButtons() {
+	p.collapse.Disable()
+	p.expand.Disable()
+	if len(p.branches) > 1 || p.expandAllCancel != nil {
+		p.collapse.Enable()
 	}
-	if p.historyAt > 0 {
-		p.back.Enable()
-	}
-	if p.historyAt+1 < len(p.history) {
-		p.forward.Enable()
-	}
-	if p.directory != "." {
-		p.up.Enable()
+	if p.expandAllCancel == nil {
+		for _, entry := range p.entries {
+			if entry.directory && !entry.linkedDir {
+				p.expand.Enable()
+				break
+			}
+		}
 	}
 }
