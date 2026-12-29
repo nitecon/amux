@@ -493,7 +493,9 @@ func TestTaskScheduleHostnameKeepsStartedTasksOnOneMachine(t *testing.T) {
 		name      string
 		schedules map[string]string
 		passes    []occurrence
-		reason    string
+		// retarget names the machine schedule "one" is updated to after the first pass.
+		retarget string
+		reason   string
 	}{
 		{name: "named machine among two takes every occurrence", schedules: map[string]string{"one": "BETA"},
 			passes: []occurrence{{online: []string{"alpha", "beta"}, want: map[string]string{"one": "beta"}}, {online: []string{"alpha", "beta"}, want: map[string]string{"one": "beta"}},
@@ -502,6 +504,9 @@ func TestTaskScheduleHostnameKeepsStartedTasksOnOneMachine(t *testing.T) {
 			passes: []occurrence{{online: []string{"alpha"}, want: map[string]string{"one": ""}}}},
 		{name: "two schedules run on their own machines", schedules: map[string]string{"one": "alpha", "two": "beta"},
 			passes: []occurrence{{online: []string{"alpha", "beta"}, want: map[string]string{"one": "alpha", "two": "beta"}}, {online: []string{"beta", "alpha"}, want: map[string]string{"one": "alpha", "two": "beta"}}}},
+		{name: "existing schedule updated to one machine keeps its history", schedules: map[string]string{"one": ""}, retarget: "Defcon1",
+			passes: []occurrence{{online: []string{"alpha"}, want: map[string]string{"one": "alpha"}}, {online: []string{"alpha", "defcon1"}, want: map[string]string{"one": "defcon1"}},
+				{online: []string{"alpha", "defcon1"}, want: map[string]string{"one": "defcon1"}}}},
 		{name: "schedule without a machine goes to any", schedules: map[string]string{"one": ""},
 			passes: []occurrence{{online: []string{"alpha"}, want: map[string]string{"one": "alpha"}}}},
 	}
@@ -570,6 +575,14 @@ func TestTaskScheduleHostnameKeepsStartedTasksOnOneMachine(t *testing.T) {
 				if got := owners(); !reflect.DeepEqual(got, occurrence.want) {
 					t.Errorf("pass %d task machines\n Recv: %#v\n Want %#v", pass, got, occurrence.want)
 				}
+				if pass == 0 && tt.retarget != "" {
+					if _, err := Update(ctx, s, "sre", "one", storage.TaskScheduleUpdate{Hostname: &tt.retarget}, now.UnixMilli()); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if history, err := Runs(ctx, s, "sre", "one", 10); err != nil || len(history) != len(tt.passes) {
+				t.Errorf("run history\n Recv: %d runs, %v\n Want %d", len(history), err, len(tt.passes))
 			}
 			if tt.reason == "" {
 				return
