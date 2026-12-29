@@ -613,8 +613,14 @@ serialized in full for source-compatible output, without a 5 MiB cap.
 
 The Fyne desktop can browse gateway projects, task status lanes, task details,
 task output and the cross-project **Questions** view. The Board
-tab groups tasks by status and shows the parent task on each subtask card. Tasks
-with an open `task_ask` question show **Waiting on you** in the task list, board
+tab groups tasks by status and shows the parent task on each subtask card.
+
+Delegated tasks show `Delegated from PROJECT` on the receiving project's
+board cards, task list rows and task detail header. Source tracking tasks show
+`Delegated to PROJECT` in the same places, in every status. The matching
+button in task details opens the linked task in the other project.
+
+Tasks with an open `task_ask` question show **Waiting on you** in the task list, board
 and task details, and appear newest first in **Questions** (with a
 `Questions · N` button label and desktop notifications for newly arrived
 questions) where you can pick a suggested answer or send a custom reply; see
@@ -868,11 +874,6 @@ reason.
 The gateway-wide routes are `POST /v1/attachments` for upload and
 `GET /v1/attachments/{id}` for download. The gateway keeps uploaded images
 in its database indefinitely, with no automatic cleanup.
-
-Delegated tasks show **Delegated from <project>** on the receiving project's
-board cards, task list rows and task detail header. Source tracking tasks show
-**Delegated to <project>** in the same places, in every status. The matching
-button in task details opens the linked task in the other project.
 
 ### Task output
 
