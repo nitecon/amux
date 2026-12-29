@@ -46,6 +46,8 @@ func loadTaskParents(ctx context.Context, project string, rows []storage.TaskSum
 				task := detail.Task
 				row.Title, row.Status, row.Parent = task.Title, task.Status, task.Parent
 				row.UpdatedAt, row.Labels = task.UpdatedAt, task.Labels
+				row.DelegatedFromProjectIdent, row.DelegatedFromTaskID = task.DelegatedFromProjectIdent, task.DelegatedFromTaskID
+				row.DelegatedToProjectIdent, row.DelegatedToTaskID = task.DelegatedToProjectIdent, task.DelegatedToTaskID
 			}
 		}
 		rows = append(rows, row)

@@ -178,6 +178,53 @@ func TestBrowserShowsTasksWhileParentDetailsLoad(t *testing.T) {
 	})
 }
 
+func TestBrowserDelegationCaptions(t *testing.T) {
+	project, linkedID := "other", "linked-task"
+	tests := []struct {
+		name     string
+		from, to *string
+		want     string
+	}{
+		{"incoming", &project, nil, "Delegated from other"},
+		{"outgoing", nil, &project, "Delegated to other"},
+		{"ordinary", nil, nil, ""},
+	}
+	b := newLocalBrowser(t)
+	for _, tt := range tests {
+		for _, status := range []string{"todo", "in_progress", "user_review", "done"} {
+			t.Run(tt.name+"/"+status, func(t *testing.T) {
+				task := storage.Task{ID: "task", ProjectIdent: "demo", Title: "Work", Status: status, DelegatedFromProjectIdent: tt.from, DelegatedToProjectIdent: tt.to, DelegatedFromTaskID: &linkedID, DelegatedToTaskID: &linkedID}
+				row := storage.TaskSummary{ID: task.ID, Title: task.Title, Status: status, DelegatedFromProjectIdent: tt.from, DelegatedToProjectIdent: tt.to}
+				b.selectedProject, b.selectedTask = "demo", task.ID
+				b.visibleTasks = []storage.TaskSummary{row}
+				item := b.tasks.CreateItem()
+				b.tasks.UpdateItem(0, item)
+				card := item.(*fyne.Container).Objects[0]
+				label := browserCardObject(card.(*fyne.Container), 2).(*widget.Label)
+				if label.Text != tt.want || label.Visible() != (tt.want != "") {
+					t.Errorf("list caption\n Recv: %#v visible=%t\n Want %#v", label.Text, label.Visible(), tt.want)
+				}
+				b.taskBoard.setItems([]storage.TaskSummary{row})
+				for _, lane := range b.taskBoard.lanes {
+					if len(lane.items) == 0 {
+						continue
+					}
+					item := lane.list.CreateItem()
+					lane.list.UpdateItem(0, item)
+					caption := browserCardObject(item.(*taskBoardCard).content.(*fyne.Container), 1).(*widget.Label).Text
+					if tt.want != "" && !strings.Contains(caption, tt.want) || tt.want == "" && strings.Contains(caption, "Delegated") {
+						t.Errorf("board caption: %q, want %q", caption, tt.want)
+					}
+				}
+				b.applyTaskDetail("demo", task.ID, b.taskGen, &storage.TaskDetail{Task: task}, nil, "", false, nil)
+				if tt.want != "" && !strings.Contains(b.taskMeta.Text, tt.want) || tt.want == "" && strings.Contains(b.taskMeta.Text, "Delegated") {
+					t.Errorf("detail caption: %q, want %q", b.taskMeta.Text, tt.want)
+				}
+			})
+		}
+	}
+}
+
 func TestBrowserShowsTaskSnapshotBeforeQueuedRefresh(t *testing.T) {
 	fixture := startEditorBrowser(t, withoutComposerNavigationStream)
 	browser := fixture.browser

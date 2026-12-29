@@ -113,6 +113,7 @@ func newTaskBoard(b *Browser) *taskBoard {
 				caption += " · " + task.QueueReason
 			}
 			caption += scheduledCaption(task.Reporter, task.CreatedAt)
+			caption += delegationCaption(task.DelegatedFromProjectIdent, task.DelegatedToProjectIdent)
 			if task.Parent != nil {
 				caption += " · Subtask of " + task.Parent.Title
 			}
@@ -383,6 +384,38 @@ func (board *taskBoard) setItems(items []storage.TaskSummary) {
 			lane.list.ScrollToTop()
 		}
 		lane.list.Refresh()
+	}
+}
+
+func delegationCaption(from, to *string) string {
+	caption := ""
+	if from != nil && *from != "" {
+		caption += " · Delegated from " + *from
+	}
+	if to != nil && *to != "" {
+		caption += " · Delegated to " + *to
+	}
+	return caption
+}
+
+func (b *Browser) showTaskDelegation(task storage.Task) {
+	b.taskDelegation.RemoveAll()
+	for _, link := range []struct {
+		caption     string
+		project, id *string
+	}{
+		{"Delegated from ", task.DelegatedFromProjectIdent, task.DelegatedFromTaskID},
+		{"Delegated to ", task.DelegatedToProjectIdent, task.DelegatedToTaskID},
+	} {
+		if link.project == nil || *link.project == "" || link.id == nil || *link.id == "" {
+			continue
+		}
+		project, id := *link.project, *link.id
+		button := widget.NewButton(link.caption+project, func() {
+			b.openTaskFromProject(project, id)
+		})
+		button.Alignment = widget.ButtonAlignLeading
+		b.taskDelegation.Add(button)
 	}
 }
 

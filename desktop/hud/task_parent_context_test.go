@@ -7,6 +7,31 @@ import (
 	"github.com/nitecon/amux/storage"
 )
 
+func TestLoadedTaskParentKeepsDelegation(t *testing.T) {
+	project, id := "other", "linked-task"
+	tests := []struct {
+		name     string
+		from, to *string
+	}{
+		{"incoming", &project, nil},
+		{"outgoing", nil, &project},
+		{"ordinary", nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rows := loadTaskParents(context.Background(), "demo", []storage.TaskSummary{
+				{ID: "child", Parent: &storage.TaskParent{ID: "parent", ProjectIdent: "demo"}},
+			}, func(context.Context, string, string) (*storage.TaskDetail, error) {
+				return &storage.TaskDetail{Task: storage.Task{ID: "parent", DelegatedFromProjectIdent: tt.from, DelegatedToProjectIdent: tt.to, DelegatedFromTaskID: &id, DelegatedToTaskID: &id}}, nil
+			})
+			parent := rows[1]
+			if parent.DelegatedFromProjectIdent != tt.from || parent.DelegatedToProjectIdent != tt.to || parent.DelegatedFromTaskID != &id || parent.DelegatedToTaskID != &id {
+				t.Errorf("parent lost delegation fields: %+v", parent)
+			}
+		})
+	}
+}
+
 func TestTaskParentStaysVisibleThroughStatusAndSearchFilters(t *testing.T) {
 	parent := &storage.TaskParent{ID: "parent", ProjectIdent: "agent-gateway", Title: "Parent in review"}
 	items := []storage.TaskSummary{

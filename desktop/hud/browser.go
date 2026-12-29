@@ -67,6 +67,7 @@ type Browser struct {
 	taskSubtasks                                             *fyne.Container
 	taskSchedule                                             *scheduleEditor
 	taskParent                                               *fyne.Container
+	taskDelegation                                           *fyne.Container
 	taskDetailScroll                                         *container.Scroll
 	taskPane                                                 fyne.CanvasObject
 	taskPaneHost                                             *container.Split
@@ -652,6 +653,8 @@ func (b *Browser) buildUI() {
 	}
 	b.tasks = widget.NewList(func() int { return len(b.visibleTasks) }, func() fyne.CanvasObject {
 		title := taskCardTitle()
+		delegation := widget.NewLabel("")
+		delegation.SizeName = theme.SizeNameCaptionText
 		status := canvas.NewText("Status", theme.ForegroundColor())
 		status.TextSize = 10
 		badgeBackground := canvas.NewRectangle(theme.InputBackgroundColor())
@@ -661,7 +664,7 @@ func (b *Browser) buildUI() {
 		id := canvas.NewText("#00000000", theme.PrimaryColor())
 		id.TextSize = 10
 		id.TextStyle.Monospace = true
-		return container.NewBorder(nil, nil, canvas.NewRectangle(theme.InputBackgroundColor()), nil, browserListCard(container.NewBorder(nil, nil, id, badge), title))
+		return container.NewBorder(nil, nil, canvas.NewRectangle(theme.InputBackgroundColor()), nil, browserListCard(container.NewBorder(nil, nil, id, badge), title, delegation))
 	}, func(i widget.ListItemID, obj fyne.CanvasObject) {
 		if i < 0 || i >= len(b.visibleTasks) {
 			return
@@ -685,6 +688,13 @@ func (b *Browser) buildUI() {
 		id.Text = "#" + shortID(t.ID)
 		id.Refresh()
 		title.SetText(t.Title)
+		delegation := browserCardObject(card, 2).(*widget.Label)
+		delegation.SetText(strings.TrimPrefix(delegationCaption(t.DelegatedFromProjectIdent, t.DelegatedToProjectIdent), " · "))
+		if delegation.Text == "" {
+			delegation.Hide()
+		} else {
+			delegation.Show()
+		}
 		status.Text = browserStatusLabel(t.Status)
 		if t.Status == "" {
 			status.Text = "Parent"
@@ -870,10 +880,11 @@ func (b *Browser) buildUI() {
 	b.taskSubtasks = container.NewVBox()
 	b.taskSchedule = newScheduleEditor(b)
 	b.taskParent = container.NewVBox()
+	b.taskDelegation = container.NewVBox()
 	settings := widget.NewAccordion(widget.NewAccordionItem("Task settings", container.NewVBox(b.taskAssignment.panel(), widget.NewSeparator(), b.taskEditor.form)))
 	copyTask := copyTaskIDButton(func() string { return b.selectedTask })
 	b.taskHeaderActions = container.NewThemeOverride(container.NewBorder(nil, nil, nil, copyTask, b.taskWorkflow.actions()), controls)
-	detailsBody := container.NewVBox(container.NewThemeOverride(b.taskWorkflow.panel(), controls), b.taskParent, b.taskSubtasks, widget.NewSeparator(), browserSectionHeading("SPECIFICATION"), b.taskSpec, settings, widget.NewSeparator(), browserSectionHeading("COMMENTS"), b.taskComments)
+	detailsBody := container.NewVBox(container.NewThemeOverride(b.taskWorkflow.panel(), controls), b.taskParent, b.taskDelegation, b.taskSubtasks, widget.NewSeparator(), browserSectionHeading("SPECIFICATION"), b.taskSpec, settings, widget.NewSeparator(), browserSectionHeading("COMMENTS"), b.taskComments)
 	b.taskDetailScroll = container.NewVScroll(detailsBody)
 	b.chatHost = container.NewMax(widget.NewLabel("Select a run under Task output to open it."))
 	conversationHeading := browserSectionHeading("TASK OUTPUT")
@@ -1866,6 +1877,7 @@ func (b *Browser) selectTask(task string) {
 	b.taskSpec.SetText("")
 	b.taskComments.RemoveAll()
 	b.taskParent.RemoveAll()
+	b.taskDelegation.RemoveAll()
 	b.taskSubtasks.RemoveAll()
 	b.taskDetailScroll.ScrollToTop()
 	b.showEmptyChat("Select a run under Task output to open it.")
@@ -2037,6 +2049,8 @@ func (b *Browser) applyTaskDetail(project, task string, generation uint64, detai
 		meta += " · " + detail.Task.TaskType
 	}
 	meta += scheduledCaption(detail.Task.Reporter, detail.Task.CreatedAt)
+	meta += delegationCaption(detail.Task.DelegatedFromProjectIdent, detail.Task.DelegatedToProjectIdent)
+	b.showTaskDelegation(detail.Task)
 	b.showTaskParent(project, task, detail.Task.Parent)
 	b.taskTitle.SetText(detail.Task.Title)
 	b.taskMeta.SetText(meta)

@@ -52,39 +52,41 @@ type TaskParent struct {
 	Title        string `json:"title"`
 }
 type Task struct {
-	Handoff                 *TaskHandoffReceipt `json:"handoff,omitempty"`
-	Revision                int64               `json:"revision"`
-	CheckoutBlock           *string             `json:"checkout_block,omitempty"`
-	Changeset               []string            `json:"changeset"`
-	TaskType                string              `json:"-"`
-	Parent                  *TaskParent         `json:"parent"`
-	Routing                 json.RawMessage     `json:"routing"`
-	Requester               json.RawMessage     `json:"requester"`
-	ID                      string              `json:"id"`
-	ProjectIdent            string              `json:"project_ident"`
-	Title                   string              `json:"title"`
-	Goal                    *string             `json:"goal"`
-	Description             *string             `json:"description"`
-	ReviewAction            *string             `json:"review_action"`
-	Details                 *string             `json:"details"`
-	Status                  string              `json:"status"`
-	Rank                    int64               `json:"rank"`
-	Labels                  []string            `json:"labels"`
-	Hostname                *string             `json:"hostname"`
-	OwnerAgentID            *string             `json:"owner_agent_id"`
-	OwnerOrigin             *agent.Origin       `json:"owner_origin"`
-	CompletionOwner         *agent.Origin       `json:"completion_owner"`
-	CheckoutCommit          string              `json:"checkout_commit,omitempty"`
-	CheckoutBaseBranch      string              `json:"checkout_base_branch,omitempty"`
-	Reporter                string              `json:"reporter"`
-	CreatedAt               int64               `json:"created_at"`
-	UpdatedAt               int64               `json:"updated_at"`
-	StartedAt               *int64              `json:"started_at"`
-	DoneAt                  *int64              `json:"done_at"`
-	Kind                    string              `json:"kind"`
-	DelegatedToProjectIdent *string             `json:"delegated_to_project_ident"`
-	DelegatedToTaskID       *string             `json:"delegated_to_task_id"`
-	DelegationReady         bool                `json:"delegation_ready"`
+	Handoff                   *TaskHandoffReceipt `json:"handoff,omitempty"`
+	Revision                  int64               `json:"revision"`
+	CheckoutBlock             *string             `json:"checkout_block,omitempty"`
+	Changeset                 []string            `json:"changeset"`
+	TaskType                  string              `json:"-"`
+	Parent                    *TaskParent         `json:"parent"`
+	Routing                   json.RawMessage     `json:"routing"`
+	Requester                 json.RawMessage     `json:"requester"`
+	ID                        string              `json:"id"`
+	ProjectIdent              string              `json:"project_ident"`
+	Title                     string              `json:"title"`
+	Goal                      *string             `json:"goal"`
+	Description               *string             `json:"description"`
+	ReviewAction              *string             `json:"review_action"`
+	Details                   *string             `json:"details"`
+	Status                    string              `json:"status"`
+	Rank                      int64               `json:"rank"`
+	Labels                    []string            `json:"labels"`
+	Hostname                  *string             `json:"hostname"`
+	OwnerAgentID              *string             `json:"owner_agent_id"`
+	OwnerOrigin               *agent.Origin       `json:"owner_origin"`
+	CompletionOwner           *agent.Origin       `json:"completion_owner"`
+	CheckoutCommit            string              `json:"checkout_commit,omitempty"`
+	CheckoutBaseBranch        string              `json:"checkout_base_branch,omitempty"`
+	Reporter                  string              `json:"reporter"`
+	CreatedAt                 int64               `json:"created_at"`
+	UpdatedAt                 int64               `json:"updated_at"`
+	StartedAt                 *int64              `json:"started_at"`
+	DoneAt                    *int64              `json:"done_at"`
+	Kind                      string              `json:"kind"`
+	DelegatedToProjectIdent   *string             `json:"delegated_to_project_ident"`
+	DelegatedFromProjectIdent *string             `json:"delegated_from_project_ident"`
+	DelegatedFromTaskID       *string             `json:"delegated_from_task_id"`
+	DelegatedToTaskID         *string             `json:"delegated_to_task_id"`
+	DelegationReady           bool                `json:"delegation_ready"`
 	// WaitingOnUser reports an unanswered task_ask question; ownership is unchanged.
 	WaitingOnUser bool `json:"waiting_on_user"`
 	// QueueReason says what a queued task waits on. It is set when a task is read.
@@ -180,12 +182,14 @@ const taskSelect = `t.id,t.project_ident,t.title,t.description,t.details,t.statu
  'instructions',h.instructions,'forced',json(CASE WHEN h.forced=1 THEN 'true' ELSE 'false' END))
  FROM task_handoffs h WHERE h.task_id=t.id ORDER BY h.created_at DESC,h.rowid DESC LIMIT 1),
  COALESCE((SELECT commit_sha FROM task_checkout_commits WHERE task_id=t.id),''),
- COALESCE((SELECT branch FROM task_checkout_commits WHERE task_id=t.id),'')`
+ COALESCE((SELECT branch FROM task_checkout_commits WHERE task_id=t.id),''),
+ (SELECT source_project_ident FROM task_delegations d WHERE d.target_project_ident=t.project_ident AND d.target_task_id=t.id),
+ (SELECT source_task_id FROM task_delegations d WHERE d.target_project_ident=t.project_ident AND d.target_task_id=t.id)`
 
 func scanTask(row scanner) (*Task, error) {
 	var t Task
 	var labels, origin, routing, requester, parent, changeset, completion, handoff *string
-	err := row.Scan(&t.ID, &t.ProjectIdent, &t.Title, &t.Description, &t.Details, &t.Status, &t.Rank, &labels, &t.Hostname, &t.OwnerAgentID, &t.Reporter, &t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &t.DoneAt, &t.Kind, &t.DelegatedToProjectIdent, &t.DelegatedToTaskID, &origin, &t.Goal, &routing, &requester, &t.Revision, &t.CheckoutBlock, &parent, &t.ReviewAction, &t.TaskType, &changeset, &completion, &t.DelegationReady, &t.WaitingOnUser, &handoff, &t.CheckoutCommit, &t.CheckoutBaseBranch)
+	err := row.Scan(&t.ID, &t.ProjectIdent, &t.Title, &t.Description, &t.Details, &t.Status, &t.Rank, &labels, &t.Hostname, &t.OwnerAgentID, &t.Reporter, &t.CreatedAt, &t.UpdatedAt, &t.StartedAt, &t.DoneAt, &t.Kind, &t.DelegatedToProjectIdent, &t.DelegatedToTaskID, &origin, &t.Goal, &routing, &requester, &t.Revision, &t.CheckoutBlock, &parent, &t.ReviewAction, &t.TaskType, &changeset, &completion, &t.DelegationReady, &t.WaitingOnUser, &handoff, &t.CheckoutCommit, &t.CheckoutBaseBranch, &t.DelegatedFromProjectIdent, &t.DelegatedFromTaskID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

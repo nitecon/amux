@@ -11,28 +11,30 @@ import (
 )
 
 type TaskSummary struct {
-	TaskType                string          `json:"-"`
-	Parent                  *TaskParent     `json:"parent"`
-	Routing                 json.RawMessage `json:"routing"`
-	Requester               json.RawMessage `json:"requester"`
-	ID                      string          `json:"id"`
-	Title                   string          `json:"title"`
-	Goal                    *string         `json:"goal"`
-	Status                  string          `json:"status"`
-	Rank                    int64           `json:"rank"`
-	Labels                  []string        `json:"labels"`
-	OwnerAgentID            *string         `json:"owner_agent_id"`
-	Hostname                *string         `json:"hostname"`
-	Reporter                string          `json:"reporter"`
-	CommentCount            int64           `json:"comment_count"`
-	CreatedAt               int64           `json:"created_at"`
-	UpdatedAt               int64           `json:"updated_at"`
-	Kind                    string          `json:"kind"`
-	DelegatedToProjectIdent *string         `json:"delegated_to_project_ident"`
-	DelegatedToTaskID       *string         `json:"delegated_to_task_id"`
-	DelegationReady         bool            `json:"delegation_ready"`
-	WaitingOnUser           bool            `json:"waiting_on_user"`
-	QueueReason             string          `json:"queue_reason,omitempty"`
+	TaskType                  string          `json:"-"`
+	Parent                    *TaskParent     `json:"parent"`
+	Routing                   json.RawMessage `json:"routing"`
+	Requester                 json.RawMessage `json:"requester"`
+	ID                        string          `json:"id"`
+	Title                     string          `json:"title"`
+	Goal                      *string         `json:"goal"`
+	Status                    string          `json:"status"`
+	Rank                      int64           `json:"rank"`
+	Labels                    []string        `json:"labels"`
+	OwnerAgentID              *string         `json:"owner_agent_id"`
+	Hostname                  *string         `json:"hostname"`
+	Reporter                  string          `json:"reporter"`
+	CommentCount              int64           `json:"comment_count"`
+	CreatedAt                 int64           `json:"created_at"`
+	UpdatedAt                 int64           `json:"updated_at"`
+	Kind                      string          `json:"kind"`
+	DelegatedToProjectIdent   *string         `json:"delegated_to_project_ident"`
+	DelegatedFromProjectIdent *string         `json:"delegated_from_project_ident"`
+	DelegatedFromTaskID       *string         `json:"delegated_from_task_id"`
+	DelegatedToTaskID         *string         `json:"delegated_to_task_id"`
+	DelegationReady           bool            `json:"delegation_ready"`
+	WaitingOnUser             bool            `json:"waiting_on_user"`
+	QueueReason               string          `json:"queue_reason,omitempty"`
 }
 
 func (s *Store) Tasks(ctx context.Context, project string, statuses []string, includeStale bool) ([]TaskSummary, error) {
@@ -74,7 +76,7 @@ func (s *Store) Tasks(ctx context.Context, project string, statuses []string, in
 		if t.Status == "todo" {
 			queued[t.ID] = *t
 		}
-		result = append(result, TaskSummary{TaskType: t.TaskType, Parent: t.Parent, Routing: t.Routing, Requester: t.Requester, ID: t.ID, Title: t.Title, Goal: t.Goal, Status: t.Status, Rank: t.Rank, Labels: t.Labels, OwnerAgentID: t.OwnerAgentID, Hostname: t.Hostname, Reporter: t.Reporter, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Kind: t.Kind, DelegatedToProjectIdent: t.DelegatedToProjectIdent, DelegatedToTaskID: t.DelegatedToTaskID, DelegationReady: t.DelegationReady, WaitingOnUser: t.WaitingOnUser})
+		result = append(result, TaskSummary{TaskType: t.TaskType, Parent: t.Parent, Routing: t.Routing, Requester: t.Requester, ID: t.ID, Title: t.Title, Goal: t.Goal, Status: t.Status, Rank: t.Rank, Labels: t.Labels, OwnerAgentID: t.OwnerAgentID, Hostname: t.Hostname, Reporter: t.Reporter, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Kind: t.Kind, DelegatedToProjectIdent: t.DelegatedToProjectIdent, DelegatedToTaskID: t.DelegatedToTaskID, DelegatedFromProjectIdent: t.DelegatedFromProjectIdent, DelegatedFromTaskID: t.DelegatedFromTaskID, DelegationReady: t.DelegationReady, WaitingOnUser: t.WaitingOnUser})
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()

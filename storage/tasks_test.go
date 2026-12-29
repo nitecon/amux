@@ -35,6 +35,62 @@ func makeTask(t *testing.T, s *Store, origin *agent.Origin) *Task {
 	return task
 }
 
+func TestTaskDelegationReadFields(t *testing.T) {
+	ctx := context.Background()
+	s := taskStore(t)
+	if err := s.InsertProject(ctx, fixtureProject("target")); err != nil {
+		t.Fatal(err)
+	}
+	parent := makeTask(t, s, taskActor())
+	result, err := s.DelegateTask(ctx, TaskDelegationInput{SourceProject: "tasks", TargetProject: "target", Title: "Delegated work", Reporter: "fixture", ParentID: &parent.ID}, taskActor())
+	if err != nil {
+		t.Fatal(err)
+	}
+	normal := makeTask(t, s, taskActor())
+	tests := []struct{ name, project, id, from, fromID string }{
+		{"target", "target", result.TargetTask.ID, "tasks", result.SourceTask.ID},
+		{"source", "tasks", result.SourceTask.ID, "", ""},
+		{"ordinary", "tasks", normal.ID, "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			detail, err := s.Task(ctx, tt.project, tt.id)
+			if err != nil || detail == nil {
+				t.Fatalf("detail: %v", err)
+			}
+			list, err := s.Tasks(ctx, tt.project, []string{"todo"}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var summary *TaskSummary
+			for i := range list {
+				if list[i].ID == tt.id {
+					summary = &list[i]
+				}
+			}
+			if summary == nil {
+				t.Fatal("task missing from list")
+			}
+			for _, value := range []any{detail.Task, summary} {
+				raw, err := json.Marshal(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var fields map[string]any
+				if err := json.Unmarshal(raw, &fields); err != nil {
+					t.Fatal(err)
+				}
+				for key, want := range map[string]string{"delegated_from_project_ident": tt.from, "delegated_from_task_id": tt.fromID} {
+					got := fields[key]
+					if (want == "" && got != nil) || (want != "" && got != want) {
+						t.Errorf("%s\n Recv: %#v\n Want %#v", key, got, want)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestTaskCreationReservationAndSnapshots(t *testing.T) {
 	s := taskStore(t)
 	ctx := context.Background()

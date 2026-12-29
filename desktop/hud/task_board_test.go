@@ -49,6 +49,46 @@ func TestTaskBoardKeepsGatewayRankAfterAReorder(t *testing.T) {
 	}
 }
 
+func TestTaskDelegationNavigation(t *testing.T) {
+	project, id := "other", "linked-task"
+	tests := []struct {
+		name string
+		task storage.Task
+		want string
+	}{
+		{"incoming", storage.Task{DelegatedFromProjectIdent: &project, DelegatedFromTaskID: &id}, "Delegated from other"},
+		{"outgoing", storage.Task{DelegatedToProjectIdent: &project, DelegatedToTaskID: &id}, "Delegated to other"},
+		{"ordinary", storage.Task{}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := newLocalBrowser(t)
+			b.showTaskDelegation(tt.task)
+			if tt.want == "" {
+				if len(b.taskDelegation.Objects) != 0 {
+					t.Fatal("ordinary task has delegation link")
+				}
+				return
+			}
+			if len(b.taskDelegation.Objects) != 1 {
+				t.Fatal("missing delegation link")
+			}
+			button := b.taskDelegation.Objects[0].(*widget.Button)
+			if button.Text != tt.want {
+				t.Errorf("link caption\n Recv: %#v\n Want %#v", button.Text, tt.want)
+			}
+			button.OnTapped()
+			if b.selectedProject != project || b.selectedTask != id {
+				t.Errorf("navigation\n Recv: %s/%s\n Want %s/%s", b.selectedProject, b.selectedTask, project, id)
+			}
+			b.showTaskDelegation(storage.Task{})
+			if len(b.taskDelegation.Objects) != 0 {
+				t.Fatal("stale delegation link")
+			}
+		})
+	}
+}
+
 func TestScheduledCaptionMarksTasksAScheduleStarted(t *testing.T) {
 	at := time.Date(2026, 12, 28, 20, 0, 0, 0, time.Local).UnixMilli()
 	tests := []struct {

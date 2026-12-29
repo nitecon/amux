@@ -848,6 +848,11 @@ The gateway-wide routes are `POST /v1/attachments` for upload and
 `GET /v1/attachments/{id}` for download. The gateway keeps uploaded images
 in its database indefinitely, with no automatic cleanup.
 
+Delegated tasks show **Delegated from <project>** on the receiving project's
+board cards, task list rows and task detail header. Source tracking tasks show
+**Delegated to <project>** in the same places, in every status. The matching
+button in task details opens the linked task in the other project.
+
 ### Task output
 
 A task agent's transcript is the task's output, not a chat. In **Tasks**, select
