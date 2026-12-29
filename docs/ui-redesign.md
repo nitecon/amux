@@ -97,14 +97,18 @@ rest. Selecting a commit shows its author,
 message and changed files, plus the committer when its name, email or time
 differs from the author's. Uncommitted changes lead the checked-out branch,
 with every untracked file listed on its own, including those in a new
-directory.
+directory. The list of uncommitted changes is read with a 4 MiB limit: a
+checkout with so many untracked, unignored files that the list exceeds it
+shows **Git history unavailable** for the whole page until they are
+committed, ignored or removed.
 History loads 1000 commits at a time as the list is scrolled. Every graph
 lane keeps its own column, and a graph wider than the page scrolls sideways. A long
 changed-file list starts with 300 files, and **Show more files** adds up to 300
 more below them. Clicking a changed file replaces the commit details with
-that file's diff: a commit's change against its first parent, or an
-uncommitted change against `HEAD`, or against nothing before the first
-commit, with an untracked file shown as added.
+that file's diff: a commit's change against its first parent, or against
+nothing for a root commit, whose files show as added; or an uncommitted
+change against `HEAD`, or against nothing before the first commit, with an
+untracked file shown as added.
 **Back**, or a click on the same history row, returns to the details that
 were showing; a click on another row shows that row's details. A diff shows
 its first 2000 lines. A patch larger than 4 MiB, or an untracked path that is
