@@ -74,6 +74,17 @@ func TestTaskComposerRejectsOversizeDraftsBeforeGatewayRequest(t *testing.T) {
 	if composer.createTitle.Text != "" || composer.createDraft("demo").title != "" || !composer.createdNotice.Visible() || composer.createSubmit.Text != "Submit a new task" {
 		t.Fatalf("accepted create did not clear inputs and offer a new task: title=%q notice=%v button=%q", composer.createTitle.Text, composer.createdNotice.Visible(), composer.createSubmit.Text)
 	}
+	// A draft typed while the previous receipt is still shown is created by one click.
+	composer.createTitle.SetText("Second title")
+	if composer.createSubmit.Text != "Create task" {
+		t.Fatalf("draft typed after an accepted create\n Recv: %#v\n Want %#v", composer.createSubmit.Text, "Create task")
+	}
+	fynetest.Tap(composer.createSubmit)
+	waitBrowser(t, callbacks, func() bool { return creates.Load() == 2 })
+	waitBrowser(t, callbacks, func() bool { return composer.createDraft("demo").state == taskCreateAccepted })
+	if composer.createTitle.Text != "" || composer.createSubmit.Text != "Submit a new task" {
+		t.Fatalf("second create did not clear inputs: title=%q button=%q", composer.createTitle.Text, composer.createSubmit.Text)
+	}
 	// Reopening the drawer and typing an oversized title must not replace the
 	// submission confirmation while the receipt is still accepted.
 	composer.createTitle.SetText(strings.Repeat("x", 1025))
@@ -87,7 +98,7 @@ func TestTaskComposerRejectsOversizeDraftsBeforeGatewayRequest(t *testing.T) {
 	if !browser.newTaskAccordion.Visible() || !browser.newTaskAccordion.Items[0].Open {
 		t.Fatal("Submit a new task did not reopen the drawer")
 	}
-	if creates.Load() != 1 {
+	if creates.Load() != 2 {
 		t.Fatalf("Submit a new task sent an HTTP POST; create count %d", creates.Load())
 	}
 	composer.newTaskRequest()
@@ -97,7 +108,7 @@ func TestTaskComposerRejectsOversizeDraftsBeforeGatewayRequest(t *testing.T) {
 	composer.createTitle.SetText("A valid title")
 	composer.createSpec.SetText(strings.Repeat("é", 32769)) // 65,538 UTF-8 bytes.
 	composer.submitCreate()
-	if creates.Load() != 1 {
+	if creates.Load() != 2 {
 		t.Fatalf("oversized task context sent an HTTP POST; create count %d", creates.Load())
 	}
 	if composer.createDraft("demo").specification == "" || !strings.Contains(composer.createStatus.Text, "65536 bytes") {
