@@ -26,10 +26,12 @@ type Ref struct {
 	Commit string
 }
 
-// FileChange is one changed path and its Git status letters.
+// FileChange is one changed path and its Git status letters. A rename or
+// copy also names the path it came from.
 type FileChange struct {
 	Status string
 	Path   string
+	From   string
 }
 
 // Repository is a read-only snapshot of a checkout's references and
@@ -85,7 +87,7 @@ func (w *Worktrees) ReadRepository(ctx context.Context) (Repository, error) {
 	if err != nil {
 		return Repository{}, err
 	}
-	changes, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, directory, "-c", "core.fsmonitor=false", "status", "--porcelain")
+	changes, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, directory, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
 		return Repository{}, err
 	}
@@ -180,6 +182,17 @@ func defaultRef(repo Repository, remoteDefault string) string {
 	return ""
 }
 
+// gitPath undoes the quoting Git applies to a path with spaces or bytes
+// outside printable ASCII when it lists the path on a line.
+func gitPath(listed string) string {
+	if strings.HasPrefix(listed, "\"") {
+		if path, err := strconv.Unquote(listed); err == nil {
+			return path
+		}
+	}
+	return listed
+}
+
 // parseStatus reads `git status --porcelain` output.
 func parseStatus(output string) []FileChange {
 	var changes []FileChange
@@ -188,7 +201,12 @@ func parseStatus(output string) []FileChange {
 		if len(line) < 4 {
 			continue
 		}
-		changes = append(changes, FileChange{Status: strings.TrimSpace(line[:2]), Path: line[3:]})
+		change := FileChange{Status: strings.TrimSpace(line[:2]), Path: line[3:]}
+		if from, to, renamed := strings.Cut(change.Path, " -> "); renamed {
+			change.From, change.Path = gitPath(from), to
+		}
+		change.Path = gitPath(change.Path)
+		changes = append(changes, change)
 	}
 	return changes
 }
@@ -278,7 +296,11 @@ func parseCommitDetail(output string) (CommitDetail, error) {
 		if status == "" {
 			continue
 		}
-		detail.Files = append(detail.Files, FileChange{Status: status[:1], Path: strings.Join(columns[1:], " → ")})
+		change := FileChange{Status: status[:1], Path: gitPath(columns[len(columns)-1])}
+		if len(columns) > 2 {
+			change.From = gitPath(columns[1])
+		}
+		detail.Files = append(detail.Files, change)
 	}
 	return detail, nil
 }
@@ -296,18 +318,20 @@ func (w *Worktrees) ReadFileDiff(ctx context.Context, commit string, change File
 	}
 	base := []string{"--literal-pathspecs", "-c", "core.fsmonitor=false"}
 	options := []string{"--patch", "--no-color", "--no-ext-diff", "--no-textconv"}
-	// A rename lists its old and new path; both are needed to show it as one.
+	// Both paths of a rename are needed to show it as one.
+	paths := []string{change.Path}
+	if change.From != "" {
+		paths = append(paths, change.From)
+	}
 	switch {
 	case commit != "":
 		base = append(append(append(base, "show", "--format=", "--diff-merges=first-parent"), options...), commit, "--")
-		base = append(base, strings.Split(change.Path, " → ")...)
 	case change.Status == "??":
 		return untrackedDiff(checkout.Directory, change.Path)
 	default:
 		base = append(append(append(base, "diff"), options...), "HEAD", "--")
-		base = append(base, strings.Split(change.Path, " -> ")...)
 	}
-	return projectid.ObserveGitOutput(ctx, historyOutputLimit, checkout.Directory, base...)
+	return projectid.ObserveGitOutput(ctx, historyOutputLimit, checkout.Directory, append(base, paths...)...)
 }
 
 // untrackedDiff renders a file Git does not track yet as a patch adding it.

@@ -315,6 +315,24 @@ func TestGitFileListPagesThroughEveryFile(t *testing.T) {
 	}
 }
 
+func TestGitChangePath(t *testing.T) {
+	tests := []struct {
+		name   string
+		change worktrees.FileChange
+		want   string
+	}{
+		{name: "changed file", change: worktrees.FileChange{Status: "M", Path: "main.go"}, want: "main.go"},
+		{name: "renamed file", change: worktrees.FileChange{Status: "R", Path: "new.go", From: "old.go"}, want: "old.go → new.go"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := gitChangePath(tt.change); got != tt.want {
+				t.Errorf("gitChangePath(%+v)\n Recv: %#v\n Want %#v", tt.change, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestGitDiffKinds(t *testing.T) {
 	tests := []struct {
 		name  string

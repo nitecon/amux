@@ -95,7 +95,9 @@ remote with its fetched branches, and tags. Each group lists up to 200
 references; the filter above them narrows every group by name to reach the
 rest. Selecting a commit shows its author,
 message and changed files, plus the committer when its name, email or time
-differs from the author's. Uncommitted changes lead the checked-out branch.
+differs from the author's. Uncommitted changes lead the checked-out branch,
+with every untracked file listed on its own, including those in a new
+directory.
 History loads 1000 commits at a time as the list is scrolled. Every graph
 lane keeps its own column, and a graph wider than the page scrolls sideways. A long
 changed-file list starts with 300 files, and **Show more files** adds up to 300

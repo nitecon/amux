@@ -78,7 +78,10 @@ func TestParseStatus(t *testing.T) {
 	}{
 		{name: "clean"},
 		{name: "staged unstaged and untracked", output: "M  staged.go\r\n M unstaged.go\n?? new file.txt\nR  old.go -> new.go\n", want: []FileChange{
-			{Status: "M", Path: "staged.go"}, {Status: "M", Path: "unstaged.go"}, {Status: "??", Path: "new file.txt"}, {Status: "R", Path: "old.go -> new.go"},
+			{Status: "M", Path: "staged.go"}, {Status: "M", Path: "unstaged.go"}, {Status: "??", Path: "new file.txt"}, {Status: "R", Path: "new.go", From: "old.go"},
+		}},
+		{name: "quoted paths", output: " M \"with space.txt\"\n?? \"caf\\303\\251.txt\"\nR  \"old name.go\" -> \"new \\\"name\\\".go\"\n", want: []FileChange{
+			{Status: "M", Path: "with space.txt"}, {Status: "??", Path: "café.txt"}, {Status: "R", Path: "new \"name\".go", From: "old name.go"},
 		}},
 	}
 	for _, tt := range tests {
@@ -105,10 +108,10 @@ func TestParseCommitDetail(t *testing.T) {
 		{
 			name: "changed renamed and binary files",
 			output: header + "Subject\n\nBody with \x1f separator\n\x1e\n\n:100644 100644 1111 2222 M\tmain.go\r\n:000000 100644 0000 3333 A\tadded.go\n" +
-				":100644 100644 4444 4444 R100\told.go\tnew.go\n:100644 100644 5555 6666 M\tlogo.png\n3\t1\tmain.go\n10\t0\tadded.go\n0\t0\told.go => new.go\n-\t-\tlogo.png\n",
+				":100644 100644 4444 4444 R100\told.go\tnew.go\n:100644 100644 5555 6666 M\tlogo.png\n:100644 100644 7777 8888 M\t\"caf\\303\\251.txt\"\n3\t1\tmain.go\n10\t0\tadded.go\n0\t0\told.go => new.go\n-\t-\tlogo.png\n",
 			want: CommitDetail{
 				Commit: commit, Author: "Bob", AuthorEmail: "bob@example.test", Authored: time.Unix(200, 0), Message: "Subject\n\nBody with \x1f separator",
-				Files:      []FileChange{{Status: "M", Path: "main.go"}, {Status: "A", Path: "added.go"}, {Status: "R", Path: "old.go → new.go"}, {Status: "M", Path: "logo.png"}},
+				Files:      []FileChange{{Status: "M", Path: "main.go"}, {Status: "A", Path: "added.go"}, {Status: "R", Path: "new.go", From: "old.go"}, {Status: "M", Path: "logo.png"}, {Status: "M", Path: "café.txt"}},
 				Insertions: 13, Deletions: 1,
 			},
 		},
@@ -214,6 +217,32 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 	}
 
 	write("base.txt", "one\nthree\n")
+	// A committed file with a quoted name is changed and renamed, and a new
+	// directory holds an untracked file.
+	write("with space.txt", "old\n")
+	write("café.txt", "old\n")
+	fixtureGit(t, dir, "add", "with space.txt", "café.txt")
+	fixtureGit(t, dir, "commit", "--quiet", "-m", "quoted names")
+	named, err := projectid.ObserveGit(t.Context(), dir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed, err := w.ReadCommit(t.Context(), strings.TrimSpace(named))
+	if err != nil || !reflect.DeepEqual(committed.Files, []FileChange{{Status: "A", Path: "café.txt"}, {Status: "A", Path: "with space.txt"}}) {
+		t.Fatalf("quoted commit = %+v, %v", committed.Files, err)
+	}
+	write("with space.txt", "new\n")
+	fixtureGit(t, dir, "mv", "café.txt", "thé noir.txt")
+	if err := os.Mkdir(filepath.Join(dir, "new folder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write("new folder/inner file.txt", "inner\n")
+	pending, err := w.ReadRepository(t.Context())
+	wantPending := []FileChange{{Status: "M", Path: "base.txt"}, {Status: "R", Path: "thé noir.txt", From: "café.txt"}, {Status: "M", Path: "with space.txt"},
+		{Status: "??", Path: "new folder/inner file.txt"}, {Status: "??", Path: "untracked.txt"}}
+	if err != nil || !reflect.DeepEqual(pending.Changes, wantPending) {
+		t.Fatalf("pending changes\n Recv: %#v, %v\n Want %#v", pending.Changes, err, wantPending)
+	}
 	diffs := []struct {
 		name, commit string
 		change       FileChange
@@ -222,6 +251,11 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 		{name: "file a merge brought in", commit: merge.Hash, change: merge.Files[0], want: "@@ -0,0 +1 @@\n+feature\n"},
 		{name: "uncommitted change", change: FileChange{Status: "M", Path: "base.txt"}, want: "@@ -1,2 +1,2 @@\n one\n-two\n+three\n"},
 		{name: "untracked file", change: repo.Changes[0], want: "+++ b/untracked.txt\n@@ -0,0 +1,1 @@\n+x\n"},
+		{name: "committed file with a non-ASCII name", commit: committed.Hash, change: committed.Files[0], want: "@@ -0,0 +1 @@\n+old\n"},
+		{name: "committed file with a space", commit: committed.Hash, change: committed.Files[1], want: "@@ -0,0 +1 @@\n+old\n"},
+		{name: "uncommitted file with a space", change: pending.Changes[2], want: "@@ -1 +1 @@\n-old\n+new\n"},
+		{name: "uncommitted rename", change: pending.Changes[1], want: "rename from \"caf\\303\\251.txt\"\nrename to \"th\\303\\251 noir.txt\"\n"},
+		{name: "untracked file in a new directory", change: pending.Changes[3], want: "+++ b/new folder/inner file.txt\n@@ -0,0 +1,1 @@\n+inner\n"},
 	}
 	for _, tt := range diffs {
 		t.Run(tt.name, func(t *testing.T) {
@@ -231,7 +265,10 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 			}
 		})
 	}
-	write("base.txt", "one\ntwo\n")
+	fixtureGit(t, dir, "reset", "--quiet", "--hard", merge.Hash)
+	if err := os.RemoveAll(filepath.Join(dir, "new folder")); err != nil {
+		t.Fatal(err)
+	}
 
 	fixtureGit(t, dir, "checkout", "--quiet", "--detach", feature[0].Hash)
 	repo, err = w.ReadRepository(t.Context())

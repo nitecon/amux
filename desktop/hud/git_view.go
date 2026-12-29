@@ -586,7 +586,7 @@ func gitFileList(files []worktrees.FileChange, open func(worktrees.FileChange)) 
 	add = func(from int) {
 		end := min(from+gitFilePage, len(files))
 		for _, file := range files[from:end] {
-			path := widget.NewLabel(file.Path)
+			path := widget.NewLabel(gitChangePath(file))
 			path.Truncation = fyne.TextTruncateEllipsis
 			list.Add(newTapSurface(canvas.NewRectangle(color.Transparent), container.NewBorder(nil, nil, container.NewCenter(gitStatusChip(file.Status)), nil, path), func() {
 				if open != nil {
@@ -606,6 +606,14 @@ func gitFileList(files []worktrees.FileChange, open func(worktrees.FileChange)) 
 	}
 	add(0)
 	return list
+}
+
+// gitChangePath names a changed file, a renamed one with where it came from.
+func gitChangePath(change worktrees.FileChange) string {
+	if change.From != "" {
+		return change.From + " → " + change.Path
+	}
+	return change.Path
 }
 
 // gitStatusChip is a file's Git status letters in the color of the change.
@@ -634,7 +642,7 @@ func (v *gitView) openDiff(change worktrees.FileChange) {
 	back := widget.NewButtonWithIcon("Back", theme.NavigateBackIcon(), func() {
 		v.list.Select(slices.IndexFunc(v.commits, func(c worktrees.Commit) bool { return c.Hash == v.selectedCommit }))
 	})
-	path := widget.NewLabel(change.Path)
+	path := widget.NewLabel(gitChangePath(change))
 	path.Truncation = fyne.TextTruncateEllipsis
 	path.TextStyle = fyne.TextStyle{Bold: true}
 	revision := gitShortHash(commit)
