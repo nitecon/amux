@@ -3896,17 +3896,28 @@ func TestRunPoolRequeuesTaskWhenProviderRefusesConcurrency(t *testing.T) {
 		poolRunning = false
 	default:
 	}
+	healthyInterrupted, loweredAgain := healthy.session.closeOnce.Load(), len(reduced)
+	// The pool holds the chat lock file until it returns, and Windows cannot
+	// remove the temp directory while that file is open.
+	stop()
+	if poolRunning {
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("pool did not stop")
+		}
+	}
 	tests := []struct {
 		name string
 		got  any
 		want any
 	}{
 		{name: "limit is lowered to the runs still active", got: limit, want: 1},
-		{name: "limit is lowered once", got: len(reduced), want: 0},
+		{name: "limit is lowered once", got: loweredAgain, want: 0},
 		{name: "refused task returns to the queue", got: requeued.Status, want: "todo"},
 		{name: "refused task has no owner", got: requeued.OwnerOrigin == nil, want: true},
 		{name: "running task keeps its slot", got: healthyHasSlot, want: true},
-		{name: "running task is not interrupted", got: healthy.session.closeOnce.Load(), want: false},
+		{name: "running task is not interrupted", got: healthyInterrupted, want: false},
 		{name: "refused session leaves the pool", got: refusedHasSlot, want: false},
 		{name: "pool keeps running", got: poolRunning, want: true},
 	}
