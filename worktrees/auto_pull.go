@@ -151,6 +151,13 @@ func (w *Worktrees) autoPullWithGuard(ctx context.Context, allowMerge func() boo
 }
 
 func autoPullCheckout(ctx context.Context, directory string, runGit pullGitRunner, allowMerge func() bool) (PullResult, error) {
+	linkedWorktree, inProgress, err := inspectCheckoutGitDir(ctx, directory, runGit)
+	if err != nil {
+		return PullResult{}, err
+	}
+	if linkedWorktree {
+		return PullResult{SkippedReason: "linked worktree"}, nil
+	}
 	branch, err := runGit(ctx, directory, "branch", "--show-current")
 	if err != nil {
 		return PullResult{}, err
@@ -158,10 +165,6 @@ func autoPullCheckout(ctx context.Context, directory string, runGit pullGitRunne
 	currentBranch := strings.TrimSpace(branch)
 	if currentBranch == "" {
 		return PullResult{SkippedReason: "detached HEAD"}, nil
-	}
-	inProgress, err := hasInProgressGitOperation(ctx, directory, runGit)
-	if err != nil {
-		return PullResult{Branch: currentBranch}, err
 	}
 	if inProgress {
 		return PullResult{Branch: currentBranch, SkippedReason: "git operation in progress"}, nil
@@ -269,24 +272,41 @@ func autoPullCheckout(ctx context.Context, directory string, runGit pullGitRunne
 	return PullResult{Branch: defaultBranch, DefaultBranch: defaultBranch, Pulled: true}, nil
 }
 
-func hasInProgressGitOperation(ctx context.Context, directory string, runGit pullGitRunner) (bool, error) {
-	gitDir, err := runGit(ctx, directory, "rev-parse", "--path-format=absolute", "--git-dir")
+func inspectCheckoutGitDir(ctx context.Context, directory string, runGit pullGitRunner) (linkedWorktree, inProgress bool, err error) {
+	output, err := runGit(ctx, directory, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	gitDir = strings.TrimSpace(gitDir)
+	lines := strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n")
+	if len(lines) < 2 {
+		return false, false, nil
+	}
+	gitDir := strings.TrimSpace(lines[0])
+	commonDir := strings.TrimSpace(lines[1])
 	if gitDir == "" {
-		return false, nil
+		return false, false, nil
+	}
+	if commonDir != "" && !sameGitPath(gitDir, commonDir) {
+		return true, false, nil
 	}
 	markers := []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-apply", "rebase-merge"}
 	for _, marker := range markers {
 		if _, err := os.Lstat(filepath.Join(gitDir, marker)); err == nil {
-			return true, nil
+			return false, true, nil
 		} else if !os.IsNotExist(err) {
-			return false, err
+			return false, false, err
 		}
 	}
-	return false, nil
+	return false, false, nil
+}
+
+func sameGitPath(a, b string) bool {
+	if infoA, errA := os.Stat(a); errA == nil {
+		if infoB, errB := os.Stat(b); errB == nil {
+			return os.SameFile(infoA, infoB)
+		}
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
 }
 
 func parseRemoteDefaultBranch(output string) string {

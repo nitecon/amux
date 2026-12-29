@@ -56,12 +56,14 @@ func TestAutoPullCheckoutDecisions(t *testing.T) {
 		remoteHead      string
 		ahead           bool
 		behind          bool
+		linkedWorktree  bool
 		inProgress      bool
 		disableMidFetch bool
 		wantPulled      bool
 		wantSkip        string
 		wantErr         bool
 	}{
+		{name: "linked worktree skips", branch: "main", linkedWorktree: true, wantSkip: "linked worktree"},
 		{name: "detached HEAD skips", branch: "", wantSkip: "detached HEAD"},
 		{name: "in-progress merge skips", branch: "main", inProgress: true, wantSkip: "git operation in progress"},
 		{name: "dirty working tree skips", branch: "main", status: " M README.md", wantSkip: "dirty working tree"},
@@ -99,8 +101,11 @@ func TestAutoPullCheckoutDecisions(t *testing.T) {
 				switch {
 				case cmd == "branch --show-current":
 					return tt.branch, nil
-				case cmd == "rev-parse --path-format=absolute --git-dir":
-					return dir, nil
+				case cmd == "rev-parse --path-format=absolute --git-dir --git-common-dir":
+					if tt.linkedWorktree {
+						return filepath.Join(dir, "worktrees", "linked") + "\n" + dir, nil
+					}
+					return dir + "\n" + dir, nil
 				case cmd == "status --porcelain --untracked-files=normal":
 					statusCalls++
 					if statusCalls == 1 {
@@ -449,5 +454,48 @@ func TestAutoPullHostRespectsConfig(t *testing.T) {
 				t.Errorf("upstream.txt present\n Recv: %#v\n Want %#v", got, tt.wantUpstream)
 			}
 		})
+	}
+}
+
+func TestAutoPullSkipsLinkedWorktree(t *testing.T) {
+	requireGitIntegration(t)
+	root := t.TempDir()
+	remoteDir := filepath.Join(root, "origin.git")
+	fixtureGit(t, root, "init", "--quiet", "--bare", "-b", "main", remoteDir)
+
+	seedDir := filepath.Join(root, "seed")
+	fixtureGit(t, root, "clone", "--quiet", remoteDir, seedDir)
+	fixtureGit(t, seedDir, "config", "user.name", "Fixture")
+	fixtureGit(t, seedDir, "config", "user.email", "fixture@example.test")
+	if err := os.WriteFile(filepath.Join(seedDir, "base.txt"), []byte("v1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, seedDir, "add", "base.txt")
+	fixtureGit(t, seedDir, "commit", "-q", "-m", "initial")
+	fixtureGit(t, seedDir, "push", "-q", "-u", "origin", "main")
+
+	mainDir := filepath.Join(root, "main-checkout")
+	fixtureGit(t, root, "clone", "--quiet", remoteDir, mainDir)
+	fixtureGit(t, mainDir, "checkout", "-q", "-b", "other")
+
+	linkedDir := filepath.Join(root, "linked-worktree")
+	fixtureGit(t, mainDir, "worktree", "add", "-q", linkedDir, "main")
+
+	if err := os.WriteFile(filepath.Join(seedDir, "upstream.txt"), []byte("v2\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, seedDir, "add", "upstream.txt")
+	fixtureGit(t, seedDir, "commit", "-q", "-m", "upstream update")
+	fixtureGit(t, seedDir, "push", "-q", "origin", "main")
+
+	got, err := New(linkedDir).AutoPull(t.Context())
+	if err != nil {
+		t.Fatalf("AutoPull(linkedDir)\n Recv err: %v\n Want nil", err)
+	}
+	if got.Pulled || got.SkippedReason != "linked worktree" {
+		t.Errorf("AutoPull(linkedDir)\n Recv: %#v\n Want pulled=false skip=%q", got, "linked worktree")
+	}
+	if _, err := os.Stat(filepath.Join(linkedDir, "upstream.txt")); !os.IsNotExist(err) {
+		t.Errorf("linked worktree unexpectedly received upstream.txt (stat err=%v)", err)
 	}
 }

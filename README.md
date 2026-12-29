@@ -118,10 +118,10 @@ Linux). Your settings and data are kept.
    choose **Clone at Location**. To enable **Clone in Projects Directory**,
    set the projects directory in **Settings → Workspace**. By default,
    **Settings → Workspace → Auto pull** is enabled: the local client checks
-   configured and discovered checkouts at startup and every 15 minutes,
-   fast-forwarding clean checkouts that are on `origin`'s default branch while
-   skipping dirty, busy, non-default, ahead/diverged checkouts and managed
-   task worktrees. Clear **Auto pull** there to opt out on this machine.
+   configured and discovered main repository checkouts at startup and every 15
+   minutes, fast-forwarding clean checkouts that are on `origin`'s default
+   branch while skipping dirty, busy, non-default, ahead/diverged checkouts and
+   any Git worktrees. Clear **Auto pull** there to opt out on this machine.
 3. **Queue work.** Choose **New task**, write a title and specification, and
    create it. An idle worker pool slot starts a dedicated task agent with a
    fresh provider session. Your persistent Chat agent stays available.
