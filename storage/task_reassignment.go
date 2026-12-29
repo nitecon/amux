@@ -85,6 +85,22 @@ func resumeTarget(ctx context.Context, tx *sql.Tx, task *Task) (*RegisteredTarge
 			}
 			preferred = &entry.Target
 		}
+		// A task its schedule keeps on one machine is not reserved for a worker
+		// registered under another hostname. It rejoins the queue for that machine.
+		if preferred != nil && taskRoutingHostname(task.Routing) != "" {
+			var hostname sql.NullString
+			err := tx.QueryRowContext(ctx, `SELECT hostname FROM task_target_presence WHERE project_ident=? AND session_id=?
+ ORDER BY seen_at DESC,instance_id LIMIT 1`, task.ProjectIdent, preferred.Origin.SessionID).Scan(&hostname)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			if !onRoutedMachine(task.Routing, &hostname.String) {
+				preferred = nil
+				if _, err := tx.ExecContext(ctx, "UPDATE tasks SET routing_json="+autoRoutingSQL+" WHERE id=? AND project_ident=?", task.ID, task.ProjectIdent); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 	return preferred, nil
 }

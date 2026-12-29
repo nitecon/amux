@@ -601,3 +601,43 @@ func TestTaskScheduleHostnameKeepsStartedTasksOnOneMachine(t *testing.T) {
 		})
 	}
 }
+
+// A schedule saved before empty labels were refused can still be paused,
+// resumed and edited one field at a time.
+func TestTaskScheduleUpdateKeepsLabelsSavedBeforeValidation(t *testing.T) {
+	text := func(value string) *string { return &value }
+	off, on := false, true
+	legacy := []string{"", " os:linux"}
+	tests := []struct {
+		name    string
+		update  storage.TaskScheduleUpdate
+		want    []string
+		wantErr error
+	}{
+		{name: "pause", update: storage.TaskScheduleUpdate{Enabled: &off}, want: legacy},
+		{name: "resume", update: storage.TaskScheduleUpdate{Enabled: &on, Title: text("Daily")}, want: legacy},
+		{name: "specification only", update: storage.TaskScheduleUpdate{Specification: text("Run two cycles.")}, want: legacy},
+		{name: "new labels replace them", update: storage.TaskScheduleUpdate{Labels: &[]string{"os:linux"}}, want: []string{"os:linux"}},
+		{name: "new labels with an empty element", update: storage.TaskScheduleUpdate{Labels: &[]string{"os:linux", ""}}, want: legacy, wantErr: storage.ErrTaskScheduleInput},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, db, ctx := scheduleFixture(t)
+			now := time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC).UnixMilli()
+			if _, err := Create(ctx, s, "sre", hourlySchedule(), now); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`UPDATE task_schedules SET labels='["", " os:linux"]'`); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Update(ctx, s, "sre", "hourly-loop", tt.update, now)
+			saved, listErr := s.TaskSchedules(ctx, "sre")
+			if listErr != nil || len(saved) != 1 {
+				t.Fatalf("list: %+v %v", saved, listErr)
+			}
+			if !errors.Is(err, tt.wantErr) || !reflect.DeepEqual(saved[0].Labels, tt.want) {
+				t.Errorf("Update(%s)\n Recv: %v, labels %#v\n Want %v, labels %#v", tt.name, err, saved[0].Labels, tt.wantErr, tt.want)
+			}
+		})
+	}
+}

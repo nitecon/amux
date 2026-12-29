@@ -654,3 +654,41 @@ func TestReconcileAssignmentsLeavesQueuedTaskWaitingOnAnAnswer(t *testing.T) {
 		})
 	}
 }
+
+func TestReconcileAssignmentsKeepsEveryRouteOnTheScheduledMachine(t *testing.T) {
+	origin := assignmentOrigin("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "codex", "linux")
+	session, _ := json.Marshal(sessionTaskRouting{Mode: "session", Hostname: "Defcon1", Target: &RegisteredTargetIdentity{Origin: origin, Generation: origin.InstanceID}})
+	tests := []struct {
+		name     string
+		routing  string
+		hostname string
+		assigned bool
+	}{
+		{name: "automatic route on another machine", routing: `{"mode":"auto","hostname":"Defcon1"}`, hostname: "Defcon2", assigned: false},
+		{name: "automatic route on the scheduled machine", routing: `{"mode":"auto","hostname":"Defcon1"}`, hostname: "DEFCON1", assigned: true},
+		{name: "session reservation whose machine changed its hostname", routing: string(session), hostname: "Defcon2", assigned: false},
+		{name: "session reservation on the scheduled machine", routing: string(session), hostname: "defcon1", assigned: true},
+		{name: "machine route whose machine changed its hostname", routing: `{"mode":"machine","target":{"machine_id":"m","provider":"codex"},"hostname":"Defcon1"}`, hostname: "Defcon2", assigned: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := taskStore(t)
+			ctx := context.Background()
+			now := time.UnixMilli(1_800_000_000_000)
+			task := makeTask(t, s, nil)
+			if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET routing_json=? WHERE id=?", tt.routing, task.ID); err != nil {
+				t.Fatal(err)
+			}
+			worker := idleAssignmentAgent("tasks", origin, now)
+			worker.Hostname = &tt.hostname
+			reportAssignmentPresence(t, s, now, "workers", 1, worker)
+			if err := s.ReconcileAssignments(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Task(ctx, "tasks", task.ID)
+			if err != nil || (got.Task.OwnerOrigin != nil) != tt.assigned {
+				t.Errorf("assignment of %s on %s\n Recv: owner %+v, %v\n Want assigned=%v", tt.routing, tt.hostname, got.Task.OwnerOrigin, err, tt.assigned)
+			}
+		})
+	}
+}

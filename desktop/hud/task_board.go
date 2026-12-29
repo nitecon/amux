@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image/color"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -460,6 +461,9 @@ func scheduleMachineOptions(machines []storage.TaskMachineCapacity, saved string
 	return append([]string{scheduleAnyMachine}, names...)
 }
 
+// scheduleLabelText shows labels one per line, as the editor reads them back.
+func scheduleLabelText(labels []string) string { return strings.Join(labels, "\n") }
+
 // scheduleEdit is the change that turns the saved schedule into the edited
 // form. Fields left as they were are not sent.
 func scheduleEdit(saved storage.TaskSchedule, cron, timezone, machine, title, labels, specification string) storage.TaskScheduleUpdate {
@@ -477,14 +481,18 @@ func scheduleEdit(saved storage.TaskSchedule, cron, timezone, machine, title, la
 	changed(machine, saved.Hostname, &update.Hostname)
 	changed(title, saved.Title, &update.Title)
 	changed(specification, saved.Specification, &update.Specification)
-	edited := []string{}
-	for _, label := range strings.FieldsFunc(labels, func(r rune) bool { return r == ',' || r == '\n' }) {
-		if label = strings.TrimSpace(label); label != "" {
-			edited = append(edited, label)
+	// An untouched label field sends no labels, so saving another field never
+	// rewrites them.
+	if labels != scheduleLabelText(saved.Labels) {
+		edited := []string{}
+		for _, label := range strings.Split(labels, "\n") {
+			if label = strings.TrimSpace(label); label != "" {
+				edited = append(edited, label)
+			}
 		}
-	}
-	if strings.Join(edited, ",") != strings.Join(saved.Labels, ",") {
-		update.Labels = &edited
+		if !slices.Equal(edited, saved.Labels) {
+			update.Labels = &edited
+		}
 	}
 	return update
 }
@@ -508,9 +516,10 @@ type scheduleEditor struct {
 func newScheduleEditor(b *Browser) *scheduleEditor {
 	e := &scheduleEditor{browser: b, heading: browserSectionHeading("SCHEDULE"), state: widget.NewLabel(""), message: widget.NewLabel(""),
 		machine: widget.NewSelectEntry(nil), cron: widget.NewEntry(), timezone: widget.NewEntry(), title: widget.NewEntry(),
-		labels: widget.NewEntry(), specification: widget.NewMultiLineEntry()}
+		labels: widget.NewMultiLineEntry(), specification: widget.NewMultiLineEntry()}
 	e.machine.SetPlaceHolder(scheduleAnyMachine)
-	e.labels.SetPlaceHolder("Comma-separated, such as os:linux")
+	e.labels.SetPlaceHolder("One label per line, such as os:linux")
+	e.labels.SetMinRowsVisible(2)
 	e.specification.Wrapping = fyne.TextWrapWord
 	e.specification.SetMinRowsVisible(6)
 	e.message.Wrapping = fyne.TextWrapWord
@@ -548,7 +557,7 @@ func (e *scheduleEditor) show(project string, schedule storage.TaskSchedule, mac
 	e.timezone.SetText(schedule.Timezone)
 	e.machine.SetText(schedule.Hostname)
 	e.title.SetText(schedule.Title)
-	e.labels.SetText(strings.Join(schedule.Labels, ", "))
+	e.labels.SetText(scheduleLabelText(schedule.Labels))
 	e.specification.SetText(schedule.Specification)
 	e.message.Hide()
 }

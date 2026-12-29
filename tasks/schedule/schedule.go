@@ -59,12 +59,26 @@ func nextOccurrence(expression, timezone string, afterMS int64) (time.Time, erro
 // NormalizeInput trims and validates a schedule definition. The
 // timezone defaults to UTC.
 func NormalizeInput(input storage.TaskScheduleInput) (storage.TaskScheduleInput, error) {
+	if err := requireLabels(input.Labels); err != nil {
+		return input, err
+	}
 	input, err := normalizeFields(input)
 	if err != nil {
 		return input, err
 	}
 	_, _, err = parseTaskScheduleTiming(input.Cron, input.Timezone)
 	return input, err
+}
+
+// requireLabels rejects empty labels in a newly supplied set. Labels saved
+// before this check are kept when an update leaves them out.
+func requireLabels(labels []string) error {
+	for _, label := range labels {
+		if strings.TrimSpace(label) == "" {
+			return fmt.Errorf("%w: labels must be non-empty strings", storage.ErrTaskScheduleInput)
+		}
+	}
+	return nil
 }
 
 func normalizeFields(input storage.TaskScheduleInput) (storage.TaskScheduleInput, error) {
@@ -83,11 +97,6 @@ func normalizeFields(input storage.TaskScheduleInput) (storage.TaskScheduleInput
 	if len(input.Hostname) > 253 || strings.ContainsFunc(input.Hostname, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return input, fmt.Errorf("%w: hostname must be a machine hostname without spaces, or empty for any machine", storage.ErrTaskScheduleInput)
 	}
-	for _, label := range input.Labels {
-		if strings.TrimSpace(label) == "" {
-			return input, fmt.Errorf("%w: labels must be non-empty strings", storage.ErrTaskScheduleInput)
-		}
-	}
 	if _, err := platform.RequiredOS(input.Labels); err != nil {
 		return input, fmt.Errorf("%w: %v", storage.ErrTaskScheduleInput, err)
 	}
@@ -99,6 +108,9 @@ func normalizeFields(input storage.TaskScheduleInput) (storage.TaskScheduleInput
 
 // Create validates a definition and persists its first occurrence.
 func Create(ctx context.Context, store *storage.Store, project string, input storage.TaskScheduleInput, nowMS int64) (*storage.TaskSchedule, error) {
+	if err := requireLabels(input.Labels); err != nil {
+		return nil, err
+	}
 	normalized, err := normalizeFields(input)
 	if err != nil {
 		return nil, err
@@ -147,6 +159,9 @@ func Update(ctx context.Context, store *storage.Store, project, name string, upd
 		}
 	}
 	if update.Labels != nil {
+		if err := requireLabels(*update.Labels); err != nil {
+			return nil, err
+		}
 		input.Labels = *update.Labels
 	}
 	if update.Enabled != nil {

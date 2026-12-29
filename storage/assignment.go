@@ -424,11 +424,13 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	if err := json.Unmarshal(task.Routing, &routing); err != nil {
 		return false, nil
 	}
+	// The machine a schedule names holds for every route, also after an explicit
+	// assignment or a reservation on that machine.
+	if !onRoutedMachine(task.Routing, candidate.presence.Hostname) {
+		return false, nil
+	}
 	switch routing.Mode {
 	case "auto":
-		if !onRoutedMachine(task.Routing, candidate.presence.Hostname) {
-			return false, nil
-		}
 	case "session":
 		if routing.Target == nil || routing.Target.Origin != candidate.origin {
 			return false, nil

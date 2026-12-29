@@ -115,22 +115,34 @@ func TestScheduleEditSendsOnlyChangedFields(t *testing.T) {
 	saved := storage.TaskSchedule{Name: "hourly", Cron: "0 * * * *", Timezone: "UTC", Hostname: "alpha", Title: "Loop", Specification: "Run it.", Labels: []string{"os:linux", "sre"}}
 	text := func(value string) *string { return &value }
 	tests := []struct {
-		name                                                  string
+		name string
+		// savedLabels replaces the saved labels of the case, when set.
+		savedLabels                                           []string
 		cron, timezone, machine, title, labels, specification string
 		want                                                  storage.TaskScheduleUpdate
 	}{
-		{name: "untouched form", cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: "os:linux, sre", specification: "Run it."},
-		{name: "new instruction only", cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: "os:linux,sre", specification: " Run it twice. ",
+		{name: "untouched form", cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: "os:linux\nsre", specification: "Run it."},
+		{name: "new instruction only", cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: "os:linux\nsre", specification: " Run it twice. ",
 			want: storage.TaskScheduleUpdate{Specification: text("Run it twice.")}},
 		{name: "every field", cron: "@daily", timezone: "America/New_York", machine: "beta", title: "Daily", labels: "os:windows", specification: "Other.",
 			want: storage.TaskScheduleUpdate{Cron: text("@daily"), Timezone: text("America/New_York"), Hostname: text("beta"), Title: text("Daily"), Specification: text("Other."), Labels: &[]string{"os:windows"}}},
-		{name: "any machine clears the hostname", cron: "0 * * * *", timezone: "UTC", machine: scheduleAnyMachine, title: "Loop", labels: "os:linux, sre", specification: "Run it.",
+		{name: "any machine clears the hostname", cron: "0 * * * *", timezone: "UTC", machine: scheduleAnyMachine, title: "Loop", labels: "os:linux\nsre", specification: "Run it.",
 			want: storage.TaskScheduleUpdate{Hostname: text("")}},
 		{name: "empty labels clear the set", cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: " ", specification: "Run it.",
 			want: storage.TaskScheduleUpdate{Labels: &[]string{}}},
+		{name: "untouched label with a leading space is not rewritten", savedLabels: []string{" os:linux"}, cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Daily", labels: " os:linux", specification: "Run it.",
+			want: storage.TaskScheduleUpdate{Title: text("Daily")}},
+		{name: "edited lines are trimmed", cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: " os:linux \n\n sre2 ", specification: "Run it.",
+			want: storage.TaskScheduleUpdate{Labels: &[]string{"os:linux", "sre2"}}},
+		{name: "label with a comma stays one label", savedLabels: []string{"a,b"}, cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: "a,b\nc", specification: "Run it.",
+			want: storage.TaskScheduleUpdate{Labels: &[]string{"a,b", "c"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			saved := saved
+			if tt.savedLabels != nil {
+				saved.Labels = tt.savedLabels
+			}
 			got := scheduleEdit(saved, tt.cron, tt.timezone, tt.machine, tt.title, tt.labels, tt.specification)
 			if !reflect.DeepEqual(got, tt.want) {
 				recv, _ := json.Marshal(got)
@@ -197,7 +209,7 @@ func TestScheduleEditorOpensFromTheBoardAndTheStartedTaskAndSaves(t *testing.T) 
 			editor.timezone.SetText("America/New_York")
 			editor.machine.SetText("Defcon2")
 			editor.title.SetText("Morning loop")
-			editor.labels.SetText("os:linux, sre")
+			editor.labels.SetText("os:linux\nsre")
 			editor.specification.SetText("Run it twice.")
 			fynetest.Tap(editor.save)
 			var saved storage.TaskSchedule

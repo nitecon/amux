@@ -295,3 +295,49 @@ func TestAssignTaskKeepsAScheduledTaskOnItsMachine(t *testing.T) {
 		})
 	}
 }
+
+func TestUserReviewResumeKeepsAScheduledTaskOnItsMachine(t *testing.T) {
+	tests := []struct {
+		name     string
+		hostname string
+		reserved bool
+	}{
+		{name: "previous agent now registered on another machine is not reserved", hostname: "Defcon2", reserved: false},
+		{name: "previous agent on the scheduled machine is reserved", hostname: "defcon1", reserved: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			now := time.Now()
+			s, task, actor, _ := reassignmentFixture(t, nil, now)
+			if _, err := s.UpdateTaskWorkflow(ctx, "tasks", task.ID, TaskWorkflowUpdate{
+				Status: "user_review", ReviewAction: ptr("Choose the option"), Changeset: []byte("null"),
+			}, &actor); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.ExecContext(ctx, `UPDATE tasks SET routing_json='{"mode":"auto","hostname":"Defcon1"}' WHERE id=?`, task.ID); err != nil {
+				t.Fatal(err)
+			}
+			prior := actor
+			prior.InstanceID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+			if _, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: prior, Generation: prior.InstanceID, Hostname: &tt.hostname}, now); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.AddTaskComment(ctx, "tasks", task.ID, "user", "user", "Use the first option", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			detail, err := s.Task(ctx, "tasks", task.ID)
+			if err != nil || detail.Task.Status != "todo" {
+				t.Fatalf("user reply did not requeue task: %+v, %v", detail, err)
+			}
+			var routing sessionTaskRouting
+			if err := json.Unmarshal(detail.Task.Routing, &routing); err != nil {
+				t.Fatal(err)
+			}
+			wantMode := map[bool]string{true: "session", false: "auto"}[tt.reserved]
+			if (detail.Task.OwnerOrigin != nil) != tt.reserved || routing.Mode != wantMode || routing.Hostname != "Defcon1" {
+				t.Errorf("resume with the previous agent on %s\n Recv: owner %+v, routing %s\n Want reserved=%v, mode %s, hostname Defcon1", tt.hostname, detail.Task.OwnerOrigin, detail.Task.Routing, tt.reserved, wantMode)
+			}
+		})
+	}
+}
