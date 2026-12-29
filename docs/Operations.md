@@ -691,7 +691,9 @@ projects accept the toggle.
 On the next scheduler pass after every task is `done` or `cancelled`, the
 gateway clears the wait and creates one auto-routed task, **Prepare and publish
 a new release**. Queued, in-progress, stalled and user-review tasks all block
-creation. An already empty project qualifies on the next pass. The assigned
+creation. Pending automatic reviews also block it, including the interval before
+review tasks appear in the queue. An already empty project with no reviews due
+qualifies on the next pass. The assigned
 agent follows the repository’s release instructions. If there are none, it
 creates and pushes the next appropriate `vMAJOR.MINOR.PATCH` tag.
 

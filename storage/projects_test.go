@@ -47,6 +47,63 @@ func requireProject(t *testing.T, s *Store, ident string) Project {
 	return *p
 }
 
+func TestReleaseWaitForAutomaticReview(t *testing.T) {
+	s, ctx := taskStore(t), t.Context()
+	s.UseRouterReviews()
+	if err := s.SetReleasePending(ctx, "Tasks", true); err != nil {
+		t.Fatal(err)
+	}
+	source := completeSoftwareTask(t, s)
+	check := func(stage string, want int) {
+		t.Helper()
+		if err := s.CreateReadyReleaseTasks(ctx, "Release", "Publish"); err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks WHERE title='Release'").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != want {
+			t.Fatalf("%s\n Recv: %d\n Want %d", stage, count, want)
+		}
+	}
+	check("completion awaiting dispatch", 0)
+	runtime := reviewCutoverRuntime(t, s)
+	if _, err := s.DrainRouterTaskOutbox(ctx, runtime.Registry(), 200); err != nil {
+		t.Fatal(err)
+	}
+	check("review delivery pending", 0)
+	var seq int64
+	if err := s.db.QueryRowContext(ctx, "SELECT seq FROM router_events WHERE id='task.completed' AND json_extract(payload,'$.task.id')=?", source.ID).Scan(&seq); err != nil {
+		t.Fatal(err)
+	}
+	stop := runRouterFixture(t, runtime)
+	waitRouterDeliveryState(t, s, seq, "review", "completed")
+	stop()
+	check("review tasks open", 0)
+	children, err := s.TaskReviewChildren(ctx, "tasks", source.ID)
+	if err != nil || len(children) == 0 {
+		t.Fatalf("review children: %v, %v", children, err)
+	}
+	for _, child := range children {
+		if _, err := s.UpdateTaskWorkflow(ctx, "tasks", child.ID, TaskWorkflowUpdate{Status: "done", Policy: TaskTransitionPolicy{HumanRequest: true}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.DrainRouterTaskOutbox(ctx, runtime.Registry(), 200); err != nil {
+		t.Fatal(err)
+	}
+	stop = runRouterFixture(t, runtime)
+	for _, child := range children {
+		if err := s.db.QueryRowContext(ctx, "SELECT seq FROM router_events WHERE id='task.completed' AND json_extract(payload,'$.task.id')=?", child.ID).Scan(&seq); err != nil {
+			t.Fatal(err)
+		}
+		waitRouterDeliveryState(t, s, seq, "review", "completed")
+	}
+	stop()
+	check("reviews completed", 1)
+}
+
 func TestReleaseWaitCreatesOneTaskAfterProjectDrains(t *testing.T) {
 	for _, status := range []string{"todo", "in_progress", "stalled", "user_review"} {
 		t.Run(status, func(t *testing.T) {
@@ -59,7 +116,7 @@ func TestReleaseWaitCreatesOneTaskAfterProjectDrains(t *testing.T) {
 			}
 			set := func(pending bool) {
 				t.Helper()
-				if err := s.SetReleasePending(ctx, "demo", pending); err != nil {
+				if err := s.SetReleasePending(ctx, "Demo", pending); err != nil {
 					t.Fatal(err)
 				}
 			}

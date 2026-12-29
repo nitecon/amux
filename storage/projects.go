@@ -50,7 +50,7 @@ func getProject(ctx context.Context, q queryer, ident string) (*Project, error) 
 func (s *Store) SetReleasePending(ctx context.Context, project string, pending bool) error {
 	result, err := s.db.ExecContext(ctx, `INSERT INTO project_release_waits(project_ident,pending)
  SELECT ident,? FROM projects WHERE ident=? AND archived_at IS NULL
- ON CONFLICT(project_ident) DO UPDATE SET pending=excluded.pending`, pending, project)
+ ON CONFLICT(project_ident) DO UPDATE SET pending=excluded.pending`, pending, projectid.NormalizeIdent(project))
 	if err != nil {
 		return err
 	}
@@ -71,7 +71,16 @@ func (s *Store) CreateReadyReleaseTasks(ctx context.Context, title, specificatio
 	defer tx.Rollback()
 	rows, err := tx.tx.QueryContext(ctx, `DELETE FROM project_release_waits
  WHERE pending=1 AND NOT EXISTS (SELECT 1 FROM tasks
- WHERE tasks.project_ident=project_release_waits.project_ident AND status NOT IN ('done','cancelled')) RETURNING project_ident`)
+ WHERE tasks.project_ident=project_release_waits.project_ident AND status NOT IN ('done','cancelled'))
+ AND NOT EXISTS (SELECT 1 FROM task_review_outbox o JOIN tasks t ON t.id=o.source_task_id
+   WHERE t.project_ident=project_release_waits.project_ident)
+ AND NOT EXISTS (SELECT 1 FROM router_task_outbox o JOIN tasks t ON t.id=json_extract(o.task_json,'$.id')
+   WHERE o.project=project_release_waits.project_ident AND o.kind='completed' AND t.task_type='software'
+     AND t.done_at=json_extract(o.task_json,'$.done_at'))
+ AND NOT EXISTS (SELECT 1 FROM router_deliveries d JOIN router_events e ON e.seq=d.event_seq
+   WHERE d.plugin='review' AND d.state IN ('pending','running','retrying') AND e.id='task.completed'
+     AND json_extract(e.payload,'$.project')=project_release_waits.project_ident)
+ RETURNING project_ident`)
 	if err != nil {
 		return err
 	}
