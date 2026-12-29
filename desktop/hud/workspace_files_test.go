@@ -639,6 +639,8 @@ func TestWorkspaceFilesLayoutTabsAndEmptyState(t *testing.T) {
 	}
 	// Opening an already-open file switches to its tab without creating a duplicate.
 	pane.openPreview(workspaceFileEntry{name: files[0], relative: files[0]})
+	// The first file may still be loading: only the second one was awaited above.
+	waitBrowser(t, callbacks, func() bool { return strings.Contains(pane.preview.Text, files[0]) })
 	if len(pane.tabs) != 2 || pane.selected != files[0] || !strings.Contains(pane.preview.Text, files[0]) {
 		t.Fatalf("reopening existing tab\n Recv: tabs=%d selected=%q preview=%q\n Want 2 tabs, selected=%q", len(pane.tabs), pane.selected, pane.preview.Text, files[0])
 	}
