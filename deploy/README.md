@@ -376,6 +376,20 @@ for a gateway project ID. Explicit entries in `project_urls` or `projects`
 can register missing gateway projects. Discovery alone does not create them.
 A project needs a local checkout before this client can run its tasks.
 
+By default, the local client checks configured and discovered checkouts at
+startup and every 15 minutes, fast-forwarding eligible clean checkouts that are
+on `origin`'s default branch. Dirty, busy, non-default, ahead/diverged
+checkouts and managed task worktrees are skipped. To opt out on a machine, set
+`auto_pull: false` in `~/.amux/device.yaml` (or turn off **Auto pull** in
+desktop **Settings → Workspace**):
+
+```yaml
+auto_pull: false
+```
+
+Reloading or restarting the client applies the change and cancels any active
+auto-pull pass when disabled.
+
 To stop a configured client from executing a project, list its gateway project
 ID under `excluded_projects` in that client's `device.yaml`:
 

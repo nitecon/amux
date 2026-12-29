@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nitecon/amux/config"
 )
@@ -39,25 +41,26 @@ func TestAutoPullCheckoutDecisions(t *testing.T) {
 		remoteTip = "2222222222222222222222222222222222222222"
 	)
 	tests := []struct {
-		name       string
-		branch     string
-		status     string
-		status2    string
-		originURL  string
-		originErr  error
-		lsRemote   string
-		lsErr      error
-		symref     string
-		symrefErr  error
-		head       string
-		headErr    error
-		remoteHead string
-		ahead      bool
-		behind     bool
-		inProgress bool
-		wantPulled bool
-		wantSkip   string
-		wantErr    bool
+		name            string
+		branch          string
+		status          string
+		status2         string
+		originURL       string
+		originErr       error
+		lsRemote        string
+		lsErr           error
+		symref          string
+		symrefErr       error
+		head            string
+		headErr         error
+		remoteHead      string
+		ahead           bool
+		behind          bool
+		inProgress      bool
+		disableMidFetch bool
+		wantPulled      bool
+		wantSkip        string
+		wantErr         bool
 	}{
 		{name: "detached HEAD skips", branch: "", wantSkip: "detached HEAD"},
 		{name: "in-progress merge skips", branch: "main", inProgress: true, wantSkip: "git operation in progress"},
@@ -72,6 +75,7 @@ func TestAutoPullCheckoutDecisions(t *testing.T) {
 		{name: "ahead of origin skips", branch: "main", originURL: "https://example.test/repo.git", lsRemote: "ref: refs/heads/main\tHEAD\n", head: localTip, remoteHead: remoteTip, ahead: true, wantSkip: "ahead of origin"},
 		{name: "diverged from origin skips", branch: "main", originURL: "https://example.test/repo.git", lsRemote: "ref: refs/heads/main\tHEAD\n", head: localTip, remoteHead: remoteTip, wantSkip: "diverged from origin"},
 		{name: "dirty during fetch skips before merge", branch: "main", status2: " M changed.go", originURL: "https://example.test/repo.git", lsRemote: "ref: refs/heads/main\tHEAD\n", head: localTip, remoteHead: remoteTip, behind: true, wantSkip: "dirty working tree"},
+		{name: "disabled during fetch skips before merge", branch: "main", originURL: "https://example.test/repo.git", lsRemote: "ref: refs/heads/main\tHEAD\n", head: localTip, remoteHead: remoteTip, behind: true, disableMidFetch: true, wantSkip: "auto-pull disabled"},
 		{name: "clean default branch behind origin pulls", branch: "main", originURL: "https://example.test/repo.git", lsRemote: "ref: refs/heads/main\tHEAD\n", head: localTip, remoteHead: remoteTip, behind: true, wantPulled: true},
 		{name: "ls-remote failure returns error", branch: "main", originURL: "https://example.test/repo.git", lsErr: errors.New("network unreachable"), wantErr: true},
 	}
@@ -86,6 +90,7 @@ func TestAutoPullCheckoutDecisions(t *testing.T) {
 			}
 			statusCalls := 0
 			merged := false
+			allowed := true
 			runner := func(_ context.Context, directory string, args ...string) (string, error) {
 				if directory != dir {
 					t.Fatalf("directory = %q, want %q", directory, dir)
@@ -96,7 +101,7 @@ func TestAutoPullCheckoutDecisions(t *testing.T) {
 					return tt.branch, nil
 				case cmd == "rev-parse --path-format=absolute --git-dir":
 					return dir, nil
-				case cmd == "status --porcelain":
+				case cmd == "status --porcelain --untracked-files=normal":
 					statusCalls++
 					if statusCalls == 1 {
 						return tt.status, nil
@@ -111,6 +116,9 @@ func TestAutoPullCheckoutDecisions(t *testing.T) {
 				case cmd == "rev-parse --verify --quiet HEAD":
 					return tt.head, tt.headErr
 				case strings.HasPrefix(cmd, "fetch origin "):
+					if tt.disableMidFetch {
+						allowed = false
+					}
 					return "", nil
 				case strings.HasPrefix(cmd, "rev-parse --verify refs/remotes/origin/"):
 					return tt.remoteHead, nil
@@ -124,7 +132,7 @@ func TestAutoPullCheckoutDecisions(t *testing.T) {
 						return "", nil
 					}
 					return "", gitErr
-				case cmd == "merge --ff-only -- "+remoteTip:
+				case cmd == "merge --ff-only --no-overwrite-ignore -- "+remoteTip:
 					merged = true
 					return "Fast-forward", nil
 				default:
@@ -132,7 +140,7 @@ func TestAutoPullCheckoutDecisions(t *testing.T) {
 					return "", nil
 				}
 			}
-			got, err := autoPullCheckout(t.Context(), dir, runner)
+			got, err := autoPullCheckout(t.Context(), dir, runner, func() bool { return allowed })
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("autoPullCheckout() error\n Recv: %v\n Want err: %v", err, tt.wantErr)
 			}
@@ -146,15 +154,42 @@ func TestAutoPullCheckoutDecisions(t *testing.T) {
 	}
 }
 
+func TestAutoPullHostDirectoriesReachesEveryRepoAfterTimeouts(t *testing.T) {
+	dirs := []string{"a-slow", "b-slow", "c-slow", "d-healthy"}
+	var visited []string
+	var pulled []string
+	err := autoPullHostDirectories(t.Context(), dirs, 15*time.Millisecond, func() bool { return true }, func(repoCtx context.Context, directory string) (PullResult, error) {
+		visited = append(visited, directory)
+		if strings.HasSuffix(directory, "-slow") {
+			<-repoCtx.Done()
+			return PullResult{}, repoCtx.Err()
+		}
+		pulled = append(pulled, directory)
+		return PullResult{Branch: "main", DefaultBranch: "main", Pulled: true}, nil
+	})
+	if err == nil {
+		t.Fatal("expected joined timeout errors from slow repositories")
+	}
+	if !slices.Equal(visited, dirs) {
+		t.Errorf("visited repositories\n Recv: %#v\n Want %#v", visited, dirs)
+	}
+	if !slices.Equal(pulled, []string{"d-healthy"}) {
+		t.Errorf("pulled repositories\n Recv: %#v\n Want %#v", pulled, []string{"d-healthy"})
+	}
+}
+
 func TestAutoPullRealGit(t *testing.T) {
 	requireGitIntegration(t)
 	tests := []struct {
-		name          string
-		defaultBranch string
-		prepare       func(t *testing.T, cloneDir, remoteDir string) (release func())
-		wantPulled    bool
-		wantSkip      string
-		wantUpstream  bool
+		name              string
+		defaultBranch     string
+		prepareSeed       func(t *testing.T, seedDir string)
+		prepare           func(t *testing.T, cloneDir, remoteDir string) (release func())
+		wantPulled        bool
+		wantSkip          string
+		wantErr           bool
+		wantUpstream      bool
+		wantLocalContent  map[string]string
 	}{
 		{
 			name:          "clean checkout on main pulls latest commit",
@@ -221,6 +256,37 @@ func TestAutoPullRealGit(t *testing.T) {
 			wantSkip: "dirty working tree",
 		},
 		{
+			name:          "untracked file prevents pull even when status.showUntrackedFiles is no",
+			defaultBranch: "main",
+			prepare: func(t *testing.T, cloneDir, _ string) func() {
+				fixtureGit(t, cloneDir, "config", "status.showUntrackedFiles", "no")
+				if err := os.WriteFile(filepath.Join(cloneDir, "untracked.txt"), []byte("local\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return nil
+			},
+			wantSkip: "dirty working tree",
+		},
+		{
+			name:          "ignored local file is not overwritten when upstream starts tracking it",
+			defaultBranch: "main",
+			prepareSeed: func(t *testing.T, seedDir string) {
+				if err := os.WriteFile(filepath.Join(seedDir, "ignored.txt"), []byte("upstream-content\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				fixtureGit(t, seedDir, "add", "-f", "ignored.txt")
+			},
+			prepare: func(t *testing.T, cloneDir, _ string) func() {
+				if err := os.WriteFile(filepath.Join(cloneDir, "ignored.txt"), []byte("user-secret-data\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return nil
+			},
+			wantErr:          true,
+			wantUpstream:     false,
+			wantLocalContent: map[string]string{"ignored.txt": "user-secret-data\n"},
+		},
+		{
 			name:          "diverged default branch is not merged",
 			defaultBranch: "main",
 			prepare: func(t *testing.T, cloneDir, _ string) func() {
@@ -266,10 +332,13 @@ func TestAutoPullRealGit(t *testing.T) {
 			fixtureGit(t, root, "clone", "--quiet", remoteDir, seedDir)
 			fixtureGit(t, seedDir, "config", "user.name", "Fixture")
 			fixtureGit(t, seedDir, "config", "user.email", "fixture@example.test")
+			if err := os.WriteFile(filepath.Join(seedDir, ".gitignore"), []byte("ignored.txt\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.WriteFile(filepath.Join(seedDir, "base.txt"), []byte("v1\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			fixtureGit(t, seedDir, "add", "base.txt")
+			fixtureGit(t, seedDir, "add", ".gitignore", "base.txt")
 			fixtureGit(t, seedDir, "commit", "-q", "-m", "initial")
 			fixtureGit(t, seedDir, "push", "-q", "-u", "origin", tt.defaultBranch)
 
@@ -283,6 +352,9 @@ func TestAutoPullRealGit(t *testing.T) {
 				t.Fatal(err)
 			}
 			fixtureGit(t, seedDir, "add", "upstream.txt")
+			if tt.prepareSeed != nil {
+				tt.prepareSeed(t, seedDir)
+			}
 			fixtureGit(t, seedDir, "commit", "-q", "-m", "upstream update")
 			fixtureGit(t, seedDir, "push", "-q", "origin", tt.defaultBranch)
 
@@ -293,16 +365,22 @@ func TestAutoPullRealGit(t *testing.T) {
 			}
 
 			got, err := New(cloneDir).AutoPull(t.Context())
-			if err != nil {
-				t.Fatalf("AutoPull()\n Recv err: %v\n Want nil", err)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("AutoPull()\n Recv err: %v\n Want err: %v", err, tt.wantErr)
 			}
-			if got.Pulled != tt.wantPulled || got.SkippedReason != tt.wantSkip {
+			if !tt.wantErr && (got.Pulled != tt.wantPulled || got.SkippedReason != tt.wantSkip) {
 				t.Errorf("AutoPull()\n Recv: %#v\n Want: pulled=%v skip=%q", got, tt.wantPulled, tt.wantSkip)
 			}
 			_, statErr := os.Stat(filepath.Join(cloneDir, "upstream.txt"))
 			hasUpstream := statErr == nil
 			if hasUpstream != tt.wantUpstream {
 				t.Errorf("upstream.txt present\n Recv: %#v\n Want %#v", hasUpstream, tt.wantUpstream)
+			}
+			for relPath, wantBody := range tt.wantLocalContent {
+				data, readErr := os.ReadFile(filepath.Join(cloneDir, relPath))
+				if readErr != nil || string(data) != wantBody {
+					t.Errorf("file %q\n Recv: %q (err=%v)\n Want %q", relPath, string(data), readErr, wantBody)
+				}
 			}
 		})
 	}

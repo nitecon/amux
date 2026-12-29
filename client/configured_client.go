@@ -194,22 +194,15 @@ func runConfiguredClient(parent context.Context, path, state string, desktop boo
 		wakeFleet()
 	}
 	publishWorkspace(settings)
-	autoPullWake := make(chan struct{}, 1)
-	wakeAutoPull := func() {
-		select {
-		case autoPullWake <- struct{}{}:
-		default:
-		}
-	}
-	stopAutoPull := startAutoPull(ctx, func() []string {
+	autoPull := startAutoPull(ctx, func() []string {
 		workspace := currentWorkspace.Load().(workspaceSnapshot)
 		directories := make([]string, 0, len(workspace.Projects))
 		for _, directory := range workspace.Projects {
 			directories = append(directories, directory)
 		}
 		return directories
-	}, autoPullWake)
-	defer stopAutoPull()
+	})
+	defer autoPull.stop()
 	if settings.EnrolledProfile != "" {
 		fleetCtx, stopFleet := context.WithCancel(ctx)
 		fleetDone := make(chan struct{})
@@ -441,8 +434,11 @@ func runConfiguredClient(parent context.Context, path, state string, desktop boo
 		}
 		bindings, bindingErr = candidateBindings, nil
 		result := reconcile()
-		if !wasAutoPull && config.Get().AutoPullEnabled() {
-			wakeAutoPull()
+		nowAutoPull := config.Get().AutoPullEnabled()
+		if !nowAutoPull {
+			autoPull.setEnabled(ctx, false)
+		} else if !wasAutoPull {
+			autoPull.setEnabled(ctx, true)
 		}
 		return result
 	}

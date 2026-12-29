@@ -38,16 +38,35 @@ func AutoPullHost(ctx context.Context, extraDirectories ...string) error {
 		return nil
 	}
 	directories := collectAutoPullDirectories(ctx, settings, extraDirectories)
+	return autoPullHostDirectories(ctx, directories, autoPullRepoTimeout, func() bool {
+		return config.Get().AutoPullEnabled()
+	}, func(repoCtx context.Context, directory string) (PullResult, error) {
+		return New(directory).autoPullWithGuard(repoCtx, func() bool {
+			return config.Get().AutoPullEnabled()
+		})
+	})
+}
+
+func autoPullHostDirectories(
+	ctx context.Context,
+	directories []string,
+	repoTimeout time.Duration,
+	enabled func() bool,
+	pullRepo func(context.Context, string) (PullResult, error),
+) error {
+	if repoTimeout <= 0 {
+		repoTimeout = autoPullRepoTimeout
+	}
 	var errs []error
 	for _, directory := range directories {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !config.Get().AutoPullEnabled() {
+		if enabled != nil && !enabled() {
 			return nil
 		}
-		repoCtx, cancel := context.WithTimeout(ctx, autoPullRepoTimeout)
-		result, err := New(directory).AutoPull(repoCtx)
+		repoCtx, cancel := context.WithTimeout(ctx, repoTimeout)
+		result, err := pullRepo(repoCtx, directory)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -97,6 +116,10 @@ func collectAutoPullDirectories(ctx context.Context, settings config.Client, ext
 // Checkouts that are busy, detached, on another branch, dirty, without an
 // origin remote, or diverged from origin are left untouched without error.
 func (w *Worktrees) AutoPull(ctx context.Context) (PullResult, error) {
+	return w.autoPullWithGuard(ctx, nil)
+}
+
+func (w *Worktrees) autoPullWithGuard(ctx context.Context, allowMerge func() bool) (PullResult, error) {
 	if w == nil || strings.TrimSpace(w.directory) == "" {
 		return PullResult{}, fmt.Errorf("auto-pull requires a checkout directory")
 	}
@@ -124,10 +147,10 @@ func (w *Worktrees) AutoPull(ctx context.Context) (PullResult, error) {
 		return PullResult{}, err
 	}
 	defer mutation.Close()
-	return autoPullCheckout(ctx, checkout.Directory, pullGit)
+	return autoPullCheckout(ctx, checkout.Directory, pullGit, allowMerge)
 }
 
-func autoPullCheckout(ctx context.Context, directory string, runGit pullGitRunner) (PullResult, error) {
+func autoPullCheckout(ctx context.Context, directory string, runGit pullGitRunner, allowMerge func() bool) (PullResult, error) {
 	branch, err := runGit(ctx, directory, "branch", "--show-current")
 	if err != nil {
 		return PullResult{}, err
@@ -143,7 +166,7 @@ func autoPullCheckout(ctx context.Context, directory string, runGit pullGitRunne
 	if inProgress {
 		return PullResult{Branch: currentBranch, SkippedReason: "git operation in progress"}, nil
 	}
-	status, err := runGit(ctx, directory, "status", "--porcelain")
+	status, err := runGit(ctx, directory, "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
 		return PullResult{Branch: currentBranch}, err
 	}
@@ -212,8 +235,14 @@ func autoPullCheckout(ctx context.Context, directory string, runGit pullGitRunne
 		}
 		return PullResult{Branch: currentBranch, DefaultBranch: defaultBranch, SkippedReason: "diverged from origin"}, nil
 	}
-	// Re-check branch and cleanliness right before fast-forwarding in case the
-	// user modified files while fetch was talking to origin.
+	// Re-check branch, cleanliness, and cancellation right before fast-forwarding
+	// in case the user modified files or disabled auto-pull while fetch ran.
+	if err := ctx.Err(); err != nil {
+		return PullResult{Branch: currentBranch, DefaultBranch: defaultBranch}, err
+	}
+	if allowMerge != nil && !allowMerge() {
+		return PullResult{Branch: currentBranch, DefaultBranch: defaultBranch, SkippedReason: "auto-pull disabled"}, nil
+	}
 	branchNow, err := runGit(ctx, directory, "branch", "--show-current")
 	if err != nil {
 		return PullResult{Branch: currentBranch, DefaultBranch: defaultBranch}, err
@@ -221,14 +250,20 @@ func autoPullCheckout(ctx context.Context, directory string, runGit pullGitRunne
 	if trimmed := strings.TrimSpace(branchNow); trimmed != defaultBranch {
 		return PullResult{Branch: trimmed, DefaultBranch: defaultBranch, SkippedReason: "not on default branch"}, nil
 	}
-	statusNow, err := runGit(ctx, directory, "status", "--porcelain")
+	statusNow, err := runGit(ctx, directory, "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
 		return PullResult{Branch: defaultBranch, DefaultBranch: defaultBranch}, err
 	}
 	if strings.TrimSpace(statusNow) != "" {
 		return PullResult{Branch: defaultBranch, DefaultBranch: defaultBranch, SkippedReason: "dirty working tree"}, nil
 	}
-	if _, err := runGit(ctx, directory, "merge", "--ff-only", "--", remoteTip); err != nil {
+	if err := ctx.Err(); err != nil {
+		return PullResult{Branch: defaultBranch, DefaultBranch: defaultBranch}, err
+	}
+	if allowMerge != nil && !allowMerge() {
+		return PullResult{Branch: defaultBranch, DefaultBranch: defaultBranch, SkippedReason: "auto-pull disabled"}, nil
+	}
+	if _, err := runGit(ctx, directory, "merge", "--ff-only", "--no-overwrite-ignore", "--", remoteTip); err != nil {
 		return PullResult{Branch: defaultBranch, DefaultBranch: defaultBranch}, fmt.Errorf("fast-forward %s: %w", defaultBranch, err)
 	}
 	return PullResult{Branch: defaultBranch, DefaultBranch: defaultBranch, Pulled: true}, nil
@@ -269,6 +304,9 @@ func parseRemoteDefaultBranch(output string) string {
 }
 
 func pullGit(ctx context.Context, directory string, args ...string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
 	gitArgs := append([]string{"-C", directory, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull}, args...)
 	command := exec.CommandContext(ctx, "git", gitArgs...)
 	hidewindow.Apply(command)
