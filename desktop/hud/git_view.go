@@ -26,6 +26,7 @@ const (
 	gitDateWidth   = 126
 	gitListedRefs  = 200
 	gitFilePage    = 300
+	gitDiffLines   = 2000
 	gitReadTimeout = 30 * time.Second
 
 	// gitPending stands in for the hash of the uncommitted-changes row.
@@ -34,11 +35,12 @@ const (
 
 var gitLaneColors = []color.NRGBA{chatCyan, chatIndigo, chatEmerald, chatOrange, chatRose, chatAmber, chatSlate}
 
-// gitReader reads a checkout's references, history and commits.
+// gitReader reads a checkout's references, history, commits and file diffs.
 type gitReader interface {
 	ReadRepository(context.Context) (worktrees.Repository, error)
 	ReadHistory(ctx context.Context, tip string, skip int) ([]worktrees.Commit, error)
 	ReadCommit(context.Context, string) (worktrees.CommitDetail, error)
+	ReadFileDiff(ctx context.Context, commit string, change worktrees.FileChange) (string, error)
 }
 
 // gitGraphRow is one commit's slice of the history graph. An edge runs from
@@ -195,6 +197,7 @@ func gitTime(when time.Time) string {
 
 // gitView is the Git page: the history of the selected reference as a graph,
 // the selected commit below it and the checkout's references on the right.
+// Opening one of the commit's files flips the commit pane to that file's diff.
 // It only reads the checkout.
 type gitView struct {
 	browser *Browser
@@ -207,6 +210,9 @@ type gitView struct {
 	filter     *widget.Entry
 	refs       *fyne.Container
 	detail     *fyne.Container
+	pane       *fyne.Container // holds the commit, or the diff of one of its files
+	commitPane fyne.CanvasObject
+	diffOpen   bool
 	graphWidth float32
 
 	checkout, selectedRef, selectedCommit string
@@ -240,7 +246,9 @@ func newGitView(b *Browser) *gitView {
 	columns := container.New(&gitRowLayout{view: v, height: 20}, heading("  GRAPH"), container.NewHBox(), heading("DESCRIPTION"), heading("COMMITTER"), heading("COMMIT"), heading("DATE"))
 	top := container.New(layout.NewCustomPaddedVBoxLayout(0), toolbar, widget.NewSeparator())
 	rows := container.NewHScroll(container.NewBorder(container.NewVBox(columns, widget.NewSeparator()), nil, nil, nil, v.list))
-	history := container.NewVSplit(rows, container.NewVScroll(container.New(layout.NewCustomPaddedLayout(10, 10, 14, 14), v.detail)))
+	v.commitPane = container.NewVScroll(container.New(layout.NewCustomPaddedLayout(10, 10, 14, 14), v.detail))
+	v.pane = container.NewStack(v.commitPane)
+	history := container.NewVSplit(rows, v.pane)
 	history.Offset = .6
 
 	title := chatText("REFERENCES", 11, chatBright, fyne.TextStyle{Bold: true})
@@ -349,6 +357,7 @@ func (v *gitView) show(repo worktrees.Repository, selected string, commits []wor
 	v.renderRefs()
 
 	v.detailEpoch++
+	v.diffOpen = false
 	v.list.UnselectAll()
 	v.list.Refresh()
 	index := slices.IndexFunc(v.commits, func(commit worktrees.Commit) bool { return commit.Hash == v.selectedCommit })
@@ -367,9 +376,13 @@ func gitHint(text string) fyne.CanvasObject {
 	return hint
 }
 
+// showDetail fills the commit pane and flips back to it from a file diff.
 func (v *gitView) showDetail(objects ...fyne.CanvasObject) {
 	v.detail.Objects = objects
 	v.detail.Refresh()
+	v.diffOpen = false
+	v.pane.Objects = []fyne.CanvasObject{v.commitPane}
+	v.pane.Refresh()
 }
 
 func (v *gitView) selectRef(ref string) {
@@ -477,19 +490,24 @@ func (v *gitView) drawGraph(cell *fyne.Container, row gitGraphRow, pending bool)
 }
 
 // selectCommit shows the tapped row: the uncommitted changes directly, a
-// commit once it is read.
+// commit once it is read. Tapping the row whose file diff is open returns to
+// the commit already shown.
 func (v *gitView) selectCommit(id widget.ListItemID) {
 	if id < 0 || id >= len(v.commits) {
 		return
 	}
 	commit := v.commits[id]
-	v.selectedCommit = commit.Hash
 	v.detailEpoch++
+	if v.diffOpen && commit.Hash == v.selectedCommit {
+		v.showDetail(v.detail.Objects...)
+		return
+	}
+	v.selectedCommit = commit.Hash
 	if commit.Hash == gitPending {
 		v.showDetail([]fyne.CanvasObject{
 			chatText(commit.Subject, 15, chatBright, fyne.TextStyle{Bold: true}),
 			chatText("Changes in the checkout that are not committed yet.", 11, chatDim, fyne.TextStyle{}),
-			widget.NewSeparator(), gitFileList(v.repo.Changes),
+			widget.NewSeparator(), gitFileList(v.repo.Changes, v.openDiff),
 		}...)
 		return
 	}
@@ -557,32 +575,24 @@ func (v *gitView) showCommit(detail worktrees.CommitDetail) {
 		chatText("+"+strconv.Itoa(detail.Insertions), 11, chatEmeraldText, fyne.TextStyle{Monospace: true}),
 		chatText("−"+strconv.Itoa(detail.Deletions), 11, chatRoseText, fyne.TextStyle{Monospace: true}))
 	objects = append(objects, widget.NewSeparator(), summary)
-	v.showDetail(append(objects, gitFileList(detail.Files))...)
+	v.showDetail(append(objects, gitFileList(detail.Files, v.openDiff))...)
 }
 
 // gitFileList lists changed files, each led by its status, a page at a time:
-// a button under the last row adds the next page.
-func gitFileList(files []worktrees.FileChange) fyne.CanvasObject {
+// a button under the last row adds the next page. Tapping a file opens it.
+func gitFileList(files []worktrees.FileChange, open func(worktrees.FileChange)) fyne.CanvasObject {
 	list := container.New(layout.NewCustomPaddedVBoxLayout(6))
 	var add func(from int)
 	add = func(from int) {
 		end := min(from+gitFilePage, len(files))
 		for _, file := range files[from:end] {
-			accent, text := chatSlate, color.Color(chatSlateText)
-			switch file.Status[:min(len(file.Status), 1)] {
-			case "A":
-				accent, text = chatEmerald, chatEmeraldText
-			case "D":
-				accent, text = chatRose, chatRoseText
-			case "M":
-				accent, text = chatAmber, chatOrangeText
-			case "R", "C":
-				accent, text = chatIndigo, chatIndigoText
-			}
-			status := container.NewGridWrap(fyne.NewSize(30, 18), chatChip(nil, file.Status, text, tint(accent, 31), tint(accent, 82)))
 			path := widget.NewLabel(file.Path)
 			path.Truncation = fyne.TextTruncateEllipsis
-			list.Add(container.NewBorder(nil, nil, container.NewCenter(status), nil, path))
+			list.Add(newTapSurface(canvas.NewRectangle(color.Transparent), container.NewBorder(nil, nil, container.NewCenter(gitStatusChip(file.Status)), nil, path), func() {
+				if open != nil {
+					open(file)
+				}
+			}))
 		}
 		if end < len(files) {
 			var next *widget.Button
@@ -596,6 +606,118 @@ func gitFileList(files []worktrees.FileChange) fyne.CanvasObject {
 	}
 	add(0)
 	return list
+}
+
+// gitStatusChip is a file's Git status letters in the color of the change.
+func gitStatusChip(status string) fyne.CanvasObject {
+	accent, text := chatSlate, color.Color(chatSlateText)
+	switch status[:min(len(status), 1)] {
+	case "A":
+		accent, text = chatEmerald, chatEmeraldText
+	case "D":
+		accent, text = chatRose, chatRoseText
+	case "M":
+		accent, text = chatAmber, chatOrangeText
+	case "R", "C":
+		accent, text = chatIndigo, chatIndigoText
+	}
+	return container.NewGridWrap(fyne.NewSize(30, 18), chatChip(nil, status, text, tint(accent, 31), tint(accent, 82)))
+}
+
+// openDiff flips the commit pane to the diff of one of the selected commit's
+// files. Back, or a tap on any history row, returns to the commit; the row is
+// unselected meanwhile so that a tap on it counts too.
+func (v *gitView) openDiff(change worktrees.FileChange) {
+	commit := v.selectedCommit
+	v.detailEpoch++
+	epoch, reader := v.detailEpoch, v.open(v.checkout)
+	back := widget.NewButtonWithIcon("Back", theme.NavigateBackIcon(), func() {
+		v.list.Select(slices.IndexFunc(v.commits, func(c worktrees.Commit) bool { return c.Hash == v.selectedCommit }))
+	})
+	path := widget.NewLabel(change.Path)
+	path.Truncation = fyne.TextTruncateEllipsis
+	path.TextStyle = fyne.TextStyle{Bold: true}
+	revision := gitShortHash(commit)
+	if commit == gitPending {
+		commit, revision = "", "uncommitted"
+	}
+	header := container.NewBorder(nil, nil, container.NewHBox(back, container.NewCenter(gitStatusChip(change.Status))),
+		container.NewCenter(chatText(revision, 11, chatMuted, fyne.TextStyle{Monospace: true})), path)
+	body := container.NewStack(container.New(layout.NewCustomPaddedLayout(10, 10, 14, 14), gitHint("Reading diff…")))
+	v.pane.Objects = []fyne.CanvasObject{container.NewBorder(
+		container.NewVBox(container.New(layout.NewCustomPaddedLayout(4, 4, 10, 14), header), widget.NewSeparator()), nil, nil, nil, body)}
+	v.pane.Refresh()
+	v.diffOpen = true
+	v.list.UnselectAll()
+	v.browser.launchWithTimeout(gitReadTimeout, func(ctx context.Context) {
+		diff, err := reader.ReadFileDiff(ctx, commit, change)
+		v.browser.dispatch(func() {
+			if epoch != v.detailEpoch {
+				return
+			}
+			switch {
+			case err != nil:
+				body.Objects = []fyne.CanvasObject{container.New(layout.NewCustomPaddedLayout(10, 10, 14, 14), gitHint("Diff unavailable: "+err.Error()))}
+			case strings.TrimSpace(diff) == "":
+				body.Objects = []fyne.CanvasObject{container.New(layout.NewCustomPaddedLayout(10, 10, 14, 14), gitHint("No changes to show for this file."))}
+			default:
+				body.Objects = []fyne.CanvasObject{container.NewScroll(container.New(layout.NewCustomPaddedLayout(6, 6, 10, 10), gitDiffRows(diff)))}
+			}
+			body.Refresh()
+		})
+	})
+}
+
+// gitDiffRows draws a patch a line to a row: added lines green, removed
+// lines red, hunk headers cyan and everything before a file's first hunk
+// dimmed. A patch longer than gitDiffLines is cut there.
+func gitDiffRows(diff string) *fyne.Container {
+	lines := strings.Split(strings.TrimRight(strings.ReplaceAll(diff, "\r\n", "\n"), "\n"), "\n")
+	if len(lines) > gitDiffLines {
+		lines = append(lines[:gitDiffLines], fmt.Sprintf("… %d more lines not shown", len(lines)-gitDiffLines))
+	}
+	rows := make([]fyne.CanvasObject, len(lines))
+	for i, kind := range gitDiffKinds(lines) {
+		tone, fill := color.Color(chatBody), color.Color(color.Transparent)
+		switch kind {
+		case '+':
+			tone, fill = chatEmeraldText, tint(chatEmerald, 31)
+		case '-':
+			tone, fill = chatRoseText, tint(chatRose, 31)
+		case '@':
+			tone = chatCyanText
+		case '#':
+			tone = chatMuted
+		}
+		// A row keeps its height when the line is empty.
+		line := chatText(strings.ReplaceAll(lines[i], "\t", "    ")+" ", 12, tone, fyne.TextStyle{Monospace: true})
+		rows[i] = container.NewStack(canvas.NewRectangle(fill), line)
+	}
+	return container.New(layout.NewCustomPaddedVBoxLayout(0), rows...)
+}
+
+// gitDiffKinds classifies patch lines: '+' added, '-' removed, '@' a hunk
+// header, '#' other patch metadata and ' ' context. The +++ and --- lines
+// that name a file come before its first hunk and are metadata.
+func gitDiffKinds(lines []string) []byte {
+	kinds, hunk := make([]byte, len(lines)), false
+	for i, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "@@"):
+			kinds[i], hunk = '@', true
+		case strings.HasPrefix(line, "diff --git "):
+			kinds[i], hunk = '#', false
+		case !hunk || strings.HasPrefix(line, "\\"), strings.HasPrefix(line, "…"):
+			kinds[i] = '#'
+		case strings.HasPrefix(line, "+"):
+			kinds[i] = '+'
+		case strings.HasPrefix(line, "-"):
+			kinds[i] = '-'
+		default:
+			kinds[i] = ' '
+		}
+	}
+	return kinds
 }
 
 // layoutGraph lays the loaded commits out in lanes and sizes the graph column

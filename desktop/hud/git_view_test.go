@@ -61,6 +61,13 @@ func (r *fakeGitReader) ReadCommit(_ context.Context, hash string) (worktrees.Co
 	return worktrees.CommitDetail{}, errors.New("unknown commit")
 }
 
+func (r *fakeGitReader) ReadFileDiff(_ context.Context, commit string, change worktrees.FileChange) (string, error) {
+	if change.Path == "broken.txt" {
+		return "", errors.New("unreadable")
+	}
+	return "diff --git a/" + change.Path + " b/" + change.Path + "\n--- a/" + change.Path + "\n+++ b/" + change.Path + "\n@@ -1 +1 @@ " + commit + "\n-old\n+new\n", nil
+}
+
 func gitFixture() *fakeGitReader {
 	base := worktrees.Commit{Hash: "base0000000", Committer: "Ada", CommitterEmail: "ada@example.test", Committed: time.Unix(100, 0), Subject: "Base"}
 	side := worktrees.Commit{Hash: "side0000000", Parents: []string{base.Hash}, Committer: "Grace", CommitterEmail: "grace@example.test", Committed: time.Unix(200, 0), Subject: "Side work"}
@@ -278,7 +285,7 @@ func TestGitFileListPagesThroughEveryFile(t *testing.T) {
 	for i := range files {
 		files[i] = worktrees.FileChange{Status: "M", Path: "file" + strconv.Itoa(i)}
 	}
-	list := gitFileList(files).(*fyne.Container)
+	list := gitFileList(files, nil).(*fyne.Container)
 	tests := []struct {
 		name      string
 		wantFiles int
@@ -305,6 +312,121 @@ func TestGitFileListPagesThroughEveryFile(t *testing.T) {
 	}
 	if texts := gitTexts(list); !slices.Contains(texts, "file600") {
 		t.Errorf("listed files\n Recv: %#v\n Want %#v", len(texts), "file600")
+	}
+}
+
+func TestGitDiffKinds(t *testing.T) {
+	tests := []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{name: "file header is metadata", lines: []string{"diff --git a/f b/f", "index 1..2 100644", "--- a/f", "+++ b/f"}, want: "####"},
+		{name: "hunk", lines: []string{"--- a/f", "+++ b/f", "@@ -1,2 +1,2 @@", " same", "-old", "+new", "\\ No newline at end of file"}, want: "##@ -+#"},
+		{name: "removed line that looks like a header", lines: []string{"@@ -1 +1 @@", "--- a", "+++ b"}, want: "@-+"},
+		{name: "second file starts over", lines: []string{"@@ -1 +1 @@", "+new", "diff --git a/g b/g", "+++ b/g", "@@ -1 +0,0 @@", "-old"}, want: "@+##@-"},
+		{name: "cut marker", lines: []string{"@@ -1 +1 @@", "+new", "… 3 more lines not shown"}, want: "@+#"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := string(gitDiffKinds(tt.lines)); got != tt.want {
+				t.Errorf("gitDiffKinds(%q)\n Recv: %#v\n Want %#v", tt.lines, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGitDiffRowsCutALongPatch(t *testing.T) {
+	fynetest.NewApp()
+	tests := []struct {
+		name     string
+		lines    int
+		wantRows int
+		wantLast string
+	}{
+		{name: "short patch", lines: 3, wantRows: 3, wantLast: "+line "},
+		{name: "long patch", lines: gitDiffLines + 7, wantRows: gitDiffLines + 1, wantLast: "… 7 more lines not shown "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			texts := gitTexts(gitDiffRows(strings.Repeat("+line\r\n", tt.lines)))
+			if got := texts[len(texts)-1]; len(texts) != tt.wantRows || got != tt.wantLast {
+				t.Errorf("gitDiffRows(%d lines)\n Recv: %#v rows, %#v\n Want %#v rows, %#v", tt.lines, len(texts), got, tt.wantRows, tt.wantLast)
+			}
+		})
+	}
+}
+
+// gitDiffText returns what the view's pane shows, a line to a row.
+func gitDiffText(view *gitView) string {
+	return strings.Join(gitTexts(view.pane), "\n")
+}
+
+func TestGitViewFlipsBetweenACommitAndAFileDiff(t *testing.T) {
+	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler { return next })
+	view, reader := fixture.browser.gitView, gitFixture()
+	reader.repo.Changes = append(reader.repo.Changes, worktrees.FileChange{Status: "M", Path: "broken.txt"})
+	view.open = func(string) gitReader { return reader }
+	view.bind("/checkout", true)
+	waitBrowser(t, fixture.callbacks, func() bool { return len(view.commits) == 3 })
+	openFile := func(row int, path string) {
+		t.Helper()
+		view.list.Select(row)
+		waitBrowser(t, fixture.callbacks, func() bool { return slices.Contains(gitTexts(view.detail), path) })
+		for _, file := range tapSurfaces(view.detail) {
+			if slices.Contains(gitTexts(file), path) {
+				file.Tapped(nil)
+				return
+			}
+		}
+		t.Fatalf("no file row for %q", path)
+	}
+	back := func() *widget.Button {
+		var find func(fyne.CanvasObject) *widget.Button
+		find = func(object fyne.CanvasObject) *widget.Button {
+			switch value := object.(type) {
+			case *widget.Button:
+				return value
+			case *fyne.Container:
+				for _, child := range value.Objects {
+					if button := find(child); button != nil {
+						return button
+					}
+				}
+			}
+			return nil
+		}
+		return find(view.pane)
+	}
+	tests := []struct {
+		name     string
+		row      int
+		path     string
+		wantDiff string
+		leave    func()
+		wantHash string
+	}{
+		{name: "back returns to the commit", row: 1, path: "desktop/main.go", wantDiff: "@@ -1 +1 @@ tip00000000 \n-old \n+new ", wantHash: "tip00000000", leave: func() { fynetest.Tap(back()) }},
+		{name: "the same row returns to the commit", row: 1, path: "desktop/main.go", wantDiff: "+++ b/desktop/main.go", wantHash: "tip00000000", leave: func() { view.list.Select(1) }},
+		{name: "another row shows its commit", row: 1, path: "desktop/main.go", wantDiff: "+new", wantHash: "base0000000", leave: func() { view.list.Select(2) }},
+		{name: "uncommitted file", row: 0, path: "pending.txt", wantDiff: "@@ -1 +1 @@  \n-old ", wantHash: gitPending, leave: func() { view.list.Select(0) }},
+		{name: "unreadable diff", row: 0, path: "broken.txt", wantDiff: "Diff unavailable: unreadable", wantHash: gitPending, leave: func() { view.list.Select(0) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			openFile(tt.row, tt.path)
+			waitBrowser(t, fixture.callbacks, func() bool { return strings.Contains(gitDiffText(view), tt.wantDiff) })
+			if got := gitDiffText(view); !view.diffOpen || !strings.Contains(got, tt.path) || view.pane.Objects[0] == view.commitPane {
+				t.Errorf("open diff\n Recv: %#v, open %#v\n Want %#v", got, view.diffOpen, tt.path)
+			}
+			tt.leave()
+			waitBrowser(t, fixture.callbacks, func() bool {
+				return !view.diffOpen && view.selectedCommit == tt.wantHash && len(tapSurfaces(view.detail)) > 0
+			})
+			if view.pane.Objects[0] != view.commitPane {
+				t.Errorf("pane after leaving the diff\n Recv: %#v\n Want %#v", view.pane.Objects[0], view.commitPane)
+			}
+		})
 	}
 }
 

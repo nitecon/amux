@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,6 +138,9 @@ func TestReadHistoryAndCommitRejectUnsafeRevisions(t *testing.T) {
 			if _, err := w.ReadCommit(t.Context(), tt.revision); err == nil {
 				t.Errorf("ReadCommit(%q)\n Recv: %#v\n Want %#v", tt.revision, err, "error")
 			}
+			if _, err := w.ReadFileDiff(t.Context(), tt.revision, FileChange{Status: "M", Path: "file"}); err == nil {
+				t.Errorf("ReadFileDiff(%q)\n Recv: %#v\n Want %#v", tt.revision, err, "error")
+			}
 		})
 	}
 }
@@ -209,6 +213,26 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 		t.Fatalf("feature detail = %+v, %v", detail, err)
 	}
 
+	write("base.txt", "one\nthree\n")
+	diffs := []struct {
+		name, commit string
+		change       FileChange
+		want         string
+	}{
+		{name: "file a merge brought in", commit: merge.Hash, change: merge.Files[0], want: "@@ -0,0 +1 @@\n+feature\n"},
+		{name: "uncommitted change", change: FileChange{Status: "M", Path: "base.txt"}, want: "@@ -1,2 +1,2 @@\n one\n-two\n+three\n"},
+		{name: "untracked file", change: repo.Changes[0], want: "+++ b/untracked.txt\n@@ -0,0 +1,1 @@\n+x\n"},
+	}
+	for _, tt := range diffs {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := w.ReadFileDiff(t.Context(), tt.commit, tt.change)
+			if err != nil || !strings.HasSuffix(got, tt.want) {
+				t.Errorf("ReadFileDiff(%q, %+v)\n Recv: %#v, %v\n Want %#v", tt.commit, tt.change, got, err, tt.want)
+			}
+		})
+	}
+	write("base.txt", "one\ntwo\n")
+
 	fixtureGit(t, dir, "checkout", "--quiet", "--detach", feature[0].Hash)
 	repo, err = w.ReadRepository(t.Context())
 	if err != nil || repo.Head != "HEAD" || repo.Branches[0].Full != "HEAD" || repo.Branches[0].Commit != feature[0].Hash {
@@ -216,6 +240,39 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 	}
 	if detached, err := w.ReadHistory(t.Context(), repo.HeadCommit, 0); err != nil || len(detached) != 2 {
 		t.Fatalf("detached history = %+v, %v", detached, err)
+	}
+}
+
+func TestUntrackedDiff(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "folder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, path string
+		content    []byte
+		want       string
+		wantErr    bool
+	}{
+		{name: "text", path: "notes.txt", content: []byte("one\ntwo\n"), want: "new file\n--- /dev/null\n+++ b/notes.txt\n@@ -0,0 +1,2 @@\n+one\n+two\n"},
+		{name: "no trailing newline", path: "tail.txt", content: []byte("one"), want: "new file\n--- /dev/null\n+++ b/tail.txt\n@@ -0,0 +1,1 @@\n+one\n"},
+		{name: "empty", path: "empty.txt", content: []byte{}, want: "new file\n--- /dev/null\n+++ b/empty.txt\n"},
+		{name: "binary", path: "image.bin", content: []byte{1, 0, 2}, want: "new file\n--- /dev/null\n+++ b/image.bin\nBinary file\n"},
+		{name: "directory", path: "folder/", wantErr: true},
+		{name: "missing", path: "gone.txt", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.content != nil {
+				if err := os.WriteFile(filepath.Join(dir, tt.path), tt.content, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := untrackedDiff(dir, tt.path)
+			if got != tt.want || (err != nil) != tt.wantErr {
+				t.Errorf("untrackedDiff(%q)\n Recv: %#v, %v\n Want %#v, error %v", tt.path, got, err, tt.want, tt.wantErr)
+			}
+		})
 	}
 }
 

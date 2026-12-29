@@ -1,8 +1,11 @@
 package worktrees
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -278,4 +281,59 @@ func parseCommitDetail(output string) (CommitDetail, error) {
 		detail.Files = append(detail.Files, FileChange{Status: status[:1], Path: strings.Join(columns[1:], " → ")})
 	}
 	return detail, nil
+}
+
+// ReadFileDiff returns the patch of one changed file: what a commit changed
+// in it or, without a commit, what the checkout changed since HEAD. A merge
+// is compared with its first parent, and an untracked file reads as added.
+func (w *Worktrees) ReadFileDiff(ctx context.Context, commit string, change FileChange) (string, error) {
+	if commit != "" && !isHash(commit) {
+		return "", errors.New("diff needs a commit hash")
+	}
+	checkout, err := projectid.ResolveCheckout(ctx, w.directory)
+	if err != nil {
+		return "", err
+	}
+	base := []string{"--literal-pathspecs", "-c", "core.fsmonitor=false"}
+	options := []string{"--patch", "--no-color", "--no-ext-diff", "--no-textconv"}
+	// A rename lists its old and new path; both are needed to show it as one.
+	switch {
+	case commit != "":
+		base = append(append(append(base, "show", "--format=", "--diff-merges=first-parent"), options...), commit, "--")
+		base = append(base, strings.Split(change.Path, " → ")...)
+	case change.Status == "??":
+		return untrackedDiff(checkout.Directory, change.Path)
+	default:
+		base = append(append(append(base, "diff"), options...), "HEAD", "--")
+		base = append(base, strings.Split(change.Path, " -> ")...)
+	}
+	return projectid.ObserveGitOutput(ctx, historyOutputLimit, checkout.Directory, base...)
+}
+
+// untrackedDiff renders a file Git does not track yet as a patch adding it.
+func untrackedDiff(directory, path string) (string, error) {
+	name := filepath.Join(directory, filepath.FromSlash(path))
+	info, err := os.Lstat(name)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("only an untracked regular file has a diff")
+	}
+	if info.Size() > historyOutputLimit {
+		return "", projectid.ErrGitOutputLimit
+	}
+	content, err := os.ReadFile(name)
+	if err != nil {
+		return "", err
+	}
+	header := "new file\n--- /dev/null\n+++ b/" + path + "\n"
+	if len(content) == 0 {
+		return header, nil
+	}
+	if bytes.IndexByte(content, 0) >= 0 {
+		return header + "Binary file\n", nil
+	}
+	lines := strings.Split(strings.TrimSuffix(string(content), "\n"), "\n")
+	return header + "@@ -0,0 +1," + strconv.Itoa(len(lines)) + " @@\n+" + strings.Join(lines, "\n+") + "\n", nil
 }
