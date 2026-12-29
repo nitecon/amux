@@ -115,6 +115,11 @@ func (s *Store) AdoptWorkerTask(ctx context.Context, project, taskID string, ori
 		if owner == nil || *owner != *actor {
 			continue
 		}
+		// A delegated task cannot start before its target is done. Its owner has
+		// nothing to adopt yet.
+		if candidate.Status == "todo" && candidate.Kind == "delegated" && !candidate.DelegationReady {
+			continue
+		}
 		if task != nil {
 			return nil, ErrConversationConflict
 		}

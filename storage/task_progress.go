@@ -67,6 +67,15 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 				}
 				return err
 			}
+			// A queued delegated task waits on its target, not on an agent. Holding it
+			// for one would only hand it from agent to agent, and none can start it.
+			if task.Status == "todo" && task.Kind == "delegated" && !task.DelegationReady {
+				if err := releaseWaitingDelegation(ctx, tx, task); err != nil {
+					return err
+				}
+				ownershipChanged = true
+				continue
+			}
 			if parked, err := parkBlockedReview(ctx, tx, task); err != nil {
 				return err
 			} else if parked {
@@ -281,4 +290,22 @@ func resumeStalledTask(ctx context.Context, q queryer, id string, owner *agent.O
 	}
 	count, err := result.RowsAffected()
 	return count > 0, err
+}
+
+// releaseWaitingDelegation returns a reserved delegated task to the open queue
+// while its target is unfinished. Automatic assignment offers it again once the
+// target is done.
+func releaseWaitingDelegation(ctx context.Context, tx *sql.Tx, task *Task) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET owner_agent_id=NULL,owner_origin_json=NULL,routing_json='{"mode":"auto"}',started_at=NULL WHERE id=?`, task.ID); err != nil {
+		return err
+	}
+	if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", "This task waits for its delegated task to finish. Its reservation was released; amux assigns it again when that task is done.", nil, nil); err != nil {
+		return err
+	}
+	// The system's own note is not agent progress.
+	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET updated_at=? WHERE id=?", task.UpdatedAt, task.ID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "DELETE FROM task_progress WHERE task_id=?", task.ID)
+	return err
 }

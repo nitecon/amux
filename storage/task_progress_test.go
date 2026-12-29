@@ -471,3 +471,49 @@ func TestProgressParksPreviouslyBlockedReviewWithoutWorker(t *testing.T) {
 		rev = task.Revision
 	}
 }
+
+func TestTaskProgressReleasesReservedDelegationWaitingOnItsTarget(t *testing.T) {
+	tests := []struct {
+		name        string
+		kind        string
+		wantOwner   bool
+		wantNotices int
+	}{
+		{name: "delegated task waiting on its target loses its reservation", kind: "delegated", wantOwner: false, wantNotices: 0},
+		{name: "ordinary reserved task is reminded and kept", kind: "normal", wantOwner: true, wantNotices: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := taskStore(t)
+			ctx := context.Background()
+			now := time.Now().UTC().Truncate(time.Millisecond)
+			owner := assignmentOrigin(uuid.NewString(), uuid.NewString(), "codex", "linux")
+			task := makeTask(t, s, &owner)
+			if _, err := s.db.Exec("UPDATE tasks SET updated_at=?,kind=? WHERE id=?", now.UnixMilli(), tt.kind, task.ID); err != nil {
+				t.Fatal(err)
+			}
+			at := now.Add(5 * time.Minute)
+			reportAssignmentPresence(t, s, at, "reserved", 1, idleAssignmentAgent("tasks", owner, at))
+			if err := s.ReconcileRouterProgress(ctx, reminderTestRegistry(t), reminderClock(at)); err != nil {
+				t.Fatal(err)
+			}
+			detail, err := s.Task(ctx, "tasks", task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := detail.Task.OwnerOrigin != nil
+			if got != tt.wantOwner || detail.Task.Status != "todo" || reminderNoticeCount(t, s) != tt.wantNotices {
+				t.Errorf("after recovery pass\n Recv: owner=%#v status=%#v notices=%d\n Want owner=%#v status=%#v notices=%d", got, detail.Task.Status, reminderNoticeCount(t, s), tt.wantOwner, "todo", tt.wantNotices)
+			}
+			// A second pass must not hand the delegated task to another agent.
+			later := at.Add(20 * time.Minute)
+			if err := s.ReconcileRouterProgress(ctx, reminderTestRegistry(t), reminderClock(later)); err != nil {
+				t.Fatal(err)
+			}
+			if tt.kind == "delegated" {
+				assertReclaimValue(t, s, "SELECT owner_origin_json FROM tasks WHERE id=?", nil, task.ID)
+				assertReclaimValue(t, s, "SELECT COUNT(*) FROM task_comments WHERE task_id=? AND content LIKE 'This task waits for its delegated task%'", int64(1), task.ID)
+			}
+		})
+	}
+}
