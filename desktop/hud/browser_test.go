@@ -942,6 +942,8 @@ func captureTaskEditor(t *testing.T, browser *Browser) {
 
 func findBrowserAccordion(object fyne.CanvasObject, title string) *widget.Accordion {
 	switch value := object.(type) {
+	case *container.AppTabs:
+		return findBrowserAccordion(value.Selected().Content, title)
 	case *widget.Accordion:
 		for _, item := range value.Items {
 			if item.Title == title {
@@ -1208,7 +1210,13 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 	selectTask(first.ID)
 	wait("load first conversation", func() bool { return len(b.conversationItems) == 1 && b.conversationItems[0].ID == c1.ID })
 	captureHUDState(t, "selected-task", window.Canvas())
-	selectConversation(c1.ID)
+	if b.taskTabs.Selected().Text != "Detail" {
+		t.Fatalf("initial task tab = %q", b.taskTabs.Selected().Text)
+	}
+	b.taskTabs.SelectIndex(1)
+	if b.selectedConversation != c1.ID || !strings.Contains(b.taskOutputMeta.Text, "Time since last update:") {
+		t.Fatalf("Output tab opened %q with metadata %q", b.selectedConversation, b.taskOutputMeta.Text)
+	}
 	firstChat := b.chats[chatKey("demo", c1.ID)]
 	if firstChat == nil {
 		t.Fatal("first chat did not open")
@@ -1217,7 +1225,7 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 	if b.taskDetailPage.Visible() || !b.taskChatPage.Visible() {
 		t.Fatal("chat must replace the entire task detail pane")
 	}
-	b.backToTaskDetail()
+	b.taskTabs.SelectIndex(0)
 	if !b.taskDetailPage.Visible() || b.taskChatPage.Visible() {
 		t.Fatal("Back did not restore task details")
 	}

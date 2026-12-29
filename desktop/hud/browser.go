@@ -93,6 +93,8 @@ type Browser struct {
 	emptyDetailPrompt                                        *fyne.Container
 	taskHistory                                              *fyne.Container
 	taskDetailPage, taskChatPage                             *fyne.Container
+	taskTabs                                                 *container.AppTabs
+	taskOutputMeta                                           *widget.Label
 	statusSelect                                             *widget.Select
 	statusShortcuts                                          map[string]*widget.Button
 	taskDetailSplit                                          *container.Split
@@ -904,13 +906,30 @@ func (b *Browser) buildUI() {
 	detailHeading := browserSectionHeading("TASK DETAIL")
 	refresh.Importance = widget.LowImportance
 	b.taskDetailPage = container.NewPadded(container.NewBorder(container.NewVBox(container.NewBorder(nil, nil, detailHeading, container.NewThemeOverride(refresh, controls), b.projectLabel), b.taskTitle, b.taskMeta, b.taskHeaderActions), container.NewVBox(widget.NewSeparator(), b.browserStatus), nil, nil, detailContent))
-	back := widget.NewButton("Back to task details", b.backToTaskDetail)
 	b.taskOutputRunTabs = container.NewHBox()
-	outputHeading := widget.NewLabelWithStyle("Task output", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	outputHeader := container.NewHBox(back, outputHeading, layout.NewSpacer(), copyTaskIDButton(func() string { return b.selectedTask }))
+	b.taskOutputMeta = widget.NewLabel("")
+	b.taskOutputMeta.Wrapping = fyne.TextWrapWord
+	outputHeader := container.NewBorder(nil, nil, nil, copyTaskIDButton(func() string { return b.selectedTask }), b.taskOutputMeta)
 	b.taskChatPage = container.NewBorder(container.NewVBox(container.NewThemeOverride(outputHeader, controls), container.NewHScroll(b.taskOutputRunTabs)), nil, nil, nil, b.chatHost)
 	b.taskChatPage.Hide()
-	right := container.NewStack(b.taskDetailPage, b.taskChatPage)
+	right := container.NewAppTabs(container.NewTabItem("Detail", b.taskDetailPage), container.NewTabItem("Output", b.taskChatPage))
+	b.taskTabs = right
+	right.OnSelected = func(item *container.TabItem) {
+		if item.Content == b.taskDetailPage {
+			if b.selectedConversation != "" {
+				b.backToTaskDetail()
+			}
+			return
+		}
+		if b.selectedConversation == "" {
+			if len(b.conversationItems) > 0 {
+				b.openConversation(b.conversationItems[0])
+			} else {
+				b.setEmptyOutput("This task has no output yet.")
+				b.showTaskChat()
+			}
+		}
+	}
 	b.taskPane = right
 	b.taskPaneHost = container.NewHSplit(taskPane, right)
 	b.taskPaneHost.Offset = .28
@@ -999,6 +1018,22 @@ func (b *Browser) Start(parent context.Context) {
 		b.launchWithTimeout(0, b.watchServerApprovals)
 	}
 	go b.runNavigationRefreshes(ctx)
+	b.launchWithTimeout(0, func(ctx context.Context) {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				b.dispatch(func() {
+					if b.mainView == "Tasks" && b.taskTabs.SelectedIndex() == 1 {
+						b.refreshTaskDetail()
+					}
+				})
+			}
+		}
+	})
 	go func() {
 		defer b.wg.Done()
 		defer close(b.navigationInvalidations)
@@ -2082,7 +2117,7 @@ func (b *Browser) applyTaskDetail(project, task string, generation uint64, detai
 		b.browserStatus.SetText("This task has no output yet.")
 		b.selectedConversation = ""
 		b.selection.Conversation = ""
-		b.showEmptyChat("This task has no output yet.")
+		b.setEmptyOutput("This task has no output yet.")
 		b.persist()
 		return
 	}
@@ -2093,6 +2128,10 @@ func (b *Browser) applyTaskDetail(project, task string, generation uint64, detai
 				return
 			}
 		}
+	}
+	if b.taskTabs.SelectedIndex() == 1 && b.selection.Conversation == "" && len(b.conversationItems) > 0 {
+		b.openConversation(b.conversationItems[0])
+		return
 	}
 	if b.conversationsMore {
 		if !b.showCachedChat(project, b.selection.Conversation) {
@@ -2204,6 +2243,14 @@ func (b *Browser) openConversation(c storage.Conversation) {
 		b.chatHost.Objects = []fyne.CanvasObject{child.Content()}
 		b.chatHost.Refresh()
 		b.refreshTaskOutputRuns(c)
+		host := conversationHostname(c)
+		if host == "" {
+			host = "Unknown"
+		}
+		updated := conversationUpdatedAt(c)
+		b.taskOutputMeta.SetText(fmt.Sprintf("Agent: %s (%s) · Machine: %s\nExecution: %s · Last update: %s · Time since last update: %s",
+			conversationOwnerName(c), providerConversationLabel(c.Provider), host,
+			time.UnixMilli(c.CreatedAt).Format(time.DateTime), time.UnixMilli(updated).Format(time.DateTime), issueAge(updated, time.Now())))
 		b.showTaskChat()
 		b.syncConversationSelection()
 	}
@@ -2528,7 +2575,14 @@ func (b *Browser) showEmptyChat(message string) {
 	if b.taskChatPage != nil {
 		b.taskChatPage.Hide()
 		b.taskDetailPage.Show()
+		b.taskTabs.SelectIndex(0)
 	}
+	b.setEmptyOutput(message)
+}
+
+func (b *Browser) setEmptyOutput(message string) {
+	b.taskOutputMeta.SetText("")
+	b.taskOutputRunTabs.RemoveAll()
 	b.chatHost.Objects = []fyne.CanvasObject{widget.NewLabel(message)}
 	b.chatHost.Refresh()
 }
@@ -2536,6 +2590,7 @@ func (b *Browser) showEmptyChat(message string) {
 func (b *Browser) showTaskChat() {
 	b.taskDetailPage.Hide()
 	b.taskChatPage.Show()
+	b.taskTabs.SelectIndex(1)
 	// Fyne does not dispatch OnSelected when an already-selected row is tapped.
 	// The card still shows the active task from selectedTask.
 	b.tasks.UnselectAll()
