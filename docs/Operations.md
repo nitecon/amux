@@ -481,8 +481,10 @@ text, with Save schedule and Pause or Resume. The Machine field lists the
 project's machines; choose Any machine, or clear the field, to return the
 schedule to any machine. A task that a schedule started shows that editor above
 its run list. The Labels field holds one label per line; inside a label it
-shows a line break as `\n` and a backslash as `\\`, and reads them back the
-same way.
+shows a line break as `\n`, a carriage return as `\r` and a backslash as `\\`,
+and reads them back the same way. Type a backslash twice in a label that needs
+one: a single backslash followed by `n` or `r` is read as the line break or
+carriage return.
 
 At each occurrence the server records exactly one outcome:
 
