@@ -114,6 +114,7 @@ type workspaceFilesPane struct {
 	treePane           *fyne.Container
 	treeToggle         *tapSurface
 	treeCount          *canvas.Text
+	rootLayout         *fyne.Container
 	rootView           fyne.CanvasObject
 }
 
@@ -325,7 +326,8 @@ func newWorkspaceFilesPane(dispatches ...func(func())) *workspaceFilesPane {
 
 	p.viewerHost = container.NewStack(p.emptyView)
 	center := container.NewBorder(top, nil, nil, nil, p.viewerHost)
-	p.rootView = container.NewStack(canvas.NewRectangle(chatBackground), container.NewBorder(nil, nil, nil, p.treePane, center))
+	p.rootLayout = container.NewBorder(nil, nil, nil, p.treePane, center)
+	p.rootView = container.NewStack(canvas.NewRectangle(chatBackground), p.rootLayout)
 	p.refreshTabs()
 	return p
 }
@@ -341,6 +343,10 @@ func (p *workspaceFilesPane) setTreeVisible(visible bool) {
 		p.treePane.Hide()
 	}
 	p.treeToggle.background.Refresh()
+	if p.rootLayout != nil {
+		p.rootLayout.Refresh()
+	}
+	p.scrollActiveTabIntoView()
 }
 
 func (b *Browser) syncWorkspaceFiles() {
@@ -876,6 +882,7 @@ func (p *workspaceFilesPane) loadTabPreview(tab *workspaceFileTab) {
 
 func (p *workspaceFilesPane) selectTab(relative string) {
 	if p.selected == relative {
+		p.scrollActiveTabIntoView()
 		return
 	}
 	if p.findTab(relative) == nil {
@@ -961,6 +968,7 @@ func (p *workspaceFilesPane) refreshTabs() {
 	p.tabBar.RemoveAll()
 	if len(p.tabs) == 0 {
 		p.tabBar.Add(container.NewCenter(chatText("No files open", 11, chatDim, fyne.TextStyle{Italic: true})))
+		p.tabScroll.Offset = fyne.Position{}
 		p.tabBar.Refresh()
 		p.tabScroll.Refresh()
 		return
@@ -978,6 +986,45 @@ func (p *workspaceFilesPane) refreshTabs() {
 	}
 	p.tabBar.Refresh()
 	p.tabScroll.Refresh()
+	p.scrollActiveTabIntoView()
+}
+
+func (p *workspaceFilesPane) scrollActiveTabIntoView() {
+	if p.tabScroll == nil || p.selected == "" {
+		return
+	}
+	viewport := p.tabScroll.Size().Width
+	if viewport <= 0 {
+		return
+	}
+	index := slices.IndexFunc(p.tabs, func(tab *workspaceFileTab) bool { return tab.entry.relative == p.selected })
+	if index < 0 || index >= len(p.tabBar.Objects) {
+		return
+	}
+	active := p.tabBar.Objects[index]
+	contentWidth := p.tabBar.Size().Width
+	if contentWidth <= viewport {
+		if p.tabScroll.Offset.X != 0 {
+			p.tabScroll.Offset.X = 0
+			p.tabScroll.Refresh()
+		}
+		return
+	}
+	left := active.Position().X
+	right := left + active.Size().Width
+	offsetX := p.tabScroll.Offset.X
+	switch {
+	case left < offsetX:
+		offsetX = left
+	case right > offsetX+viewport:
+		offsetX = right - viewport
+	}
+	maxOffset := max(float32(0), contentWidth-viewport)
+	offsetX = min(max(offsetX, 0), maxOffset)
+	if offsetX != p.tabScroll.Offset.X {
+		p.tabScroll.Offset.X = offsetX
+		p.tabScroll.Refresh()
+	}
 }
 
 func (p *workspaceFilesPane) refreshVisible() {

@@ -678,14 +678,24 @@ func TestWorkspaceFilesLayoutTabsAndEmptyState(t *testing.T) {
 		t.Fatalf("after closing last tab\n Recv: selected=%q preview=%q view=%T\n Want emptyView", pane.selected, pane.preview.Text, pane.viewerHost.Objects[0])
 	}
 
-	// Toggle the right-hand tree panel via the toolbar button.
+	// Toggle the right-hand tree panel via the toolbar button and verify the
+	// center expands and shrinks immediately at a fixed window size.
+	shownWidth := pane.viewerHost.Size().Width
 	fynetest.Tap(pane.treeToggle)
 	if pane.treePane.Visible() {
 		t.Errorf("tree toggle hide\n Recv: visible=true\n Want false")
 	}
+	hiddenWidth := pane.viewerHost.Size().Width
+	if hiddenWidth <= shownWidth {
+		t.Errorf("center width after hiding tree at fixed window size\n Recv: %#v\n Want > %#v", hiddenWidth, shownWidth)
+	}
 	fynetest.Tap(pane.treeToggle)
 	if !pane.treePane.Visible() {
 		t.Errorf("tree toggle show\n Recv: visible=false\n Want true")
+	}
+	restoredWidth := pane.viewerHost.Size().Width
+	if restoredWidth != shownWidth {
+		t.Errorf("center width after showing tree at fixed window size\n Recv: %#v\n Want %#v", restoredWidth, shownWidth)
 	}
 }
 
@@ -846,6 +856,107 @@ func TestWorkspaceFilesPreserveScrollOnInactiveCloseAndReselect(t *testing.T) {
 			if got := pane.previewScroll.Offset; got != wantOffset {
 				t.Errorf("previewScroll.Offset\n Recv: %#v\n Want %#v", got, wantOffset)
 			}
+		})
+	}
+}
+
+func TestWorkspaceFilesOverflowScrollsActiveTabIntoView(t *testing.T) {
+	app := fynetest.NewApp()
+	app.Settings().SetTheme(WorkspaceTheme())
+	t.Cleanup(app.Quit)
+
+	root := t.TempDir()
+	const count = 16
+	names := make([]string, count)
+	for i := range count {
+		names[i] = fmt.Sprintf("file_%02d.go", i)
+		if err := os.WriteFile(filepath.Join(root, names[i]), []byte("package hud\n// "+names[i]+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	callbacks := newUICallbacks()
+	pane := newWorkspaceFilesPane(callbacks.dispatch)
+	t.Cleanup(pane.Close)
+	window := fynetest.NewWindow(pane.Content())
+	defer window.Close()
+	window.Resize(fyne.NewSize(900, 600))
+
+	pane.Bind("workspace", root)
+	waitBrowser(t, callbacks, func() bool { return len(pane.visible) == count })
+
+	// Open 15 files so the strip overflows at fileTabMinWidth.
+	for _, name := range names[:count-1] {
+		pane.openPreview(workspaceFileEntry{name: name, relative: name})
+	}
+	waitBrowser(t, callbacks, func() bool { return strings.Contains(pane.preview.Text, names[count-2]) })
+
+	viewport := pane.tabScroll.Size().Width
+	if pane.tabBar.Size().Width <= viewport {
+		t.Fatalf("expected overflowing tab strip\n Recv: content=%v viewport=%v\n Want content > viewport", pane.tabBar.Size().Width, viewport)
+	}
+
+	assertActiveVisible := func(t *testing.T, wantRelative string) {
+		t.Helper()
+		idx := slices.IndexFunc(pane.tabs, func(tab *workspaceFileTab) bool { return tab.entry.relative == wantRelative })
+		if idx < 0 {
+			t.Fatalf("active tab %q not found", wantRelative)
+		}
+		active := pane.tabBar.Objects[idx]
+		left := active.Position().X
+		right := left + active.Size().Width
+		offsetX := pane.tabScroll.Offset.X
+		vp := pane.tabScroll.Size().Width
+		if left < offsetX || right > offsetX+vp {
+			t.Errorf("active tab %q [%v, %v] outside viewport [%v, %v]", wantRelative, left, right, offsetX, offsetX+vp)
+		}
+	}
+
+	tests := []struct {
+		name string
+		act  func()
+		want string
+	}{
+		{
+			name: "opening new tab from scrolled-left strip reveals appended tab",
+			act: func() {
+				pane.tabScroll.Offset = fyne.Position{}
+				pane.tabScroll.Refresh()
+				pane.openPreview(workspaceFileEntry{name: names[count-1], relative: names[count-1]})
+			},
+			want: names[count-1],
+		},
+		{
+			name: "selecting first offscreen tab scrolls strip left",
+			act: func() {
+				pane.selectTab(names[0])
+			},
+			want: names[0],
+		},
+		{
+			name: "reopening offscreen last tab from tree scrolls strip right",
+			act: func() {
+				pane.openPreview(workspaceFileEntry{name: names[count-1], relative: names[count-1]})
+			},
+			want: names[count-1],
+		},
+		{
+			name: "reselecting active tab after manual scroll reveals it",
+			act: func() {
+				pane.tabScroll.Offset = fyne.Position{}
+				pane.tabScroll.Refresh()
+				pane.selectTab(names[count-1])
+			},
+			want: names[count-1],
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.act()
+			if pane.selected != tt.want {
+				t.Fatalf("selected tab\n Recv: %#v\n Want %#v", pane.selected, tt.want)
+			}
+			assertActiveVisible(t, tt.want)
 		})
 	}
 }
