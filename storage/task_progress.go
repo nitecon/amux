@@ -108,7 +108,12 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 				task.ProjectIdent, task.ID, owner.SessionID, owner.InstanceID, owner.Provider, owner.OS).Scan(&taskActionAt); err != nil {
 				return err
 			}
-			if nativeOwner && !task.WaitingOnUser {
+			// A declared CI wait pauses every recovery below, including the answered-question requeue.
+			ciWaiting, err := ciWaitActive(ctx, tx, task, string(ownerJSON), owner.SessionID, agents, now)
+			if err != nil {
+				return err
+			}
+			if nativeOwner && !task.WaitingOnUser && !ciWaiting {
 				var answered int64
 				if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(q.answered_at),0)
  FROM task_questions q LEFT JOIN amux_thread_commands c ON c.conversation_id=q.task_id AND c.id=q.answer_comment_id
@@ -153,12 +158,7 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 				last, pings, pingAt = action, 0, 0
 			}
 			last = min(now, last)
-			waiting := task.WaitingOnUser || task.CheckoutBlock != nil
-			if !waiting {
-				if waiting, err = ciWaitActive(ctx, tx, task, string(ownerJSON), owner.SessionID, agents, now); err != nil {
-					return err
-				}
-			}
+			waiting := task.WaitingOnUser || task.CheckoutBlock != nil || ciWaiting
 			if waiting && pausedAt == 0 {
 				pausedAt = now
 			} else if !waiting && pausedAt != 0 {

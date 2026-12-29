@@ -61,6 +61,14 @@ func migrateRouterReminders(ctx context.Context, tx *sql.Tx) error {
 	);`); err != nil {
 		return fmt.Errorf("create router reminder tables: %w", err)
 	}
+	// A CI wait belongs to one claim. It ends when the task leaves active work or
+	// its owner or start changes, so a later claim never inherits it.
+	if _, err := tx.ExecContext(ctx, `CREATE TRIGGER IF NOT EXISTS task_ci_wait_claim_end
+ AFTER UPDATE OF status,owner_origin_json,started_at ON tasks
+ WHEN NEW.status NOT IN ('in_progress','stalled') OR NEW.owner_origin_json IS NOT OLD.owner_origin_json OR NEW.started_at IS NOT OLD.started_at
+ BEGIN DELETE FROM task_ci_waits WHERE task_id=NEW.id; END`); err != nil {
+		return fmt.Errorf("create CI wait claim trigger: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO amux_go_migrations(version) VALUES(20)"); err != nil {
 		return fmt.Errorf("record router reminder migration: %w", err)
 	}

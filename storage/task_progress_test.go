@@ -592,3 +592,84 @@ func TestSetTaskCIWaitRejectsForeignExecutionAndLongWaits(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskCIWaitEndsWithItsClaim(t *testing.T) {
+	tests := []struct {
+		name   string
+		update string
+		want   int64
+	}{
+		{name: "stalling the same claim keeps the wait", update: "UPDATE tasks SET status='stalled' WHERE id=?", want: 1},
+		{name: "completion ends the wait", update: "UPDATE tasks SET status='done' WHERE id=?", want: 0},
+		{name: "release to the queue ends the wait", update: "UPDATE tasks SET status='todo' WHERE id=?", want: 0},
+		{name: "a new start by the same owner ends the wait", update: "UPDATE tasks SET started_at=COALESCE(started_at,0)+1 WHERE id=?", want: 0},
+		{name: "an owner change ends the wait", update: "UPDATE tasks SET owner_origin_json=NULL WHERE id=?", want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := taskStore(t)
+			owner := assignmentOrigin(uuid.NewString(), uuid.NewString(), "claude", "linux")
+			task := reminderInProgressTask(t, s, &owner, time.Now().UTC().UnixMilli())
+			if err := s.SetTaskCIWait(context.Background(), "tasks", task.ID, owner, 60); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.Exec(tt.update, task.ID); err != nil {
+				t.Fatal(err)
+			}
+			var got int64
+			if err := s.db.QueryRow("SELECT COUNT(*) FROM task_ci_waits WHERE task_id=?", task.ID).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("%s\n Recv: %#v\n Want %#v", tt.update, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestTaskProgressCIWaitHoldsAnsweredQuestionRecovery(t *testing.T) {
+	tests := []struct {
+		name       string
+		wait       bool
+		wantStatus string
+	}{
+		{name: "answer aging past the window during a live wait keeps the owner", wait: true, wantStatus: "in_progress"},
+		{name: "answer aging past the window without a wait requeues", wait: false, wantStatus: "todo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := taskStore(t)
+			owner := assignmentOrigin(uuid.NewString(), uuid.NewString(), "claude", "linux")
+			task := reminderInProgressTask(t, s, &owner, time.Now().UTC().UnixMilli())
+			if _, err := s.CreateConversation(ctx, "tasks", task.ID, &owner); err != nil {
+				t.Fatal(err)
+			}
+			question, err := s.AskTaskQuestion(ctx, "tasks", task.ID, "Which branch?", nil, &owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer, err := s.AnswerTaskQuestion(ctx, "tasks", task.ID, question.ID, "Use main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.wait {
+				if err := s.SetTaskCIWait(ctx, "tasks", task.ID, owner, 30); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at := time.UnixMilli(answer.CreatedAt).UTC().Add(16 * time.Minute)
+			reportAssignmentPresence(t, s, at, "ci-wait-answer", 1, idleAssignmentAgent("tasks", owner, at))
+			if err := s.ReconcileRouterProgress(ctx, reminderTestRegistry(t), reminderClock(at)); err != nil {
+				t.Fatal(err)
+			}
+			var got string
+			if err := s.db.QueryRow("SELECT status FROM tasks WHERE id=?", task.ID).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.wantStatus {
+				t.Errorf("wait=%v\n Recv: %#v\n Want %#v", tt.wait, got, tt.wantStatus)
+			}
+		})
+	}
+}
