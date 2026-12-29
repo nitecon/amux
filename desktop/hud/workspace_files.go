@@ -30,6 +30,12 @@ type workspaceFileEntry struct {
 	linkedDir bool
 }
 
+// Bulk expansion skips Git metadata and linked directories, which can point to ancestors.
+func (entry workspaceFileEntry) canExpand(showHidden bool) bool {
+	return entry.directory && !entry.linkedDir && entry.name != ".git" &&
+		(showHidden || !strings.HasPrefix(entry.name, "."))
+}
+
 type workspaceFileRow struct {
 	workspaceFileEntry
 	depth int
@@ -90,6 +96,7 @@ func newWorkspaceFilesPane(dispatches ...func(func())) *workspaceFilesPane {
 	p.expand = widget.NewButton("Expand All", p.expandAll)
 	p.updateTreeButtons()
 	hidden := widget.NewCheck("Hidden", func(show bool) {
+		p.cancelExpandAll()
 		p.showHidden = show
 		p.refreshVisible()
 	})
@@ -474,7 +481,7 @@ func (p *workspaceFilesPane) expandAll() {
 	p.expandAllCancel = cancel
 	p.status.SetText("Expanding workspace folders…")
 	p.updateTreeButtons()
-	rootPath, reader, entries := p.rootPath, p.readDirectory, p.entries
+	rootPath, reader, entries, showHidden := p.rootPath, p.readDirectory, p.entries, p.showHidden
 	go func() {
 		branches := make(map[string]*workspaceFileBranch)
 		remaining := maxWorkspaceTreeEntries - len(entries)
@@ -485,8 +492,8 @@ func (p *workspaceFilesPane) expandAll() {
 				if ctx.Err() != nil {
 					return
 				}
-				// Linked directories can point to an ancestor. They can still be opened individually.
-				if !entry.directory || entry.linkedDir {
+
+				if !entry.canExpand(showHidden) {
 					continue
 				}
 				if remaining <= 0 {
@@ -514,7 +521,7 @@ func (p *workspaceFilesPane) expandAll() {
 				return
 			}
 			p.cancelExpandAll()
-			p.status.SetText("")
+
 			for name, branch := range branches {
 				if current := p.branches[name]; current != nil && current.cancel != nil {
 					current.cancel()
@@ -535,6 +542,7 @@ func (p *workspaceFilesPane) cancelExpandAll() {
 	if p.expandAllCancel != nil {
 		p.expandAllCancel()
 		p.expandAllCancel = nil
+		p.status.SetText("")
 	}
 }
 
@@ -607,7 +615,7 @@ func (p *workspaceFilesPane) updateTreeButtons() {
 	}
 	if p.expandAllCancel == nil {
 		for _, entry := range p.entries {
-			if entry.directory && !entry.linkedDir {
+			if entry.canExpand(p.showHidden) {
 				p.expand.Enable()
 				break
 			}

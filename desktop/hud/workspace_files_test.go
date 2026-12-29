@@ -317,6 +317,69 @@ func TestWorkspaceFilesFoldersOpenInline(t *testing.T) {
 	waitBrowser(t, callbacks, func() bool { return pane.preview.Text == "readme.md" })
 }
 
+func TestWorkspaceFilesExpandAllRespectsHidden(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		showHidden bool
+	}{
+		{name: "hidden folders excluded"},
+		{name: "hidden folders included", showHidden: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, name := range []string{".cache", ".git", "src"} {
+				if err := os.Mkdir(filepath.Join(root, name), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			callbacks := newUICallbacks()
+			pane := newWorkspaceFilesPane(callbacks.dispatch)
+			t.Cleanup(pane.Close)
+			pane.showHidden = tt.showHidden
+			pane.Bind("workspace", root)
+			waitBrowser(t, callbacks, func() bool { return len(pane.entries) == 3 })
+			pane.expand.OnTapped()
+			waitBrowser(t, callbacks, func() bool { return pane.expandAllCancel == nil })
+
+			got := []bool{pane.branches["src"] != nil, pane.branches[".cache"] != nil, pane.branches[".git"] != nil}
+			want := []bool{true, tt.showHidden, false}
+			if !slices.Equal(got, want) {
+				t.Errorf("expanded src, .cache, .git\n Recv: %v\n Want: %v", got, want)
+			}
+		})
+	}
+}
+
+func TestWorkspaceFilesCollapseFolderCancelsExpandAll(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "src"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	callbacks := newUICallbacks()
+	var applied atomic.Int32
+	pane := newWorkspaceFilesPane(func(fn func()) {
+		callbacks.dispatch(func() { fn(); applied.Add(1) })
+	})
+	t.Cleanup(pane.Close)
+	pane.Bind("workspace", root)
+	waitApplied(t, callbacks, &applied, 1)
+	pane.list.Select(0)
+	waitApplied(t, callbacks, &applied, 2)
+
+	pane.readDirectory = func(ctx context.Context, _, _ string) ([]workspaceFileEntry, bool, error) {
+		<-ctx.Done()
+		return nil, false, ctx.Err()
+	}
+	pane.expand.OnTapped()
+	pane.list.Select(0)
+	waitApplied(t, callbacks, &applied, 3)
+
+	if pane.status.Text != "" || pane.branches["src"] != nil {
+		t.Errorf("collapsed folder and cleared progress\n Recv: status %q, branch %#v\n Want: empty status, nil branch",
+			pane.status.Text, pane.branches["src"])
+	}
+}
+
 func waitApplied(t *testing.T, callbacks *uiCallbacks, applied *atomic.Int32, want int32) {
 	t.Helper()
 	if !callbacks.wait(5*time.Second, func() bool { return applied.Load() >= want }) {
