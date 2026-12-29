@@ -156,3 +156,9 @@ func (c *Client) DeleteProject(ctx context.Context, ident, confirmation string) 
 	return c.do(ctx, http.MethodDelete, "/v1/projects/"+url.PathEscape(ident),
 		map[string]string{"confirmation": confirmation}, nil, nil)
 }
+
+func (c *Client) UpdateRepository(ctx context.Context, ident, remote string) (*storage.Project, error) {
+	var result storage.Project
+	err := c.do(ctx, http.MethodPatch, "/v1/projects/"+url.PathEscape(ident)+"/repo", map[string]string{"repo_url": remote}, nil, &result)
+	return &result, err
+}

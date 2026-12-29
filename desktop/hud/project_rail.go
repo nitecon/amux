@@ -110,6 +110,7 @@ func (b *Browser) selectRailProject(id string) {
 }
 
 func (b *Browser) updateSelectedProjectStatus() {
+	b.refreshRepositorySettings()
 	if b.selectedProjectStatus == nil {
 		return
 	}
