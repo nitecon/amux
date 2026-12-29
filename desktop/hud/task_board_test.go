@@ -1,11 +1,17 @@
 package hud
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
 	"reflect"
 	"testing"
 	"time"
 
+	fynetest "fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/tasks/schedule"
 )
 
 func TestBrowserTasksSortByUpdateSecondAndTitleWithoutReorderingQueue(t *testing.T) {
@@ -58,25 +64,194 @@ func TestScheduledCaptionMarksTasksAScheduleStarted(t *testing.T) {
 	}
 }
 
-func TestScheduleSummaryListsEachScheduleWithItsNextRun(t *testing.T) {
+func TestScheduleLabelDescribesAScheduleWithItsNextRun(t *testing.T) {
 	next := time.Date(2026, 12, 28, 21, 0, 0, 0, time.Local).UnixMilli()
 	hourly := storage.TaskSchedule{Name: "hourly-loop", Title: "SRE hourly loop", Cron: "0 * * * *", Timezone: "America/New_York", Enabled: true, NextRunAt: &next}
 	paused := hourly
 	paused.Name, paused.Enabled = "nightly", false
+	targeted := hourly
+	targeted.Hostname = "Defcon2"
 	tests := []struct {
-		name      string
-		schedules []storage.TaskSchedule
-		want      string
+		name     string
+		schedule storage.TaskSchedule
+		want     string
 	}{
-		{name: "no schedules", want: ""},
-		{name: "enabled schedule", schedules: []storage.TaskSchedule{hourly}, want: "Scheduled hourly-loop · SRE hourly loop · 0 * * * * America/New_York · next Dec 28 9:00 PM"},
-		{name: "paused schedule on its own line", schedules: []storage.TaskSchedule{hourly, paused}, want: "Scheduled hourly-loop · SRE hourly loop · 0 * * * * America/New_York · next Dec 28 9:00 PM\nScheduled nightly · SRE hourly loop · 0 * * * * America/New_York · paused"},
+		{name: "enabled schedule", schedule: hourly, want: "Scheduled hourly-loop · SRE hourly loop · 0 * * * * America/New_York · next Dec 28 9:00 PM"},
+		{name: "paused schedule", schedule: paused, want: "Scheduled nightly · SRE hourly loop · 0 * * * * America/New_York · paused"},
+		{name: "schedule for one machine", schedule: targeted, want: "Scheduled hourly-loop · SRE hourly loop · 0 * * * * America/New_York · on Defcon2 · next Dec 28 9:00 PM"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := scheduleSummary(tt.schedules); got != tt.want {
-				t.Errorf("scheduleSummary()\n Recv: %#v\n Want %#v", got, tt.want)
+			if got := scheduleLabel(tt.schedule); got != tt.want {
+				t.Errorf("scheduleLabel()\n Recv: %#v\n Want %#v", got, tt.want)
 			}
+		})
+	}
+}
+
+func TestScheduleMachineOptionsListTheProjectMachines(t *testing.T) {
+	machine := func(name string) storage.TaskMachineCapacity { return storage.TaskMachineCapacity{Hostname: &name} }
+	tests := []struct {
+		name     string
+		machines []storage.TaskMachineCapacity
+		saved    string
+		want     []string
+	}{
+		{name: "no machines", want: []string{scheduleAnyMachine}},
+		{name: "one row per machine across providers", machines: []storage.TaskMachineCapacity{machine("zeta"), machine("Alpha"), machine("alpha")}, want: []string{scheduleAnyMachine, "Alpha", "zeta"}},
+		{name: "saved machine that is offline stays listed", machines: []storage.TaskMachineCapacity{machine("zeta")}, saved: "offline-box", want: []string{scheduleAnyMachine, "offline-box", "zeta"}},
+		{name: "machine without a hostname is left out", machines: []storage.TaskMachineCapacity{{}}, want: []string{scheduleAnyMachine}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := scheduleMachineOptions(tt.machines, tt.saved); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("scheduleMachineOptions(%q)\n Recv: %#v\n Want %#v", tt.saved, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestScheduleEditSendsOnlyChangedFields(t *testing.T) {
+	saved := storage.TaskSchedule{Name: "hourly", Cron: "0 * * * *", Timezone: "UTC", Hostname: "alpha", Title: "Loop", Specification: "Run it.", Labels: []string{"os:linux", "sre"}}
+	text := func(value string) *string { return &value }
+	tests := []struct {
+		name                                                  string
+		cron, timezone, machine, title, labels, specification string
+		want                                                  storage.TaskScheduleUpdate
+	}{
+		{name: "untouched form", cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: "os:linux, sre", specification: "Run it."},
+		{name: "new instruction only", cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: "os:linux,sre", specification: " Run it twice. ",
+			want: storage.TaskScheduleUpdate{Specification: text("Run it twice.")}},
+		{name: "every field", cron: "@daily", timezone: "America/New_York", machine: "beta", title: "Daily", labels: "os:windows", specification: "Other.",
+			want: storage.TaskScheduleUpdate{Cron: text("@daily"), Timezone: text("America/New_York"), Hostname: text("beta"), Title: text("Daily"), Specification: text("Other."), Labels: &[]string{"os:windows"}}},
+		{name: "any machine clears the hostname", cron: "0 * * * *", timezone: "UTC", machine: scheduleAnyMachine, title: "Loop", labels: "os:linux, sre", specification: "Run it.",
+			want: storage.TaskScheduleUpdate{Hostname: text("")}},
+		{name: "empty labels clear the set", cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: " ", specification: "Run it.",
+			want: storage.TaskScheduleUpdate{Labels: &[]string{}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := scheduleEdit(saved, tt.cron, tt.timezone, tt.machine, tt.title, tt.labels, tt.specification)
+			if !reflect.DeepEqual(got, tt.want) {
+				recv, _ := json.Marshal(got)
+				want, _ := json.Marshal(tt.want)
+				t.Errorf("scheduleEdit()\n Recv: %s\n Want %s", recv, want)
+			}
+		})
+	}
+}
+
+// The board row of a schedule and the task a schedule started both open the
+// schedule's definition for editing, and Save persists it.
+func TestScheduleEditorOpensFromTheBoardAndTheStartedTaskAndSaves(t *testing.T) {
+	tests := []struct {
+		name string
+		open func(t *testing.T, fixture editorBrowserFixture, started string) *scheduleEditor
+	}{
+		{name: "schedule row on the board", open: func(t *testing.T, fixture editorBrowserFixture, _ string) *scheduleEditor {
+			board := fixture.browser.taskBoard
+			board.refresh()
+			waitBrowser(t, fixture.callbacks, func() bool { return len(board.scheduleItems) == 1 })
+			fynetest.Tap(board.schedules.Objects[0].(*widget.Button))
+			if len(board.schedules.Objects) != 2 || board.schedules.Objects[1] != board.scheduleEditor.content {
+				t.Fatalf("tapping the schedule row did not open its editor: %d objects", len(board.schedules.Objects))
+			}
+			return board.scheduleEditor
+		}},
+		{name: "task the schedule started", open: func(t *testing.T, fixture editorBrowserFixture, started string) *scheduleEditor {
+			b := fixture.browser
+			b.refreshTasks()
+			waitBrowser(t, fixture.callbacks, func() bool { return len(b.taskItems) == 3 })
+			b.selectTask(started)
+			waitBrowser(t, fixture.callbacks, func() bool {
+				for _, object := range b.taskSubtasks.Objects {
+					if object == b.taskSchedule.content {
+						return true
+					}
+				}
+				return false
+			})
+			return b.taskSchedule
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := startEditorBrowser(t, func(handler http.Handler) http.Handler { return handler })
+			ctx := context.Background()
+			now := time.Now().UnixMilli()
+			created, err := schedule.Create(ctx, fixture.store, "demo", storage.TaskScheduleInput{Name: "hourly", Cron: "0 * * * *", Title: "Loop", Specification: "Run it.", Labels: []string{"os:linux"}}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs, err := schedule.Reconcile(ctx, fixture.store, *created.NextRunAt)
+			if err != nil || len(runs) != 1 || runs[0].TaskID == nil {
+				t.Fatalf("start the scheduled task: %+v, %v", runs, err)
+			}
+			editor := tt.open(t, fixture, *runs[0].TaskID)
+			if editor.cron.Text != "0 * * * *" || editor.timezone.Text != "UTC" || editor.machine.Text != "" || editor.title.Text != "Loop" ||
+				editor.labels.Text != "os:linux" || editor.specification.Text != "Run it." || editor.toggle.Text != "Pause" {
+				t.Fatalf("editor does not show the saved definition: cron=%q timezone=%q machine=%q title=%q labels=%q specification=%q toggle=%q",
+					editor.cron.Text, editor.timezone.Text, editor.machine.Text, editor.title.Text, editor.labels.Text, editor.specification.Text, editor.toggle.Text)
+			}
+			editor.cron.SetText("30 6 * * *")
+			editor.timezone.SetText("America/New_York")
+			editor.machine.SetText("Defcon2")
+			editor.title.SetText("Morning loop")
+			editor.labels.SetText("os:linux, sre")
+			editor.specification.SetText("Run it twice.")
+			fynetest.Tap(editor.save)
+			var saved storage.TaskSchedule
+			waitBrowser(t, fixture.callbacks, func() bool {
+				schedules, err := fixture.store.TaskSchedules(ctx, "demo")
+				if err != nil || len(schedules) != 1 {
+					return false
+				}
+				saved = schedules[0]
+				return editor.saved.UpdatedAt == saved.UpdatedAt && saved.Title == "Morning loop" && len(fixture.browser.taskBoard.scheduleItems) == 1 &&
+					fixture.browser.taskBoard.scheduleItems[0].Title == "Morning loop"
+			})
+			if saved.Cron != "30 6 * * *" || saved.Timezone != "America/New_York" || saved.Hostname != "Defcon2" ||
+				!reflect.DeepEqual(saved.Labels, []string{"os:linux", "sre"}) || saved.Specification != "Run it twice." || !saved.Enabled {
+				t.Fatalf("saved schedule: %+v", saved)
+			}
+			fynetest.Tap(editor.toggle)
+			waitBrowser(t, fixture.callbacks, func() bool {
+				return !editor.saved.Enabled && editor.toggle.Text == "Resume" && !editor.toggle.Disabled()
+			})
+			if editor.state.Text != "Paused" {
+				t.Fatalf("paused editor state = %q", editor.state.Text)
+			}
+		})
+	}
+}
+
+func TestScheduleEditorKeepsTypedEditsAcrossARefresh(t *testing.T) {
+	editor := newLocalBrowser(t).taskBoard.scheduleEditor
+	saved := storage.TaskSchedule{Name: "hourly", Cron: "0 * * * *", Timezone: "UTC", Title: "Loop", Specification: "Run it.", Enabled: true, UpdatedAt: 1}
+	next := int64(2)
+	advanced, edited, other := saved, saved, saved
+	advanced.NextRunAt = &next
+	edited.Specification, edited.UpdatedAt = "Changed elsewhere.", 2
+	other.Name = "nightly"
+	tests := []struct {
+		name    string
+		refresh storage.TaskSchedule
+		want    string
+	}{
+		{name: "same saved definition", refresh: saved, want: "Typed."},
+		{name: "same definition after an occurrence", refresh: advanced, want: "Typed."},
+		{name: "definition saved elsewhere", refresh: edited, want: "Changed elsewhere."},
+		{name: "another schedule", refresh: other, want: "Run it."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			editor.show("demo", saved, nil)
+			editor.specification.SetText("Typed.")
+			editor.show("demo", tt.refresh, nil)
+			if got := editor.specification.Text; got != tt.want {
+				t.Errorf("specification after refresh\n Recv: %#v\n Want %#v", got, tt.want)
+			}
+			editor.show("other", storage.TaskSchedule{}, nil)
 		})
 	}
 }

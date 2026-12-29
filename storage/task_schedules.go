@@ -10,7 +10,10 @@ import (
 	projectid "github.com/nitecon/amux/identity/project"
 )
 
-const taskSchedulesMigration = 57
+const (
+	taskSchedulesMigration        = 57
+	taskScheduleHostnameMigration = 60
+)
 
 const (
 	TaskScheduleStarted        = "started"
@@ -36,11 +39,14 @@ type TaskSchedule struct {
 	Title         string   `json:"title"`
 	Specification string   `json:"specification"`
 	Labels        []string `json:"labels"`
-	Enabled       bool     `json:"enabled"`
-	NextRunAt     *int64   `json:"next_run_at"`
-	LastTaskID    *string  `json:"last_task_id"`
-	CreatedAt     int64    `json:"created_at"`
-	UpdatedAt     int64    `json:"updated_at"`
+	// Hostname names the only machine that may take the started tasks. Empty
+	// leaves them to any eligible machine.
+	Hostname   string  `json:"hostname"`
+	Enabled    bool    `json:"enabled"`
+	NextRunAt  *int64  `json:"next_run_at"`
+	LastTaskID *string `json:"last_task_id"`
+	CreatedAt  int64   `json:"created_at"`
+	UpdatedAt  int64   `json:"updated_at"`
 }
 
 // TaskScheduleInput carries the operator-supplied definition of a schedule.
@@ -51,6 +57,19 @@ type TaskScheduleInput struct {
 	Title         string   `json:"title"`
 	Specification string   `json:"specification"`
 	Labels        []string `json:"labels"`
+	Hostname      string   `json:"hostname,omitempty"`
+}
+
+// TaskScheduleUpdate changes the supplied fields of a schedule and leaves the
+// others as they are.
+type TaskScheduleUpdate struct {
+	Cron          *string   `json:"cron,omitempty"`
+	Timezone      *string   `json:"timezone,omitempty"`
+	Title         *string   `json:"title,omitempty"`
+	Specification *string   `json:"specification,omitempty"`
+	Labels        *[]string `json:"labels,omitempty"`
+	Hostname      *string   `json:"hostname,omitempty"`
+	Enabled       *bool     `json:"enabled,omitempty"`
 }
 
 // TaskScheduleRun records the outcome of one observed occurrence. TaskID and
@@ -88,14 +107,30 @@ func migrateTaskSchedules(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-const taskScheduleColumns = `id,project_ident,name,cron,timezone,title,specification,labels,enabled,next_run_at,last_task_id,created_at,updated_at`
+// migrateTaskScheduleHostname adds the optional target machine. Existing
+// schedules keep running on any machine.
+func migrateTaskScheduleHostname(ctx context.Context, tx *sql.Tx) error {
+	found, err := sqliteTableHasColumn(ctx, tx, "task_schedules", "hostname")
+	if err != nil {
+		return err
+	}
+	if !found {
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE task_schedules ADD COLUMN hostname TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO amux_go_migrations(version) VALUES(?)", taskScheduleHostnameMigration)
+	return err
+}
+
+const taskScheduleColumns = `id,project_ident,name,cron,timezone,title,specification,labels,hostname,enabled,next_run_at,last_task_id,created_at,updated_at`
 
 func scanTaskSchedule(row scanner) (*TaskSchedule, error) {
 	var schedule TaskSchedule
 	var labels string
 	var next int64
 	err := row.Scan(&schedule.ID, &schedule.ProjectIdent, &schedule.Name, &schedule.Cron, &schedule.Timezone, &schedule.Title,
-		&schedule.Specification, &labels, &schedule.Enabled, &next, &schedule.LastTaskID, &schedule.CreatedAt, &schedule.UpdatedAt)
+		&schedule.Specification, &labels, &schedule.Hostname, &schedule.Enabled, &next, &schedule.LastTaskID, &schedule.CreatedAt, &schedule.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -142,8 +177,8 @@ func (s *Store) CreateTaskSchedule(ctx context.Context, project string, input Ta
 	if existing != nil {
 		return nil, ErrTaskScheduleExists
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO task_schedules(id,project_ident,name,cron,timezone,title,specification,labels,enabled,next_run_at,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,1,?,?,?)`, id.String(), project, input.Name, input.Cron, input.Timezone, input.Title, input.Specification, string(labels), next, nowMS, nowMS); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO task_schedules(id,project_ident,name,cron,timezone,title,specification,labels,hostname,enabled,next_run_at,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?)`, id.String(), project, input.Name, input.Cron, input.Timezone, input.Title, input.Specification, string(labels), input.Hostname, next, nowMS, nowMS); err != nil {
 		return nil, err
 	}
 	schedule, err := scanTaskSchedule(tx.QueryRowContext(ctx, "SELECT "+taskScheduleColumns+" FROM task_schedules WHERE id=?", id.String()))
@@ -255,8 +290,15 @@ func (t *TaskScheduleTx) ScheduleByName(ctx context.Context, project, name strin
 	return scanTaskSchedule(t.tx.QueryRowContext(ctx, "SELECT "+taskScheduleColumns+" FROM task_schedules WHERE project_ident=? AND name=?", projectid.NormalizeIdent(project), name))
 }
 
-func (t *TaskScheduleTx) SetEnabled(ctx context.Context, id string, enabled bool, nowMS int64, next *int64) error {
-	_, err := t.tx.ExecContext(ctx, "UPDATE task_schedules SET enabled=?,next_run_at=COALESCE(?,next_run_at),updated_at=? WHERE id=?", enabled, next, nowMS, id)
+// Update replaces the definition of a schedule. A nil next keeps its cursor.
+func (t *TaskScheduleTx) Update(ctx context.Context, id string, input TaskScheduleInput, enabled bool, nowMS int64, next *int64) error {
+	labels, err := json.Marshal(input.Labels)
+	if err != nil {
+		return err
+	}
+	_, err = t.tx.ExecContext(ctx, `UPDATE task_schedules SET cron=?,timezone=?,title=?,specification=?,labels=?,hostname=?,enabled=?,
+ next_run_at=COALESCE(?,next_run_at),updated_at=? WHERE id=?`,
+		input.Cron, input.Timezone, input.Title, input.Specification, string(labels), input.Hostname, enabled, next, nowMS, id)
 	return err
 }
 

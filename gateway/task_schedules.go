@@ -15,7 +15,7 @@ import (
 func (a *Gateway) registerTaskScheduleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/projects/{ident}/schedules", a.listTaskSchedules)
 	mux.HandleFunc("POST /v1/projects/{ident}/schedules", a.createTaskSchedule)
-	mux.HandleFunc("PATCH /v1/projects/{ident}/schedules/{name}", a.setTaskScheduleEnabled)
+	mux.HandleFunc("PATCH /v1/projects/{ident}/schedules/{name}", a.updateTaskSchedule)
 	mux.HandleFunc("DELETE /v1/projects/{ident}/schedules/{name}", a.deleteTaskSchedule)
 	mux.HandleFunc("GET /v1/projects/{ident}/schedules/{name}/runs", a.listTaskScheduleRuns)
 }
@@ -55,18 +55,16 @@ func (a *Gateway) createTaskSchedule(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, schedule)
 }
 
-func (a *Gateway) setTaskScheduleEnabled(w http.ResponseWriter, r *http.Request) {
-	var request struct {
-		Enabled *bool `json:"enabled"`
-	}
-	if !readTaskRequest(w, r, &request) {
+func (a *Gateway) updateTaskSchedule(w http.ResponseWriter, r *http.Request) {
+	var update storage.TaskScheduleUpdate
+	if !readTaskRequest(w, r, &update) {
 		return
 	}
-	if request.Enabled == nil {
-		writeError(w, http.StatusBadRequest, "enabled is required")
+	if update == (storage.TaskScheduleUpdate{}) {
+		writeError(w, http.StatusBadRequest, "supply at least one of cron, timezone, title, specification, labels, hostname or enabled")
 		return
 	}
-	schedule, err := schedule.SetEnabled(r.Context(), a.store, r.PathValue("ident"), r.PathValue("name"), *request.Enabled, time.Now().UnixMilli())
+	schedule, err := schedule.Update(r.Context(), a.store, r.PathValue("ident"), r.PathValue("name"), update, time.Now().UnixMilli())
 	if err != nil {
 		taskScheduleError(w, err)
 		return

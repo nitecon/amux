@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 
@@ -111,5 +112,61 @@ func TestGatewayClockTickStartsDueTaskSchedule(t *testing.T) {
 	changes, err := store.PendingTaskChanges(ctx, 10)
 	if err != nil || len(changes) != 1 {
 		t.Fatalf("task changes awaiting the task source: %+v %v", changes, err)
+	}
+}
+
+func TestTaskScheduleHTTPUpdate(t *testing.T) {
+	base := "/v1/projects/tasks/schedules"
+	definition := `{"name":"hourly-loop","cron":"0 * * * *","title":"SRE hourly loop","specification":"Run one cycle.","labels":["os:linux"],"hostname":"alpha"}`
+	saved := storage.TaskScheduleInput{Name: "hourly-loop", Cron: "0 * * * *", Timezone: "UTC", Title: "SRE hourly loop", Specification: "Run one cycle.", Labels: []string{"os:linux"}, Hostname: "alpha"}
+	edited := func(edit func(*storage.TaskScheduleInput)) storage.TaskScheduleInput {
+		input := saved
+		edit(&input)
+		return input
+	}
+	tests := []struct {
+		name   string
+		target string
+		body   string
+		status int
+		want   storage.TaskScheduleInput
+	}{
+		{name: "specification only", body: `{"specification":"Run two cycles."}`, status: http.StatusOK,
+			want: edited(func(input *storage.TaskScheduleInput) { input.Specification = "Run two cycles." })},
+		{name: "every field", body: `{"cron":"30 6 * * *","timezone":"America/New_York","title":"Morning","specification":"Other.","labels":["os:windows"],"hostname":"beta"}`, status: http.StatusOK,
+			want: storage.TaskScheduleInput{Name: "hourly-loop", Cron: "30 6 * * *", Timezone: "America/New_York", Title: "Morning", Specification: "Other.", Labels: []string{"os:windows"}, Hostname: "beta"}},
+		{name: "empty hostname returns to any machine", body: `{"hostname":""}`, status: http.StatusOK,
+			want: edited(func(input *storage.TaskScheduleInput) { input.Hostname = "" })},
+		{name: "invalid cron", body: `{"cron":"every hour"}`, status: http.StatusBadRequest, want: saved},
+		{name: "invalid timezone", body: `{"timezone":"Mars/Olympus"}`, status: http.StatusBadRequest, want: saved},
+		{name: "invalid label", body: `{"labels":["os:plan9"]}`, status: http.StatusBadRequest, want: saved},
+		{name: "empty title", body: `{"title":""}`, status: http.StatusBadRequest, want: saved},
+		{name: "empty specification", body: `{"specification":" "}`, status: http.StatusBadRequest, want: saved},
+		{name: "no fields", body: `{}`, status: http.StatusBadRequest, want: saved},
+		{name: "name cannot change", body: `{"name":"other"}`, status: http.StatusBadRequest, want: saved},
+		{name: "unknown schedule", target: "absent", body: `{"title":"Morning"}`, status: http.StatusNotFound, want: saved},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, handler := taskAPI(t)
+			if res := taskRequest(handler, http.MethodPost, base, definition, nil); res.Code != http.StatusOK {
+				t.Fatalf("create: %d %s", res.Code, res.Body)
+			}
+			target := "hourly-loop"
+			if tt.target != "" {
+				target = tt.target
+			}
+			res := taskRequest(handler, http.MethodPatch, base+"/"+target, tt.body, nil)
+			var listed []storage.TaskSchedule
+			list := taskRequest(handler, http.MethodGet, base, "", nil)
+			if err := json.Unmarshal(list.Body.Bytes(), &listed); err != nil || len(listed) != 1 {
+				t.Fatalf("list: %s %v", list.Body, err)
+			}
+			got := storage.TaskScheduleInput{Name: listed[0].Name, Cron: listed[0].Cron, Timezone: listed[0].Timezone, Title: listed[0].Title,
+				Specification: listed[0].Specification, Labels: listed[0].Labels, Hostname: listed[0].Hostname}
+			if res.Code != tt.status || !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("PATCH %s\n Recv: %d %s, saved %+v\n Want %d, saved %+v", tt.body, res.Code, res.Body, got, tt.status, tt.want)
+			}
+		})
 	}
 }

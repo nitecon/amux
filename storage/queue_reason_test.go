@@ -33,6 +33,10 @@ func TestQueueViewReasonSaysWhatAQueuedTaskWaitsOn(t *testing.T) {
 		{name: "platform requirement unmet", view: queueView{policy: free, peers: []AgentPresence{peer("tasks", "s", "linux")}}, task: Task{Status: "todo", Routing: auto, ProjectIdent: "tasks", Labels: []string{"os:windows"}}, want: "No online machine meets this task's platform requirement"},
 		{name: "machines at their limit", view: queueView{policy: full, peers: []AgentPresence{peer("tasks", "s", "linux")}}, task: Task{Status: "todo", Routing: auto, ProjectIdent: "tasks"}, want: "All task agent slots are in use on hostA"},
 		{name: "capacity available", view: queueView{policy: free, peers: []AgentPresence{peer("tasks", "s", "linux")}}, task: Task{Status: "todo", Routing: auto, ProjectIdent: "tasks"}, want: "Waiting for an idle agent"},
+		{name: "named machine is not connected", view: queueView{policy: free, peers: []AgentPresence{peer("tasks", "s", "linux")}}, task: Task{Status: "todo", Routing: json.RawMessage(`{"mode":"auto","hostname":"hostB"}`), ProjectIdent: "tasks"}, want: "Waiting for machine hostB to run agents for this project"},
+		{name: "named machine cannot meet the platform requirement", view: queueView{policy: free, peers: []AgentPresence{peer("tasks", "s", "linux")}}, task: Task{Status: "todo", Routing: json.RawMessage(`{"mode":"auto","hostname":"HOSTA"}`), ProjectIdent: "tasks", Labels: []string{"os:windows"}}, want: "Machine HOSTA does not meet this task's platform requirement"},
+		{name: "named machine is connected", view: queueView{policy: free, peers: []AgentPresence{peer("tasks", "s", "linux")}}, task: Task{Status: "todo", Routing: json.RawMessage(`{"mode":"auto","hostname":"HOSTA"}`), ProjectIdent: "tasks"}, want: "Waiting for an idle agent"},
+		{name: "named machine at its limit", view: queueView{policy: full, peers: []AgentPresence{peer("tasks", "s", "linux")}}, task: Task{Status: "todo", Routing: json.RawMessage(`{"mode":"auto","hostname":"hosta"}`), ProjectIdent: "tasks"}, want: "All task agent slots are in use on hostA"},
 	}
 	s := taskStore(t)
 	for _, tt := range tests {

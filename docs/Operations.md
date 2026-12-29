@@ -420,8 +420,10 @@ amux schedule add --project sre --name hourly-loop \
   --cron "0 * * * *" --timezone America/New_York \
   --title "SRE hourly loop" \
   --specification-file /path/to/specification.md \
-  --label os:linux
+  --label os:linux --hostname build-box
 amux schedule list --project sre
+amux schedule update --project sre --name hourly-loop \
+  --cron "30 * * * *" --specification-file /path/to/specification.md
 amux schedule runs --project sre --name hourly-loop --limit 24
 amux schedule pause --project sre --name hourly-loop
 amux schedule resume --project sre --name hourly-loop
@@ -435,9 +437,36 @@ name and defaults to `UTC`. Pass the task text with `--specification` or
 complete one run, for example by naming the checked-in instructions to follow.
 Each started task carries that text followed by `schedule:` and
 `scheduled_for:` lines. Labels apply to every started task, so `os:linux`
-restricts runs to Linux workers. A schedule cannot be edited in place: remove
-it and add it again. Names are unique within a project, and `add` refuses an
-existing name, so repeating a setup command never re-enables a paused schedule.
+restricts runs to Linux workers. Names are unique within a project, and `add`
+refuses an existing name, so repeating a setup command never re-enables a
+paused schedule.
+
+`update` changes a schedule in place and keeps its run records. It takes the
+same flags as `add`, all optional, and changes only the ones given: `--cron`,
+`--timezone`, `--title`, `--specification` or `--specification-file`, `--label`
+(the given labels replace the saved set) and `--hostname`. The name cannot
+change. The same validation as `add` applies, and a rejected update changes
+nothing. A new cron expression or timezone moves an enabled schedule to the
+next occurrence of the new timing; a paused schedule stays paused and resumes
+on the new timing. An update applies from the next started task: tasks already
+started and recorded runs are untouched.
+
+`--hostname` names the one machine whose task agents may take the tasks a
+schedule starts, with any provider enrolled there. Use the hostname that
+`task_agents` and the machine settings show; case is ignored. Without it, any
+eligible machine takes the task. OS labels still apply. If the named machine is
+not connected at an occurrence, the run is still `started`: the task waits in
+`todo` for that machine, shows which machine it waits for, and is assigned when
+the machine connects. It never goes to another machine, and while it waits the
+following occurrences are recorded as `skipped_overlap`. Give different
+schedules in one project different hostnames to run different work on
+different machines. `--hostname ""` on `update` returns a schedule to any
+machine.
+
+The desktop shows the same definition. Each schedule above the task board opens
+an editor for its cron expression, timezone, machine, title, labels and task
+text, with Save and Pause or Resume. A task that a schedule started shows that
+editor above its run list.
 
 At each occurrence the server records exactly one outcome:
 
@@ -460,9 +489,11 @@ board or `amux conversation export --project sre --id TASK_UUID` for what a run
 did, and the server log (`journalctl -u amux-server`) for one
 `task schedule occurrence settled` line per occurrence. If runs stay `todo`,
 check that an enrolled worker pool for the project is connected and matches
-the task's OS label.
+the task's OS label and, when the schedule names one, its hostname.
 
 Schedules require both the gateway and the client CLI to run v0.13.6 or later.
+Editing a schedule in place and `--hostname` require the gateway, the client
+CLI and the desktop to run v0.18.14 or later.
 Workers need no change beyond the enrolled pool they already run.
 
 ## Worker pools

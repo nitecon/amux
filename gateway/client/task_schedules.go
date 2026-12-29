@@ -55,8 +55,13 @@ func (c *Client) CreateTaskSchedule(ctx context.Context, project string, input s
 }
 
 func (c *Client) SetTaskScheduleEnabled(ctx context.Context, project, name string, enabled bool) (*storage.TaskSchedule, error) {
+	return c.UpdateTaskSchedule(ctx, project, name, storage.TaskScheduleUpdate{Enabled: &enabled})
+}
+
+// UpdateTaskSchedule changes the supplied fields of a schedule in place.
+func (c *Client) UpdateTaskSchedule(ctx context.Context, project, name string, update storage.TaskScheduleUpdate) (*storage.TaskSchedule, error) {
 	var schedule storage.TaskSchedule
-	if err := c.do(ctx, http.MethodPatch, taskSchedulePath(project, name), map[string]bool{"enabled": enabled}, nil, &schedule); err != nil {
+	if err := c.do(ctx, http.MethodPatch, taskSchedulePath(project, name), update, nil, &schedule); err != nil {
 		return nil, taskScheduleError(err)
 	}
 	return &schedule, nil

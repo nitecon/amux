@@ -37,6 +37,21 @@ func scheduleCommand() *cli.Command {
 			return encoder.Encode(result)
 		}
 	}
+	specification := func(cmd *cli.Command) (string, error) {
+		text := cmd.String("specification")
+		file := cmd.String("specification-file")
+		if file == "" {
+			return text, nil
+		}
+		if text != "" {
+			return "", fmt.Errorf("use either --specification or --specification-file")
+		}
+		raw, err := os.ReadFile(file)
+		return string(raw), err
+	}
+	hostname := func() cli.Flag {
+		return &cli.StringFlag{Name: "hostname", Usage: "Only this machine takes the started tasks; empty for any machine"}
+	}
 	setEnabled := func(enabled bool) cli.ActionFunc {
 		return action(func(ctx context.Context, cmd *cli.Command, client *gatewayclient.Client) (any, error) {
 			return client.SetTaskScheduleEnabled(ctx, cmd.String("project"), cmd.String("name"), enabled)
@@ -51,23 +66,52 @@ func scheduleCommand() *cli.Command {
 			&cli.StringFlag{Name: "specification", Usage: "Specification of each started task"},
 			&cli.StringFlag{Name: "specification-file", Usage: "Read the specification from FILE"},
 			&cli.StringSliceFlag{Name: "label", Usage: "Task label, such as os:linux; repeat for more"},
+			hostname(),
 		},
 		Action: action(func(ctx context.Context, cmd *cli.Command, client *gatewayclient.Client) (any, error) {
-			specification := cmd.String("specification")
-			if file := cmd.String("specification-file"); file != "" {
-				if specification != "" {
-					return nil, fmt.Errorf("use either --specification or --specification-file")
-				}
-				raw, err := os.ReadFile(file)
-				if err != nil {
-					return nil, err
-				}
-				specification = string(raw)
+			specification, err := specification(cmd)
+			if err != nil {
+				return nil, err
 			}
 			return client.CreateTaskSchedule(ctx, cmd.String("project"), storage.TaskScheduleInput{
 				Name: cmd.String("name"), Cron: cmd.String("cron"), Timezone: cmd.String("timezone"),
-				Title: cmd.String("title"), Specification: specification, Labels: cmd.StringSlice("label"),
+				Title: cmd.String("title"), Specification: specification, Labels: cmd.StringSlice("label"), Hostname: cmd.String("hostname"),
 			})
+		}),
+	}, {
+		Name: "update", Usage: "Change a schedule in place; only the given flags change",
+		Flags: []cli.Flag{project(), name(),
+			&cli.StringFlag{Name: "cron", Usage: "Five-field cron expression or a descriptor such as @hourly"},
+			&cli.StringFlag{Name: "timezone", Usage: "IANA timezone for the cron expression"},
+			&cli.StringFlag{Name: "title", Usage: "Title of each started task"},
+			&cli.StringFlag{Name: "specification", Usage: "Specification of each started task"},
+			&cli.StringFlag{Name: "specification-file", Usage: "Read the specification from FILE"},
+			&cli.StringSliceFlag{Name: "label", Usage: "Task label, such as os:linux; the given labels replace the saved ones"},
+			hostname(),
+		},
+		Action: action(func(ctx context.Context, cmd *cli.Command, client *gatewayclient.Client) (any, error) {
+			var update storage.TaskScheduleUpdate
+			for flag, target := range map[string]**string{"cron": &update.Cron, "timezone": &update.Timezone, "title": &update.Title, "hostname": &update.Hostname} {
+				if cmd.IsSet(flag) {
+					value := cmd.String(flag)
+					*target = &value
+				}
+			}
+			if cmd.IsSet("specification") || cmd.IsSet("specification-file") {
+				text, err := specification(cmd)
+				if err != nil {
+					return nil, err
+				}
+				update.Specification = &text
+			}
+			if cmd.IsSet("label") {
+				labels := cmd.StringSlice("label")
+				update.Labels = &labels
+			}
+			if update == (storage.TaskScheduleUpdate{}) {
+				return nil, fmt.Errorf("give at least one of --cron, --timezone, --title, --specification, --specification-file, --label or --hostname")
+			}
+			return client.UpdateTaskSchedule(ctx, cmd.String("project"), cmd.String("name"), update)
 		}),
 	}, {
 		Name: "list", Usage: "List the project's schedules", Flags: []cli.Flag{project()},

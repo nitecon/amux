@@ -23,12 +23,16 @@ type TaskMachineTarget struct {
 type TaskRouting struct {
 	Mode   string             `json:"mode"`
 	Target *TaskMachineTarget `json:"target,omitempty"`
+	// Hostname limits an automatically routed task to the task agents of one
+	// machine. Schedules set it; a task created by a caller never carries it.
+	Hostname string `json:"hostname,omitempty"`
 }
 
 // sessionTaskRouting is an internal reservation for an existing execution.
 type sessionTaskRouting struct {
-	Mode   string                    `json:"mode"`
-	Target *RegisteredTargetIdentity `json:"target,omitempty"`
+	Mode     string                    `json:"mode"`
+	Target   *RegisteredTargetIdentity `json:"target,omitempty"`
+	Hostname string                    `json:"hostname,omitempty"`
 }
 
 func taskCreationRouting(ctx context.Context, tx *sql.Tx, project *Project, canonicalRemote *string, requiredOS string, requested *TaskRouting, actor *agent.Origin) (json.RawMessage, *agent.Origin, error) {
@@ -36,6 +40,7 @@ func taskCreationRouting(ctx context.Context, tx *sql.Tx, project *Project, cano
 	var requestedMode *string
 	if requested != nil {
 		routing = *requested
+		routing.Hostname = ""
 		requestedMode = &routing.Mode
 	}
 	var readTarget func() (*agent.Origin, error)
@@ -123,4 +128,17 @@ func matchesTaskMachineRoute(ctx context.Context, q queryer, task Task, origin *
 	}
 	identity, err := readRegisteredAgentForSession(ctx, q, task.ProjectIdent, *origin)
 	return routing.Target.Matches(identity), err
+}
+
+// taskRoutingHostname is the machine a schedule limits the task to, or empty.
+func taskRoutingHostname(raw json.RawMessage) string {
+	var routing TaskRouting
+	_ = json.Unmarshal(raw, &routing)
+	return routing.Hostname
+}
+
+// onRoutedMachine reports whether a session on hostname may take the task.
+func onRoutedMachine(raw json.RawMessage, hostname *string) bool {
+	routed := taskRoutingHostname(raw)
+	return routed == "" || machineKey(hostname) == machineKey(&routed)
 }

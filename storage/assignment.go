@@ -426,6 +426,9 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	}
 	switch routing.Mode {
 	case "auto":
+		if !onRoutedMachine(task.Routing, candidate.presence.Hostname) {
+			return false, nil
+		}
 	case "session":
 		if routing.Target == nil || routing.Target.Origin != candidate.origin {
 			return false, nil

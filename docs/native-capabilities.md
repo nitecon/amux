@@ -158,9 +158,14 @@ the current project, busy machines included, with its providers and free
 capacity.
 
 The bound MCP `task_schedule` tool manages the project's scheduled tasks, the
-same saved tasks as `amux schedule`: `add`, `list`, `pause`, `resume`, `remove`
-and `runs`. The task board marks each task a schedule started with the
-schedule's name and the occurrence that started it.
+same saved tasks as `amux schedule`: `add`, `list`, `update`, `pause`, `resume`,
+`remove` and `runs`. `list` returns each schedule's full definition, and
+`update` changes the supplied fields among cron, timezone, title,
+specification, labels and hostname in place. `add` and `update` take a
+`hostname` that limits the started tasks to one machine. The task board marks
+each task a schedule started with the schedule's name and the occurrence that
+started it, and the desktop edits the same definition from the board's
+schedule list and from a started task.
 
 The bound MCP `logs` tool returns recent Amux logs for diagnosing Amux itself.
 `source: "client"` reads the end of this machine's `~/.amux/client.log`;

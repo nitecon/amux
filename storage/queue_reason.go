@@ -76,7 +76,8 @@ func (v queueView) reason(ctx context.Context, q queryer, task Task) (string, er
 		return "Reserved for an agent that is not running", nil
 	}
 	var routing struct {
-		Mode string `json:"mode"`
+		Mode     string `json:"mode"`
+		Hostname string `json:"hostname"`
 	}
 	_ = json.Unmarshal(task.Routing, &routing)
 	if routing.Mode == "session" {
@@ -84,7 +85,7 @@ func (v queueView) reason(ctx context.Context, q queryer, task Task) (string, er
 	}
 	var online, fitting []AgentPresence
 	for _, peer := range v.peers {
-		if peer.ProjectIdent != task.ProjectIdent {
+		if peer.ProjectIdent != task.ProjectIdent || (routing.Hostname != "" && machineKey(peer.Hostname) != machineKey(&routing.Hostname)) {
 			continue
 		}
 		online = append(online, peer)
@@ -93,9 +94,15 @@ func (v queueView) reason(ctx context.Context, q queryer, task Task) (string, er
 		}
 	}
 	if len(online) == 0 {
+		if routing.Hostname != "" {
+			return "Waiting for machine " + routing.Hostname + " to run agents for this project", nil
+		}
 		return "No machine is running agents for this project", nil
 	}
 	if len(fitting) == 0 {
+		if routing.Hostname != "" {
+			return "Machine " + routing.Hostname + " does not meet this task's platform requirement", nil
+		}
 		return "No online machine meets this task's platform requirement", nil
 	}
 	full := map[string]bool{}

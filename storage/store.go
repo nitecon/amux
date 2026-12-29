@@ -16,7 +16,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const maxGoMigrationVersion = taskAgentsMigration
+const maxGoMigrationVersion = taskScheduleHostnameMigration
 
 // Store owns its database connections. Callers must close it after stopping workers.
 type Store struct {
@@ -433,6 +433,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	if err := migrateTaskAgents(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateTaskScheduleHostname(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()

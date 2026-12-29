@@ -5,11 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nitecon/amux/storage"
+	"github.com/nitecon/amux/worker/identity/agent"
 )
 
 func scheduleFixture(t *testing.T) (*storage.Store, *sql.DB, context.Context) {
@@ -344,5 +347,241 @@ func TestTaskScheduleRecordsFailureForArchivedProjectAndBoundsHistory(t *testing
 	}
 	if statuses := scheduleTaskStatuses(t, db); len(statuses) != 0 {
 		t.Fatalf("archived project received tasks: %v", statuses)
+	}
+}
+
+func TestTaskScheduleUpdateChangesOnlySuppliedFields(t *testing.T) {
+	at := func(hour, minute int) int64 { return time.Date(2026, 12, 10, hour, minute, 0, 0, time.UTC).UnixMilli() }
+	text := func(value string) *string { return &value }
+	off := false
+	saved := hourlySchedule()
+	tests := []struct {
+		name    string
+		target  string
+		paused  bool
+		update  storage.TaskScheduleUpdate
+		want    storage.TaskScheduleInput
+		next    int64
+		wantErr error
+	}{
+		{name: "specification only keeps the timing", update: storage.TaskScheduleUpdate{Specification: text(" Run two cycles. ")},
+			want: storage.TaskScheduleInput{Cron: saved.Cron, Timezone: "UTC", Title: saved.Title, Specification: "Run two cycles.", Labels: saved.Labels}, next: at(10, 0)},
+		{name: "cron moves an enabled schedule to its next occurrence", update: storage.TaskScheduleUpdate{Cron: text("15 * * * *")},
+			want: storage.TaskScheduleInput{Cron: "15 * * * *", Timezone: "UTC", Title: saved.Title, Specification: saved.Specification, Labels: saved.Labels}, next: at(10, 15)},
+		{name: "timezone moves an enabled schedule to its next occurrence", update: storage.TaskScheduleUpdate{Cron: text("0 6 * * *"), Timezone: text("America/New_York")},
+			want: storage.TaskScheduleInput{Cron: "0 6 * * *", Timezone: "America/New_York", Title: saved.Title, Specification: saved.Specification, Labels: saved.Labels}, next: at(11, 0)},
+		{name: "cron on a paused schedule leaves it paused", paused: true, update: storage.TaskScheduleUpdate{Cron: text("15 * * * *")},
+			want: storage.TaskScheduleInput{Cron: "15 * * * *", Timezone: "UTC", Title: saved.Title, Specification: saved.Specification, Labels: saved.Labels}},
+		{name: "every definition field", update: storage.TaskScheduleUpdate{Title: text("Daily"), Labels: &[]string{"os:windows", "sre"}, Hostname: text(" Defcon2 ")},
+			want: storage.TaskScheduleInput{Cron: saved.Cron, Timezone: "UTC", Title: "Daily", Specification: saved.Specification, Labels: []string{"os:windows", "sre"}, Hostname: "Defcon2"}, next: at(10, 0)},
+		{name: "empty labels clear the set", update: storage.TaskScheduleUpdate{Labels: &[]string{}},
+			want: storage.TaskScheduleInput{Cron: saved.Cron, Timezone: "UTC", Title: saved.Title, Specification: saved.Specification, Labels: []string{}}, next: at(10, 0)},
+		{name: "pausing together with an edit", update: storage.TaskScheduleUpdate{Title: text("Daily"), Enabled: &off},
+			want: storage.TaskScheduleInput{Cron: saved.Cron, Timezone: "UTC", Title: "Daily", Specification: saved.Specification, Labels: saved.Labels}},
+		{name: "invalid cron", update: storage.TaskScheduleUpdate{Cron: text("every hour")}, wantErr: storage.ErrTaskScheduleInput},
+		{name: "invalid timezone", update: storage.TaskScheduleUpdate{Timezone: text("Mars/Olympus")}, wantErr: storage.ErrTaskScheduleInput},
+		{name: "invalid label", update: storage.TaskScheduleUpdate{Labels: &[]string{"os:plan9"}}, wantErr: storage.ErrTaskScheduleInput},
+		{name: "empty title", update: storage.TaskScheduleUpdate{Title: text(" ")}, wantErr: storage.ErrTaskScheduleInput},
+		{name: "empty specification", update: storage.TaskScheduleUpdate{Specification: text("")}, wantErr: storage.ErrTaskScheduleInput},
+		{name: "hostname with a space", update: storage.TaskScheduleUpdate{Hostname: text("two machines")}, wantErr: storage.ErrTaskScheduleInput},
+		{name: "unknown schedule", target: "absent", update: storage.TaskScheduleUpdate{Title: text("Daily")}, wantErr: storage.ErrTaskScheduleNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _, ctx := scheduleFixture(t)
+			if _, err := Create(ctx, s, "sre", saved, at(9, 30)); err != nil {
+				t.Fatal(err)
+			}
+			if tt.paused {
+				if _, err := SetEnabled(ctx, s, "sre", saved.Name, false, at(9, 35)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := s.TaskSchedules(ctx, "sre")
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := saved.Name
+			if tt.target != "" {
+				target = tt.target
+			}
+			got, err := Update(ctx, s, "sre", target, tt.update, at(9, 40))
+			after, listErr := s.TaskSchedules(ctx, "sre")
+			if listErr != nil {
+				t.Fatal(listErr)
+			}
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) || !reflect.DeepEqual(after, before) {
+					t.Errorf("Update(%s)\n Recv: %v, saved %+v\n Want %v, saved %+v", tt.name, err, after, tt.wantErr, before)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Update(%s): %v", tt.name, err)
+			}
+			tt.want.Name = saved.Name
+			recv := storage.TaskScheduleInput{Name: got.Name, Cron: got.Cron, Timezone: got.Timezone, Title: got.Title, Specification: got.Specification, Labels: got.Labels, Hostname: got.Hostname}
+			var next int64
+			if got.NextRunAt != nil {
+				next = *got.NextRunAt
+			}
+			if !reflect.DeepEqual(recv, tt.want) || next != tt.next || got.Enabled != (tt.next != 0) || !reflect.DeepEqual(after, []storage.TaskSchedule{*got}) {
+				t.Errorf("Update(%s)\n Recv: %+v next=%d enabled=%v\n Want %+v next=%d", tt.name, recv, next, got.Enabled, tt.want, tt.next)
+			}
+			if tt.paused {
+				resumed, err := SetEnabled(ctx, s, "sre", saved.Name, true, at(9, 50))
+				if err != nil || resumed.NextRunAt == nil || *resumed.NextRunAt != at(10, 15) {
+					t.Errorf("resume after a cron change\n Recv: %+v, %v\n Want next %d", resumed, err, at(10, 15))
+				}
+			}
+		})
+	}
+}
+
+// An edit reaches the next started task and leaves the task already started,
+// the recorded runs and the timing as they were.
+func TestTaskScheduleUpdateAppliesFromTheNextStartedTask(t *testing.T) {
+	s, db, ctx := scheduleFixture(t)
+	at := func(hour, minute int) int64 { return time.Date(2026, 12, 10, hour, minute, 0, 0, time.UTC).UnixMilli() }
+	details := func(id string) string {
+		var text string
+		if err := db.QueryRow("SELECT details FROM tasks WHERE id=?", id).Scan(&text); err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	if _, err := Create(ctx, s, "sre", hourlySchedule(), at(9, 30)); err != nil {
+		t.Fatal(err)
+	}
+	first, err := Reconcile(ctx, s, at(10, 0))
+	if err != nil || len(first) != 1 || first[0].TaskID == nil {
+		t.Fatalf("first occurrence: %+v %v", first, err)
+	}
+	if _, err := db.Exec("UPDATE tasks SET status='done' WHERE id=?", *first[0].TaskID); err != nil {
+		t.Fatal(err)
+	}
+	specification := "Run two cycles."
+	updated, err := Update(ctx, s, "sre", "hourly-loop", storage.TaskScheduleUpdate{Specification: &specification}, at(10, 20))
+	if err != nil || updated.Cron != "0 * * * *" || updated.NextRunAt == nil || *updated.NextRunAt != at(11, 0) ||
+		updated.LastTaskID == nil || *updated.LastTaskID != *first[0].TaskID {
+		t.Fatalf("update: %+v %v", updated, err)
+	}
+	if history, err := Runs(ctx, s, "sre", "hourly-loop", 10); err != nil || len(history) != 1 || *history[0].TaskID != *first[0].TaskID {
+		t.Fatalf("run history after the update: %+v %v", history, err)
+	}
+	if got := details(*first[0].TaskID); !strings.HasPrefix(got, "Run one bounded cycle.") {
+		t.Fatalf("started task changed: %q", got)
+	}
+	second, err := Reconcile(ctx, s, at(11, 0))
+	if err != nil || len(second) != 1 || second[0].TaskID == nil {
+		t.Fatalf("second occurrence: %+v %v", second, err)
+	}
+	if got := details(*second[0].TaskID); !strings.HasPrefix(got, "Run two cycles.") {
+		t.Fatalf("next started task: %q", got)
+	}
+}
+
+// A schedule that names a machine starts tasks only that machine's agents
+// take. While the machine is away the task waits for it.
+func TestTaskScheduleHostnameKeepsStartedTasksOnOneMachine(t *testing.T) {
+	type occurrence struct {
+		online []string
+		// want maps a schedule to the machine that owns its task; "" is queued.
+		want map[string]string
+	}
+	tests := []struct {
+		name      string
+		schedules map[string]string
+		passes    []occurrence
+		reason    string
+	}{
+		{name: "named machine among two takes every occurrence", schedules: map[string]string{"one": "BETA"},
+			passes: []occurrence{{online: []string{"alpha", "beta"}, want: map[string]string{"one": "beta"}}, {online: []string{"alpha", "beta"}, want: map[string]string{"one": "beta"}},
+				{online: []string{"alpha", "beta"}, want: map[string]string{"one": "beta"}}}},
+		{name: "task waits for a disconnected machine", schedules: map[string]string{"one": "beta"}, reason: "Waiting for machine beta to run agents for this project",
+			passes: []occurrence{{online: []string{"alpha"}, want: map[string]string{"one": ""}}}},
+		{name: "two schedules run on their own machines", schedules: map[string]string{"one": "alpha", "two": "beta"},
+			passes: []occurrence{{online: []string{"alpha", "beta"}, want: map[string]string{"one": "alpha", "two": "beta"}}, {online: []string{"beta", "alpha"}, want: map[string]string{"one": "alpha", "two": "beta"}}}},
+		{name: "schedule without a machine goes to any", schedules: map[string]string{"one": ""},
+			passes: []occurrence{{online: []string{"alpha"}, want: map[string]string{"one": "alpha"}}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, db, ctx := scheduleFixture(t)
+			start := time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC)
+			for name, hostname := range tt.schedules {
+				input := hourlySchedule()
+				input.Name, input.Hostname = name, hostname
+				if _, err := Create(ctx, s, "sre", input, start.UnixMilli()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sequence := int64(0)
+			machineOf := map[string]string{"": ""}
+			// connect reports one idle task agent session per online machine.
+			connect := func(now time.Time, online []string) {
+				for _, host := range online {
+					sequence++
+					activity := now.Add(-10 * time.Minute).UnixMilli()
+					session := uuid.NewString()
+					machineOf[session] = host
+					agent := storage.PresenceAgent{ProjectIdent: "sre", Hostname: &host, AutoAssign: true, LastActivityAt: &activity,
+						Origin: agent.Origin{SessionID: session, InstanceID: session, Provider: "codex", OS: "linux"}}
+					if ok, err := s.ReportPresence(ctx, storage.PresenceReport{Source: host, Sequence: sequence, Agents: []storage.PresenceAgent{agent}}, now); err != nil || !ok {
+						t.Fatalf("report presence for %s: %v %v", host, ok, err)
+					}
+				}
+				if err := s.ReconcileAssignments(ctx, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			owners := func() map[string]string {
+				rows, err := db.Query("SELECT reporter,COALESCE(json_extract(owner_origin_json,'$.session_id'),'') FROM tasks WHERE status<>'done'")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer rows.Close()
+				got := map[string]string{}
+				for rows.Next() {
+					var reporter, session string
+					if err := rows.Scan(&reporter, &session); err != nil {
+						t.Fatal(err)
+					}
+					got[strings.TrimPrefix(reporter, "schedule:")] = machineOf[session]
+				}
+				return got
+			}
+			var now time.Time
+			for pass, occurrence := range tt.passes {
+				now = start.Add(time.Duration(pass)*time.Hour + 30*time.Minute)
+				if _, err := db.Exec("UPDATE tasks SET status='done'"); err != nil {
+					t.Fatal(err)
+				}
+				runs, err := Reconcile(ctx, s, now.UnixMilli())
+				if err != nil || len(runs) != len(tt.schedules) {
+					t.Fatalf("pass %d: %+v %v", pass, runs, err)
+				}
+				for _, run := range runs {
+					if run.Outcome != storage.TaskScheduleStarted {
+						t.Fatalf("pass %d outcome: %+v", pass, run)
+					}
+				}
+				connect(now, occurrence.online)
+				if got := owners(); !reflect.DeepEqual(got, occurrence.want) {
+					t.Errorf("pass %d task machines\n Recv: %#v\n Want %#v", pass, got, occurrence.want)
+				}
+			}
+			if tt.reason == "" {
+				return
+			}
+			queued, err := s.Tasks(ctx, "sre", []string{"todo"}, false)
+			if err != nil || len(queued) != 1 || queued[0].QueueReason != tt.reason {
+				t.Fatalf("queued task\n Recv: %+v, %v\n Want reason %#v", queued, err, tt.reason)
+			}
+			connect(now.Add(time.Minute), []string{"alpha", "beta"})
+			if got, want := owners(), (map[string]string{"one": "beta"}); !reflect.DeepEqual(got, want) {
+				t.Errorf("after the machine connects\n Recv: %#v\n Want %#v", got, want)
+			}
+		})
 	}
 }

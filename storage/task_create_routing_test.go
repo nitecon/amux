@@ -204,3 +204,47 @@ func countCreatedTaskState(t *testing.T, s *Store, title string) (int, int) {
 	}
 	return tasks, events
 }
+
+func TestOnRoutedMachineLimitsATaskToItsScheduleMachine(t *testing.T) {
+	host := func(name string) *string { return &name }
+	tests := []struct {
+		name     string
+		routing  string
+		hostname *string
+		want     bool
+	}{
+		{name: "no machine named", routing: `{"mode":"auto"}`, hostname: host("alpha"), want: true},
+		{name: "named machine in another case", routing: `{"mode":"auto","hostname":"Alpha"}`, hostname: host(" ALPHA "), want: true},
+		{name: "another machine", routing: `{"mode":"auto","hostname":"alpha"}`, hostname: host("beta"), want: false},
+		{name: "session without a hostname", routing: `{"mode":"auto","hostname":"alpha"}`, want: false},
+		{name: "session reservation keeps the machine", routing: `{"mode":"session","hostname":"alpha"}`, hostname: host("beta"), want: false},
+		{name: "unreadable routing", routing: `{`, hostname: host("beta"), want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := onRoutedMachine(json.RawMessage(tt.routing), tt.hostname); got != tt.want {
+				t.Errorf("onRoutedMachine(%s)\n Recv: %#v\n Want %#v", tt.routing, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCallerCreatedTaskCarriesNoRoutingHostname(t *testing.T) {
+	tests := []struct {
+		name    string
+		routing *TaskRouting
+		want    string
+	}{
+		{name: "automatic route with a hostname", routing: &TaskRouting{Mode: "auto", Hostname: "alpha"}, want: `{"mode":"auto"}`},
+		{name: "automatic route", routing: &TaskRouting{Mode: "auto"}, want: `{"mode":"auto"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := taskStore(t)
+			task, err := s.InsertTask(context.Background(), TaskInsert{Project: "tasks", Title: "Routed", Reporter: "user", Routing: tt.routing}, nil)
+			if err != nil || string(task.Routing) != tt.want {
+				t.Errorf("InsertTask(%+v)\n Recv: %s, %v\n Want %s", tt.routing, task.Routing, err, tt.want)
+			}
+		})
+	}
+}

@@ -159,9 +159,10 @@ func (s *Store) SetTaskCheckoutBlock(ctx context.Context, project, id string, ac
 // and timed recovery. Requeue without a candidate retains the same transcript
 // and queued prompts but fences its former execution immediately.
 func commitTaskOwnerTransfer(ctx context.Context, tx *sql.Tx, task *Task, target *RegisteredTargetIdentity, now int64) error {
-	routing := sessionTaskRouting{Mode: "auto"}
+	// A transferred task keeps the machine its schedule names.
+	routing := sessionTaskRouting{Mode: "auto", Hostname: taskRoutingHostname(task.Routing)}
 	if target != nil {
-		routing = sessionTaskRouting{Mode: "session", Target: target}
+		routing.Mode, routing.Target = "session", target
 	}
 	return commitTaskTransfer(ctx, tx, task, target, routing, now)
 }
@@ -233,7 +234,7 @@ func recoveryTarget(ctx context.Context, tx *sql.Tx, task *Task, owner agent.Ori
 			continue
 		}
 		for _, candidate := range live {
-			if !candidate.AvailableForHandoff(task, origin) {
+			if !candidate.AvailableForHandoff(task, origin) || !onRoutedMachine(task.Routing, candidate.Hostname) {
 				continue
 			}
 			available, err := handoffTargetHasCapacity(ctx, tx, task, origin)

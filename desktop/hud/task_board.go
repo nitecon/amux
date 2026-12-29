@@ -50,8 +50,13 @@ type taskBoard struct {
 	browser *Browser
 	content fyne.CanvasObject
 	message *widget.Label
-	// schedules lists the project's scheduled tasks above the lanes.
-	schedules      *widget.Label
+	// schedules lists the project's scheduled tasks above the lanes. The open
+	// one shows its editor under its row.
+	schedules      *fyne.Container
+	scheduleItems  []storage.TaskSchedule
+	machines       []storage.TaskMachineCapacity
+	openSchedule   string
+	scheduleEditor *scheduleEditor
 	lanes          []*taskBoardLane
 	project        string
 	loading        bool
@@ -61,7 +66,8 @@ type taskBoard struct {
 }
 
 func newTaskBoard(b *Browser) *taskBoard {
-	board := &taskBoard{browser: b, message: widget.NewLabel(""), schedules: widget.NewLabel("")}
+	board := &taskBoard{browser: b, message: widget.NewLabel(""), schedules: container.NewVBox()}
+	board.scheduleEditor = newScheduleEditor(b)
 	board.schedules.Hide()
 	lanes := []taskBoardLane{
 		{title: "Active", statuses: []string{browserStatusInProgress, browserStatusStalled, browserStatusTodo}},
@@ -312,7 +318,8 @@ func (board *taskBoard) refresh() {
 		board.generation++
 		board.readGeneration++
 		board.loading = false
-		board.schedules.Hide()
+		board.openSchedule = ""
+		board.showSchedules(nil, nil)
 		board.setItems(nil)
 		board.message.SetText("Select a project to view its tasks.")
 		board.message.Show()
@@ -328,6 +335,7 @@ func (board *taskBoard) refresh() {
 		items = collapseScheduledRuns(items)
 		// A gateway that cannot list schedules shows the board without them.
 		schedules, _ := b.client.TaskSchedules(ctx, project)
+		machines, _ := b.client.TaskMachineTargets(ctx, project)
 		b.dispatch(func() {
 			if b.closing || generation != board.generation || readGeneration != board.readGeneration || project != b.selectedProject {
 				return
@@ -340,12 +348,7 @@ func (board *taskBoard) refresh() {
 			}
 			board.message.Hide()
 			board.setItems(items)
-			board.schedules.SetText(scheduleSummary(schedules))
-			if board.schedules.Text == "" {
-				board.schedules.Hide()
-			} else {
-				board.schedules.Show()
-			}
+			board.showSchedules(schedules, machines)
 		})
 	})
 }
@@ -388,18 +391,207 @@ func scheduledCaption(reporter string, createdAt int64) string {
 	return " · Scheduled " + name + " · " + time.UnixMilli(createdAt).Format("Jan 2 3:04 PM")
 }
 
-// scheduleSummary lists a project's schedules, one per line: what each starts,
-// when, and its next occurrence.
-func scheduleSummary(schedules []storage.TaskSchedule) string {
-	lines := make([]string, 0, len(schedules))
-	for _, schedule := range schedules {
-		next := "paused"
-		if schedule.Enabled && schedule.NextRunAt != nil {
-			next = "next " + time.UnixMilli(*schedule.NextRunAt).Format("Jan 2 3:04 PM")
-		}
-		lines = append(lines, fmt.Sprintf("Scheduled %s · %s · %s %s · %s", schedule.Name, schedule.Title, schedule.Cron, schedule.Timezone, next))
+// scheduleLabel describes one schedule: what it starts, when, on which
+// machine, and its next occurrence.
+func scheduleLabel(schedule storage.TaskSchedule) string {
+	label := fmt.Sprintf("Scheduled %s · %s · %s %s", schedule.Name, schedule.Title, schedule.Cron, schedule.Timezone)
+	if schedule.Hostname != "" {
+		label += " · on " + schedule.Hostname
 	}
-	return strings.Join(lines, "\n")
+	return label + " · " + scheduleState(schedule)
+}
+
+func scheduleState(schedule storage.TaskSchedule) string {
+	if schedule.Enabled && schedule.NextRunAt != nil {
+		return "next " + time.UnixMilli(*schedule.NextRunAt).Format("Jan 2 3:04 PM")
+	}
+	return "paused"
+}
+
+// showSchedules lists the project's schedules, one row each. A row opens the
+// schedule's editor under it and closes it again.
+func (board *taskBoard) showSchedules(schedules []storage.TaskSchedule, machines []storage.TaskMachineCapacity) {
+	board.scheduleItems, board.machines = schedules, machines
+	board.schedules.RemoveAll()
+	for _, schedule := range schedules {
+		row := widget.NewButton(scheduleLabel(schedule), func() {
+			if board.openSchedule == schedule.Name {
+				board.openSchedule = ""
+			} else {
+				board.openSchedule = schedule.Name
+			}
+			board.showSchedules(board.scheduleItems, board.machines)
+		})
+		row.Alignment = widget.ButtonAlignLeading
+		board.schedules.Add(row)
+		if schedule.Name == board.openSchedule {
+			board.scheduleEditor.show(board.project, schedule, machines)
+			board.schedules.Add(board.scheduleEditor.content)
+		}
+	}
+	if len(schedules) == 0 {
+		board.schedules.Hide()
+	} else {
+		board.schedules.Show()
+	}
+}
+
+const scheduleAnyMachine = "Any machine"
+
+// scheduleMachineOptions lists the machines a schedule can name: any machine,
+// the project's machines, and the saved machine when it is not connected.
+func scheduleMachineOptions(machines []storage.TaskMachineCapacity, saved string) []string {
+	names := []string{}
+	seen := map[string]bool{}
+	add := func(name string) {
+		key := strings.ToLower(strings.TrimSpace(name))
+		if key != "" && !seen[key] {
+			seen[key] = true
+			names = append(names, strings.TrimSpace(name))
+		}
+	}
+	add(saved)
+	for _, machine := range machines {
+		if machine.Hostname != nil {
+			add(*machine.Hostname)
+		}
+	}
+	sort.Strings(names)
+	return append([]string{scheduleAnyMachine}, names...)
+}
+
+// scheduleEdit is the change that turns the saved schedule into the edited
+// form. Fields left as they were are not sent.
+func scheduleEdit(saved storage.TaskSchedule, cron, timezone, machine, title, labels, specification string) storage.TaskScheduleUpdate {
+	var update storage.TaskScheduleUpdate
+	changed := func(value, current string, target **string) {
+		if value = strings.TrimSpace(value); value != current {
+			*target = &value
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(machine), scheduleAnyMachine) {
+		machine = ""
+	}
+	changed(cron, saved.Cron, &update.Cron)
+	changed(timezone, saved.Timezone, &update.Timezone)
+	changed(machine, saved.Hostname, &update.Hostname)
+	changed(title, saved.Title, &update.Title)
+	changed(specification, saved.Specification, &update.Specification)
+	edited := []string{}
+	for _, label := range strings.FieldsFunc(labels, func(r rune) bool { return r == ',' || r == '\n' }) {
+		if label = strings.TrimSpace(label); label != "" {
+			edited = append(edited, label)
+		}
+	}
+	if strings.Join(edited, ",") != strings.Join(saved.Labels, ",") {
+		update.Labels = &edited
+	}
+	return update
+}
+
+// scheduleEditor shows one schedule's definition in editable form.
+type scheduleEditor struct {
+	browser *Browser
+	content *fyne.Container
+	project string
+	saved   storage.TaskSchedule
+	choices []storage.TaskMachineCapacity
+	heading *canvas.Text
+	state   *widget.Label
+	message *widget.Label
+	machine *widget.SelectEntry
+	// Entries in the order scheduleEdit takes them after the machine.
+	cron, timezone, title, labels, specification *widget.Entry
+	save, toggle                                 *widget.Button
+}
+
+func newScheduleEditor(b *Browser) *scheduleEditor {
+	e := &scheduleEditor{browser: b, heading: browserSectionHeading("SCHEDULE"), state: widget.NewLabel(""), message: widget.NewLabel(""),
+		machine: widget.NewSelectEntry(nil), cron: widget.NewEntry(), timezone: widget.NewEntry(), title: widget.NewEntry(),
+		labels: widget.NewEntry(), specification: widget.NewMultiLineEntry()}
+	e.machine.SetPlaceHolder(scheduleAnyMachine)
+	e.labels.SetPlaceHolder("Comma-separated, such as os:linux")
+	e.specification.Wrapping = fyne.TextWrapWord
+	e.specification.SetMinRowsVisible(6)
+	e.message.Wrapping = fyne.TextWrapWord
+	e.message.Hide()
+	e.save = widget.NewButton("Save schedule", e.submit)
+	e.save.Importance = widget.HighImportance
+	e.toggle = widget.NewButton("Pause", func() {
+		enabled := !e.saved.Enabled
+		e.write(storage.TaskScheduleUpdate{Enabled: &enabled})
+	})
+	form := widget.NewForm(
+		widget.NewFormItem("Cron", e.cron), widget.NewFormItem("Timezone", e.timezone), widget.NewFormItem("Machine", e.machine),
+		widget.NewFormItem("Title", e.title), widget.NewFormItem("Labels", e.labels), widget.NewFormItem("Task sent to the agent", e.specification))
+	e.content = container.NewVBox(e.heading, e.state, form, container.NewHBox(e.save, e.toggle), e.message)
+	return e
+}
+
+// show presents a schedule. Typed edits survive a refresh of the same saved
+// definition; only its state and the machine choices follow the refresh.
+func (e *scheduleEditor) show(project string, schedule storage.TaskSchedule, machines []storage.TaskMachineCapacity) {
+	reload := e.project != project || e.saved.Name != schedule.Name || e.saved.UpdatedAt != schedule.UpdatedAt
+	e.project, e.saved, e.choices = project, schedule, machines
+	e.heading.Text = "SCHEDULE " + schedule.Name
+	e.heading.Refresh()
+	e.state.SetText(strings.ToUpper(scheduleState(schedule)[:1]) + scheduleState(schedule)[1:])
+	e.toggle.SetText("Pause")
+	if !schedule.Enabled {
+		e.toggle.SetText("Resume")
+	}
+	e.machine.SetOptions(scheduleMachineOptions(machines, schedule.Hostname))
+	if !reload {
+		return
+	}
+	e.cron.SetText(schedule.Cron)
+	e.timezone.SetText(schedule.Timezone)
+	e.machine.SetText(schedule.Hostname)
+	e.title.SetText(schedule.Title)
+	e.labels.SetText(strings.Join(schedule.Labels, ", "))
+	e.specification.SetText(schedule.Specification)
+	e.message.Hide()
+}
+
+func (e *scheduleEditor) submit() {
+	update := scheduleEdit(e.saved, e.cron.Text, e.timezone.Text, e.machine.Text, e.title.Text, e.labels.Text, e.specification.Text)
+	if update == (storage.TaskScheduleUpdate{}) {
+		e.report("Nothing to save.")
+		return
+	}
+	e.write(update)
+}
+
+func (e *scheduleEditor) report(text string) {
+	e.message.SetText(text)
+	e.message.Show()
+}
+
+// write sends one change and shows the schedule the gateway saved.
+func (e *scheduleEditor) write(update storage.TaskScheduleUpdate) {
+	b, project, name := e.browser, e.project, e.saved.Name
+	e.save.Disable()
+	e.toggle.Disable()
+	finish := func(saved *storage.TaskSchedule, err error) {
+		e.save.Enable()
+		e.toggle.Enable()
+		if e.project != project || e.saved.Name != name {
+			return
+		}
+		if err != nil {
+			e.report("Schedule not saved: " + err.Error())
+			return
+		}
+		e.show(project, *saved, e.choices)
+		e.report("Saved. It applies from the next started task.")
+		b.taskBoard.refresh()
+	}
+	if !b.launch(func(ctx context.Context) {
+		saved, err := b.client.UpdateTaskSchedule(ctx, project, name, update)
+		b.dispatch(func() { finish(saved, err) })
+	}) {
+		finish(nil, fmt.Errorf("browser is closed"))
+	}
 }
 
 // collapseScheduledRuns keeps one task for each schedule: its newest run, and
@@ -438,9 +630,14 @@ func scheduleRunLabel(run storage.TaskScheduleRun) string {
 	return label
 }
 
-// showScheduleRuns lists the recent runs of the schedule that started the open
-// task, newest first. A run that started a task opens it.
-func (b *Browser) showScheduleRuns(project, open string, runs []storage.TaskScheduleRun) {
+// showSchedule shows, under the open task, the editable definition of the
+// schedule that started it and its recent runs, newest first. A run that
+// started a task opens it.
+func (b *Browser) showSchedule(project, open string, schedule *storage.TaskSchedule, machines []storage.TaskMachineCapacity, runs []storage.TaskScheduleRun) {
+	if schedule != nil {
+		b.taskSchedule.show(project, *schedule, machines)
+		b.taskSubtasks.Add(b.taskSchedule.content)
+	}
 	if len(runs) == 0 {
 		return
 	}

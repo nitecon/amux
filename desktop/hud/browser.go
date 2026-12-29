@@ -65,6 +65,7 @@ type Browser struct {
 	mainView                                                 string
 	taskBoard                                                *taskBoard
 	taskSubtasks                                             *fyne.Container
+	taskSchedule                                             *scheduleEditor
 	taskParent                                               *fyne.Container
 	taskDetailScroll                                         *container.Scroll
 	taskPane                                                 fyne.CanvasObject
@@ -867,6 +868,7 @@ func (b *Browser) buildUI() {
 	b.emptyDetailPrompt = container.NewCenter(emptyDetailLabel)
 	taskPane := browserPanel(container.NewBorder(taskHeader, container.NewVBox(b.taskComposer.createdNotice, b.newTaskAccordion), nil, nil, container.NewThemeOverride(b.tasks, cardLists)))
 	b.taskSubtasks = container.NewVBox()
+	b.taskSchedule = newScheduleEditor(b)
 	b.taskParent = container.NewVBox()
 	settings := widget.NewAccordion(widget.NewAccordionItem("Task settings", container.NewVBox(b.taskAssignment.panel(), widget.NewSeparator(), b.taskEditor.form)))
 	copyTask := copyTaskIDButton(func() string { return b.selectedTask })
@@ -1902,17 +1904,26 @@ func (b *Browser) refreshTaskDetail() {
 			children, subtaskErr = b.client.TaskSubtasks(ctx, project, task)
 		}
 		var runs []storage.TaskScheduleRun
+		var schedule *storage.TaskSchedule
+		var machines []storage.TaskMachineCapacity
 		if detailErr == nil && detail != nil {
 			if name, scheduled := strings.CutPrefix(detail.Task.Reporter, "schedule:"); scheduled {
-				// The runs are extra; a task without them still opens.
+				// The schedule and its runs are extra; a task without them still opens.
 				runs, _ = b.client.TaskScheduleRuns(ctx, project, name, 20)
+				schedules, _ := b.client.TaskSchedules(ctx, project)
+				for i := range schedules {
+					if schedules[i].Name == name {
+						schedule = &schedules[i]
+						machines, _ = b.client.TaskMachineTargets(ctx, project)
+					}
+				}
 			}
 		}
 		b.dispatch(func() {
 			b.applyTaskDetail(project, task, generation, detail, conversations, after, more, detailErr)
 			if !b.closing && generation == b.taskGen && project == b.selectedProject && task == b.selectedTask {
 				b.showTaskSubtasks(children, subtaskErr)
-				b.showScheduleRuns(project, task, runs)
+				b.showSchedule(project, task, schedule, machines, runs)
 			}
 		})
 	})

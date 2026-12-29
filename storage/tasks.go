@@ -414,7 +414,7 @@ func transitionActiveTask(ctx context.Context, tx *sql.Tx, project, id, status s
 		}
 		if t.OwnerOrigin == nil && !policy.automaticAssignment {
 			var route TaskRouting
-			if json.Unmarshal(t.Routing, &route) == nil && route.Mode == "machine" {
+			if json.Unmarshal(t.Routing, &route) == nil && (route.Mode == "machine" || route.Hostname != "") {
 				return nil, ErrTaskOwnership
 			}
 		}

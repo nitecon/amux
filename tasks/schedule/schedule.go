@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata" // Schedules name IANA zones on hosts without a zone database.
+	"unicode"
 
 	"github.com/nitecon/amux/storage"
 	"github.com/nitecon/amux/tasks/platform"
@@ -68,6 +70,7 @@ func NormalizeInput(input storage.TaskScheduleInput) (storage.TaskScheduleInput,
 func normalizeFields(input storage.TaskScheduleInput) (storage.TaskScheduleInput, error) {
 	input.Name, input.Cron, input.Timezone = strings.TrimSpace(input.Name), strings.TrimSpace(input.Cron), strings.TrimSpace(input.Timezone)
 	input.Title, input.Specification = strings.TrimSpace(input.Title), strings.TrimSpace(input.Specification)
+	input.Hostname = strings.TrimSpace(input.Hostname)
 	if input.Timezone == "" {
 		input.Timezone = "UTC"
 	}
@@ -76,6 +79,9 @@ func normalizeFields(input storage.TaskScheduleInput) (storage.TaskScheduleInput
 	}
 	if input.Title == "" || input.Specification == "" {
 		return input, fmt.Errorf("%w: title and specification are required", storage.ErrTaskScheduleInput)
+	}
+	if len(input.Hostname) > 253 || strings.ContainsFunc(input.Hostname, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return input, fmt.Errorf("%w: hostname must be a machine hostname without spaces, or empty for any machine", storage.ErrTaskScheduleInput)
 	}
 	if _, err := platform.RequiredOS(input.Labels); err != nil {
 		return input, fmt.Errorf("%w: %v", storage.ErrTaskScheduleInput, err)
@@ -99,7 +105,16 @@ func Create(ctx context.Context, store *storage.Store, project string, input sto
 	return store.CreateTaskSchedule(ctx, project, normalized, nowMS, next.UnixMilli())
 }
 
+// SetEnabled pauses or resumes a schedule.
 func SetEnabled(ctx context.Context, store *storage.Store, project, name string, enabled bool, nowMS int64) (*storage.TaskSchedule, error) {
+	return Update(ctx, store, project, name, storage.TaskScheduleUpdate{Enabled: &enabled}, nowMS)
+}
+
+// Update changes the supplied fields of a schedule under the validation of
+// Create. A new cron or timezone, or a resume, moves an enabled schedule to its
+// next occurrence after nowMS; a paused schedule stays paused. Started tasks
+// and recorded runs are not touched.
+func Update(ctx context.Context, store *storage.Store, project, name string, update storage.TaskScheduleUpdate, nowMS int64) (*storage.TaskSchedule, error) {
 	tx, err := store.BeginTaskScheduleTx(ctx)
 	if err != nil {
 		return nil, err
@@ -112,19 +127,47 @@ func SetEnabled(ctx context.Context, store *storage.Store, project, name string,
 	if schedule == nil {
 		return nil, storage.ErrTaskScheduleNotFound
 	}
-	if schedule.Enabled == enabled {
+	current := storage.TaskScheduleInput{
+		Name: schedule.Name, Cron: schedule.Cron, Timezone: schedule.Timezone, Title: schedule.Title,
+		Specification: schedule.Specification, Labels: schedule.Labels, Hostname: schedule.Hostname,
+	}
+	input, enabled := current, schedule.Enabled
+	for _, field := range []struct {
+		value  *string
+		target *string
+	}{{update.Cron, &input.Cron}, {update.Timezone, &input.Timezone}, {update.Title, &input.Title},
+		{update.Specification, &input.Specification}, {update.Hostname, &input.Hostname}} {
+		if field.value != nil {
+			*field.target = *field.value
+		}
+	}
+	if update.Labels != nil {
+		input.Labels = *update.Labels
+	}
+	if update.Enabled != nil {
+		enabled = *update.Enabled
+	}
+	if input, err = normalizeFields(input); err != nil {
+		return nil, err
+	}
+	if _, _, err := parseTaskScheduleTiming(input.Cron, input.Timezone); err != nil {
+		return nil, err
+	}
+	retimed := input.Cron != current.Cron || input.Timezone != current.Timezone
+	if !retimed && enabled == schedule.Enabled && input.Title == current.Title && input.Specification == current.Specification &&
+		input.Hostname == current.Hostname && slices.Equal(input.Labels, current.Labels) {
 		return schedule, nil
 	}
 	var nextMS *int64
-	if enabled {
-		next, err := nextOccurrence(schedule.Cron, schedule.Timezone, nowMS)
+	if enabled && (retimed || !schedule.Enabled) {
+		next, err := nextOccurrence(input.Cron, input.Timezone, nowMS)
 		if err != nil {
 			return nil, err
 		}
 		value := next.UnixMilli()
 		nextMS = &value
 	}
-	if err := tx.SetEnabled(ctx, schedule.ID, enabled, nowMS, nextMS); err != nil {
+	if err := tx.Update(ctx, schedule.ID, input, enabled, nowMS, nextMS); err != nil {
 		return nil, err
 	}
 	schedule, err = tx.Schedule(ctx, schedule.ID)
@@ -217,7 +260,7 @@ func settleOccurrence(ctx context.Context, store *storage.Store, id string, nowM
 		task, insertErr, txErr := tx.InsertTask(ctx, storage.TaskInsert{
 			Project: schedule.ProjectIdent, Title: schedule.Title, Reporter: "schedule:" + schedule.Name,
 			Details: &details, Labels: schedule.Labels,
-		}, storage.TaskRouting{Mode: "auto"})
+		}, storage.TaskRouting{Mode: "auto", Hostname: schedule.Hostname})
 		if txErr != nil {
 			return nil, txErr
 		}
