@@ -197,7 +197,7 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 					return err
 				}
 				heading := "Stalled task: progress requested"
-				instructions := fmt.Sprintf("No agent action has been observed for five minutes. Recovery nudge %d of 2. Continue task %s, or hand it to another agent with task_agents and task_reassign if you cannot complete it. Ask the user with task_ask only as a last resort. If you are waiting on CI, call task_ci_wait with the minutes you expect and then block on the run; amux holds nudges and reassignment for that long. With no new activity the task will be reassigned five minutes after the second nudge.", pings+1, task.ID)
+				instructions := fmt.Sprintf("No agent action has been observed for five minutes. Recovery nudge %d of 2. Continue task %s, or hand it to another agent with task_agents and task_reassign if you cannot complete it. Ask the user with task_ask only as a last resort. If you are waiting on CI, call task_ci_wait with the minutes you expect and then block on the run; amux pauses stalled-work nudges and automatic reassignment while you stay connected and the wait is active. With no new activity the task will be reassigned five minutes after the second nudge.", pings+1, task.ID)
 				if task.Status == "todo" {
 					heading = "Queued task reservation"
 					instructions = fmt.Sprintf("Task %s is reserved to you but has not started. Reservation reminder %d of 2. Claim the task or release the reservation so an available agent can take it.", task.ID, pings+1)

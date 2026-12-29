@@ -19,7 +19,7 @@ const EscalationGuidance = "Asking the user is the last resort. Never ask for so
 
 // CompletionGuidance ties finishing a task to the CI the machine can see: a green
 // run where CI exists, and the local tests where it does not.
-const CompletionGuidance = "Check whether the project has CI this machine can see, such as GitHub Actions workflows in the checkout or runs visible through gh. With visible CI, call task_ci_wait before you block on the run so amux does not interrupt or reassign you, wait for the run on your pushed commit and fix the work until it is green. With no visible CI, treat the project as offline and run its tests if it has any. Then finish the task with complete_work and the full hash of the pushed commit."
+const CompletionGuidance = "Check whether the project has CI this machine can see, such as GitHub Actions workflows in the checkout or runs visible through gh. With visible CI, call task_ci_wait before you block on the run so amux pauses stalled-work nudges and automatic reassignment while you stay connected and the wait is active, wait for the run on your pushed commit and fix the work until it is green. With no visible CI, treat the project as offline and run its tests if it has any. Then finish the task with complete_work and the full hash of the pushed commit."
 
 // userDecisionGuidance keeps every owner-facing prompt on that policy and on the Questions
 // workflow: a justified question keeps ownership instead of parking the task.
