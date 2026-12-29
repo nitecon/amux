@@ -677,8 +677,8 @@
       "line": 2505,
       "test": "project_views_use_real_files_and_git_and_bound_preview",
       "status": "ported",
-      "go_test": "desktop/hud/browser_test.go::TestBrowserFilesFollowAttachedWorkspace;desktop/hud/workspace_files_test.go::TestWorkspacePreviewIsRootedAndLimited;desktop/hud/worktree_status_test.go::TestBrowserWorktreeStatusLoadsAttachedCheckout;worktrees/worktree_test.go::TestReadWorktreeStatus",
-      "disposition": "Fyne Files follows the verified checkout binding across workspace switches, previews real file contents, stays inside the checkout, and caps reads at 64 KiB. The Git view reads branch, short status, and recent commits from the attached checkout."
+      "go_test": "desktop/hud/browser_test.go::TestBrowserFilesFollowAttachedWorkspace;desktop/hud/workspace_files_test.go::TestWorkspacePreviewIsRootedAndLimited;desktop/hud/git_view_test.go::TestBrowserGitViewShowsHistoryReferencesAndCommit;worktrees/worktree_test.go::TestReadRepositoryHistoryAndCommit",
+      "disposition": "Fyne Files follows the verified checkout binding across workspace switches, previews real file contents, stays inside the checkout, and caps reads at 64 KiB. The read-only Git view reads the attached checkout's branches, configured remotes and tags, and shows the selected reference's history as a commit graph that loads 1000 commits at a time, with the selected commit's details and changed files."
     },
     {
       "source": "src/desktop_design.rs",
@@ -741,8 +741,8 @@
       "line": 2714,
       "test": "git_and_files_keep_independent_results_and_async_revisions",
       "status": "partial",
-      "go_test": "desktop/hud/browser_test.go::TestBrowserFilesFollowAttachedWorkspace;desktop/hud/workspace_files_test.go::TestWorkspaceFilesCancelAndDiscardResultsAfterWorkspaceSwitch;desktop/hud/worktree_status_test.go::TestWorktreeStatusRebindCancelsAndFencesOldRead",
-      "disposition": "A gated Files preview stays pending while a real browser Git refresh completes, then publishes the correct file content. Separate stale-read fixtures verify cancellation and revision fences in Files and Git. Arbitrary pane placement remains pending."
+      "go_test": "desktop/hud/browser_test.go::TestBrowserFilesFollowAttachedWorkspace;desktop/hud/workspace_files_test.go::TestWorkspaceFilesCancelAndDiscardResultsAfterWorkspaceSwitch;desktop/hud/git_view_test.go::TestGitViewDropsReadsForAnotherCheckout",
+      "disposition": "A gated Files preview stays pending while a real browser Git refresh completes, then publishes the correct file content. Separate stale-read fixtures verify cancellation and revision fences in Files, and that Git discards a read that finishes after the view moved to another checkout. Arbitrary pane placement remains pending."
     },
     {
       "source": "src/desktop_events.rs",
