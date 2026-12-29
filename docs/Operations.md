@@ -681,6 +681,24 @@ submits that draft in one click. An unconfirmed (unknown) create keeps its draft
 receipt across refreshes and offers **New task request**; it is never
 automatically submitted again.
 
+Select **New Release** to start a release wait for the selected project. The
+button changes to **Cancel release wait**. Select it again to cancel before the
+release task is created. The gateway saves the wait per project, so it survives
+desktop and gateway restarts and appears on every desktop connected to that
+gateway. Archiving the project clears its wait. Only existing, unarchived
+projects accept the toggle.
+
+On the next scheduler pass after every task is `done` or `cancelled`, the
+gateway clears the wait and creates one auto-routed task, **Prepare and publish
+a new release**. Queued, in-progress, stalled and user-review tasks all block
+creation. An already empty project qualifies on the next pass. The assigned
+agent follows the repository’s release instructions. If there are none, it
+creates and pushes the next appropriate `vMAJOR.MINOR.PATCH` tag.
+
+The desktop and gateway both require a build containing the release toggle
+(the release after v0.18.14 or later). With an older gateway, the desktop shows
+the request error in the browser status line.
+
 The task details accordion also contains a comment composer. Posting as a user
 does not save or discard metadata edits. Typing during a pending post is kept,
 and late replies cannot clear another task's draft. If the outcome is unknown,
