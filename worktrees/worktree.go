@@ -87,7 +87,7 @@ func (w *Worktrees) ReadRepository(ctx context.Context) (Repository, error) {
 	if err != nil {
 		return Repository{}, err
 	}
-	changes, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, directory, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=all")
+	changes, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, directory, "-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--untracked-files=all")
 	if err != nil {
 		return Repository{}, err
 	}
@@ -193,28 +193,22 @@ func gitPath(listed string) string {
 	return listed
 }
 
-// parseStatus reads `git status --porcelain` output.
+// parseStatus reads `git status --porcelain -z` output: entries end in NUL and
+// name paths as they are, and a rename or copy is followed by an entry of its
+// own for the path it came from.
 func parseStatus(output string) []FileChange {
 	var changes []FileChange
-	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if len(line) < 4 {
+	entries := strings.Split(output, "\x00")
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
+		if len(entry) < 4 {
 			continue
 		}
-		change := FileChange{Status: strings.TrimSpace(line[:2]), Path: line[3:]}
-		// Only a rename or copy lists two paths; a quoted source ends at its
-		// closing quote, so an arrow inside a name is not a separator.
-		if strings.ContainsAny(change.Status, "RC") {
-			separator := " -> "
-			if strings.HasPrefix(change.Path, "\"") {
-				separator = "\" -> "
-			}
-			if at := strings.Index(change.Path, separator); at >= 0 {
-				end := at + len(separator) - len(" -> ")
-				change.From, change.Path = gitPath(change.Path[:end]), change.Path[end+len(" -> "):]
-			}
+		change := FileChange{Status: strings.TrimSpace(entry[:2]), Path: entry[3:]}
+		if strings.ContainsAny(change.Status, "RC") && i+1 < len(entries) {
+			i++
+			change.From = entries[i]
 		}
-		change.Path = gitPath(change.Path)
 		changes = append(changes, change)
 	}
 	return changes
