@@ -3,6 +3,7 @@ package hud
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -391,6 +392,107 @@ func TestScheduleWriteDiscardsATaskDetailReadThatBeganBeforeIt(t *testing.T) {
 			}
 			if got, want := editor.specification.Text, "Typed after the write."; got != want {
 				t.Errorf("task text typed after the write\n Recv: %#v\n Want %#v", got, want)
+			}
+		})
+	}
+}
+
+func TestScheduleWriteAnsweredAfterAnotherScheduleOpensStillRefreshesTheBoard(t *testing.T) {
+	tests := []struct {
+		name string
+		// write starts a change to schedule alpha from its open editor.
+		write func(editor *scheduleEditor)
+		saved func(alpha storage.TaskSchedule) bool
+	}{
+		{name: "pause", write: func(editor *scheduleEditor) { fynetest.Tap(editor.toggle) },
+			saved: func(alpha storage.TaskSchedule) bool { return !alpha.Enabled }},
+		{name: "title", write: func(editor *scheduleEditor) { editor.title.SetText("Alpha loop"); fynetest.Tap(editor.save) },
+			saved: func(alpha storage.TaskSchedule) bool { return alpha.Title == "Alpha loop" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			writes := make(chan struct{})
+			fixture := startEditorBrowser(t, func(handler http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					handler.ServeHTTP(w, r)
+					if r.Method == http.MethodPatch {
+						// The write is committed; its answer waits.
+						select {
+						case <-writes:
+						case <-r.Context().Done():
+						}
+					}
+				})
+			})
+			ctx := context.Background()
+			for _, name := range []string{"alpha", "beta"} {
+				if _, err := schedule.Create(ctx, fixture.store, "demo", storage.TaskScheduleInput{Name: name, Cron: "0 * * * *", Title: "Loop " + name, Specification: "Run it."}, time.Now().UnixMilli()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			board := fixture.browser.taskBoard
+			board.refresh()
+			waitBrowser(t, fixture.callbacks, func() bool { return len(board.scheduleItems) == 2 && !board.loading })
+			if board.scheduleItems[0].Name != "alpha" {
+				t.Fatalf("schedules are not listed by name: %+v", board.scheduleItems)
+			}
+			editor := board.scheduleEditor
+			fynetest.Tap(board.schedules.Objects[0].(*widget.Button))
+			tt.write(editor)
+			// Rows are alpha, alpha's editor, beta.
+			fynetest.Tap(board.schedules.Objects[2].(*widget.Button))
+			if editor.saved.Name != "beta" {
+				t.Fatalf("the editor shows %q after opening beta", editor.saved.Name)
+			}
+			close(writes)
+			waitBrowser(t, fixture.callbacks, func() bool {
+				return !board.loading && len(board.scheduleItems) == 2 && tt.saved(board.scheduleItems[0]) && !editor.save.Disabled()
+			})
+			if editor.saved.Name != "beta" || editor.title.Text != "Loop beta" || !editor.saved.Enabled || editor.toggle.Text != "Pause" || editor.message.Visible() {
+				t.Errorf("alpha's answer reached beta's form: saved %+v, title %q, toggle %q, message %q shown %v",
+					editor.saved, editor.title.Text, editor.toggle.Text, editor.message.Text, editor.message.Visible())
+			}
+		})
+	}
+}
+
+func TestBoardScheduleListScrollsToALowerRowAndTheOpenForm(t *testing.T) {
+	schedules := make([]storage.TaskSchedule, 14)
+	for i := range schedules {
+		schedules[i] = storage.TaskSchedule{Name: fmt.Sprintf("loop-%02d", i), Cron: "0 * * * *", Timezone: "UTC", Title: "Loop", Specification: "Run it.", Enabled: true}
+	}
+	tests := []struct {
+		name string
+		open string
+		// target is what the operator must be able to reach.
+		target func(board *taskBoard) fyne.CanvasObject
+	}{
+		{name: "last row with no editor open", target: func(board *taskBoard) fyne.CanvasObject {
+			return board.schedules.Objects[len(board.schedules.Objects)-1]
+		}},
+		{name: "save button of the last schedule's form", open: "loop-13", target: func(board *taskBoard) fyne.CanvasObject { return board.scheduleEditor.save }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			board := newLocalBrowser(t).taskBoard
+			board.openSchedule = tt.open
+			board.showSchedules(schedules, nil)
+			window := fynetest.NewWindow(board.content)
+			t.Cleanup(window.Close)
+			window.Resize(fyne.NewSize(900, 480))
+			view := board.scheduleView
+			if got := board.schedules.MinSize().Height; got <= view.Size().Height {
+				t.Fatalf("the schedule list (%v high) fits its view (%v high); the case needs a longer list", got, view.Size().Height)
+			}
+			if lanes := board.lanes[0].list.Size().Height; lanes < 100 {
+				t.Errorf("the task lanes are left %v high", lanes)
+			}
+			view.ScrollToBottom()
+			driver := fyne.CurrentApp().Driver()
+			target := tt.target(board)
+			top := driver.AbsolutePositionForObject(target).Y - driver.AbsolutePositionForObject(view).Y
+			if top < 0 || top+target.Size().Height > view.Size().Height {
+				t.Errorf("target spans %v to %v of a view %v high after scrolling to the end", top, top+target.Size().Height, view.Size().Height)
 			}
 		})
 	}

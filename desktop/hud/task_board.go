@@ -53,7 +53,10 @@ type taskBoard struct {
 	message *widget.Label
 	// schedules lists the project's scheduled tasks above the lanes. The open
 	// one shows its editor under its row.
-	schedules      *fyne.Container
+	schedules *fyne.Container
+	// scheduleView scrolls the schedule rows and the open editor, so a long
+	// list never pushes a row or Save schedule out of the window.
+	scheduleView   *container.Scroll
 	scheduleItems  []storage.TaskSchedule
 	machines       []storage.TaskMachineCapacity
 	openSchedule   string
@@ -69,7 +72,8 @@ type taskBoard struct {
 func newTaskBoard(b *Browser) *taskBoard {
 	board := &taskBoard{browser: b, message: widget.NewLabel(""), schedules: container.NewVBox()}
 	board.scheduleEditor = newScheduleEditor(b)
-	board.schedules.Hide()
+	board.scheduleView = container.NewVScroll(board.schedules)
+	board.scheduleView.Hide()
 	lanes := []taskBoardLane{
 		{title: "Active", statuses: []string{browserStatusInProgress, browserStatusStalled, browserStatusTodo}},
 		{title: "Blocked / User Review", statuses: browserTaskStatuses(browserStatusUserReview)},
@@ -128,7 +132,7 @@ func newTaskBoard(b *Browser) *taskBoard {
 		lane.heading.Color = taskStatusColor(lane.statuses[0])
 		columns.Add(browserPanel(container.NewBorder(lane.heading, nil, nil, nil, container.NewThemeOverride(lane.list, cardLists))))
 	}
-	board.content = container.NewBorder(container.NewVBox(board.message, board.schedules), nil, nil, nil, columns)
+	board.content = container.NewBorder(container.NewVBox(board.message, board.scheduleView), nil, nil, nil, columns)
 	return board
 }
 
@@ -430,12 +434,17 @@ func (board *taskBoard) showSchedules(schedules []storage.TaskSchedule, machines
 			board.schedules.Add(board.scheduleEditor.content)
 		}
 	}
+	board.scheduleView.SetMinSize(fyne.NewSize(0, min(board.schedules.MinSize().Height, scheduleViewHeight)))
 	if len(schedules) == 0 {
-		board.schedules.Hide()
+		board.scheduleView.Hide()
 	} else {
-		board.schedules.Show()
+		board.scheduleView.Show()
 	}
 }
+
+// scheduleViewHeight is the most of the board the schedule rows and open
+// editor take; the rest scrolls, leaving the task lanes in view.
+const scheduleViewHeight = 280
 
 const scheduleAnyMachine = "Any machine"
 
@@ -635,15 +644,18 @@ func (e *scheduleEditor) write(update storage.TaskScheduleUpdate, done func() st
 		for _, field := range form {
 			field.Enable()
 		}
-		if e.project != project || e.saved.Name != name {
-			return
-		}
+		// The answer belongs in the form only while it still shows that schedule.
+		showing := e.project == project && e.saved.Name == name
 		if err != nil {
-			e.report("Schedule not saved: " + err.Error())
+			if showing {
+				e.report("Schedule not saved: " + err.Error())
+			}
 			return
 		}
-		e.show(project, *saved, e.choices)
-		e.report(done())
+		if showing {
+			e.show(project, *saved, e.choices)
+			e.report(done())
+		}
 		// A board read that began before this write would show the schedule as it was.
 		b.taskBoard.readGeneration++
 		b.taskBoard.loading = false
