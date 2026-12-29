@@ -648,6 +648,11 @@ func (e *scheduleEditor) write(update storage.TaskScheduleUpdate, done func() st
 		b.taskBoard.readGeneration++
 		b.taskBoard.loading = false
 		b.taskBoard.refresh()
+		// So would a read of the open task, which shows the same schedule.
+		b.mu.Lock()
+		open := b.selectedTask
+		b.mu.Unlock()
+		b.refreshTaskAfterMutation(project, open)
 	}
 	if !b.launch(func(ctx context.Context) {
 		saved, err := b.client.UpdateTaskSchedule(ctx, project, name, update)

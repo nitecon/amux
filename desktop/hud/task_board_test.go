@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -297,6 +299,98 @@ func TestScheduleEditorOpensFromTheBoardAndTheStartedTaskAndSaves(t *testing.T) 
 			waitBrowser(t, fixture.callbacks, func() bool { return editor.saved.Enabled && !editor.toggle.Disabled() })
 			if editor.message.Text != "Resumed." {
 				t.Errorf("resume confirmation without unsaved changes = %q", editor.message.Text)
+			}
+		})
+	}
+}
+
+func TestScheduleWriteDiscardsATaskDetailReadThatBeganBeforeIt(t *testing.T) {
+	tests := []struct {
+		name string
+		// write changes the schedule and reports when the answer has arrived.
+		write func(t *testing.T, fixture editorBrowserFixture, editor *scheduleEditor) func() bool
+		want  func(editor *scheduleEditor) bool
+	}{
+		{name: "title saved in the task's editor", write: func(_ *testing.T, _ editorBrowserFixture, editor *scheduleEditor) func() bool {
+			editor.title.SetText("Morning loop")
+			fynetest.Tap(editor.save)
+			return func() bool { return editor.saved.Title == "Morning loop" && !editor.save.Disabled() }
+		}, want: func(editor *scheduleEditor) bool {
+			return editor.saved.Title == "Morning loop" && editor.title.Text == "Morning loop"
+		}},
+		{name: "schedule paused from the board", write: func(t *testing.T, fixture editorBrowserFixture, _ *scheduleEditor) func() bool {
+			board := fixture.browser.taskBoard
+			fynetest.Tap(board.schedules.Objects[0].(*widget.Button))
+			fynetest.Tap(board.scheduleEditor.toggle)
+			return func() bool { return !board.scheduleEditor.saved.Enabled && !board.scheduleEditor.toggle.Disabled() }
+		}, want: func(editor *scheduleEditor) bool { return !editor.saved.Enabled && editor.toggle.Text == "Resume" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Once armed, the next read of the project's machines waits for release.
+			var armed atomic.Bool
+			held, release, served := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			fixture := startEditorBrowser(t, func(handler http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					hold := strings.HasSuffix(r.URL.Path, "/task-targets") && armed.CompareAndSwap(true, false)
+					if hold {
+						close(held)
+						select {
+						case <-release:
+						case <-r.Context().Done():
+						}
+					}
+					handler.ServeHTTP(w, r)
+					if hold {
+						close(served)
+					}
+				})
+			})
+			ctx := context.Background()
+			b := fixture.browser
+			created, err := schedule.Create(ctx, fixture.store, "demo", storage.TaskScheduleInput{Name: "hourly", Cron: "0 * * * *", Title: "Loop", Specification: "Run it."}, time.Now().UnixMilli())
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs, err := schedule.Reconcile(ctx, fixture.store, *created.NextRunAt)
+			if err != nil || len(runs) != 1 || runs[0].TaskID == nil {
+				t.Fatalf("start the scheduled task: %+v, %v", runs, err)
+			}
+			b.refreshTasks()
+			b.taskBoard.refresh()
+			waitBrowser(t, fixture.callbacks, func() bool {
+				return len(b.taskItems) == 3 && len(b.taskBoard.scheduleItems) == 1 && !b.taskBoard.loading
+			})
+			b.selectTask(*runs[0].TaskID)
+			editor := b.taskSchedule
+			shown := func() bool {
+				for _, object := range b.taskSubtasks.Objects {
+					if object == editor.content {
+						return true
+					}
+				}
+				return false
+			}
+			waitBrowser(t, fixture.callbacks, shown)
+
+			armed.Store(true)
+			b.refreshTaskDetail()
+			select {
+			case <-held:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the task detail read never asked for the project's machines")
+			}
+			waitBrowser(t, fixture.callbacks, tt.write(t, fixture, editor))
+			waitBrowser(t, fixture.callbacks, func() bool { return tt.want(editor) })
+			editor.specification.SetText("Typed after the write.")
+			close(release)
+			<-served
+			fixture.callbacks.wait(200*time.Millisecond, func() bool { return false })
+			if !shown() || !tt.want(editor) {
+				t.Errorf("the read that began before the write replaced the saved schedule: %+v, title %q, toggle %q", editor.saved, editor.title.Text, editor.toggle.Text)
+			}
+			if got, want := editor.specification.Text, "Typed after the write."; got != want {
+				t.Errorf("task text typed after the write\n Recv: %#v\n Want %#v", got, want)
 			}
 		})
 	}
