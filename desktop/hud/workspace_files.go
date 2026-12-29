@@ -875,14 +875,14 @@ func (p *workspaceFilesPane) loadTabPreview(tab *workspaceFileTab) {
 }
 
 func (p *workspaceFilesPane) selectTab(relative string) {
-	tab := p.findTab(relative)
-	if tab == nil {
+	if p.selected == relative {
 		return
 	}
-	if p.selected != relative {
-		p.saveActiveScrollOffset()
-		p.selected = relative
+	if p.findTab(relative) == nil {
+		return
 	}
+	p.saveActiveScrollOffset()
+	p.selected = relative
 	p.refreshTabs()
 	p.syncViewer()
 	p.list.Refresh()
@@ -898,8 +898,9 @@ func (p *workspaceFilesPane) closeTab(relative string) {
 		tab.cancel()
 		tab.cancel = nil
 	}
+	wasActive := p.selected == relative
 	p.tabs = slices.Delete(p.tabs, index, index+1)
-	if p.selected == relative {
+	if wasActive {
 		if len(p.tabs) == 0 {
 			p.selected = ""
 			p.preview.SetText("")
@@ -913,7 +914,9 @@ func (p *workspaceFilesPane) closeTab(relative string) {
 		}
 	}
 	p.refreshTabs()
-	p.syncViewer()
+	if wasActive {
+		p.syncViewer()
+	}
 	p.list.Refresh()
 }
 
@@ -1027,14 +1030,17 @@ func fileIdentityRow(entry workspaceFileEntry) fyne.CanvasObject {
 	if name == "" {
 		name = path.Base(entry.relative)
 	}
-	row := container.New(layout.NewCustomPaddedHBoxLayout(8),
-		container.NewCenter(chatIcon(theme.DocumentIcon(), 15)),
-		container.NewCenter(chatText(name, 13, chatBright, fyne.TextStyle{Bold: true})))
+	text := name
 	if entry.relative != "" && entry.relative != name {
-		row.Add(container.NewCenter(chatText("·", 13, chatDim, fyne.TextStyle{})))
-		row.Add(container.NewCenter(chatText(entry.relative, 11, chatMuted, fyne.TextStyle{Monospace: true})))
+		text += "  ·  " + entry.relative
 	}
-	return row
+	label := widget.NewLabel(text)
+	label.TextStyle = fyne.TextStyle{Bold: true}
+	label.Truncation = fyne.TextTruncateEllipsis
+	return container.NewBorder(nil, nil,
+		container.NewCenter(chatIcon(theme.DocumentIcon(), 15)), nil,
+		label,
+	)
 }
 
 // fileTabLabels names each open tab by its basename, adding parent path

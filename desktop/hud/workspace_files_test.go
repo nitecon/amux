@@ -725,3 +725,127 @@ func TestWorkspaceFilesCloseTabCancelsInFlightPreview(t *testing.T) {
 		t.Errorf("late preview mutated closed tab state\n Recv: selected=%q preview=%q tabs=%d\n Want empty", pane.selected, pane.preview.Text, len(pane.tabs))
 	}
 }
+
+func TestWorkspaceFilesLongPathHeaderKeepsBoundedMinWidth(t *testing.T) {
+	app := fynetest.NewApp()
+	app.Settings().SetTheme(WorkspaceTheme())
+	t.Cleanup(app.Quit)
+
+	root := t.TempDir()
+	shortRel := "a.go"
+	longRel := "deeply/nested/workspace/package/directory/structure/with/a/very/long/path/component/very_long_source_filename_for_header_truncation_check.go"
+	for _, rel := range []string{shortRel, longRel} {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("package sample\n// "+rel+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	callbacks := newUICallbacks()
+	pane := newWorkspaceFilesPane(callbacks.dispatch)
+	t.Cleanup(pane.Close)
+	window := fynetest.NewWindow(pane.Content())
+	defer window.Close()
+	window.Resize(fyne.NewSize(900, 600))
+
+	pane.Bind("workspace", root)
+	waitBrowser(t, callbacks, func() bool { return len(pane.visible) > 0 })
+
+	pane.openPreview(workspaceFileEntry{name: "a.go", relative: shortRel})
+	waitBrowser(t, callbacks, func() bool { return strings.Contains(pane.preview.Text, shortRel) })
+	shortMinWidth := pane.Content().MinSize().Width
+
+	tests := []struct {
+		name     string
+		relative string
+		entry    string
+	}{
+		{
+			name:     "long nested relative path does not expand min width",
+			relative: longRel,
+			entry:    "very_long_source_filename_for_header_truncation_check.go",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pane.openPreview(workspaceFileEntry{name: tt.entry, relative: tt.relative})
+			waitBrowser(t, callbacks, func() bool { return strings.Contains(pane.preview.Text, tt.relative) })
+			window.Resize(fyne.NewSize(900, 600))
+
+			gotMinWidth := pane.Content().MinSize().Width
+			if gotMinWidth > shortMinWidth {
+				t.Errorf("pane.Content().MinSize().Width for %q\n Recv: %#v\n Want <= %#v", tt.relative, gotMinWidth, shortMinWidth)
+			}
+			driver := app.Driver()
+			headerRight := driver.AbsolutePositionForObject(pane.fileHeaderIdentity).X + pane.fileHeaderIdentity.Size().Width
+			treeLeft := driver.AbsolutePositionForObject(pane.treePane).X
+			if headerRight > treeLeft {
+				t.Errorf("fileHeaderIdentity right edge vs treePane left edge\n Recv: %#v > %#v\n Want <= %#v", headerRight, treeLeft, treeLeft)
+			}
+		})
+	}
+}
+
+func TestWorkspaceFilesPreserveScrollOnInactiveCloseAndReselect(t *testing.T) {
+	app := fynetest.NewApp()
+	app.Settings().SetTheme(WorkspaceTheme())
+	t.Cleanup(app.Quit)
+
+	root := t.TempDir()
+	longBody := strings.Repeat("line of workspace file content\n", 80)
+	for _, name := range []string{"first.txt", "second.txt", "third.txt"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(name+"\n"+longBody), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	callbacks := newUICallbacks()
+	pane := newWorkspaceFilesPane(callbacks.dispatch)
+	t.Cleanup(pane.Close)
+	window := fynetest.NewWindow(pane.Content())
+	defer window.Close()
+	window.Resize(fyne.NewSize(1000, 500))
+
+	pane.Bind("workspace", root)
+	waitBrowser(t, callbacks, func() bool { return len(pane.visible) == 3 })
+
+	for _, name := range []string{"first.txt", "second.txt", "third.txt"} {
+		pane.openPreview(workspaceFileEntry{name: name, relative: name})
+	}
+	waitBrowser(t, callbacks, func() bool { return strings.HasPrefix(pane.preview.Text, "third.txt\n") })
+
+	wantOffset := fyne.NewPos(0, 120)
+	pane.previewScroll.Offset = wantOffset
+
+	tests := []struct {
+		name string
+		act  func()
+	}{
+		{
+			name: "reselect active tab",
+			act:  func() { pane.selectTab("third.txt") },
+		},
+		{
+			name: "reopen active file from tree",
+			act:  func() { pane.openPreview(workspaceFileEntry{name: "third.txt", relative: "third.txt"}) },
+		},
+		{
+			name: "close inactive tab",
+			act:  func() { pane.closeTab("first.txt") },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.act()
+			if pane.selected != "third.txt" {
+				t.Fatalf("selected tab\n Recv: %#v\n Want %#v", pane.selected, "third.txt")
+			}
+			if got := pane.previewScroll.Offset; got != wantOffset {
+				t.Errorf("previewScroll.Offset\n Recv: %#v\n Want %#v", got, wantOffset)
+			}
+		})
+	}
+}
