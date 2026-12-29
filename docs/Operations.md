@@ -927,9 +927,12 @@ in its database indefinitely, with no automatic cleanup.
 
 ### Task output
 
-A task agent's transcript is the task's output, not a chat. In **Tasks**, select
-a task and choose a run under **Task output**; it opens in the task pane, with
-one button per run when the task has several. Approval notices and the list
+In **Tasks**, selecting a task opens the **Detail** tab. Choose **Output** to open
+the most recently updated run, or select a specific run under **Task output** on
+**Detail**. Above the transcript, **Output** shows the agent and provider, machine,
+execution date and time, last update, and time since that update. If there are no
+runs, it shows “This task has no output yet.” Select **Detail** to return to the
+task details. Approval notices and the list
 open it the same way from any view. The prompt box sends a message to the
 task's agent. Task output never appears in Chat tabs or History.
 

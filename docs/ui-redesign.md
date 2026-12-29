@@ -71,7 +71,8 @@ preview, task state at the event, provenance, task ID and age. It retains the la
 50 previews across restart and searches messages, receipts and connection information. Clear hides entries from that view and never deletes
 or acknowledges delivery records.
 
-Open a task to manage it in the right-hand column. The detail view displays its
+Open a task to manage it in the right-hand column. The **Detail** tab opens by
+default, and **Output** shows the execution details and transcript. **Detail** displays its
 description, specification and comment thread, with Edit, Assign and Close task
 actions. Edit changes the title, description and specification; Close task marks
 it completed. Comments are posted as the user. Assignment lists the gateway's
