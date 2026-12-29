@@ -86,7 +86,7 @@ func scheduleCommand() *cli.Command {
 			&cli.StringFlag{Name: "title", Usage: "Title of each started task"},
 			&cli.StringFlag{Name: "specification", Usage: "Specification of each started task"},
 			&cli.StringFlag{Name: "specification-file", Usage: "Read the specification from FILE"},
-			&cli.StringSliceFlag{Name: "label", Usage: "Task label, such as os:linux; the given labels replace the saved ones"},
+			&cli.StringSliceFlag{Name: "label", Usage: "Task label, such as os:linux; the given labels replace the saved ones; one empty --label removes them all"},
 			hostname(),
 		},
 		Action: action(func(ctx context.Context, cmd *cli.Command, client *gatewayclient.Client) (any, error) {
@@ -106,6 +106,10 @@ func scheduleCommand() *cli.Command {
 			}
 			if cmd.IsSet("label") {
 				labels := cmd.StringSlice("label")
+				// A sole empty label removes every saved label.
+				if len(labels) == 1 && labels[0] == "" {
+					labels = []string{}
+				}
 				update.Labels = &labels
 			}
 			if update == (storage.TaskScheduleUpdate{}) {

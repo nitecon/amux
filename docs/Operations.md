@@ -449,7 +449,8 @@ paused schedule.
 flags given; every field left out keeps its saved value. The edit flags are
 `--cron`,
 `--timezone`, `--title`, `--specification` or `--specification-file`, `--label`
-(the given labels replace the saved set) and `--hostname`. The name cannot
+(the given labels replace the saved set, and `--label ""` alone removes every
+label) and `--hostname`. The name cannot
 change. The same validation as `add` applies, and a rejected update changes
 nothing. A new cron expression or timezone moves an enabled schedule to the
 next occurrence of the new timing; a paused schedule stays paused and resumes
