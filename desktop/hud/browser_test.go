@@ -181,28 +181,39 @@ func TestBrowserShowsTasksWhileParentDetailsLoad(t *testing.T) {
 func TestBrowserDelegationCaptions(t *testing.T) {
 	project, linkedID := "other", "linked-task"
 	tests := []struct {
-		name     string
-		from, to *string
-		want     string
+		name        string
+		from, to    *string
+		queueReason string
+		want        string
 	}{
-		{"incoming", &project, nil, "Delegated from other"},
-		{"outgoing", nil, &project, "Delegated to other"},
-		{"ordinary", nil, nil, ""},
+		{name: "incoming", from: &project, want: "Delegated from other"},
+		{name: "incoming without runners", from: &project, want: "Delegated from other", queueReason: "No machine is running agents for this project"},
+		{name: "outgoing waiting for target", to: &project, want: "Delegated to other", queueReason: "Waiting on other task 00000000-0000-4000-8000-000000000000 (in_progress)"},
+		{name: "outgoing", to: &project, want: "Delegated to other"},
+		{name: "ordinary"},
 	}
 	b := newLocalBrowser(t)
 	for _, tt := range tests {
 		for _, status := range []string{"todo", "in_progress", "user_review", "done"} {
 			t.Run(tt.name+"/"+status, func(t *testing.T) {
 				task := storage.Task{ID: "task", ProjectIdent: "demo", Title: "Work", Status: status, DelegatedFromProjectIdent: tt.from, DelegatedToProjectIdent: tt.to, DelegatedFromTaskID: &linkedID, DelegatedToTaskID: &linkedID}
-				row := storage.TaskSummary{ID: task.ID, Title: task.Title, Status: status, DelegatedFromProjectIdent: tt.from, DelegatedToProjectIdent: tt.to}
+				row := storage.TaskSummary{ID: task.ID, Title: task.Title, Status: status, DelegatedFromProjectIdent: tt.from, DelegatedToProjectIdent: tt.to, QueueReason: tt.queueReason}
 				b.selectedProject, b.selectedTask = "demo", task.ID
-				b.visibleTasks = []storage.TaskSummary{row}
+				b.taskItems = []storage.TaskSummary{row}
+				b.applyTaskFilter()
 				item := b.tasks.CreateItem()
+				templateHeight := item.MinSize().Height
 				b.tasks.UpdateItem(0, item)
 				card := item.(*fyne.Container).Objects[0]
 				label := browserCardObject(card.(*fyne.Container), 2).(*widget.Label)
 				if label.Text != tt.want || label.Visible() != (tt.want != "") {
 					t.Errorf("list caption\n Recv: %#v visible=%t\n Want %#v", label.Text, label.Visible(), tt.want)
+				}
+				if tt.want == "" && item.MinSize().Height != templateHeight {
+					t.Errorf("ordinary row height\n Recv: %v\n Want %v", item.MinSize().Height, templateHeight)
+				}
+				if tt.want != "" && item.MinSize().Height <= templateHeight {
+					t.Errorf("delegated row did not add caption height: %v <= %v", item.MinSize().Height, templateHeight)
 				}
 				b.taskBoard.setItems([]storage.TaskSummary{row})
 				for _, lane := range b.taskBoard.lanes {
@@ -212,6 +223,9 @@ func TestBrowserDelegationCaptions(t *testing.T) {
 					item := lane.list.CreateItem()
 					lane.list.UpdateItem(0, item)
 					caption := browserCardObject(item.(*taskBoardCard).content.(*fyne.Container), 1).(*widget.Label).Text
+					if row.QueueReason != "" && !strings.HasPrefix(caption, browserStatusLabel(status)+" · "+tt.want+" · "+row.QueueReason) {
+						t.Errorf("delegation must precede long queue reason: %q", caption)
+					}
 					if tt.want != "" && !strings.Contains(caption, tt.want) || tt.want == "" && strings.Contains(caption, "Delegated") {
 						t.Errorf("board caption: %q, want %q", caption, tt.want)
 					}

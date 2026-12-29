@@ -106,14 +106,13 @@ func newTaskBoard(b *Browser) *taskBoard {
 			card := updateBrowserListCard(boardCard.content, task.ID == b.selectedTask)
 			browserCardObject(card, 0).(*fyne.Container).Objects[0].(*widget.Label).SetText(task.Title)
 			parent := browserCardObject(card, 1).(*widget.Label)
-			caption := browserStatusLabel(task.Status)
+			caption := browserStatusLabel(task.Status) + delegationCaption(task.DelegatedFromProjectIdent, task.DelegatedToProjectIdent)
 			if task.WaitingOnUser {
 				caption = waitingOnUserLabel + " · " + caption
 			} else if task.QueueReason != "" {
 				caption += " · " + task.QueueReason
 			}
 			caption += scheduledCaption(task.Reporter, task.CreatedAt)
-			caption += delegationCaption(task.DelegatedFromProjectIdent, task.DelegatedToProjectIdent)
 			if task.Parent != nil {
 				caption += " · Subtask of " + task.Parent.Title
 			}

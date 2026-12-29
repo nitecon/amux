@@ -656,6 +656,7 @@ func (b *Browser) buildUI() {
 		title := taskCardTitle()
 		delegation := widget.NewLabel("")
 		delegation.SizeName = theme.SizeNameCaptionText
+		delegation.Hide()
 		status := canvas.NewText("Status", theme.ForegroundColor())
 		status.TextSize = 10
 		badgeBackground := canvas.NewRectangle(theme.InputBackgroundColor())
@@ -2373,6 +2374,16 @@ func (b *Browser) applyTaskFilter() {
 	b.visibleTasks = includeTaskParents(FilterTasks(b.taskItems, b.selection.TaskFilter), b.taskItems)
 	sortVisibleTasks(b.visibleTasks)
 	b.visibleTasks = groupTaskRows(b.visibleTasks)
+	template := b.tasks.CreateItem()
+	rowHeight := template.MinSize().Height
+	caption := browserCardObject(template.(*fyne.Container).Objects[0].(*fyne.Container), 2)
+	for i, task := range b.visibleTasks {
+		height := rowHeight
+		if delegationCaption(task.DelegatedFromProjectIdent, task.DelegatedToProjectIdent) != "" {
+			height += caption.MinSize().Height + theme.Padding()
+		}
+		b.tasks.SetItemHeight(i, height)
+	}
 	if wasEmpty || len(b.visibleTasks) == 0 {
 		// An emptied list keeps its old scroll position, so its next rows would be
 		// laid out off screen until the user scrolls. Start it from the top.
