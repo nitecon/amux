@@ -93,13 +93,11 @@ type Browser struct {
 	emptyDetailPrompt                                        *fyne.Container
 	taskHistory                                              *fyne.Container
 	taskDetailPage, taskChatPage                             *fyne.Container
-	taskTabs                                                 *container.AppTabs
+	taskTabs                                                 *taskTabBar
 	taskOutputMeta                                           *widget.Label
 	statusSelect                                             *widget.Select
 	statusShortcuts                                          map[string]*widget.Button
-	taskDetailSplit                                          *container.Split
 	taskMeta                                                 *widget.Label
-	conversations                                            *widget.List
 	projectConversationList                                  *widget.List
 	approvalNotices                                          map[approvalKey]approvalNotice
 	approvalRows                                             *fyne.Container
@@ -462,6 +460,57 @@ func browserSectionHeading(label string) *canvas.Text {
 	return heading
 }
 
+// taskTabBar switches the task pane between its pages. Its tabs are drawn like
+// the Chat view's agent tabs.
+type taskTabBar struct {
+	names      []string
+	pages      []fyne.CanvasObject
+	strip      *fyne.Container
+	content    *fyne.Container
+	selected   int
+	onSelected func(index int)
+}
+
+func newTaskTabBar(names []string, pages []fyne.CanvasObject) *taskTabBar {
+	t := &taskTabBar{names: names, pages: pages, strip: container.New(layout.NewCustomPaddedHBoxLayout(6))}
+	divider := canvas.NewRectangle(chatBorderStrong)
+	divider.SetMinSize(fyne.NewSize(0, 1))
+	header := container.NewVBox(container.New(layout.NewCustomPaddedLayout(6, 6, 8, 8), t.strip), divider)
+	t.content = container.NewBorder(header, nil, nil, nil, container.NewStack(pages...))
+	t.show()
+	return t
+}
+
+func (t *taskTabBar) SelectedIndex() int { return t.selected }
+
+// SelectIndex shows a page. Selecting the page already showing reports nothing.
+func (t *taskTabBar) SelectIndex(index int) {
+	if index == t.selected || index < 0 || index >= len(t.pages) {
+		return
+	}
+	t.selected = index
+	t.show()
+	if t.onSelected != nil {
+		t.onSelected(index)
+	}
+}
+
+func (t *taskTabBar) show() {
+	t.strip.RemoveAll()
+	for i, name := range t.names {
+		fill, stroke, text, style := color.Color(chatPanel), color.Color(chatBorder), chatMuted, fyne.TextStyle{}
+		if i == t.selected {
+			fill, stroke, text, style = chatCard, tint(chatCyan, 128), chatBright, fyne.TextStyle{Bold: true}
+			t.pages[i].Show()
+		} else {
+			t.pages[i].Hide()
+		}
+		label := container.New(layout.NewCustomPaddedLayout(6, 6, 14, 14), chatText(name, 12, text, style))
+		t.strip.Add(newTapSurface(chatSurface(fill, stroke, 6), label, func() { t.SelectIndex(i) }))
+	}
+	t.strip.Refresh()
+}
+
 func browserPanel(content fyne.CanvasObject) *fyne.Container {
 	background := canvas.NewRectangle(theme.InputBackgroundColor())
 	background.StrokeColor = theme.SeparatorColor()
@@ -742,22 +791,8 @@ func (b *Browser) buildUI() {
 		}
 		b.tasks.Refresh()
 	}
-	b.conversations = widget.NewList(func() int { return len(b.conversationItems) }, func() fyne.CanvasObject { return widget.NewLabel("template") }, func(i widget.ListItemID, obj fyne.CanvasObject) {
-		if i < 0 || i >= len(b.conversationItems) {
-			return
-		}
-		c := b.conversationItems[i]
-		obj.(*widget.Label).SetText(conversationLabel(c))
-	})
 	b.loadMoreConversations = widget.NewButton("Load more runs", b.loadMore)
 	b.loadMoreConversations.Hide()
-	b.conversations.OnSelected = func(id widget.ListItemID) {
-		// Opening a run selects its row, which reports the selection again.
-		if id < 0 || id >= len(b.conversationItems) || b.conversationItems[id].ID == b.selectedConversation {
-			return
-		}
-		b.openTaskOutput(b.conversationItems[id])
-	}
 	b.projectSearch.OnChanged = func(value string) {
 		if b.updatingNavigationWidgets {
 			return
@@ -885,20 +920,18 @@ func (b *Browser) buildUI() {
 	b.taskSchedule = newScheduleEditor(b)
 	b.taskParent = container.NewVBox()
 	b.taskDelegation = container.NewVBox()
-	settings := widget.NewAccordion(widget.NewAccordionItem("Task settings", container.NewVBox(b.taskAssignment.panel(), widget.NewSeparator(), b.taskEditor.form)))
+	settingsBody := container.NewVScroll(container.NewVBox(b.taskAssignment.panel(), widget.NewSeparator(), b.taskEditor.form))
+	settingsPanel := container.NewBorder(browserSectionHeading("TASK SETTINGS"), nil, nil, nil, settingsBody)
 	copyTask := copyTaskIDButton(func() string { return b.selectedTask })
 	b.taskHeaderActions = container.NewThemeOverride(container.NewBorder(nil, nil, nil, copyTask, b.taskWorkflow.actions()), controls)
-	detailsBody := container.NewVBox(container.NewThemeOverride(b.taskWorkflow.panel(), controls), b.taskParent, b.taskDelegation, b.taskSubtasks, widget.NewSeparator(), browserSectionHeading("SPECIFICATION"), b.taskSpec, settings, widget.NewSeparator(), browserSectionHeading("COMMENTS"), b.taskComments)
+	detailsBody := container.NewVBox(container.NewThemeOverride(b.taskWorkflow.panel(), controls), b.taskParent, b.taskDelegation, browserSectionHeading("SPECIFICATION"), b.taskSpec, b.taskSubtasks, widget.NewSeparator(), browserSectionHeading("COMMENTS"), b.taskComments)
 	b.taskDetailScroll = container.NewVScroll(detailsBody)
-	b.chatHost = container.NewMax(widget.NewLabel("Select a run under Task output to open it."))
-	conversationHeading := browserSectionHeading("TASK OUTPUT")
-	conversationPanel := container.NewBorder(conversationHeading, b.loadMoreConversations, nil, nil, b.conversations)
-	b.taskDetailSplit = container.NewVSplit(b.taskDetailScroll, conversationPanel)
-	b.taskDetailSplit.Offset = .81
-	conversationPanel.Hide()
+	b.chatHost = container.NewMax(widget.NewLabel("Open the Output tab to view a run."))
+	taskDetailSplit := container.NewVSplit(b.taskDetailScroll, settingsPanel)
+	taskDetailSplit.Offset = .7
 	b.taskHistory = container.NewBorder(nil,
 		container.NewVBox(widget.NewSeparator(), container.NewThemeOverride(commentComposer, controls)),
-		nil, nil, b.taskDetailSplit,
+		nil, nil, taskDetailSplit,
 	)
 	detailContent := container.NewMax(b.taskHistory, b.emptyDetailPrompt)
 	b.detailHost = detailContent
@@ -910,12 +943,12 @@ func (b *Browser) buildUI() {
 	b.taskOutputMeta = widget.NewLabel("")
 	b.taskOutputMeta.Wrapping = fyne.TextWrapWord
 	outputHeader := container.NewBorder(nil, nil, nil, copyTaskIDButton(func() string { return b.selectedTask }), b.taskOutputMeta)
-	b.taskChatPage = container.NewBorder(container.NewVBox(container.NewThemeOverride(outputHeader, controls), container.NewHScroll(b.taskOutputRunTabs)), nil, nil, nil, b.chatHost)
+	b.taskChatPage = container.NewBorder(container.NewVBox(container.NewThemeOverride(outputHeader, controls), container.NewBorder(nil, nil, nil, container.NewThemeOverride(b.loadMoreConversations, controls), container.NewHScroll(b.taskOutputRunTabs))), nil, nil, nil, b.chatHost)
 	b.taskChatPage.Hide()
-	right := container.NewAppTabs(container.NewTabItem("Detail", b.taskDetailPage), container.NewTabItem("Output", b.taskChatPage))
+	right := newTaskTabBar([]string{"Detail", "Output"}, []fyne.CanvasObject{b.taskDetailPage, b.taskChatPage})
 	b.taskTabs = right
-	right.OnSelected = func(item *container.TabItem) {
-		if item.Content == b.taskDetailPage {
+	right.onSelected = func(index int) {
+		if index == 0 {
 			if b.selectedConversation != "" {
 				b.backToTaskDetail()
 			}
@@ -930,8 +963,8 @@ func (b *Browser) buildUI() {
 			}
 		}
 	}
-	b.taskPane = right
-	b.taskPaneHost = container.NewHSplit(taskPane, right)
+	b.taskPane = right.content
+	b.taskPaneHost = container.NewHSplit(taskPane, right.content)
 	b.taskPaneHost.Offset = .28
 	conversationView := b.buildConversationView(controls)
 	b.mainViews = map[string]fyne.CanvasObject{
@@ -1470,13 +1503,10 @@ func (b *Browser) selectProject(project string) {
 	b.taskComments.RemoveAll()
 	b.showTaskHistory(false)
 	b.tasks.UnselectAll()
-	b.conversations.UnselectAll()
 	b.loadMoreConversations.Enable()
 	b.tasks.Refresh()
-	b.conversations.Refresh()
-	b.syncConversationSelection()
 	b.loadMoreConversations.Hide()
-	b.showEmptyChat("Select a run under Task output to open it.")
+	b.showEmptyChat("Open the Output tab to view a run.")
 	b.persist()
 	b.syncWorkspaceFiles()
 	b.refreshGitView()
@@ -1910,9 +1940,6 @@ func (b *Browser) selectTask(task string) {
 	} else {
 		b.selection.Conversation = ""
 	}
-	b.conversations.Refresh()
-	b.syncConversationSelection()
-	b.conversations.UnselectAll()
 	b.loadMoreConversations.Enable()
 	b.loadMoreConversations.Hide()
 	b.taskTitle.SetText("Loading task…")
@@ -1923,7 +1950,7 @@ func (b *Browser) selectTask(task string) {
 	b.taskDelegation.RemoveAll()
 	b.taskSubtasks.RemoveAll()
 	b.taskDetailScroll.ScrollToTop()
-	b.showEmptyChat("Select a run under Task output to open it.")
+	b.showEmptyChat("Open the Output tab to view a run.")
 	b.persist()
 	if task == "" || project == "" {
 		b.taskTitle.SetText("Select a task")
@@ -2076,12 +2103,6 @@ func (b *Browser) applyTaskDetail(project, task string, generation uint64, detai
 	sortTaskThreads(b.conversationItems)
 	b.conversationsMore = more || len(conversations) == browserConversationPage
 	b.conversationsLoading = false
-	if len(conversations) > 0 || b.conversationsMore {
-		b.taskDetailSplit.Trailing.Show()
-	} else {
-		b.taskDetailSplit.Trailing.Hide()
-	}
-	b.taskDetailSplit.Refresh()
 	meta := browserStatusLabel(detail.Task.Status)
 	if detail.Task.WaitingOnUser {
 		meta = waitingOnUserLabel + " · " + meta
@@ -2106,8 +2127,6 @@ func (b *Browser) applyTaskDetail(project, task string, generation uint64, detai
 	b.taskSpec.SetText(spec)
 	b.showTaskComments(detail.Comments)
 	b.taskDetailScroll.Refresh()
-	b.conversations.Refresh()
-	b.syncConversationSelection()
 	if b.conversationsMore {
 		b.loadMoreConversations.Show()
 	} else {
@@ -2141,7 +2160,7 @@ func (b *Browser) applyTaskDetail(project, task string, generation uint64, detai
 	} else {
 		b.selectedConversation = ""
 		b.selection.Conversation = ""
-		b.showEmptyChat("Select a run under Task output to open it.")
+		b.showEmptyChat("Open the Output tab to view a run.")
 		b.persist()
 	}
 }
@@ -2206,8 +2225,6 @@ func (b *Browser) applyMoreConversations(project, task string, generation uint64
 	} else {
 		b.loadMoreConversations.Hide()
 	}
-	b.conversations.Refresh()
-	b.syncConversationSelection()
 	if b.selection.Conversation != "" {
 		for _, item := range items {
 			if item.ID == b.selection.Conversation && item.ProjectIdent == project && item.TaskID == task {
@@ -2252,7 +2269,6 @@ func (b *Browser) openConversation(c storage.Conversation) {
 			conversationOwnerName(c), providerConversationLabel(c.Provider), host,
 			time.UnixMilli(c.CreatedAt).Format(time.DateTime), time.UnixMilli(updated).Format(time.DateTime), issueAge(updated, time.Now())))
 		b.showTaskChat()
-		b.syncConversationSelection()
 	}
 }
 
@@ -2426,11 +2442,9 @@ func (b *Browser) changeStatus(status string) {
 	b.taskComments.RemoveAll()
 	b.tasks.UnselectAll()
 	b.tasks.Refresh()
-	b.conversations.Refresh()
-	b.conversations.UnselectAll()
 	b.loadMoreConversations.Enable()
 	b.loadMoreConversations.Hide()
-	b.showEmptyChat("Select a run under Task output to open it.")
+	b.showEmptyChat("Open the Output tab to view a run.")
 	b.refreshTasks()
 }
 
@@ -2538,15 +2552,6 @@ func (b *Browser) syncTaskSelection() {
 	b.tasks.UnselectAll()
 }
 
-func (b *Browser) syncConversationSelection() {
-	for i, item := range b.conversationItems {
-		if item.ID == b.selectedConversation {
-			b.conversations.Select(i)
-			return
-		}
-	}
-	b.conversations.UnselectAll()
-}
 func (b *Browser) persist() {
 	if b.prefs.Selections == nil {
 		b.prefs.Selections = make(map[string]NavigationSelection)
@@ -2599,8 +2604,7 @@ func (b *Browser) showTaskChat() {
 func (b *Browser) backToTaskDetail() {
 	b.selectedConversation = ""
 	b.selection.Conversation = ""
-	b.conversations.UnselectAll()
-	b.showEmptyChat("Select a run under Task output to open it.")
+	b.showEmptyChat("Open the Output tab to view a run.")
 	b.syncTaskSelection()
 	b.persist()
 }

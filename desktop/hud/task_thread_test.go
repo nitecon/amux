@@ -202,7 +202,7 @@ func TestTaskOutputOpensWithItsTaskAndStaysOutOfChat(t *testing.T) {
 	}
 	b.refreshTaskDetail()
 	waitBrowser(t, fixture.callbacks, func() bool { return len(b.conversationItems) == 1 })
-	b.conversations.Select(0)
+	b.openTaskOutput(b.conversationItems[0])
 	waitBrowser(t, fixture.callbacks, func() bool {
 		chat := b.chats[chatKey("demo", reopened.ID)]
 		return chat != nil && chat.model.Sequence() >= reopened.Watermark

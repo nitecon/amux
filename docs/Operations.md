@@ -928,8 +928,10 @@ in its database indefinitely, with no automatic cleanup.
 ### Task output
 
 In **Tasks**, selecting a task opens the **Detail** tab. Choose **Output** to open
-the most recently updated run, or select a specific run under **Task output** on
-**Detail**. Above the transcript, **Output** shows the agent and provider, machine,
+the most recently updated run; a task with several runs offers one button per run
+there. **Detail** pins the title, status, task ID copy and refresh, then shows the
+specification, subtasks and comments, with **Task settings** in the section below.
+Above the transcript, **Output** shows the agent and provider, machine,
 execution date and time, last update, and time since that update. If there are no
 runs, it shows “This task has no output yet.” Select **Detail** to return to the
 task details. Approval notices and the list

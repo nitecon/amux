@@ -703,18 +703,11 @@ func TestBrowserComposerLayout(t *testing.T) {
 	window := fynetest.NewWindow(b.Content())
 	defer window.Close()
 	window.Resize(fyne.NewSize(1280, 820))
-	for _, title := range []string{"New task", "Task settings"} {
-		accordion := findBrowserAccordion(b.Content(), title)
-		if accordion == nil {
-			t.Fatalf("missing accordion %q", title)
-		}
-		accordion.Open(0)
-		if title != "New task" {
-			if scroll, ok := accordion.Items[0].Detail.(*container.Scroll); ok {
-				scroll.ScrollToBottom()
-			}
-		}
+	accordion := findBrowserAccordion(b.Content(), "New task")
+	if accordion == nil {
+		t.Fatal("missing accordion \"New task\"")
 	}
+	accordion.Open(0)
 	window.Resize(fyne.NewSize(1280, 820))
 	b.Content().Refresh()
 	file, err := os.Create(filepath.Join(t.TempDir(), "amux-task-composer-preview.png"))
@@ -923,11 +916,6 @@ func captureTaskEditor(t *testing.T, browser *Browser) {
 	window := fynetest.NewWindow(browser.Content())
 	defer window.Close()
 	window.Resize(fyne.NewSize(1280, 820))
-	accordion := findBrowserAccordion(browser.Content(), "Task settings")
-	if accordion == nil {
-		t.Fatal("missing task details accordion")
-	}
-	accordion.Open(0)
 	window.Resize(fyne.NewSize(1280, 820))
 	browser.Content().Refresh()
 	file, err := os.Create(filepath.Join(t.TempDir(), "amux-task-editor-preview.png"))
@@ -942,8 +930,6 @@ func captureTaskEditor(t *testing.T, browser *Browser) {
 
 func findBrowserAccordion(object fyne.CanvasObject, title string) *widget.Accordion {
 	switch value := object.(type) {
-	case *container.AppTabs:
-		return findBrowserAccordion(value.Selected().Content, title)
 	case *widget.Accordion:
 		for _, item := range value.Items {
 			if item.Title == title {
@@ -1210,8 +1196,8 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 	selectTask(first.ID)
 	wait("load first conversation", func() bool { return len(b.conversationItems) == 1 && b.conversationItems[0].ID == c1.ID })
 	captureHUDState(t, "selected-task", window.Canvas())
-	if b.taskTabs.Selected().Text != "Detail" {
-		t.Fatalf("initial task tab = %q", b.taskTabs.Selected().Text)
+	if b.taskTabs.SelectedIndex() != 0 {
+		t.Fatalf("initial task tab = %d", b.taskTabs.SelectedIndex())
 	}
 	b.taskTabs.SelectIndex(1)
 	if b.selectedConversation != c1.ID || !strings.Contains(b.taskOutputMeta.Text, "Time since last update:") {
@@ -1264,9 +1250,9 @@ func TestBrowserKeepsChatDraftAcrossTasksAndDiscoversNewConversations(t *testing
 	// A run link opens Task output with its task, whichever view is showing.
 	b.backToTaskDetail()
 	b.setMainView("Chat")
-	for i, conversation := range b.conversationItems {
+	for _, conversation := range b.conversationItems {
 		if conversation.ID == c1.ID {
-			b.conversations.Select(i)
+			b.openTaskOutput(conversation)
 			break
 		}
 	}
@@ -2402,10 +2388,6 @@ func TestBrowserWorkflowLayout(t *testing.T) {
 	window := fynetest.NewWindow(b.Content())
 	defer window.Close()
 	window.Resize(fyne.NewSize(1280, 820))
-	accordion := findBrowserAccordion(b.Content(), "Task settings")
-	if accordion == nil {
-		t.Fatal("missing task details accordion")
-	}
 	b.Content().Refresh()
 	captureHUDState(t, "user-review", window.Canvas())
 	if err := writeHUDPNG(window.Canvas(), filepath.Join(t.TempDir(), "amux-task-workflow-preview.png")); err != nil {
