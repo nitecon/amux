@@ -270,15 +270,15 @@
       "test": "release_button_prepares_an_editable_workspace_task_without_submitting",
       "status": "ported",
       "go_test": "desktop/hud/task_composer_test.go::TestReleaseButtonReflectsProjectWait",
-      "disposition": "New Release now toggles a persistent project release wait. The gateway creates the release task after all open tasks are done or cancelled."
+      "disposition": "New Release now toggles a persistent project release wait. The gateway creates the release task once all tasks are done or cancelled and pending automatic reviews have settled."
     },
     {
       "source": "src/desktop.rs",
       "line": 3857,
       "test": "release_button_preserves_drafts_and_task_acceptance_receipts",
       "status": "ported",
-      "go_test": "desktop/hud/task_composer_test.go::TestTaskComposerPreparesReleaseWithoutReplacingDraftOrReceipt",
-      "disposition": "The action is guarded by existing title, context or goal edits and pending, accepted or unconfirmed workspace receipts."
+      "go_test": "desktop/hud/task_composer_test.go::TestReleaseButtonReflectsProjectWait",
+      "disposition": "The release toggle operates independently of composer drafts and workspace receipts. It stays available with an unfinished draft and preserves its contents."
     },
     {
       "source": "src/desktop.rs",
