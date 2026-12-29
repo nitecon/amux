@@ -567,9 +567,12 @@ func newScheduleEditor(b *Browser) *scheduleEditor {
 }
 
 // show presents a schedule. Typed edits survive a refresh of the same saved
-// definition; only its state and the machine choices follow the refresh.
+// definition, and so pausing or resuming it; only its state and the machine
+// choices follow the refresh.
 func (e *scheduleEditor) show(project string, schedule storage.TaskSchedule, machines []storage.TaskMachineCapacity) {
-	reload := e.project != project || e.saved.Name != schedule.Name || e.saved.UpdatedAt != schedule.UpdatedAt
+	reload := e.project != project || e.saved.Name != schedule.Name || e.saved.Cron != schedule.Cron || e.saved.Timezone != schedule.Timezone ||
+		e.saved.Hostname != schedule.Hostname || e.saved.Title != schedule.Title || e.saved.Specification != schedule.Specification ||
+		!slices.Equal(e.saved.Labels, schedule.Labels)
 	e.project, e.saved, e.choices = project, schedule, machines
 	e.heading.Text = "SCHEDULE " + schedule.Name
 	e.heading.Refresh()

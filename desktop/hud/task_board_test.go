@@ -238,12 +238,28 @@ func TestScheduleEditorOpensFromTheBoardAndTheStartedTaskAndSaves(t *testing.T) 
 				!reflect.DeepEqual(saved.Labels, []string{"os:linux", "sre"}) || saved.Specification != "Run it twice." || !saved.Enabled {
 				t.Fatalf("saved schedule: %+v", saved)
 			}
+			editor.specification.SetText("Run it three times.")
 			fynetest.Tap(editor.toggle)
 			waitBrowser(t, fixture.callbacks, func() bool {
 				return !editor.saved.Enabled && editor.toggle.Text == "Resume" && !editor.toggle.Disabled()
 			})
 			if editor.state.Text != "Paused" {
 				t.Fatalf("paused editor state = %q", editor.state.Text)
+			}
+			if editor.specification.Text != "Run it three times." {
+				t.Fatalf("pausing replaced the unsaved task text with %q", editor.specification.Text)
+			}
+			fynetest.Tap(editor.save)
+			waitBrowser(t, fixture.callbacks, func() bool {
+				schedules, err := fixture.store.TaskSchedules(ctx, "demo")
+				if err != nil || len(schedules) != 1 {
+					return false
+				}
+				saved = schedules[0]
+				return saved.Specification == "Run it three times." && !editor.save.Disabled()
+			})
+			if saved.Enabled || saved.Title != "Morning loop" || saved.Cron != "30 6 * * *" {
+				t.Fatalf("schedule saved after pausing: %+v", saved)
 			}
 		})
 	}
