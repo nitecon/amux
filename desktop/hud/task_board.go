@@ -644,6 +644,9 @@ func (e *scheduleEditor) write(update storage.TaskScheduleUpdate, done func() st
 		}
 		e.show(project, *saved, e.choices)
 		e.report(done())
+		// A board read that began before this write would show the schedule as it was.
+		b.taskBoard.readGeneration++
+		b.taskBoard.loading = false
 		b.taskBoard.refresh()
 	}
 	if !b.launch(func(ctx context.Context) {
