@@ -145,16 +145,6 @@ func (r fixtureCheckoutRepository) RepositoryExceedsLimit(ctx context.Context, _
 	return r.fixture.sources[r.directory], ctx.Err()
 }
 
-func (r fixtureCheckoutRepository) ReserveDefaultCheckout(ctx context.Context, branch string) (*os.File, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if branch != "main" {
-		return nil, fmt.Errorf("fixture default branch is main, got %q", branch)
-	}
-	return worktrees.New(r.directory).LockCheckout()
-}
-
 func (r fixtureCheckoutRepository) RemoteDefaultBranch(ctx context.Context) (string, error) {
 	return "main", ctx.Err()
 }
@@ -176,9 +166,6 @@ func (r fixtureCheckoutRepository) ValidateTaskBranch(ctx context.Context, branc
 func (r fixtureCheckoutRepository) EnsureTaskCheckout(ctx context.Context, request worktrees.TaskCheckoutRequest) (*os.File, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
-	}
-	if request.LargeRepository {
-		return r.ReserveDefaultCheckout(ctx, request.Branch)
 	}
 	lease, err := worktrees.New(request.Path).LockCheckout()
 	if err != nil {
@@ -232,16 +219,6 @@ func (r fixtureCheckoutRepository) prepareManaged(request worktrees.TaskCheckout
 	}
 	f.managed[path] = request
 	return nil
-}
-
-func (r fixtureCheckoutRepository) UpdateReservedDefaultCheckout(ctx context.Context, request worktrees.TaskCheckoutRequest, lease *os.File) error {
-	if request.Path != r.directory || request.Branch != "main" || !request.LargeRepository || lease == nil {
-		return fmt.Errorf("unexpected fixture default checkout reservation for %+v", request)
-	}
-	if _, err := lease.Stat(); err != nil {
-		return err
-	}
-	return ctx.Err()
 }
 
 func realManagedCheckout(ctx context.Context, directory string) bool {

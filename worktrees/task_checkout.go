@@ -25,7 +25,7 @@ const checkoutNoteFile = "amux-checkout-note"
 
 type TaskCheckoutRequest struct {
 	Path, Branch, BaseBranch, BaseCommit string
-	Published, LargeRepository           bool
+	Published                            bool
 	// OwnedFollowUp is set only after verifying a saved conversation's owner,
 	// generation and native session. It does not authorize adopting another
 	// worker's checkout.
@@ -297,9 +297,7 @@ func (w *Worktrees) EnsureTaskCheckout(ctx context.Context, request TaskCheckout
 			return nil, fmt.Errorf("invalid checkout recovery binding")
 		}
 	}
-	if request.LargeRepository {
-		request.Path = w.directory
-	} else if err := os.MkdirAll(filepath.Dir(request.Path), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(request.Path), 0700); err != nil {
 		return nil, fmt.Errorf("create durable worktree root: %w", err)
 	}
 	lease, err := New(request.Path).LockCheckout()
@@ -310,10 +308,8 @@ func (w *Worktrees) EnsureTaskCheckout(ctx context.Context, request TaskCheckout
 		_ = lease.Close()
 		return nil, err
 	}
-	if !request.LargeRepository {
-		if gitDir, err := w.gitValue(ctx, request.Path, "rev-parse", "--absolute-git-dir"); err == nil {
-			_ = os.Remove(filepath.Join(gitDir, checkoutNoteFile))
-		}
+	if gitDir, err := w.gitValue(ctx, request.Path, "rev-parse", "--absolute-git-dir"); err == nil {
+		_ = os.Remove(filepath.Join(gitDir, checkoutNoteFile))
 	}
 	return lease, nil
 }
@@ -324,7 +320,7 @@ func (w *Worktrees) EnsureTaskCheckout(ctx context.Context, request TaskCheckout
 // for the agent, which resolves it as part of the task. It returns the reason
 // when no worktree of this repository can be offered.
 func (w *Worktrees) AdoptTaskCheckout(ctx context.Context, request TaskCheckoutRequest, reason error) (*os.File, error) {
-	if request.LargeRepository || ctx.Err() != nil || projectid.IsGitContextError(reason) || errors.Is(reason, ErrCheckoutInUse) {
+	if ctx.Err() != nil || projectid.IsGitContextError(reason) || errors.Is(reason, ErrCheckoutInUse) {
 		return nil, reason
 	}
 	lease, err := New(request.Path).LockCheckout()
@@ -407,57 +403,6 @@ func (w *Worktrees) CheckoutNote(ctx context.Context) string {
 	return strings.TrimSpace(string(note))
 }
 
-// ReserveDefaultCheckout checks the existing checkout before a worker adopts a
-// large-repository task. It retains the exclusive lease through adoption.
-func (w *Worktrees) ReserveDefaultCheckout(ctx context.Context, branch string) (*os.File, error) {
-	lease, err := w.LockCheckout()
-	if err != nil {
-		return nil, err
-	}
-	if err := w.checkDefaultCheckout(ctx, branch); err != nil {
-		_ = lease.Close()
-		return nil, err
-	}
-	return lease, nil
-}
-
-func (w *Worktrees) checkDefaultCheckout(ctx context.Context, branch string) error {
-	directory := w.directory
-	mutation, err := w.LockCheckoutMutation()
-	if err != nil {
-		return err
-	}
-	defer mutation.Close()
-	head, _, err := w.validateTaskCheckout(ctx, directory, directory, branch, true, false)
-	if err != nil {
-		return err
-	}
-	tip, err := w.remoteBranchTip(ctx, directory, branch)
-	if err != nil {
-		return err
-	}
-	if tip == "" {
-		return fmt.Errorf("origin default branch %q is missing", branch)
-	}
-	if _, err := w.gitValue(ctx, directory, "merge-base", "--is-ancestor", head, tip); err != nil {
-		return fmt.Errorf("default checkout at %s has unpublished or divergent commits", directory)
-	}
-	return nil
-}
-
-// UpdateReservedDefaultCheckout brings a large repository up to date while the
-// caller holds the lease acquired before adoption.
-func (w *Worktrees) UpdateReservedDefaultCheckout(ctx context.Context, request TaskCheckoutRequest, lease *os.File) error {
-	expected := filepath.Join(filepath.Dir(w.directory), "."+filepath.Base(w.directory)+".amux-checkout.lock")
-	if !request.LargeRepository || w.directory != request.Path || lease.Name() != expected {
-		return fmt.Errorf("the checkout reservation is for the default branch")
-	}
-	if _, err := lease.Stat(); err != nil {
-		return err
-	}
-	return w.ensureTaskCheckout(ctx, request, lease)
-}
-
 func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckoutRequest, lease *os.File) error {
 	mutation, err := New(request.Path).LockCheckoutMutation()
 	if err != nil {
@@ -477,21 +422,18 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 	}
 	var head string
 	var dirty bool
-	var intent *checkoutIntent
-	if !request.LargeRepository {
-		intent, err = readCheckoutIntent(lease)
-		if err != nil {
-			return err
-		}
-		if intent != nil {
-			binding, err := w.checkoutIntentBinding(ctx, directory, path, branch)
-			if err != nil || !intent.matches(binding) {
-				return errors.New("checkout creation intent does not match the requested checkout")
-			}
+	intent, err := readCheckoutIntent(lease)
+	if err != nil {
+		return err
+	}
+	if intent != nil {
+		binding, err := w.checkoutIntentBinding(ctx, directory, path, branch)
+		if err != nil || !intent.matches(binding) {
+			return errors.New("checkout creation intent does not match the requested checkout")
 		}
 	}
 	if exists {
-		managed := request.LargeRepository || w.at(path).IsManagedWorktree(ctx)
+		managed := w.at(path).IsManagedWorktree(ctx)
 		intentLocked := false
 		if intent != nil {
 			intentLocked, err = w.checkoutIntentLock(ctx, path, *intent)
@@ -499,8 +441,8 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 				return fmt.Errorf("checkout creation intent does not own the Git worktree: %v", err)
 			}
 		}
-		ownedResume := request.OwnedFollowUp && request.Published && !request.LargeRepository && managed && intent == nil && handoffMarker == ""
-		head, dirty, err = w.validateTaskCheckout(ctx, directory, path, branch, request.LargeRepository || (!managed && intentLocked), ownedResume)
+		ownedResume := request.OwnedFollowUp && request.Published && managed && intent == nil && handoffMarker == ""
+		head, dirty, err = w.validateTaskCheckout(ctx, directory, path, branch, (!managed && intentLocked), ownedResume)
 		if err != nil {
 			return err
 		}
@@ -519,7 +461,7 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 		return err
 	}
 	var recovered string
-	if tip == "" && request.Published && !request.LargeRepository && request.RecoveryCommit != "" {
+	if tip == "" && request.Published && request.RecoveryCommit != "" {
 		verified, err := w.commitOnRemoteBranch(ctx, directory, request.RecoveryBranch, request.RecoveryCommit)
 		if !verified && request.RecoveryBranch == request.BaseBranch && request.BaseFallback != "" && request.BaseFallback != request.RecoveryBranch {
 			verified, err = w.commitOnRemoteBranch(ctx, directory, request.BaseFallback, request.RecoveryCommit)
@@ -533,22 +475,15 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 		}
 		recovered = request.RecoveryCommit
 	}
-	// A finished task loses its branch on origin; reopened work starts again from the base.
-	if tip == "" && recovered == "" && request.LargeRepository {
-		return fmt.Errorf("published branch %q is missing from origin", branch)
-	}
 	publishedTip := tip
 	if recovered != "" {
 		publishedTip = recovered
-	}
-	if request.LargeRepository && request.ExactBase && request.BaseCommit != "" && publishedTip != request.BaseCommit {
-		return fmt.Errorf("review requires commit %s, but the large repository must stay on the current default branch %q at %s", request.BaseCommit, branch, publishedTip)
 	}
 	if handoffMarker != "" && (publishedTip == "" || (request.HandoffCommit != "" && publishedTip != request.HandoffCommit)) {
 		return fmt.Errorf("published branch %q does not match handoff commit %s", branch, request.HandoffCommit)
 	}
 	base := publishedTip
-	if recovered == "" && (tip == "" || request.ExactBase || request.LargeRepository && request.BaseCommit != "") {
+	if recovered == "" && (tip == "" || request.ExactBase) {
 		base, err = w.remoteBranchTip(ctx, directory, request.BaseBranch)
 		if err != nil {
 			return err
@@ -575,7 +510,7 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 			if _, err := w.gitValue(ctx, directory, "merge-base", "--is-ancestor", request.BaseCommit, base); err != nil {
 				return fmt.Errorf("submitted commit %s is unavailable on origin branch %q", request.BaseCommit, request.BaseBranch)
 			}
-			if request.ExactBase && !request.LargeRepository {
+			if request.ExactBase {
 				base = request.BaseCommit
 			}
 		}
@@ -656,9 +591,6 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 			return fmt.Errorf("fast-forward checkout at %s: %w", path, err)
 		}
 	}
-	if request.LargeRepository {
-		return finishHandoff(handoffMarker)
-	}
 	if err := w.markManagedWorktree(ctx, path); err != nil {
 		return err
 	}
@@ -667,7 +599,7 @@ func (w *Worktrees) ensureTaskCheckout(ctx context.Context, request TaskCheckout
 			return err
 		}
 	}
-	if tip == "" && request.DeferPublication && !request.LargeRepository {
+	if tip == "" && request.DeferPublication {
 		// The checkout starts at a commit origin already has. Pushing the branch now
 		// would only start a duplicate CI run for that commit, so record the
 		// upstream and let work submission create the branch with its first commit.

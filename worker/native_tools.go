@@ -79,7 +79,7 @@ func OpenWithNativeTools(config NativeToolsConfig) Open {
 			Hostname string `json:"hostname"`
 			Arch     string `json:"arch"`
 		}{Origin: run.Owner, Hostname: host.Hostname, Arch: host.Arch})
-		return &identitySession{Session: session, identity: string(identity), largeRepository: run.LargeRepository}, nil
+		return &identitySession{Session: session, identity: string(identity), largeRepository: run.LargeRepository, requiredCommit: run.RequiredCommit, handoffCommit: run.HandoffCommit}, nil
 	}
 	return OpenWithToolApprovals(open, config.WorkPreferencesPath)
 }
@@ -130,13 +130,22 @@ type identitySession struct {
 	providers.Session
 	identity        string
 	largeRepository bool
+	requiredCommit  string
+	handoffCommit   string
 }
 
 // Attach current execution and host facts to this provider process's first prompt.
 func (s *identitySession) Prompt(ctx context.Context, text string) (string, error) {
 	if s.identity != "" && ctx.Err() == nil && strings.TrimSpace(text) != "" {
 		if s.largeRepository {
-			text = "This repository exceeds the worktree size limit. Work directly in the main repository. Inspect its current branch and local changes before editing, preserve existing work, and publish to the default branch. For a review, inspect the requested commit explicitly. Skip task branches and worktrees.\n\n" + text
+			guidance := "This repository exceeds the worktree size limit. Work directly in the main repository. Fetch origin first with git fetch origin. Inspect the current branch and local changes before editing, preserve existing work, and publish to the default branch. Skip task branches and worktrees."
+			if s.requiredCommit != "" {
+				guidance += " Inspect required commit " + s.requiredCommit + "."
+			}
+			if s.handoffCommit != "" {
+				guidance += " Resume from the work published at handoff commit " + s.handoffCommit + "."
+			}
+			text = guidance + "\n\n" + text
 		}
 		text = "[Current Amux worker identity]\n" + s.identity +
 			"\nUse these execution values for task actions. Query the amux MCP agent_identity tool for registered agent details.\n\n" + text

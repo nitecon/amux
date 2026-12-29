@@ -43,6 +43,27 @@ func TestIdentitySessionIncludesCurrentFactsForArbitraryFirstPrompt(t *testing.T
 	}
 }
 
+func TestLargeRepositoryCommitGuidance(t *testing.T) {
+	for _, tt := range []struct{ name, required, handoff string }{
+		{name: "review", required: strings.Repeat("a", 40)},
+		{name: "handoff", handoff: strings.Repeat("b", 40)},
+		{name: "review after handoff", required: strings.Repeat("a", 40), handoff: strings.Repeat("b", 40)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			provider := &identityPromptSession{}
+			session := &identitySession{Session: provider, identity: "worker", largeRepository: true, requiredCommit: tt.required, handoffCommit: tt.handoff}
+			if _, err := session.Prompt(t.Context(), "Start task"); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"git fetch origin", tt.required, tt.handoff} {
+				if want != "" && !strings.Contains(provider.prompts[0], want) {
+					t.Errorf("startup prompt\n Recv: %q\n Want substring %q", provider.prompts[0], want)
+				}
+			}
+		})
+	}
+}
+
 func TestIdentitySessionKeepsFactsUntilNonblankLivePrompt(t *testing.T) {
 	provider := &identityPromptSession{}
 	session := &identitySession{Session: provider, identity: `{"instance_id":"current-instance"}`}

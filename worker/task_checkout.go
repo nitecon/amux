@@ -257,6 +257,7 @@ func (ops taskCheckoutOps) waitForRecoveredTaskCheckout(ctx context.Context, cli
 				continue
 			}
 			run.Directory, run.LargeRepository = attempt.Directory, attempt.LargeRepository
+			run.RequiredCommit, run.HandoffCommit = attempt.RequiredCommit, attempt.HandoffCommit
 			return lease, nil
 		}
 		if ctx.Err() != nil {
@@ -383,31 +384,42 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 	if binding.DefaultBranch != currentDefault {
 		return nil, fmt.Errorf("origin default branch changed from %q to %q", binding.DefaultBranch, currentDefault)
 	}
-	request := worktrees.TaskCheckoutRequest{
-		Path: checkout.Directory, Branch: binding.Branch,
-		BaseBranch: binding.BaseBranch, BaseCommit: binding.RequiredCommit,
-		Published: binding.Published, LargeRepository: binding.LargeRepository,
-		OwnedFollowUp: ownedFollowUp,
-	}
-	if task.Handoff != nil && binding.Published {
-		request.HandoffID = task.Handoff.OperationID
-		request.HandoffCommit = task.Handoff.PublishedCommit
-	}
-	request.ExactBase = slices.Contains(task.Labels, "task-review")
-	request.DeferPublication = request.ExactBase
-	// Completed work is pushed to the default branch, also when the task started
-	// from the branch of an unfinished parent.
-	request.BaseFallback = binding.DefaultBranch
-	if request.ExactBase {
-		if binding.RequiredCommit != "" {
-			request.RecoveryBranch, request.RecoveryCommit = binding.BaseBranch, binding.RequiredCommit
+	path := checkout.Directory
+	var lease *os.File
+	if binding.LargeRepository {
+		if reserved == nil {
+			lease, err = worktrees.New(path).LockCheckout()
 		}
-	}
-	if task.Handoff != nil && task.Handoff.PublishedCommit != "" {
-		request.RecoveryBranch, request.RecoveryCommit = binding.IntegrationTarget, task.Handoff.PublishedCommit
-	}
-	if !binding.LargeRepository {
-		root, err := worktrees.WorktreeRoot(settings.ProjectsDirectory, settings.WorktreesDirectory)
+		run.RequiredCommit = binding.RequiredCommit
+		if task.Handoff != nil {
+			run.HandoffCommit = task.Handoff.PublishedCommit
+		}
+	} else {
+		request := worktrees.TaskCheckoutRequest{
+			Path: checkout.Directory, Branch: binding.Branch,
+			BaseBranch: binding.BaseBranch, BaseCommit: binding.RequiredCommit,
+			Published:     binding.Published,
+			OwnedFollowUp: ownedFollowUp,
+		}
+		if task.Handoff != nil && binding.Published {
+			request.HandoffID = task.Handoff.OperationID
+			request.HandoffCommit = task.Handoff.PublishedCommit
+		}
+		request.ExactBase = slices.Contains(task.Labels, "task-review")
+		request.DeferPublication = request.ExactBase
+		// Completed work is pushed to the default branch, also when the task started
+		// from the branch of an unfinished parent.
+		request.BaseFallback = binding.DefaultBranch
+		if request.ExactBase {
+			if binding.RequiredCommit != "" {
+				request.RecoveryBranch, request.RecoveryCommit = binding.BaseBranch, binding.RequiredCommit
+			}
+		}
+		if task.Handoff != nil && task.Handoff.PublishedCommit != "" {
+			request.RecoveryBranch, request.RecoveryCommit = binding.IntegrationTarget, task.Handoff.PublishedCommit
+		}
+		var root string
+		root, err = worktrees.WorktreeRoot(settings.ProjectsDirectory, settings.WorktreesDirectory)
 		if err != nil {
 			return nil, err
 		}
@@ -428,15 +440,7 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 				return nil, err
 			}
 		}
-	}
-	var lease *os.File
-	if request.LargeRepository {
-		// The worker uses the existing project directory as-is. Serialize agents
-		// sharing it without running managed-worktree Git operations there.
-		if reserved == nil {
-			lease, err = worktrees.New(request.Path).LockCheckout()
-		}
-	} else {
+		path = request.Path
 		lease, err = repository.EnsureTaskCheckout(ctx, request)
 		if err != nil {
 			// Amux owns the worktree, so the agent starts in what is there and is
@@ -448,7 +452,7 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 		return nil, err
 	}
 	// An adopted worktree was not published; the agent resolves its state first.
-	if active && !binding.Published && (request.LargeRepository || worktrees.New(request.Path).CheckoutNote(ctx) == "") {
+	if active && !binding.Published && (binding.LargeRepository || worktrees.New(path).CheckoutNote(ctx) == "") {
 		binding.Published = true
 		if _, err := client.BindTaskCheckout(ctx, run.Project, task.ID, *binding, run.Owner); err != nil {
 			if lease != nil {
@@ -457,7 +461,7 @@ func (ops taskCheckoutOps) provisionTaskCheckout(ctx context.Context, client *ga
 			return nil, err
 		}
 	}
-	run.Directory = request.Path
+	run.Directory = path
 	run.LargeRepository = binding.LargeRepository
 	return lease, nil
 }

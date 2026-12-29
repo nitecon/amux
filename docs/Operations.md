@@ -113,7 +113,9 @@ owner. Queued results are checked again before delivery.
 
 The [same-project delegation target](goals/tasks.md#delegation-and-recovery)
 transfers ownership of the existing task and primary conversation. It preserves the task branch where
-worktrees are enabled and the published default-branch commit in large repositories.
+worktrees are enabled. In a large repository the successor starts in the existing
+main checkout, fetches origin, and inspects the published handoff commit named
+in its startup instructions.
 For example, a Linux worker can hand the same task to a Windows worker for
 testing. The tracker and target behavior above applies to cross-project work.
 
@@ -788,8 +790,9 @@ current provider reply promptly. The worker publishes the handoff after it
 drains that turn, rechecks the published commit, and confirms the transfer
 with the gateway. Repeating the same confirmation reports the original
 operation. A `transferred` result means the worker recorded gateway acceptance.
-The successor checks the recorded commit before starting and receives the
-handoff instructions and prior thread.
+The successor receives the handoff instructions and prior thread. For a managed
+worktree, Amux checks the recorded commit before startup. In a large repository,
+the agent fetches origin and inspects the recorded commit from the main checkout.
 The gateway interrupts claimed commands and carries unclaimed prompts forward.
 Cross-project delegation continues to create its own linked task.
 

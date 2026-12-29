@@ -18,6 +18,8 @@ import (
 // WorkerRun is local recovery state, not server task authority. Credentials are
 // supplied at runtime; the gateway credential is never stored in this journal.
 type WorkerRun struct {
+	RequiredCommit    string       `json:"-"`
+	HandoffCommit     string       `json:"-"`
 	JournalPath       string       `json:"-"`
 	ID                string       `json:"id"`
 	Server            string       `json:"server"`

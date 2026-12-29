@@ -253,13 +253,6 @@ func TestReviewUsesExactCommitOnSurvivingTarget(t *testing.T) {
 		t.Fatalf("resume unpublished review: %v", err)
 	}
 	lease.Close()
-	request.Branch, request.BaseBranch, request.LargeRepository = "main", "main", true
-	if lease, err := New(directory).EnsureTaskCheckout(ctx, request); err == nil || !strings.Contains(err.Error(), submitted) {
-		if lease != nil {
-			lease.Close()
-		}
-		t.Fatalf("large checkout reviewed an advanced HEAD: %v", err)
-	}
 }
 
 // An integration evaluation starts at the tip of a base branch origin already
