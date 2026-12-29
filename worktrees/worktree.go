@@ -64,7 +64,7 @@ type CommitDetail struct {
 	Deletions   int
 }
 
-const refFormat = "--format=%(refname)%09%(objectname)%09%(*objectname)%09%(HEAD)"
+const refFormat = "--format=%(refname)%09%(objectname)%09%(*objectname)%09%(HEAD)%09%(symref)"
 
 // ReadRepository observes the checkout's branches, remote branches, tags,
 // default branch and uncommitted changes without contacting a remote.
@@ -113,12 +113,13 @@ func (w *Worktrees) ReadRepository(ctx context.Context) (Repository, error) {
 }
 
 // parseRefs reads for-each-ref output in refFormat. A tag points to the commit
-// it was peeled to.
+// it was peeled to. A symbolic remote ref, such as origin/HEAD, only names
+// another branch and is left out; a real branch whose name ends in /HEAD stays.
 func parseRefs(output string) Repository {
 	var repo Repository
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Split(strings.TrimSuffix(line, "\r"), "\t")
-		if len(fields) != 4 {
+		if len(fields) != 5 {
 			continue
 		}
 		ref := Ref{Full: fields[0], Commit: fields[1]}
@@ -134,7 +135,7 @@ func parseRefs(output string) Repository {
 			}
 		case strings.HasPrefix(ref.Full, "refs/remotes/"):
 			ref.Name = strings.TrimPrefix(ref.Full, "refs/remotes/")
-			if !strings.HasSuffix(ref.Name, "/HEAD") {
+			if fields[4] == "" {
 				repo.Remotes = append(repo.Remotes, ref)
 			}
 		case strings.HasPrefix(ref.Full, "refs/tags/"):

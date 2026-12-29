@@ -91,7 +91,8 @@ and commit date. It opens on the default branch; the references panel on the rig
 branches, every configured remote with its fetched branches, and tags. Selecting a commit shows its author,
 message and changed files, plus the committer when its name, email or time
 differs from the author's. Uncommitted changes lead the checked-out branch.
-History loads 1000 commits at a time as the list is scrolled. A long
+History loads 1000 commits at a time as the list is scrolled. Every graph
+lane keeps its own column, and a graph wider than the page scrolls sideways. A long
 changed-file list starts with 300 files, and **Show more files** adds up to 300
 more below them. Both are read-only. Settings
 persists process-exit notifications and startup agent resume alongside the

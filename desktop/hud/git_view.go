@@ -21,7 +21,6 @@ import (
 const (
 	gitRowHeight   = 26
 	gitLaneWidth   = 14
-	gitMaxLanes    = 12
 	gitAuthorWidth = 150
 	gitHashWidth   = 70
 	gitDateWidth   = 126
@@ -239,8 +238,9 @@ func newGitView(b *Browser) *gitView {
 			container.New(layout.NewCustomPaddedLayout(0, 0, 8, 8), container.NewCenter(v.status)))))
 	heading := func(text string) fyne.CanvasObject { return chatText(text, 10, chatDim, fyne.TextStyle{Bold: true}) }
 	columns := container.New(&gitRowLayout{view: v, height: 20}, heading("  GRAPH"), container.NewHBox(), heading("DESCRIPTION"), heading("COMMITTER"), heading("COMMIT"), heading("DATE"))
-	top := container.New(layout.NewCustomPaddedVBoxLayout(0), toolbar, widget.NewSeparator(), columns, widget.NewSeparator())
-	history := container.NewVSplit(v.list, container.NewVScroll(container.New(layout.NewCustomPaddedLayout(10, 10, 14, 14), v.detail)))
+	top := container.New(layout.NewCustomPaddedVBoxLayout(0), toolbar, widget.NewSeparator())
+	rows := container.NewHScroll(container.NewBorder(container.NewVBox(columns, widget.NewSeparator()), nil, nil, nil, v.list))
+	history := container.NewVSplit(rows, container.NewVScroll(container.New(layout.NewCustomPaddedLayout(10, 10, 14, 14), v.detail)))
 	history.Offset = .6
 
 	title := chatText("REFERENCES", 11, chatBright, fyne.TextStyle{Bold: true})
@@ -451,7 +451,7 @@ func (v *gitView) updateRow(id widget.ListItemID, object fyne.CanvasObject) {
 // row so the graph is continuous from row to row.
 func (v *gitView) drawGraph(cell *fyne.Container, row gitGraphRow, pending bool) {
 	gap := theme.Padding() / 2
-	x := func(lane int) float32 { return float32(min(lane, gitMaxLanes-1))*gitLaneWidth + gitLaneWidth/2 + 4 }
+	x := func(lane int) float32 { return float32(lane)*gitLaneWidth + gitLaneWidth/2 + 4 }
 	tone := func(lane int) color.NRGBA { return gitLaneColors[lane%len(gitLaneColors)] }
 	const middle = float32(gitRowHeight) / 2
 	cell.Objects = cell.Objects[:0]
@@ -598,14 +598,16 @@ func gitFileList(files []worktrees.FileChange) fyne.CanvasObject {
 	return list
 }
 
-// layoutGraph lays the loaded commits out in lanes and sizes the graph column.
+// layoutGraph lays the loaded commits out in lanes and sizes the graph column
+// so every lane has a position of its own. A graph too wide for the page
+// scrolls sideways with its rows.
 func (v *gitView) layoutGraph() {
 	v.graph = gitGraph(v.commits)
 	lanes := 1
 	for _, row := range v.graph {
 		lanes = max(lanes, row.lanes)
 	}
-	v.graphWidth = float32(min(lanes, gitMaxLanes))*gitLaneWidth + 12
+	v.graphWidth = float32(lanes)*gitLaneWidth + 12
 }
 
 // loaded counts the commits read so far, without the uncommitted-changes row.

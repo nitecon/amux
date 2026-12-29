@@ -353,3 +353,32 @@ func TestGitViewListsANestedRemoteBranchOnce(t *testing.T) {
 		t.Errorf("nested remote sidebar\n Recv: %#v rows, %#v\n Want %#v", len(rows), texts, "one main row under team/upstream and an empty team")
 	}
 }
+
+func TestGitViewGivesEveryLaneItsOwnPosition(t *testing.T) {
+	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler { return next })
+	view := fixture.browser.gitView
+	const parents = 13
+	merge := worktrees.Commit{Hash: "merge"}
+	commits := []worktrees.Commit{merge}
+	for i := range parents {
+		hash := "p" + strconv.Itoa(i)
+		commits[0].Parents = append(commits[0].Parents, hash)
+		commits = append(commits, worktrees.Commit{Hash: hash})
+	}
+	narrow := view.list.MinSize().Width
+	view.show(worktrees.Repository{}, "", commits)
+	row := view.newRow().(*fyne.Container)
+	view.updateRow(0, row)
+	ends := map[float32]bool{}
+	for _, object := range row.Objects[0].(*fyne.Container).Objects {
+		if line, ok := object.(*canvas.Line); ok {
+			ends[line.Position2.X] = true
+		}
+	}
+	if len(ends) != parents {
+		t.Errorf("parent lane positions\n Recv: %#v\n Want %#v", len(ends), parents)
+	}
+	if wide := view.list.MinSize().Width; view.graphWidth < parents*gitLaneWidth || wide < narrow+(parents-1)*gitLaneWidth {
+		t.Errorf("scrollable history width\n Recv: graph %#v, list %#v\n Want list at least %#v", view.graphWidth, wide, narrow+(parents-1)*gitLaneWidth)
+	}
+}

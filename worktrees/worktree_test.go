@@ -20,12 +20,12 @@ func TestParseRefs(t *testing.T) {
 		{name: "empty repository"},
 		{
 			name: "branches remotes and tags",
-			output: "refs/heads/feature\taa\t\t \r\nrefs/heads/main\tbb\t\t*\nrefs/remotes/origin/HEAD\tbb\t\t \n" +
-				"refs/remotes/origin/main\tbb\t\t \nrefs/tags/v1.1.0\ttag\tcc\t \nrefs/tags/v1.0.0\tdd\t\t \nmalformed\n",
+			output: "refs/heads/feature\taa\t\t \t\r\nrefs/heads/main\tbb\t\t*\t\nrefs/remotes/origin/HEAD\tbb\t\t \trefs/remotes/origin/main\n" +
+				"refs/remotes/origin/main\tbb\t\t \t\nrefs/remotes/origin/release/HEAD\tee\t\t \t\nrefs/tags/v1.1.0\ttag\tcc\t \t\nrefs/tags/v1.0.0\tdd\t\t \t\nmalformed\n",
 			want: Repository{
 				Head:     "refs/heads/main",
 				Branches: []Ref{{Name: "feature", Full: "refs/heads/feature", Commit: "aa"}, {Name: "main", Full: "refs/heads/main", Commit: "bb"}},
-				Remotes:  []Ref{{Name: "origin/main", Full: "refs/remotes/origin/main", Commit: "bb"}},
+				Remotes:  []Ref{{Name: "origin/main", Full: "refs/remotes/origin/main", Commit: "bb"}, {Name: "origin/release/HEAD", Full: "refs/remotes/origin/release/HEAD", Commit: "ee"}},
 				Tags:     []Ref{{Name: "v1.1.0", Full: "refs/tags/v1.1.0", Commit: "cc"}, {Name: "v1.0.0", Full: "refs/tags/v1.0.0", Commit: "dd"}},
 			},
 		},
@@ -167,6 +167,10 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 	fixtureGit(t, dir, "merge", "--quiet", "--no-ff", "-m", "merge feature", "feature")
 	write("untracked.txt", "x")
 	fixtureGit(t, dir, "remote", "add", "backup", "https://example.test/backup.git")
+	// origin/HEAD is an alias of origin/main; origin/release/HEAD is a branch.
+	fixtureGit(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	fixtureGit(t, dir, "update-ref", "refs/remotes/origin/release/HEAD", "HEAD")
+	fixtureGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
 	w := New(dir)
 	repo, err := w.ReadRepository(t.Context())
@@ -174,6 +178,7 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if repo.Head != "refs/heads/main" || repo.Default != "refs/heads/main" || len(repo.Branches) != 2 || len(repo.Tags) != 1 || !reflect.DeepEqual(repo.RemoteNames, []string{"backup"}) ||
+		len(repo.Remotes) != 2 || repo.Remotes[0].Name != "origin/main" || repo.Remotes[1].Name != "origin/release/HEAD" ||
 		!reflect.DeepEqual(repo.Changes, []FileChange{{Status: "??", Path: "untracked.txt"}}) {
 		t.Fatalf("repository = %+v", repo)
 	}
