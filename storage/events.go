@@ -149,10 +149,30 @@ func readTaskEvents(ctx context.Context, q queryer, query EventQuery, limit int)
 	if project != nil && *project == "" {
 		project = nil
 	}
-	rows, err := q.QueryContext(ctx, `SELECT id,kind,project_ident,canonical_remote,task_json,comment_json,created_at,origin_json,
- (SELECT attribution_json FROM amux_task_event_authors WHERE event_id=task_events.id) FROM task_events
- WHERE (?1 IS NULL OR id>?1) AND (?2 IS NULL OR project_ident=?2) AND (?3 IS NULL OR json_extract(task_json,'$.id')=?3)
- ORDER BY CASE WHEN ?1 IS NOT NULL THEN id END ASC,id DESC LIMIT ?4`, query.After, project, query.TaskID, limit)
+	// Only the filters in use are written into the statement, so SQLite can walk
+	// the id and project indexes and stop at the limit. A statement that tests
+	// each parameter for NULL scans and sorts the whole table on every read.
+	statement := `SELECT id,kind,project_ident,canonical_remote,task_json,comment_json,created_at,origin_json,
+ (SELECT attribution_json FROM amux_task_event_authors WHERE event_id=task_events.id) FROM task_events WHERE 1=1`
+	params := []any{}
+	if query.After != nil {
+		statement += " AND id>?"
+		params = append(params, *query.After)
+	}
+	if project != nil {
+		statement += " AND project_ident=?"
+		params = append(params, *project)
+	}
+	if query.TaskID != nil {
+		statement += " AND json_extract(task_json,'$.id')=?"
+		params = append(params, *query.TaskID)
+	}
+	if query.After != nil {
+		statement += " ORDER BY id ASC LIMIT ?"
+	} else {
+		statement += " ORDER BY id DESC LIMIT ?"
+	}
+	rows, err := q.QueryContext(ctx, statement, append(params, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +243,9 @@ func readTaskEvents(ctx context.Context, q queryer, query EventQuery, limit int)
 				return nil, err
 			}
 		}
-		receipts, err := q.QueryContext(ctx, "SELECT consumer_id,event_id,status,workspace_id,surface_id,message,summary,updated_at FROM task_event_deliveries WHERE event_id=? ORDER BY updated_at DESC LIMIT 100", result[i].ID)
+		receipts, err := q.QueryContext(ctx, `SELECT d.consumer_id,d.event_id,d.status,d.workspace_id,d.surface_id,d.message,d.summary,d.updated_at
+ FROM task_stream_consumers c CROSS JOIN task_event_deliveries d ON d.consumer_id=c.consumer_id AND d.event_id=?
+ ORDER BY d.updated_at DESC LIMIT 100`, result[i].ID)
 		if err != nil {
 			return nil, err
 		}
