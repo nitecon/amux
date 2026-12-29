@@ -663,7 +663,9 @@ Open **New task** to enter a title, specification and optional goal. After a
 successful create, the submitted inputs are cleared (edits typed while the
 request was pending are kept), the drawer closes, and a "Task <id> submitted."
 notice appears below the task list. **Submit a new task** dismisses the notice
-and reopens the drawer. An unconfirmed (unknown) create keeps its draft and
+and reopens the drawer. If you instead reopen **New task** and enter a valid
+draft while the notice is still shown, **Create task** dismisses the notice and
+submits that draft in one click. An unconfirmed (unknown) create keeps its draft and
 receipt across refreshes and offers **New task request**; it is never
 automatically submitted again.
 
