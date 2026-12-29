@@ -29,8 +29,7 @@ type questionsView struct {
 }
 
 func newQuestionsView() *questionsView {
-	view := &questionsView{cards: map[string]*questionCard{}, seen: map[string]bool{}, status: widget.NewLabel("Loading questions…"), rows: container.NewVBox()}
-	view.status.Wrapping = fyne.TextWrapWord
+	view := &questionsView{cards: map[string]*questionCard{}, seen: map[string]bool{}, status: wrappedLabel("Loading questions…"), rows: container.NewVBox()}
 	view.content = container.NewBorder(container.NewVBox(browserSectionHeading("QUESTIONS"), view.status), nil, nil, nil, container.NewVScroll(view.rows))
 	return view
 }
@@ -136,10 +135,9 @@ type questionCard struct {
 }
 
 func (b *Browser) questionCard(item storage.TaskQuestion) *questionCard {
-	heading := widget.NewLabelWithStyle(item.ProjectIdent+" · "+item.TaskTitle, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	heading.Truncation = fyne.TextTruncateEllipsis
-	question := widget.NewLabel(item.Question)
-	question.Wrapping = fyne.TextWrapWord
+	heading := wrappedLabel(item.ProjectIdent + " · " + item.TaskTitle)
+	heading.TextStyle = fyne.TextStyle{Bold: true}
+	question := wrappedLabel(item.Question)
 	answer := widget.NewMultiLineEntry()
 	answer.SetPlaceHolder("Write an answer…")
 	answer.Wrapping = fyne.TextWrapWord
@@ -172,10 +170,9 @@ func (b *Browser) questionCard(item storage.TaskQuestion) *questionCard {
 	options := container.NewVBox()
 	for _, option := range item.Options {
 		choice := option
-		button := widget.NewButton(choice, func() { send(choice) })
-		button.Alignment = widget.ButtonAlignLeading
+		button := widget.NewButton("Send", func() { send(choice) })
 		controls = append(controls, button)
-		options.Add(button)
+		options.Add(container.NewBorder(nil, nil, nil, button, wrappedLabel(choice)))
 	}
 	reply := widget.NewButton("Send answer", func() { send(answer.Text) })
 	reply.Importance = widget.HighImportance
