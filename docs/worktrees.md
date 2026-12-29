@@ -141,21 +141,23 @@ Only pushed commits reach another machine. Handoff therefore means pushed:
 
 - The agent commits and pushes its own work and then calls `complete_work`
   with the pushed commit hash.
-- A reviewer reviews the recorded completed commit in the review's own
-  worktree. Uncommitted changes in the author's worktree are never part of the
-  review.
+- A reviewer inspects the recorded completed commit. Uncommitted changes in
+  the author's checkout are never part of the review.
 - Ignored and untracked files, including build output, do not travel. A fresh
   worktree needs its own build.
-- Forced reassignment preserves unpublished work in existing checkouts. A
-  clean successor checkout starts from the last published commit; dirty or
-  divergent checkouts block. Once the old writer has stopped, an operator can
-  reconcile and publish the recovered work to the bound task branch; the
-  waiting worker retries. Timed forced handoffs do not pin a commit. A voluntary
-  handoff pins its verified commit and blocks if the branch has since advanced. See
+- Forced reassignment preserves unpublished work. In a managed worktree, a
+  clean successor starts from the last published commit. A dirty or divergent
+  worktree blocks until the old writer stops and an operator reconciles and
+  publishes the recovered work to the bound task branch. The waiting worker
+  then retries. Above the size limit, the successor reserves the main repository
+  as it stands, including its current HEAD and local changes.
+- Timed forced handoffs do not pin a commit. A voluntary handoff pins its
+  verified commit. A managed worktree blocks if its branch has since advanced.
+  In a large repository, the successor fetches origin and inspects the recorded commit. See
   [delegation and recovery](goals/tasks.md#delegation-and-recovery).
 
-One agent writes in a task folder at a time. The author, each subtask, and the
-reviewer each work in their own worktree.
+One agent writes in a checkout at a time. When worktrees are enabled, the
+author, each subtask, and the reviewer each work in their own worktree.
 
 ## Finishing a task
 
@@ -243,11 +245,12 @@ checkout and use its existing task branch. Do not create another worktree.”
   reassignment.
 - **Branch origins.** A top-level task branches from the default branch. A
   subtask uses its recorded base according to the parent’s integration state.
-  A review gets its own worktree at the completed commit.
+  When worktrees are enabled, a review gets its own worktree at the completed commit.
 - **Handoff and cleanup.** Same-project delegation requires a verified published
-  commit. Forced reassignment preserves unpublished local work and blocks a
-  dirty or divergent checkout. A clean successor starts from the last published
-  commit. The successor preloads the existing
+  commit. A dirty or divergent managed worktree blocks forced reassignment.
+  A clean successor worktree starts from the last published commit. Above the
+  size limit, the successor reserves the main repository as it stands.
+  The successor preloads the existing
   server conversation before execution. When a task and its subtasks close,
   Amux removes their worktrees on every machine with the project, and a
   reconciliation loop catches any that were missed.
