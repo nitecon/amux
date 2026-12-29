@@ -142,3 +142,9 @@ func onRoutedMachine(raw json.RawMessage, hostname *string) bool {
 	routed := taskRoutingHostname(raw)
 	return routed == "" || machineKey(hostname) == machineKey(&routed)
 }
+
+// autoRoutingSQL returns a task to automatic routing and keeps the machine its
+// schedule names.
+const autoRoutingSQL = `CASE WHEN json_valid(routing_json) THEN
+ CASE WHEN COALESCE(json_extract(routing_json,'$.hostname'),'')<>'' THEN json_object('mode','auto','hostname',json_extract(routing_json,'$.hostname'))
+ ELSE '{"mode":"auto"}' END ELSE '{"mode":"auto"}' END`

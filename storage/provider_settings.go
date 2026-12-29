@@ -149,7 +149,7 @@ func releaseProviderTasks(ctx context.Context, tx *sql.Tx, provider string, nowM
 			return 0, fmt.Errorf("add provider release comment for task %s: %w", id, err)
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status='todo',owner_agent_id=NULL,owner_origin_json=NULL,
-			routing_json='{"mode":"auto"}',started_at=NULL,updated_at=? WHERE id=?`, nowMS, id); err != nil {
+			routing_json=`+autoRoutingSQL+`,started_at=NULL,updated_at=? WHERE id=?`, nowMS, id); err != nil {
 			return 0, fmt.Errorf("release provider task %s: %w", id, err)
 		}
 	}

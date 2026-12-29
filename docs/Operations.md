@@ -406,8 +406,11 @@ for the current tool inventory and remaining native replacement work.
 A schedule saves a task for one project and starts a new copy of it at each
 occurrence of a cron expression. The server keeps the schedule and checks it on
 its one-second clock, so no host crontab or wrapper script is involved. Each
-started task is ordinary queued work: it is unowned and auto-routed, an
-enrolled worker pool for the project picks it up through normal assignment, and
+started task is ordinary queued work: it is unowned and, unless the schedule
+names a hostname, auto-routed across the project's eligible machines. A
+schedule with a hostname starts tasks that only that machine takes (see
+`--hostname` below). An enrolled worker pool for the project picks the task up
+through normal assignment, and
 the worker runs it in its own task conversation with its own execution identity
 and session-scoped MCP tools (`task_get`, `task_comment`, `complete_work`,
 `task_done`, and the rest).
@@ -441,8 +444,10 @@ restricts runs to Linux workers. Names are unique within a project, and `add`
 refuses an existing name, so repeating a setup command never re-enables a
 paused schedule.
 
-`update` changes a schedule in place and keeps its run records. It takes the
-same flags as `add`, all optional, and changes only the ones given: `--cron`,
+`update` changes a schedule in place and keeps its run records. It requires
+`--project`, `--name` and at least one edit flag, and changes only the edit
+flags given; every field left out keeps its saved value. The edit flags are
+`--cron`,
 `--timezone`, `--title`, `--specification` or `--specification-file`, `--label`
 (the given labels replace the saved set) and `--hostname`. The name cannot
 change. The same validation as `add` applies, and a rejected update changes
@@ -454,7 +459,9 @@ started and recorded runs are untouched.
 `--hostname` names the one machine whose task agents may take the tasks a
 schedule starts, with any provider enrolled there. Use the hostname that
 `task_agents` and the machine settings show; case is ignored. Without it, any
-eligible machine takes the task. OS labels still apply. If the named machine is
+eligible machine takes the task. OS labels still apply. An explicit assignment
+or hand-off of such a task to another machine is refused, and a task that
+returns to the queue stays on its machine. If the named machine is
 not connected at an occurrence, the run is still `started`: the task waits in
 `todo` for that machine, shows which machine it waits for, and is assigned when
 the machine connects. It never goes to another machine, and while it waits the
@@ -465,8 +472,10 @@ machine.
 
 The desktop shows the same definition. Each schedule above the task board opens
 an editor for its cron expression, timezone, machine, title, labels and task
-text, with Save and Pause or Resume. A task that a schedule started shows that
-editor above its run list.
+text, with Save schedule and Pause or Resume. The Machine field lists the
+project's machines; choose Any machine, or clear the field, to return the
+schedule to any machine. A task that a schedule started shows that editor above
+its run list.
 
 At each occurrence the server records exactly one outcome:
 
@@ -492,8 +501,11 @@ check that an enrolled worker pool for the project is connected and matches
 the task's OS label and, when the schedule names one, its hostname.
 
 Schedules require both the gateway and the client CLI to run v0.13.6 or later.
-Editing a schedule in place and `--hostname` require the gateway, the client
-CLI and the desktop to run v0.18.14 or later.
+Editing a schedule in place and `--hostname` require a supporting build on the
+gateway and on whichever surface makes the edit: the client CLI, the desktop,
+or the host of the bound MCP `task_schedule` tool. Each sends its change to the
+gateway on its own, so the others need no upgrade. The planned first release
+with this support is v0.18.14, the release after v0.18.13.
 Workers need no change beyond the enrolled pool they already run.
 
 ## Worker pools

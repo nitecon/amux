@@ -83,6 +83,11 @@ func normalizeFields(input storage.TaskScheduleInput) (storage.TaskScheduleInput
 	if len(input.Hostname) > 253 || strings.ContainsFunc(input.Hostname, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return input, fmt.Errorf("%w: hostname must be a machine hostname without spaces, or empty for any machine", storage.ErrTaskScheduleInput)
 	}
+	for _, label := range input.Labels {
+		if strings.TrimSpace(label) == "" {
+			return input, fmt.Errorf("%w: labels must be non-empty strings", storage.ErrTaskScheduleInput)
+		}
+	}
 	if _, err := platform.RequiredOS(input.Labels); err != nil {
 		return input, fmt.Errorf("%w: %v", storage.ErrTaskScheduleInput, err)
 	}
@@ -150,7 +155,9 @@ func Update(ctx context.Context, store *storage.Store, project, name string, upd
 	if input, err = normalizeFields(input); err != nil {
 		return nil, err
 	}
-	if _, _, err := parseTaskScheduleTiming(input.Cron, input.Timezone); err != nil {
+	// A paused schedule must also be able to resume on its timing.
+	next, err := nextOccurrence(input.Cron, input.Timezone, nowMS)
+	if err != nil {
 		return nil, err
 	}
 	retimed := input.Cron != current.Cron || input.Timezone != current.Timezone
@@ -160,10 +167,6 @@ func Update(ctx context.Context, store *storage.Store, project, name string, upd
 	}
 	var nextMS *int64
 	if enabled && (retimed || !schedule.Enabled) {
-		next, err := nextOccurrence(input.Cron, input.Timezone, nowMS)
-		if err != nil {
-			return nil, err
-		}
 		value := next.UnixMilli()
 		nextMS = &value
 	}

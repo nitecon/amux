@@ -89,3 +89,44 @@ func TestProviderSettingsRejectUnknownProvider(t *testing.T) {
 		t.Fatalf("settings=%+v err=%v", settings, err)
 	}
 }
+
+func TestDisablingProviderKeepsAScheduledTaskOnItsMachine(t *testing.T) {
+	tests := []struct {
+		name     string
+		hostname string
+		assigned bool
+	}{
+		{name: "another machine does not take the released task", hostname: "Defcon2", assigned: false},
+		{name: "the scheduled machine takes it with another provider", hostname: "DEFCON1", assigned: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := taskStore(t)
+			ctx := context.Background()
+			now := time.UnixMilli(1_800_000_000_000)
+			agy := assignmentOrigin("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "antigravity", "linux")
+			task := makeTask(t, s, &agy)
+			if _, err := s.db.ExecContext(ctx, `UPDATE tasks SET routing_json='{"mode":"session","hostname":"Defcon1"}' WHERE id=?`, task.ID); err != nil {
+				t.Fatal(err)
+			}
+			if released, err := s.SetProviderEnabled(ctx, "antigravity", false); err != nil || released != 1 {
+				t.Fatalf("released=%d err=%v, want 1", released, err)
+			}
+			got, err := s.Task(ctx, "tasks", task.ID)
+			if err != nil || string(got.Task.Routing) != `{"mode":"auto","hostname":"Defcon1"}` {
+				t.Fatalf("released routing\n Recv: %s, %v\n Want the scheduled hostname kept", got.Task.Routing, err)
+			}
+			claude := assignmentOrigin("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "ffffffff-ffff-4fff-8fff-ffffffffffff", "claude", "linux")
+			worker := idleAssignmentAgent("tasks", claude, now)
+			worker.Hostname = &tt.hostname
+			reportAssignmentPresence(t, s, now, "workers", 1, worker)
+			if err := s.ReconcileAssignments(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			got, err = s.Task(ctx, "tasks", task.ID)
+			if err != nil || (got.Task.OwnerOrigin != nil) != tt.assigned {
+				t.Errorf("assignment on %s\n Recv: owner %+v, %v\n Want assigned=%v", tt.hostname, got.Task.OwnerOrigin, err, tt.assigned)
+			}
+		})
+	}
+}

@@ -251,3 +251,47 @@ func TestUserReviewResumeReturnsToParkedTaskAgent(t *testing.T) {
 		})
 	}
 }
+
+func TestAssignTaskKeepsAScheduledTaskOnItsMachine(t *testing.T) {
+	tests := []struct {
+		name      string
+		scheduled string
+		machine   string
+		wantErr   error
+		want      string
+	}{
+		{name: "another machine is refused", scheduled: "Defcon1", machine: "Defcon2", wantErr: ErrTaskConflict},
+		{name: "the scheduled machine keeps the hostname", scheduled: "Defcon1", machine: "defcon1", want: "Defcon1"},
+		{name: "task without a scheduled machine", machine: "Defcon2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			now := time.UnixMilli(1_800_000_000_000)
+			s, task, _, target := reassignmentFixture(t, nil, now)
+			if _, err := s.db.ExecContext(ctx, "UPDATE task_target_presence SET hostname=?", tt.machine); err != nil {
+				t.Fatal(err)
+			}
+			before, _ := json.Marshal(TaskRouting{Mode: "auto", Hostname: tt.scheduled})
+			if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET routing_json=? WHERE id=?", string(before), task.ID); err != nil {
+				t.Fatal(err)
+			}
+			_, err := s.AssignTaskFromUser(ctx, "tasks", task.ID, target, now)
+			got, readErr := s.Task(ctx, "tasks", task.ID)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			var route TaskRouting
+			_ = json.Unmarshal(got.Task.Routing, &route)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) || string(got.Task.Routing) != string(before) {
+					t.Errorf("AssignTaskFromUser to %s\n Recv: %v, routing %s\n Want %v, routing %s", tt.machine, err, got.Task.Routing, tt.wantErr, before)
+				}
+				return
+			}
+			if err != nil || route.Mode != "machine" || route.Target == nil || *route.Target != target || route.Hostname != tt.want {
+				t.Errorf("AssignTaskFromUser to %s\n Recv: %v, routing %s\n Want machine route with hostname %q", tt.machine, err, got.Task.Routing, tt.want)
+			}
+		})
+	}
+}

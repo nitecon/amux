@@ -365,7 +365,7 @@ func applyTaskWorkflow(ctx context.Context, tx *sql.Tx, t *Task, update TaskWork
 				labels = clean
 			}
 			raw, _ := json.Marshal(labels)
-			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status='todo',owner_agent_id=NULL,owner_origin_json=NULL,started_at=NULL,done_at=NULL,review_action=NULL,routing_json='{"mode":"auto"}',labels=?,updated_at=? WHERE id=?`, string(raw), now, t.ID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status='todo',owner_agent_id=NULL,owner_origin_json=NULL,started_at=NULL,done_at=NULL,review_action=NULL,routing_json=`+autoRoutingSQL+`,labels=?,updated_at=? WHERE id=?`, string(raw), now, t.ID); err != nil {
 				return nil, err
 			}
 		} else if t.Status == "done" {

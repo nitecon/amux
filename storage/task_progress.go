@@ -296,7 +296,7 @@ func resumeStalledTask(ctx context.Context, q queryer, id string, owner *agent.O
 // while its target is unfinished. Automatic assignment offers it again once the
 // target is done.
 func releaseWaitingDelegation(ctx context.Context, tx *sql.Tx, task *Task) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET owner_agent_id=NULL,owner_origin_json=NULL,routing_json='{"mode":"auto"}',started_at=NULL WHERE id=?`, task.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET owner_agent_id=NULL,owner_origin_json=NULL,routing_json=`+autoRoutingSQL+`,started_at=NULL WHERE id=?`, task.ID); err != nil {
 		return err
 	}
 	if _, err := insertTaskComment(ctx, tx, task.ID, "amux", "system", "This task waits for its delegated task to finish. Its reservation was released; amux assigns it again when that task is done.", nil, nil); err != nil {

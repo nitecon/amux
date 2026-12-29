@@ -208,7 +208,7 @@ func applyTaskMetadata(ctx context.Context, tx *sql.Tx, current *Task, update Ta
 		add("rank", *update.Rank)
 	}
 	if resetRouting {
-		add("routing_json", `{"mode":"auto"}`)
+		sets = append(sets, "routing_json="+autoRoutingSQL)
 	}
 	args = append(args, current.ID, current.ProjectIdent)
 	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET "+strings.Join(sets, ",")+" WHERE id=? AND project_ident=?", args...); err != nil {

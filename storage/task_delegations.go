@@ -608,7 +608,7 @@ func completeTaskDelegation(ctx context.Context, tx *sql.Tx, before, after *Task
 			return err
 		}
 		if source.Status == "todo" {
-			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET owner_agent_id=NULL,owner_origin_json=NULL,started_at=NULL,routing_json='{"mode":"auto"}',updated_at=? WHERE id=? AND project_ident=?`, time.Now().UnixMilli(), source.ID, source.ProjectIdent); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET owner_agent_id=NULL,owner_origin_json=NULL,started_at=NULL,routing_json=`+autoRoutingSQL+`,updated_at=? WHERE id=? AND project_ident=?`, time.Now().UnixMilli(), source.ID, source.ProjectIdent); err != nil {
 				return err
 			}
 		}

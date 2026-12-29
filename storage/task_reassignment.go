@@ -105,7 +105,7 @@ func reserveResumedTask(ctx context.Context, tx *sql.Tx, queued *Task, preferred
 	if err != nil {
 		return err
 	}
-	route, err := json.Marshal(sessionTaskRouting{Mode: "session", Target: preferred})
+	route, err := json.Marshal(sessionTaskRouting{Mode: "session", Target: preferred, Hostname: taskRoutingHostname(queued.Routing)})
 	if err != nil {
 		return err
 	}
@@ -219,7 +219,19 @@ func (s *Store) assignTask(ctx context.Context, project, id string, actor *agent
 		if _, err := registeredMachineOrigin(ctx, tx, task.ProjectIdent, target, requiredOS, now); err != nil {
 			return err
 		}
-		route := TaskRouting{Mode: "machine", Target: &target}
+		// A scheduled occurrence stays on the machine its schedule named.
+		route := TaskRouting{Mode: "machine", Target: &target, Hostname: taskRoutingHostname(task.Routing)}
+		if route.Hostname != "" {
+			directory, err := readTargetDirectory(ctx, tx, task.ProjectIdent, now)
+			if err != nil {
+				return err
+			}
+			for _, entry := range directory.Targets {
+				if target.Matches(entry.Agent) && !onRoutedMachine(task.Routing, entry.Hostname) {
+					return fmt.Errorf("%w: this task runs only on machine %s; change the hostname of its schedule to move it", ErrTaskConflict, route.Hostname)
+				}
+			}
+		}
 		if err := commitTaskTransfer(ctx, tx, task, nil, route, now.UnixMilli()); err != nil {
 			return err
 		}
@@ -269,7 +281,7 @@ func reopenDoneTask(ctx context.Context, tx *sql.Tx, task *Task) error {
 		return err
 	}
 	if preferred == nil {
-		_, err = tx.ExecContext(ctx, `UPDATE tasks SET owner_agent_id=NULL,owner_origin_json=NULL,started_at=NULL,routing_json='{"mode":"auto"}' WHERE id=? AND project_ident=?`,
+		_, err = tx.ExecContext(ctx, `UPDATE tasks SET owner_agent_id=NULL,owner_origin_json=NULL,started_at=NULL,routing_json=`+autoRoutingSQL+` WHERE id=? AND project_ident=?`,
 			queued.ID, queued.ProjectIdent)
 		return err
 	}

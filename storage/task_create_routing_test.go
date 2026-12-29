@@ -248,3 +248,37 @@ func TestCallerCreatedTaskCarriesNoRoutingHostname(t *testing.T) {
 		})
 	}
 }
+
+// Every reset to automatic routing (provider release, reopen, OS change,
+// delegation and review requeue) writes this expression.
+func TestAutoRoutingSQLKeepsTheScheduledMachine(t *testing.T) {
+	tests := []struct {
+		name    string
+		routing string
+		want    string
+	}{
+		{name: "automatic route", routing: `{"mode":"auto"}`, want: `{"mode":"auto"}`},
+		{name: "automatic route on a scheduled machine", routing: `{"mode":"auto","hostname":"Defcon1"}`, want: `{"mode":"auto","hostname":"Defcon1"}`},
+		{name: "session reservation on a scheduled machine", routing: `{"mode":"session","target":{"origin":{"session_id":"s"}},"hostname":"Defcon1"}`, want: `{"mode":"auto","hostname":"Defcon1"}`},
+		{name: "machine route on a scheduled machine", routing: `{"mode":"machine","target":{"machine_id":"m","provider":"codex"},"hostname":"Defcon1"}`, want: `{"mode":"auto","hostname":"Defcon1"}`},
+		{name: "machine route without a schedule", routing: `{"mode":"machine","target":{"machine_id":"m","provider":"codex"}}`, want: `{"mode":"auto"}`},
+		{name: "empty hostname", routing: `{"mode":"auto","hostname":""}`, want: `{"mode":"auto"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := taskStore(t)
+			ctx := context.Background()
+			task := makeTask(t, s, nil)
+			if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET routing_json=? WHERE id=?", tt.routing, task.ID); err != nil {
+				t.Fatal(err)
+			}
+			var got string
+			if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET routing_json="+autoRoutingSQL+" WHERE id=?", task.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.db.QueryRowContext(ctx, "SELECT routing_json FROM tasks WHERE id=?", task.ID).Scan(&got); err != nil || got != tt.want {
+				t.Errorf("autoRoutingSQL over %s\n Recv: %s, %v\n Want %s", tt.routing, got, err, tt.want)
+			}
+		})
+	}
+}
