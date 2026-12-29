@@ -74,8 +74,13 @@ findings and cross-project handoffs still require fitting parents.
 Available MCP tools determine the tools-first block near the top of session
 startup instructions (derived from the registered MCP catalog for MCP servers
 and from the bound project configuration for Codex developer instructions).
-Task assignment prompts always include the fixed full tools-first checklist near
-the top, including for reviews and delegated completion inspections. Agents are
+The first task assignment prompt includes the fixed full tools-first checklist
+near the top, including for reviews and delegated completion inspections.
+When a task conversation already has a prompt, a new worker claim receives a
+short continuation message with the task identity and instructions to use
+`task_get`, read the latest comments, and continue with its existing history.
+This applies to reopened review fixes and resumed work without repeating the
+opening checklist or task specification. Agents are
 directed to use Amux MCP tools first for project file operations and keep shell
 use focused on builds, tests, Git, and operations unsupported by Amux MCP: code
 exploration uses `code_search`, `code_symbols`, `code_symbol`, and `code_read`;

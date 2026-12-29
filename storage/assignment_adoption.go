@@ -165,7 +165,17 @@ func (s *Store) AdoptWorkerTask(ctx context.Context, project, taskID string, ori
 	if _, err := openOwnedThread(ctx, tx, project, conversationID, task.ID, *actor, principal); err != nil {
 		return nil, err
 	}
-	input := conversation.Command{Kind: "prompt", Text: AssignmentPrompt(task)}
+	var continuation bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM amux_thread_commands WHERE conversation_id=? AND kind='prompt')", conversationID).Scan(&continuation); err != nil {
+		return nil, err
+	}
+	var text string
+	if continuation {
+		text = fmt.Sprintf("Task ID: %s\nTitle: %s\n\nThis task has been reopened or resumed. Use the amux MCP task_get tool to read the current task and its latest comments, review the updates, and continue the work with your existing conversation history.", task.ID, task.Title)
+	} else {
+		text = AssignmentPrompt(task)
+	}
+	input := conversation.Command{Kind: "prompt", Text: text}
 	if err = validateConversationCommand(input); err != nil {
 		return nil, err
 	}

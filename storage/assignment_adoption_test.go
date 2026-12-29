@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nitecon/amux/worker/identity/agent"
@@ -199,32 +200,68 @@ func TestAdoptWorkerAssignmentBoundsEncodedPrompt(t *testing.T) {
 }
 
 func TestAdoptWorkerAssignmentCreatesFreshBindingForNewClaim(t *testing.T) {
-	ctx := context.Background()
-	s := taskStore(t)
-	migrateTestAssignmentAdoption(t, s)
-	actor := taskActor()
-	task := ownedInProgressTask(t, s, actor)
-	first, err := s.AdoptWorkerAssignment(ctx, "tasks", actor)
-	if err != nil || first == nil {
-		t.Fatalf("first claim adoption %+v: %v", first, err)
+	tests := []struct {
+		name   string
+		reopen bool
+	}{
+		{name: "resumed work"},
+		{name: "reopened review fix", reopen: true},
 	}
-	if _, err = s.TransitionTask(ctx, "tasks", task.ID, "todo", actor); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.TransitionTask(ctx, "tasks", task.ID, "in_progress", actor); err != nil {
-		t.Fatal(err)
-	}
-	second, err := s.AdoptWorkerAssignment(ctx, "tasks", actor)
-	if err != nil || second == nil || second.RunID == first.RunID || second.Conversation.ID != first.Conversation.ID {
-		t.Fatalf("new claim reused prior adoption %+v: %v", second, err)
-	}
-	retry, err := s.AdoptWorkerAssignment(ctx, "tasks", actor)
-	if err != nil || retry == nil || retry.RunID != second.RunID || retry.Conversation.ID != second.Conversation.ID {
-		t.Fatalf("same claim retry changed binding %+v: %v", retry, err)
-	}
-	commands, err := s.ConversationCommands(ctx, "tasks", first.Conversation.ID, 0, 10)
-	if err != nil || len(commands) != 2 || commands[0].Command.Kind != "prompt" || commands[1].Command.Kind != "prompt" {
-		t.Fatalf("canonical conversation prompt count %d: %v", len(commands), err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := taskStore(t)
+			migrateTestAssignmentAdoption(t, s)
+			actor := taskActor()
+			if _, err := s.db.ExecContext(ctx, "UPDATE projects SET kind='adhoc'"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.RegisterTarget(ctx, "tasks", TargetRegistration{Origin: *actor, Generation: actor.InstanceID}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			task := ownedInProgressTask(t, s, actor)
+			first, err := s.AdoptWorkerAssignment(ctx, "tasks", actor)
+			if err != nil || first == nil {
+				t.Fatalf("first claim adoption %+v: %v", first, err)
+			}
+			if tt.reopen {
+				if _, err := s.CompleteTaskWork(ctx, "tasks", task.ID, strings.Repeat("a", 40), actor); err != nil {
+					t.Fatal(err)
+				}
+				reviewer := machineSession(7)
+				if _, err := s.ReopenTaskWithComment(ctx, "tasks", task.ID, reviewer.SessionID, "agent", "Fix the failing tests.", nil, &reviewer); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if _, err = s.TransitionTask(ctx, "tasks", task.ID, "todo", actor); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err = s.TransitionTask(ctx, "tasks", task.ID, "in_progress", actor); err != nil {
+				t.Fatal(err)
+			}
+			second, err := s.AdoptWorkerAssignment(ctx, "tasks", actor)
+			if err != nil || second == nil || second.RunID == first.RunID || second.Conversation.ID != first.Conversation.ID {
+				t.Fatalf("new claim reused prior adoption %+v: %v", second, err)
+			}
+			retry, err := s.AdoptWorkerAssignment(ctx, "tasks", actor)
+			if err != nil || retry == nil || retry.RunID != second.RunID || retry.Conversation.ID != second.Conversation.ID {
+				t.Fatalf("same claim retry changed binding %+v: %v", retry, err)
+			}
+			commands, err := s.ConversationCommands(ctx, "tasks", first.Conversation.ID, 0, 10)
+			if err != nil || len(commands) != 2 || commands[0].Command.Kind != "prompt" || commands[1].Command.Kind != "prompt" {
+				t.Fatalf("canonical conversation prompt count %d: %v", len(commands), err)
+			}
+			initial, followUp := commands[0].Command.Text, commands[1].Command.Text
+			for _, want := range []string{task.ID, task.Title, "task_get", "latest comments", "reopened or resumed", "existing conversation history"} {
+				if !strings.Contains(followUp, want) {
+					t.Errorf("continuation\n Recv: %q\n Want substring %q", followUp, want)
+				}
+			}
+			if !strings.Contains(initial, ToolsFirstGuidance) || strings.Contains(followUp, ToolsFirstGuidance) || strings.Contains(followUp, CompletionGuidance) || len(followUp) >= len(initial) {
+				t.Errorf("prompt selection\n Recv: initial=%q continuation=%q\n Want full opening and short continuation", initial, followUp)
+			}
+		})
 	}
 }
 
