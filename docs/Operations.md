@@ -914,9 +914,21 @@ steps, the full error text and the retry delays announced so far. Attempts
 that fail the same way, apart from the retry delay, stay one line that counts
 them, such as `failed 4 times · next retry in 15m0s`. An interrupted gateway
 connection is an **ERR** line. A failure that is still the newest item has a
-heavier border. Every block starts collapsed and counts as one line of the
-window. **Expand all** in the transcript header opens every tool call and
-lifecycle block, and **Collapse all** closes them.
+heavier border. Every block starts collapsed. While visible, it counts as one
+of the window's lines. **Expand all** in the header opens visible tool calls and
+lifecycle blocks, and **Collapse all** closes them.
+
+A **SYS** block fades out 15 seconds after its last event. An **ERR** block
+starts the same 15-second timer once the same connection or agent process
+recovers, such as when an interrupted gateway connection is re-established.
+An unresolved error stays visible. Hovering a block or opening its details
+keeps it visible. The 15 seconds start again after the pointer leaves or the
+details are closed.
+
+A faded block no longer counts toward the line window and is skipped by
+**Read more** and **Expand all**. It is hidden only in the open view: its events
+stay in the transcript, and the block reappears when the chat or task output
+is reopened.
 
 The desktop reads the conversation's watermark, fetches the page that ends
 there, and streams from the watermark. It no longer replays a transcript from
