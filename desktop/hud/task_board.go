@@ -465,6 +465,9 @@ func scheduleMachineOptions(machines []storage.TaskMachineCapacity, saved string
 // is shown as \n and a backslash as \\, so each line is exactly one label.
 var scheduleLabelLine = strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\r", `\r`)
 
+// scheduleLabelRead reverses scheduleLabelLine for a line the operator typed.
+var scheduleLabelRead = strings.NewReplacer(`\\`, `\`, `\n`, "\n", `\r`, "\r")
+
 // scheduleLabelText shows labels one per line, as the editor reads them back.
 func scheduleLabelText(labels []string) string {
 	lines := make([]string, len(labels))
@@ -477,7 +480,8 @@ func scheduleLabelText(labels []string) string {
 // scheduleLabels reads the label field back, one label per line. A line that
 // still shows a saved label is returned exactly as saved, spaces and line
 // breaks included, so editing one label never changes another; any other line
-// is a new label, taken as typed and trimmed.
+// is trimmed and read in the same form, so \\ is a backslash and \n a line
+// break in an edited label too.
 func scheduleLabels(text string, saved []string) []string {
 	kept := map[string]string{}
 	for _, label := range saved {
@@ -488,7 +492,7 @@ func scheduleLabels(text string, saved []string) []string {
 		if label, ok := kept[line]; ok && label != "" {
 			labels = append(labels, label)
 		} else if line = strings.TrimSpace(line); line != "" {
-			labels = append(labels, line)
+			labels = append(labels, scheduleLabelRead.Replace(line))
 		}
 	}
 	return labels
