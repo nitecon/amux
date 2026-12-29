@@ -288,3 +288,44 @@ func TestIssuesTaskListScrollsInsteadOfGrowingThePage(t *testing.T) {
 		})
 	}
 }
+
+func TestIssuesRefreshKeepsTheSelectedCellUnlessItsProjectMoves(t *testing.T) {
+	named := func(idents ...string) []storage.ProjectIssues {
+		var items []storage.ProjectIssues
+		for _, ident := range idents {
+			item := issueFixture(time.Now())
+			item.ProjectIdent = ident
+			items = append(items, item)
+		}
+		return items
+	}
+	tests := []struct {
+		name string
+		// after is the list the refresh brings; the user selected project a's last column.
+		after       []string
+		wantSelects int
+		wantCell    *widget.TableCellID
+	}{
+		{name: "project stays on its row", after: []string{"a", "b"}, wantSelects: 0, wantCell: &widget.TableCellID{Row: 0, Col: 5}},
+		{name: "project moves to another row", after: []string{"c", "a"}, wantSelects: 1, wantCell: &widget.TableCellID{Row: 1, Col: 5}},
+		{name: "project is no longer listed", after: []string{"b"}, wantSelects: 0},
+	}
+	app := fynetest.NewApp()
+	defer app.Quit()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := &Browser{}
+			b.issues = b.newIssuesView()
+			b.issues.items = named("a", "b")
+			b.renderIssues()
+			b.issues.table.Select(widget.TableCellID{Row: 0, Col: 5})
+			selects, onSelected := 0, b.issues.table.OnSelected
+			b.issues.table.OnSelected = func(id widget.TableCellID) { selects++; onSelected(id) }
+			b.issues.items = named(tt.after...)
+			b.renderIssues()
+			if selects != tt.wantSelects || !reflect.DeepEqual(b.issues.cell, tt.wantCell) {
+				t.Errorf("renderIssues()\n Recv: %d selections, cell %#v\n Want %d selections, cell %#v", selects, b.issues.cell, tt.wantSelects, tt.wantCell)
+			}
+		})
+	}
+}

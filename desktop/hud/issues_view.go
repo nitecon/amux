@@ -24,11 +24,13 @@ type issuesView struct {
 	items []storage.ProjectIssues
 	// selected is the project whose blocked tasks are listed under the table.
 	selected string
-	loading  bool
-	status   *widget.Label
-	table    *widget.Table
-	tasks    *fyne.Container
-	content  fyne.CanvasObject
+	// cell is the table cell the user selected for that project.
+	cell    *widget.TableCellID
+	loading bool
+	status  *widget.Label
+	table   *widget.Table
+	tasks   *fyne.Container
+	content fyne.CanvasObject
 }
 
 func (b *Browser) newIssuesView() *issuesView {
@@ -57,7 +59,7 @@ func (b *Browser) newIssuesView() *issuesView {
 	}
 	view.table.OnSelected = func(id widget.TableCellID) {
 		if id.Row >= 0 && id.Row < len(view.items) {
-			view.selected = view.items[id.Row].ProjectIdent
+			view.selected, view.cell = view.items[id.Row].ProjectIdent, &id
 			b.renderIssueTasks()
 		}
 	}
@@ -166,17 +168,21 @@ func (b *Browser) renderIssues() {
 	default:
 		view.status.SetText(fmt.Sprintf("%d projects have delegated tasks that no machine can run, longest waiting first. Select one to list its tasks.", len(view.items)))
 	}
-	// The table selects by row index, so follow the selected project to its new
-	// row, or drop the selection once the project is no longer listed.
-	view.table.UnselectAll()
 	view.table.Refresh()
+	// The table selects by cell index. A project still on its row keeps its cell
+	// and the viewport; selecting again would scroll the table back to it.
 	row := slices.IndexFunc(view.items, func(project storage.ProjectIssues) bool { return project.ProjectIdent == view.selected })
-	if row < 0 {
-		view.selected = ""
-		b.renderIssueTasks()
+	switch {
+	case row < 0:
+		view.selected, view.cell = "", nil
+		view.table.UnselectAll()
+	case view.cell != nil && view.cell.Row != row:
+		moved := widget.TableCellID{Row: row, Col: view.cell.Col}
+		view.table.UnselectAll()
+		view.table.Select(moved)
 		return
 	}
-	view.table.Select(widget.TableCellID{Row: row, Col: 0})
+	b.renderIssueTasks()
 }
 
 // renderIssueTasks lists the selected project's blocked tasks; each opens its

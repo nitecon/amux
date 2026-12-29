@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,8 +43,12 @@ func TestQuestionsRefreshKeepsDraftAndSendsAnswerForItsQuestion(t *testing.T) {
 	app := fynetest.NewApp()
 	defer app.Quit()
 	posted := make(chan map[string]string, 1)
+	var issueReads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {
+			if r.URL.Path == "/v1/task-issues" {
+				issueReads.Add(1)
+			}
 			_, _ = w.Write([]byte("[]"))
 			return
 		}
@@ -59,6 +64,7 @@ func TestQuestionsRefreshKeepsDraftAndSendsAnswerForItsQuestion(t *testing.T) {
 	}
 	callbacks := newUICallbacks()
 	b := &Browser{ctx: context.Background(), client: client, dispatch: callbacks.dispatch, questions: newQuestionsView()}
+	b.issues = b.newIssuesView()
 	q1 := storage.TaskQuestion{ID: "q1", TaskID: "t1", ProjectIdent: "demo", Question: "Which branch?"}
 	b.questions.items = []storage.TaskQuestion{q1}
 	b.renderQuestions()
@@ -88,6 +94,9 @@ func TestQuestionsRefreshKeepsDraftAndSendsAnswerForItsQuestion(t *testing.T) {
 	callbacks.pump()
 	if status := b.questions.status.Text; strings.HasPrefix(status, "Answer not sent") {
 		t.Fatalf("acknowledged answer reported failure: %s", status)
+	}
+	if issueReads.Load() != 1 || b.issues.loading {
+		t.Fatalf("answer did not refresh Issues once: reads=%d loading=%v", issueReads.Load(), b.issues.loading)
 	}
 	if b.questions.loading || len(b.questions.items) != 0 {
 		t.Fatalf("question refresh did not settle: loading=%v items=%+v", b.questions.loading, b.questions.items)

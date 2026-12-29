@@ -164,6 +164,8 @@ func (b *Browser) questionCard(item storage.TaskQuestion) *questionCard {
 					return
 				}
 				b.refreshQuestions()
+				// An answered task returns to the queue and may now lack a runner.
+				b.refreshIssues()
 			})
 		})
 	}
