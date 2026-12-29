@@ -32,13 +32,14 @@ type FileChange struct {
 // Repository is a read-only snapshot of a checkout's references and
 // uncommitted changes.
 type Repository struct {
-	Head       string // full name of the checked-out ref, HEAD when detached, empty when unborn
-	HeadCommit string
-	Default    string // full name of the default branch
-	Branches   []Ref
-	Remotes    []Ref
-	Tags       []Ref
-	Changes    []FileChange
+	Head        string // full name of the checked-out ref, HEAD when detached, empty when unborn
+	HeadCommit  string
+	Default     string // full name of the default branch
+	Branches    []Ref
+	RemoteNames []string // configured remotes, fetched or not
+	Remotes     []Ref
+	Tags        []Ref
+	Changes     []FileChange
 }
 
 // Commit is one line of history.
@@ -95,7 +96,12 @@ func (w *Worktrees) ReadRepository(ctx context.Context) (Repository, error) {
 	if projectid.IsGitContextError(err) {
 		return Repository{}, err
 	}
+	remotes, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, directory, "remote")
+	if err != nil {
+		return Repository{}, err
+	}
 	repo := parseRefs(branches + tags)
+	repo.RemoteNames = strings.Fields(remotes)
 	repo.HeadCommit = strings.TrimSpace(head)
 	if repo.Head == "" && repo.HeadCommit != "" {
 		repo.Head = "HEAD"
@@ -185,14 +191,15 @@ func parseStatus(output string) []FileChange {
 
 const commitFormat = "%H%x1f%P%x1f%cn%x1f%ce%x1f%ct%x1f%s"
 
-// ReadHistory returns up to HistoryLimit commits reachable from a full ref
-// name, children before parents, after skipping the newest skip commits. A
-// full batch means older commits may follow.
-func (w *Worktrees) ReadHistory(ctx context.Context, ref string, skip int) ([]Commit, error) {
-	if ref != "HEAD" && !strings.HasPrefix(ref, "refs/") {
-		return nil, errors.New("history needs a full ref name")
+// ReadHistory returns up to HistoryLimit commits reachable from a commit,
+// children before parents, after skipping the newest skip commits. A full
+// batch means older commits may follow. Reading by commit hash keeps every
+// batch on the same history while a branch moves.
+func (w *Worktrees) ReadHistory(ctx context.Context, tip string, skip int) ([]Commit, error) {
+	if !isHash(tip) {
+		return nil, errors.New("history needs a commit hash")
 	}
-	output, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, w.directory, "log", "--skip="+strconv.Itoa(max(skip, 0)), "-n", strconv.Itoa(HistoryLimit), "--topo-order", "--format="+commitFormat+"%x1e", ref, "--")
+	output, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, w.directory, "log", "--skip="+strconv.Itoa(max(skip, 0)), "-n", strconv.Itoa(HistoryLimit), "--topo-order", "--format="+commitFormat+"%x1e", tip, "--")
 	if err != nil {
 		return nil, err
 	}
@@ -203,6 +210,10 @@ func (w *Worktrees) ReadHistory(ctx context.Context, ref string, skip int) ([]Co
 		}
 	}
 	return commits, nil
+}
+
+func isHash(revision string) bool {
+	return revision != "" && strings.Trim(revision, "0123456789abcdef") == ""
 }
 
 // parseCommit reads one record in commitFormat. Fields after the subject are
@@ -226,7 +237,7 @@ func unixTime(seconds string) time.Time {
 // ReadCommit returns a commit's author, committer, message and the files it
 // changed. A merge lists its changes against the first parent.
 func (w *Worktrees) ReadCommit(ctx context.Context, hash string) (CommitDetail, error) {
-	if hash == "" || strings.Trim(hash, "0123456789abcdef") != "" {
+	if !isHash(hash) {
 		return CommitDetail{}, errors.New("commit needs a hash")
 	}
 	output, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, w.directory, "show", "--format="+commitFormat+"%x1f%an%x1f%ae%x1f%at%x1f%B%x1e", "--raw", "--numstat", "--diff-merges=first-parent", hash, "--")

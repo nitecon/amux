@@ -43,8 +43,8 @@ func (r *fakeGitReader) ReadRepository(ctx context.Context) (worktrees.Repositor
 	return repo, err
 }
 
-func (r *fakeGitReader) ReadHistory(_ context.Context, ref string, skip int) ([]worktrees.Commit, error) {
-	commits := r.history[ref]
+func (r *fakeGitReader) ReadHistory(_ context.Context, tip string, skip int) ([]worktrees.Commit, error) {
+	commits := r.history[tip]
 	commits = commits[min(skip, len(commits)):]
 	return commits[:min(len(commits), worktrees.HistoryLimit)], nil
 }
@@ -68,12 +68,13 @@ func gitFixture() *fakeGitReader {
 	return &fakeGitReader{
 		repo: worktrees.Repository{
 			Head: "refs/heads/main", HeadCommit: tip.Hash, Default: "refs/heads/main",
-			Branches: []worktrees.Ref{{Name: "feature", Full: "refs/heads/feature", Commit: side.Hash}, {Name: "main", Full: "refs/heads/main", Commit: tip.Hash}},
-			Remotes:  []worktrees.Ref{{Name: "origin/main", Full: "refs/remotes/origin/main", Commit: base.Hash}, {Name: "upstream/main", Full: "refs/remotes/upstream/main", Commit: base.Hash}},
-			Tags:     []worktrees.Ref{{Name: "v1.0.0", Full: "refs/tags/v1.0.0", Commit: base.Hash}},
-			Changes:  []worktrees.FileChange{{Status: "??", Path: "pending.txt"}},
+			RemoteNames: []string{"origin", "upstream", "backup"},
+			Branches:    []worktrees.Ref{{Name: "feature", Full: "refs/heads/feature", Commit: side.Hash}, {Name: "main", Full: "refs/heads/main", Commit: tip.Hash}},
+			Remotes:     []worktrees.Ref{{Name: "origin/main", Full: "refs/remotes/origin/main", Commit: base.Hash}, {Name: "upstream/main", Full: "refs/remotes/upstream/main", Commit: base.Hash}},
+			Tags:        []worktrees.Ref{{Name: "v1.0.0", Full: "refs/tags/v1.0.0", Commit: base.Hash}},
+			Changes:     []worktrees.FileChange{{Status: "??", Path: "pending.txt"}},
 		},
-		history: map[string][]worktrees.Commit{"refs/heads/main": {tip, base}, "refs/heads/feature": {side, base}, "refs/tags/v1.0.0": {base}},
+		history: map[string][]worktrees.Commit{tip.Hash: {tip, base}, side.Hash: {side, base}, base.Hash: {base}},
 	}
 }
 
@@ -181,7 +182,7 @@ func TestBrowserGitViewShowsHistoryReferencesAndCommit(t *testing.T) {
 		t.Fatalf("default history: ref=%q commits=%+v status=%q", view.selectedRef, view.commits, view.status.Text)
 	}
 	references := strings.Join(gitTexts(view.refs), "|")
-	for _, want := range []string{"BRANCHES", "feature", "HEAD", "default", "REMOTE · origin", "REMOTE · upstream", "TAGS", "v1.0.0"} {
+	for _, want := range []string{"BRANCHES", "feature", "HEAD", "default", "REMOTE · origin", "REMOTE · upstream", "REMOTE · backup", "No fetched branches", "TAGS", "v1.0.0"} {
 		if !strings.Contains(references, want) {
 			t.Errorf("references\n Recv: %#v\n Want %#v", references, want)
 		}
@@ -252,13 +253,17 @@ func TestGitViewLoadsOlderCommitsWhenTheLastRowShows(t *testing.T) {
 			commits[i].Parents = []string{"c" + strconv.Itoa(i+1)}
 		}
 	}
-	reader.repo.Changes, reader.history["refs/heads/main"] = nil, commits
+	reader.repo.Changes, reader.history["tip00000000"] = nil, commits
 	view.open = func(string) gitReader { return reader }
 	view.bind("/checkout", true)
 	waitBrowser(t, fixture.callbacks, func() bool { return len(view.commits) == worktrees.HistoryLimit })
 	if !view.more || view.status.Text != "1000 commits loaded — scroll down for older ones" {
 		t.Fatalf("first batch: more=%v status=%q", view.more, view.status.Text)
 	}
+	// The branch moves before the next batch; paging stays on the commit first read.
+	reader.mu.Lock()
+	reader.repo.Branches[1].Commit = "moved"
+	reader.mu.Unlock()
 	view.updateRow(len(view.commits)-1, view.newRow())
 	waitBrowser(t, fixture.callbacks, func() bool { return len(view.commits) == total })
 	last := view.graph[total-1]

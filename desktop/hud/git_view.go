@@ -38,7 +38,7 @@ var gitLaneColors = []color.NRGBA{chatCyan, chatIndigo, chatEmerald, chatOrange,
 // gitReader reads a checkout's references, history and commits.
 type gitReader interface {
 	ReadRepository(context.Context) (worktrees.Repository, error)
-	ReadHistory(ctx context.Context, ref string, skip int) ([]worktrees.Commit, error)
+	ReadHistory(ctx context.Context, tip string, skip int) ([]worktrees.Commit, error)
 	ReadCommit(context.Context, string) (worktrees.CommitDetail, error)
 }
 
@@ -136,6 +136,18 @@ func gitSelectedRef(repo worktrees.Repository, selected string) string {
 	return repo.Default
 }
 
+// gitRefCommit returns the commit a reference points to in a snapshot.
+func gitRefCommit(repo worktrees.Repository, full string) string {
+	for _, refs := range [][]worktrees.Ref{repo.Branches, repo.Remotes, repo.Tags} {
+		for _, ref := range refs {
+			if ref.Full == full {
+				return ref.Commit
+			}
+		}
+	}
+	return ""
+}
+
 func gitShortHash(hash string) string {
 	if len(hash) > 8 {
 		return hash[:8]
@@ -167,6 +179,7 @@ type gitView struct {
 	graphWidth float32
 
 	checkout, selectedRef, selectedCommit string
+	tip                                   string // commit the selected reference pointed to when its history was read
 	repo                                  worktrees.Repository
 	commits                               []worktrees.Commit
 	graph                                 []gitGraphRow
@@ -248,8 +261,9 @@ func (v *gitView) load() {
 		repo, err := reader.ReadRepository(ctx)
 		var commits []worktrees.Commit
 		if err == nil {
-			if selected = gitSelectedRef(repo, selected); selected != "" {
-				commits, err = reader.ReadHistory(ctx, selected, 0)
+			selected = gitSelectedRef(repo, selected)
+			if tip := gitRefCommit(repo, selected); tip != "" {
+				commits, err = reader.ReadHistory(ctx, tip, 0)
 			}
 		}
 		v.browser.dispatch(func() {
@@ -278,6 +292,7 @@ func (v *gitView) setStatus(text string) {
 // the checked-out reference as a row of their own.
 func (v *gitView) show(repo worktrees.Repository, selected string, commits []worktrees.Commit) {
 	v.repo, v.selectedRef, v.labels = repo, selected, gitRefLabels(repo)
+	v.tip = gitRefCommit(repo, selected)
 	v.commits, v.more, v.loadingMore = commits, len(commits) >= worktrees.HistoryLimit, false
 	if len(repo.Changes) > 0 && selected == repo.Head {
 		pending := worktrees.Commit{Hash: gitPending, Subject: fmt.Sprintf("Uncommitted changes (%d)", len(repo.Changes))}
@@ -586,14 +601,16 @@ func (v *gitView) showCount() {
 }
 
 // loadMore reads the next batch of older commits when the last loaded row
-// comes into view, and extends the graph with it.
+// comes into view, and extends the graph with it. Every batch starts from the
+// commit the first one was read from, so a branch that moves meanwhile neither
+// repeats nor skips rows.
 func (v *gitView) loadMore() {
 	if !v.more || v.loadingMore {
 		return
 	}
-	epoch, reader, ref, skip := v.epoch, v.open(v.checkout), v.selectedRef, v.loaded()
+	epoch, reader, tip, skip := v.epoch, v.open(v.checkout), v.tip, v.loaded()
 	v.loadingMore = v.browser.launchWithTimeout(gitReadTimeout, func(ctx context.Context) {
-		commits, err := reader.ReadHistory(ctx, ref, skip)
+		commits, err := reader.ReadHistory(ctx, tip, skip)
 		v.browser.dispatch(func() {
 			if epoch != v.epoch {
 				return
@@ -618,7 +635,7 @@ func (v *gitView) loadMore() {
 func (v *gitView) renderRefs() {
 	query := strings.ToLower(strings.TrimSpace(v.filter.Text))
 	v.refs.RemoveAll()
-	section := func(title, prefix string, refs []worktrees.Ref) {
+	section := func(title, prefix, empty string, refs []worktrees.Ref) {
 		rows := container.New(layout.NewCustomPaddedVBoxLayout(4))
 		shown := 0
 		for _, ref := range refs {
@@ -630,7 +647,10 @@ func (v *gitView) renderRefs() {
 			}
 		}
 		if shown == 0 {
-			return
+			if empty == "" || query != "" {
+				return
+			}
+			rows.Add(chatText(empty, 11, chatDim, fyne.TextStyle{}))
 		}
 		if shown > gitListedRefs {
 			rows.Add(chatText(fmt.Sprintf("%d more — filter to find them", shown-gitListedRefs), 11, chatDim, fyne.TextStyle{}))
@@ -656,18 +676,26 @@ func (v *gitView) renderRefs() {
 		}
 		return lead(a) - lead(b)
 	})
-	section("BRANCHES", "", branches)
-	for start := 0; start < len(v.repo.Remotes); {
-		remote, _, _ := strings.Cut(v.repo.Remotes[start].Name, "/")
-		end := start
-		for end < len(v.repo.Remotes) && strings.HasPrefix(v.repo.Remotes[end].Name, remote+"/") {
-			end++
+	section("BRANCHES", "", "", branches)
+	// Every configured remote has a section, fetched or not. A remote branch
+	// left behind by a removed remote keeps a section of its own.
+	remotes := slices.Clone(v.repo.RemoteNames)
+	for _, ref := range v.repo.Remotes {
+		if !slices.ContainsFunc(remotes, func(remote string) bool { return strings.HasPrefix(ref.Name, remote+"/") }) {
+			remote, _, _ := strings.Cut(ref.Name, "/")
+			remotes = append(remotes, remote)
 		}
-		end = max(end, start+1)
-		section("REMOTE · "+remote, remote+"/", v.repo.Remotes[start:end])
-		start = end
 	}
-	section("TAGS", "", v.repo.Tags)
+	for _, remote := range remotes {
+		var refs []worktrees.Ref
+		for _, ref := range v.repo.Remotes {
+			if strings.HasPrefix(ref.Name, remote+"/") {
+				refs = append(refs, ref)
+			}
+		}
+		section("REMOTE · "+remote, remote+"/", "No fetched branches", refs)
+	}
+	section("TAGS", "", "", v.repo.Tags)
 	if len(v.refs.Objects) == 0 {
 		message := "No branches or tags."
 		if query != "" {

@@ -126,7 +126,7 @@ func TestReadHistoryAndCommitRejectUnsafeRevisions(t *testing.T) {
 	tests := []struct{ name, revision string }{
 		{name: "empty", revision: ""},
 		{name: "option", revision: "--output=/tmp/out"},
-		{name: "short name", revision: "main"},
+		{name: "reference name", revision: "refs/heads/main"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -166,17 +166,18 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 	fixtureGit(t, dir, "commit", "--quiet", "-am", "main change")
 	fixtureGit(t, dir, "merge", "--quiet", "--no-ff", "-m", "merge feature", "feature")
 	write("untracked.txt", "x")
+	fixtureGit(t, dir, "remote", "add", "backup", "https://example.test/backup.git")
 
 	w := New(dir)
 	repo, err := w.ReadRepository(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repo.Head != "refs/heads/main" || repo.Default != "refs/heads/main" || len(repo.Branches) != 2 || len(repo.Tags) != 1 ||
+	if repo.Head != "refs/heads/main" || repo.Default != "refs/heads/main" || len(repo.Branches) != 2 || len(repo.Tags) != 1 || !reflect.DeepEqual(repo.RemoteNames, []string{"backup"}) ||
 		!reflect.DeepEqual(repo.Changes, []FileChange{{Status: "??", Path: "untracked.txt"}}) {
 		t.Fatalf("repository = %+v", repo)
 	}
-	history, err := w.ReadHistory(t.Context(), repo.Default, 0)
+	history, err := w.ReadHistory(t.Context(), repo.HeadCommit, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,10 +192,10 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 	if !reflect.DeepEqual(merge.Files, []FileChange{{Status: "A", Path: "feature.txt"}}) || merge.Insertions != 1 || merge.Author != "Fixture" {
 		t.Fatalf("merge detail = %+v", merge)
 	}
-	if older, err := w.ReadHistory(t.Context(), repo.Default, 3); err != nil || len(older) != 1 || older[0].Subject != "base" {
+	if older, err := w.ReadHistory(t.Context(), repo.HeadCommit, 3); err != nil || len(older) != 1 || older[0].Subject != "base" {
 		t.Fatalf("skipped history = %+v, %v", older, err)
 	}
-	feature, err := w.ReadHistory(t.Context(), "refs/heads/feature", 0)
+	feature, err := w.ReadHistory(t.Context(), repo.Branches[0].Commit, 0)
 	if err != nil || len(feature) != 2 {
 		t.Fatalf("feature history = %+v, %v", feature, err)
 	}
@@ -208,7 +209,7 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 	if err != nil || repo.Head != "HEAD" || repo.Branches[0].Full != "HEAD" || repo.Branches[0].Commit != feature[0].Hash {
 		t.Fatalf("detached repository = %+v, %v", repo, err)
 	}
-	if detached, err := w.ReadHistory(t.Context(), "HEAD", 0); err != nil || len(detached) != 2 {
+	if detached, err := w.ReadHistory(t.Context(), repo.HeadCommit, 0); err != nil || len(detached) != 2 {
 		t.Fatalf("detached history = %+v, %v", detached, err)
 	}
 }
