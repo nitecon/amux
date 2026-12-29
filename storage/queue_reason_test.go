@@ -3,7 +3,9 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/nitecon/amux/worker/identity/agent"
 )
@@ -68,6 +70,98 @@ func TestTasksReportTheQueueReason(t *testing.T) {
 			detail, err := s.Task(ctx, "tasks", task.ID)
 			if err != nil || detail.Task.QueueReason != tt.want {
 				t.Errorf("Task()\n Recv: %#v, %v\n Want %#v", detail, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestTaskIssuesListsDelegatedTasksNoMachineCanRun(t *testing.T) {
+	host := "hostA"
+	runner := assignmentOrigin("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "codex", "linux")
+	delegate := func(t *testing.T, s *Store, source string, labels ...string) *TaskDelegationResult {
+		t.Helper()
+		ctx := context.Background()
+		parent, err := s.InsertTask(ctx, TaskInsert{Project: source, Title: "Parent", Reporter: "fixture"}, taskActor())
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := s.DelegateTask(ctx, TaskDelegationInput{SourceProject: source, TargetProject: "target", Title: "Build dependency", Reporter: "fixture", ParentID: &parent.ID, Labels: labels}, taskActor())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	online := func(t *testing.T, s *Store, at time.Time) {
+		t.Helper()
+		agent := idleAssignmentAgent("target", runner, at)
+		agent.Hostname = &host
+		reportAssignmentPresence(t, s, at, "runner", 1, agent)
+	}
+	const noMachine = "No machine is running agents for this project"
+	type row struct {
+		project string
+		sources []string
+		reasons []string
+		host    string
+	}
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, s *Store)
+		want  []row
+	}{
+		{name: "no machine runs agents for the target", setup: func(t *testing.T, s *Store) { delegate(t, s, "tasks") },
+			want: []row{{project: "target", sources: []string{"tasks"}, reasons: []string{noMachine}}}},
+		{name: "a machine runs agents for the target", setup: func(t *testing.T, s *Store) { delegate(t, s, "tasks"); online(t, s, time.Now()) }},
+		{name: "the last runner is gone", setup: func(t *testing.T, s *Store) { delegate(t, s, "tasks"); online(t, s, time.Now().Add(-time.Hour)) },
+			want: []row{{project: "target", sources: []string{"tasks"}, reasons: []string{noMachine}, host: host}}},
+		{name: "no online machine meets the platform requirement", setup: func(t *testing.T, s *Store) { delegate(t, s, "tasks", "os:windows"); online(t, s, time.Now()) },
+			want: []row{{project: "target", sources: []string{"tasks"}, reasons: []string{"No online machine meets this task's platform requirement"}, host: host}}},
+		{name: "a queued task that was not delegated", setup: func(t *testing.T, s *Store) {
+			if _, err := s.InsertTask(context.Background(), TaskInsert{Project: "target", Title: "Local", Reporter: "fixture"}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "two source projects share one row", setup: func(t *testing.T, s *Store) { delegate(t, s, "tasks"); delegate(t, s, "other") },
+			want: []row{{project: "target", sources: []string{"tasks", "other"}, reasons: []string{noMachine, noMachine}}}},
+		{name: "a cancelled delegated task", setup: func(t *testing.T, s *Store) {
+			result := delegate(t, s, "tasks")
+			if _, err := s.db.Exec("UPDATE tasks SET status='cancelled' WHERE id=?", result.TargetTask.ID); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := taskStore(t)
+			for _, ident := range []string{"target", "other"} {
+				if err := s.InsertProject(context.Background(), fixtureProject(ident)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tt.setup(t, s)
+			issues, err := s.TaskIssues(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := []row{}
+			for _, project := range issues {
+				item := row{project: project.ProjectIdent}
+				for _, task := range project.Tasks {
+					if task.TaskID == "" || task.SourceTaskID == "" || task.Title != "Build dependency" || task.CreatedAt == 0 {
+						t.Errorf("incomplete task issue: %#v", task)
+					}
+					item.sources, item.reasons = append(item.sources, task.SourceProjectIdent), append(item.reasons, task.Reason)
+				}
+				if project.LastRunnerHostname != nil {
+					item.host = *project.LastRunnerHostname
+				}
+				if (project.LastRunnerSeenAt != nil) != (item.host != "") {
+					t.Errorf("last runner time and hostname disagree: %#v", project)
+				}
+				got = append(got, item)
+			}
+			if !reflect.DeepEqual(got, append([]row{}, tt.want...)) {
+				t.Errorf("TaskIssues()\n Recv: %#v\n Want %#v", got, tt.want)
 			}
 		})
 	}

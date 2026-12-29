@@ -784,3 +784,41 @@ func TestHTTPPeerCompletionAndParking(t *testing.T) {
 		t.Fatalf("implementer changed: %+v, %v", task, err)
 	}
 }
+
+func TestTaskIssuesRouteListsDelegatedTasksWithoutARunner(t *testing.T) {
+	tests := []struct {
+		name      string
+		delegated bool
+		want      int
+	}{
+		{name: "delegated task in a project without runners", delegated: true, want: 1},
+		{name: "no delegated task", want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store, h := taskAPI(t)
+			ctx := context.Background()
+			if err := store.InsertProject(ctx, storage.Project{Ident: "target", ChannelName: "none", Kind: "adhoc"}); err != nil {
+				t.Fatal(err)
+			}
+			parent, err := store.InsertTask(ctx, storage.TaskInsert{Project: "tasks", Title: "Parent", Reporter: "fixture"}, apiActor())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.delegated {
+				if _, err := store.DelegateTask(ctx, storage.TaskDelegationInput{SourceProject: "tasks", TargetProject: "target", Title: "Build dependency", Reporter: "fixture", ParentID: &parent.ID}, apiActor()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res := taskRequest(h, "GET", "/v1/task-issues", "", nil)
+			var issues []storage.ProjectIssues
+			if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &issues) != nil || issues == nil || len(issues) != tt.want {
+				t.Fatalf("task issues HTTP %d\n Recv: %s\n Want %d projects", res.Code, res.Body.String(), tt.want)
+			}
+			if tt.want == 1 && (issues[0].ProjectIdent != "target" || len(issues[0].Tasks) != 1 || issues[0].Tasks[0].SourceProjectIdent != "tasks" ||
+				issues[0].Tasks[0].Reason != "No machine is running agents for this project" || issues[0].LastRunnerSeenAt != nil) {
+				t.Errorf("task issues\n Recv: %#v\n Want target with one task from tasks", issues)
+			}
+		})
+	}
+}

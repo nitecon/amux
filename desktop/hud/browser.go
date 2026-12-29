@@ -186,6 +186,7 @@ type Browser struct {
 	reviewNoticeCursors           map[string]int64
 	reviewNoticesLoading          bool
 	questions                     *questionsView
+	issues                        *issuesView
 	projectGen, taskGen           uint64
 	projectLoading, detailLoading bool
 }
@@ -926,6 +927,8 @@ func (b *Browser) buildUI() {
 	b.mainViews["Alerts"] = container.NewBorder(container.NewVBox(browserSectionHeading("ALERTS"), b.checkoutAlert, b.alertStatus), nil, nil, nil, b.alertList)
 	b.questions = newQuestionsView()
 	b.mainViews["Questions"] = b.questions.content
+	b.issues = b.newIssuesView()
+	b.mainViews["Issues"] = b.issues.content
 	b.mainViews["Settings"] = b.settingsView()
 	b.checkoutPage = container.NewStack()
 	b.mainViews["Checkout"] = b.checkoutPage
@@ -933,12 +936,12 @@ func (b *Browser) buildUI() {
 	b.mainContent = container.NewStack(b.mainViews["Chat"])
 	b.mainViewButtons = make(map[string]*widget.Button)
 	mainNav, actions := container.NewHBox(), container.NewHBox()
-	for _, name := range []string{"Chat", "Tasks", "Board", "Files", "Git", "Questions", "Events", "Alerts", "Settings"} {
+	for _, name := range []string{"Chat", "Tasks", "Board", "Files", "Git", "Questions", "Issues", "Events", "Alerts", "Settings"} {
 		viewName := name
 		button := widget.NewButton(viewName, func() { b.setMainView(viewName) })
 		b.mainViewButtons[viewName] = button
 		switch name {
-		case "Questions", "Events", "Alerts", "Settings":
+		case "Questions", "Issues", "Events", "Alerts", "Settings":
 			actions.Add(button)
 		default:
 			mainNav.Add(button)
@@ -1220,6 +1223,7 @@ func (b *Browser) refreshOnUI() {
 	b.projectLoading = true
 	b.mu.Unlock()
 	b.refreshQuestions()
+	b.refreshIssues()
 	bindings := b.machineCheckoutBindings()
 	b.launch(func(ctx context.Context) {
 		hostname, hostErr := os.Hostname()

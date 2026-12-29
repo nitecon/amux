@@ -405,3 +405,33 @@ func TestHumanTaskMutationsDoNotReplayAfterCommittedConnectionLoss(t *testing.T)
 		t.Fatalf("human operation changed provenance: %+v", detail.Comments[0])
 	}
 }
+
+func TestTaskIssuesReadsTheCrossProjectRoute(t *testing.T) {
+	tests := []struct {
+		name    string
+		status  int
+		body    string
+		want    int
+		wantErr bool
+	}{
+		{name: "projects with issues", status: 200, body: `[{"project_ident":"target","tasks":[{"task_id":"t1","reason":"No machine is running agents for this project"}],"last_runner_seen_at":null,"last_runner_hostname":null}]`, want: 1},
+		{name: "no issues", status: 200, body: `[]`},
+		{name: "gateway without the route", status: 404, body: `404 page not found`, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var path string
+			host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				path = r.Method + " " + r.URL.Path
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer host.Close()
+			client, _ := New(host.URL, "secret", nil)
+			got, err := client.TaskIssues(context.Background())
+			if (err != nil) != tt.wantErr || len(got) != tt.want || path != "GET /v1/task-issues" {
+				t.Errorf("TaskIssues()\n Recv: %#v, %v via %q\n Want %d projects, error %v", got, err, path, tt.want, tt.wantErr)
+			}
+		})
+	}
+}

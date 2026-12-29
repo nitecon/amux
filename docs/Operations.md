@@ -626,6 +626,27 @@ Navigation preferences in the OS user configuration directory store device-local
 favorites, filters and selection without the gateway credential. Use
 `--preferences PATH` for another file or `--preferences=` for memory only.
 
+The cross-project **Issues** view, next to Questions in the toolbar, is a
+read-only table of projects whose delegated tasks have no possible runner. A
+task is an issue when it is the target of a delegation, its status is `todo`,
+it is not waiting on a user answer, and the gateway's queue reason for it is
+one of: no machine is running agents for the project, the machine it is routed
+to is not running agents for the project, no online machine meets its platform
+requirement, or the machine it is routed to does not meet that requirement.
+Delegated tasks that only wait for a busy or idle agent, and queued tasks that
+were not delegated, are not listed. Each row shows the project, the number of
+blocked tasks, the projects they were delegated from, how long the oldest has
+waited, why (or `several` when the reasons differ) and the hostname and age of
+the last task agent seen for the project, or `never`. Rows are ordered by the
+oldest blocked task. Selecting a row lists that project's blocked tasks under
+the table, and selecting a task opens it in its project. The button reads
+`Issues · N` for N listed projects and stays orange on every view until the
+list is empty; it refreshes with Questions. The view reads
+`GET /v1/task-issues`; against a gateway without that route it shows
+`Issues unavailable` and the button is not highlighted. To clear a row, enrol
+a machine for the project in its `device.yaml`, or reroute, close or cancel the
+task.
+
 The task details accordion includes a metadata editor with explicit Save/Cancel.
 Drafts remain in memory per task across navigation and incoming detail updates;
 only changed fields are submitted. Failed writes keep the draft and are not

@@ -139,6 +139,7 @@ func (a *Gateway) registerTaskRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/comments", a.commentTask)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/questions", a.askTaskQuestion)
 	mux.HandleFunc("GET /v1/questions", a.openTaskQuestions)
+	mux.HandleFunc("GET /v1/task-issues", a.taskIssues)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/confirmation", a.confirmTask)
 	mux.HandleFunc("POST /v1/projects/{ident}/tasks/{id}/review", a.enqueueReviews)
 }
@@ -564,4 +565,14 @@ func (a *Gateway) openTaskQuestions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, questions)
+}
+
+// taskIssues lists the projects whose delegated tasks no machine can run.
+func (a *Gateway) taskIssues(w http.ResponseWriter, r *http.Request) {
+	issues, err := a.store.TaskIssues(r.Context())
+	if err != nil {
+		taskError(w, err)
+		return
+	}
+	writeJSON(w, issues)
 }

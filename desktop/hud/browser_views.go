@@ -36,6 +36,7 @@ func (b *Browser) setMainView(name string) {
 		button.Refresh()
 	}
 	b.applyQuestionsButton()
+	b.applyIssuesButton()
 	b.refreshMainView()
 }
 
@@ -52,6 +53,9 @@ func (b *Browser) refreshMainView() {
 	case "Questions":
 		b.renderQuestions()
 		b.refreshQuestions()
+	case "Issues":
+		b.renderIssues()
+		b.refreshIssues()
 	case "Git":
 		b.refreshWorktreeStatus()
 	}

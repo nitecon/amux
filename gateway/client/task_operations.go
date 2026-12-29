@@ -331,3 +331,10 @@ func (c *Client) ReleaseTask(ctx context.Context, project, id string, origin *ag
 	}
 	return c.TaskUpdate(ctx, project, id, storage.TaskWorkflowUpdate{Status: "todo", Changeset: change}, origin, goal)
 }
+
+// TaskIssues lists the projects whose delegated tasks no machine can run.
+func (c *Client) TaskIssues(ctx context.Context) ([]storage.ProjectIssues, error) {
+	var result []storage.ProjectIssues
+	err := c.do(ctx, "GET", "/v1/task-issues", nil, nil, &result)
+	return result, err
+}
