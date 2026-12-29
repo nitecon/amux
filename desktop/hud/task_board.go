@@ -557,7 +557,16 @@ func newScheduleEditor(b *Browser) *scheduleEditor {
 	e.save.Importance = widget.HighImportance
 	e.toggle = widget.NewButton("Pause", func() {
 		enabled := !e.saved.Enabled
-		e.write(storage.TaskScheduleUpdate{Enabled: &enabled})
+		e.write(storage.TaskScheduleUpdate{Enabled: &enabled}, func() string {
+			done := "Paused."
+			if enabled {
+				done = "Resumed."
+			}
+			if e.draft() != (storage.TaskScheduleUpdate{}) {
+				done += " The changes typed here are not saved yet: choose Save schedule to apply them."
+			}
+			return done
+		})
 	})
 	form := widget.NewForm(
 		widget.NewFormItem("Cron", e.cron), widget.NewFormItem("Timezone", e.timezone), widget.NewFormItem("Machine", e.machine),
@@ -594,13 +603,18 @@ func (e *scheduleEditor) show(project string, schedule storage.TaskSchedule, mac
 	e.message.Hide()
 }
 
+// draft is the change the form holds over the saved schedule.
+func (e *scheduleEditor) draft() storage.TaskScheduleUpdate {
+	return scheduleEdit(e.saved, e.cron.Text, e.timezone.Text, e.machine.Text, e.title.Text, e.labels.Text, e.specification.Text)
+}
+
 func (e *scheduleEditor) submit() {
-	update := scheduleEdit(e.saved, e.cron.Text, e.timezone.Text, e.machine.Text, e.title.Text, e.labels.Text, e.specification.Text)
+	update := e.draft()
 	if update == (storage.TaskScheduleUpdate{}) {
 		e.report("Nothing to save.")
 		return
 	}
-	e.write(update)
+	e.write(update, func() string { return "Saved. It applies from the next started task." })
 }
 
 func (e *scheduleEditor) report(text string) {
@@ -608,14 +622,19 @@ func (e *scheduleEditor) report(text string) {
 	e.message.Show()
 }
 
-// write sends one change and shows the schedule the gateway saved.
-func (e *scheduleEditor) write(update storage.TaskScheduleUpdate) {
+// write sends one change and shows the schedule the gateway saved, then
+// reports done. The form is locked until the answer arrives, so nothing typed
+// meanwhile can be lost to it.
+func (e *scheduleEditor) write(update storage.TaskScheduleUpdate, done func() string) {
 	b, project, name := e.browser, e.project, e.saved.Name
-	e.save.Disable()
-	e.toggle.Disable()
+	form := []fyne.Disableable{e.cron, e.timezone, e.machine, e.title, e.labels, e.specification, e.save, e.toggle}
+	for _, field := range form {
+		field.Disable()
+	}
 	finish := func(saved *storage.TaskSchedule, err error) {
-		e.save.Enable()
-		e.toggle.Enable()
+		for _, field := range form {
+			field.Enable()
+		}
 		if e.project != project || e.saved.Name != name {
 			return
 		}
@@ -624,7 +643,7 @@ func (e *scheduleEditor) write(update storage.TaskScheduleUpdate) {
 			return
 		}
 		e.show(project, *saved, e.choices)
-		e.report("Saved. It applies from the next started task.")
+		e.report(done())
 		b.taskBoard.refresh()
 	}
 	if !b.launch(func(ctx context.Context) {

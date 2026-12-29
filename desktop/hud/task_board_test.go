@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"fyne.io/fyne/v2"
 	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 	"github.com/nitecon/amux/storage"
@@ -200,7 +201,19 @@ func TestScheduleEditorOpensFromTheBoardAndTheStartedTaskAndSaves(t *testing.T) 
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fixture := startEditorBrowser(t, func(handler http.Handler) http.Handler { return handler })
+			// Each schedule write waits for a value here, so the test sees the form while a save is pending.
+			writes := make(chan struct{}, 8)
+			fixture := startEditorBrowser(t, func(handler http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodPatch {
+						select {
+						case <-writes:
+						case <-r.Context().Done():
+						}
+					}
+					handler.ServeHTTP(w, r)
+				})
+			})
 			ctx := context.Background()
 			now := time.Now().UnixMilli()
 			created, err := schedule.Create(ctx, fixture.store, "demo", storage.TaskScheduleInput{Name: "hourly", Cron: "0 * * * *", Title: "Loop", Specification: "Run it.", Labels: []string{"os:linux"}}, now)
@@ -224,6 +237,13 @@ func TestScheduleEditorOpensFromTheBoardAndTheStartedTaskAndSaves(t *testing.T) 
 			editor.labels.SetText("os:linux\nsre")
 			editor.specification.SetText("Run it twice.")
 			fynetest.Tap(editor.save)
+			for name, field := range map[string]fyne.Disableable{"cron": editor.cron, "timezone": editor.timezone, "machine": editor.machine, "title": editor.title,
+				"labels": editor.labels, "task text": editor.specification, "save": editor.save, "toggle": editor.toggle} {
+				if !field.Disabled() {
+					t.Errorf("%s can still be changed while the save is pending", name)
+				}
+			}
+			writes <- struct{}{}
 			var saved storage.TaskSchedule
 			waitBrowser(t, fixture.callbacks, func() bool {
 				schedules, err := fixture.store.TaskSchedules(ctx, "demo")
@@ -232,13 +252,17 @@ func TestScheduleEditorOpensFromTheBoardAndTheStartedTaskAndSaves(t *testing.T) 
 				}
 				saved = schedules[0]
 				return editor.saved.UpdatedAt == saved.UpdatedAt && saved.Title == "Morning loop" && len(fixture.browser.taskBoard.scheduleItems) == 1 &&
-					fixture.browser.taskBoard.scheduleItems[0].Title == "Morning loop"
+					fixture.browser.taskBoard.scheduleItems[0].Title == "Morning loop" && !editor.specification.Disabled()
 			})
+			if editor.message.Text != "Saved. It applies from the next started task." {
+				t.Errorf("save confirmation = %q", editor.message.Text)
+			}
 			if saved.Cron != "30 6 * * *" || saved.Timezone != "America/New_York" || saved.Hostname != "Defcon2" ||
 				!reflect.DeepEqual(saved.Labels, []string{"os:linux", "sre"}) || saved.Specification != "Run it twice." || !saved.Enabled {
 				t.Fatalf("saved schedule: %+v", saved)
 			}
 			editor.specification.SetText("Run it three times.")
+			writes <- struct{}{}
 			fynetest.Tap(editor.toggle)
 			waitBrowser(t, fixture.callbacks, func() bool {
 				return !editor.saved.Enabled && editor.toggle.Text == "Resume" && !editor.toggle.Disabled()
@@ -249,6 +273,13 @@ func TestScheduleEditorOpensFromTheBoardAndTheStartedTaskAndSaves(t *testing.T) 
 			if editor.specification.Text != "Run it three times." {
 				t.Fatalf("pausing replaced the unsaved task text with %q", editor.specification.Text)
 			}
+			if want := "Paused. The changes typed here are not saved yet: choose Save schedule to apply them."; editor.message.Text != want {
+				t.Errorf("pause confirmation with unsaved changes\n Recv: %#v\n Want %#v", editor.message.Text, want)
+			}
+			if schedules, err := fixture.store.TaskSchedules(ctx, "demo"); err != nil || len(schedules) != 1 || schedules[0].Specification != "Run it twice." || schedules[0].Enabled {
+				t.Fatalf("pausing changed more than the state: %+v, %v", schedules, err)
+			}
+			writes <- struct{}{}
 			fynetest.Tap(editor.save)
 			waitBrowser(t, fixture.callbacks, func() bool {
 				schedules, err := fixture.store.TaskSchedules(ctx, "demo")
@@ -260,6 +291,12 @@ func TestScheduleEditorOpensFromTheBoardAndTheStartedTaskAndSaves(t *testing.T) 
 			})
 			if saved.Enabled || saved.Title != "Morning loop" || saved.Cron != "30 6 * * *" {
 				t.Fatalf("schedule saved after pausing: %+v", saved)
+			}
+			writes <- struct{}{}
+			fynetest.Tap(editor.toggle)
+			waitBrowser(t, fixture.callbacks, func() bool { return editor.saved.Enabled && !editor.toggle.Disabled() })
+			if editor.message.Text != "Resumed." {
+				t.Errorf("resume confirmation without unsaved changes = %q", editor.message.Text)
 			}
 		})
 	}
