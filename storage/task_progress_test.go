@@ -653,6 +653,10 @@ func TestTaskProgressCIWaitHoldsAnsweredQuestionRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// A question action and its answer can share a millisecond of server time.
+			if _, err := s.db.Exec("UPDATE task_events SET created_at=? WHERE json_extract(task_json,'$.id')=? AND json_extract(origin_json,'$.session_id')=?", answer.CreatedAt, task.ID, owner.SessionID); err != nil {
+				t.Fatal(err)
+			}
 			if tt.wait {
 				if err := s.SetTaskCIWait(ctx, "tasks", task.ID, owner, 30); err != nil {
 					t.Fatal(err)

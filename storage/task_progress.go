@@ -118,7 +118,7 @@ func (s *Store) ReconcileRouterProgress(ctx context.Context, registry *fism.Regi
 				if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(q.answered_at),0)
  FROM task_questions q LEFT JOIN amux_thread_commands c ON c.conversation_id=q.task_id AND c.id=q.answer_comment_id
  WHERE q.task_id=? AND q.answer_comment_id IS NOT NULL AND json_extract(q.origin_json,'$.session_id')=? AND q.answered_at>=COALESCE(?,0)
- AND (c.state='queued' OR (c.id IS NULL AND q.answered_at>?))`, task.ID, owner.SessionID, task.StartedAt, max(providerAt, taskActionAt)).Scan(&answered); err != nil {
+ AND (c.state='queued' OR (c.id IS NULL AND q.answered_at>=?))`, task.ID, owner.SessionID, task.StartedAt, max(providerAt, taskActionAt)).Scan(&answered); err != nil {
 					return err
 				}
 				if answered != 0 {
