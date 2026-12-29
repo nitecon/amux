@@ -461,31 +461,35 @@ func scheduleMachineOptions(machines []storage.TaskMachineCapacity, saved string
 	return append([]string{scheduleAnyMachine}, names...)
 }
 
-// scheduleLabelText shows labels one per line, as the editor reads them back.
-func scheduleLabelText(labels []string) string { return strings.Join(labels, "\n") }
+// scheduleLabelLine writes one label on one line: a line break inside a label
+// is shown as \n and a backslash as \\, so each line is exactly one label.
+var scheduleLabelLine = strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\r", `\r`)
 
-// scheduleLabels reads the label field back. A saved label the operator kept is
-// returned exactly as saved, spaces and line breaks included, so editing one
-// label never changes another; a new line is trimmed.
+// scheduleLabelText shows labels one per line, as the editor reads them back.
+func scheduleLabelText(labels []string) string {
+	lines := make([]string, len(labels))
+	for i, label := range labels {
+		lines[i] = scheduleLabelLine.Replace(label)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// scheduleLabels reads the label field back, one label per line. A line that
+// still shows a saved label is returned exactly as saved, spaces and line
+// breaks included, so editing one label never changes another; any other line
+// is a new label, taken as typed and trimmed.
 func scheduleLabels(text string, saved []string) []string {
+	kept := map[string]string{}
+	for _, label := range saved {
+		kept[scheduleLabelLine.Replace(label)] = label
+	}
 	labels := []string{}
-	for text != "" {
-		kept := ""
-		for _, label := range saved {
-			if len(label) > len(kept) && (text == label || strings.HasPrefix(text, label+"\n")) {
-				kept = label
-			}
-		}
-		if kept != "" {
-			labels = append(labels, kept)
-			text = strings.TrimPrefix(strings.TrimPrefix(text, kept), "\n")
-			continue
-		}
-		line, rest, _ := strings.Cut(text, "\n")
-		if line = strings.TrimSpace(line); line != "" {
+	for _, line := range strings.Split(text, "\n") {
+		if label, ok := kept[line]; ok && label != "" {
+			labels = append(labels, label)
+		} else if line = strings.TrimSpace(line); line != "" {
 			labels = append(labels, line)
 		}
-		text = rest
 	}
 	return labels
 }

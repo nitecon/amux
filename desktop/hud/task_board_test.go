@@ -136,8 +136,12 @@ func TestScheduleEditSendsOnlyChangedFields(t *testing.T) {
 			want: storage.TaskScheduleUpdate{Labels: &[]string{"os:linux", "sre2"}}},
 		{name: "editing one label keeps another exactly as saved", savedLabels: []string{" os:linux", "sre"}, cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: " os:linux\nops", specification: "Run it.",
 			want: storage.TaskScheduleUpdate{Labels: &[]string{" os:linux", "ops"}}},
-		{name: "label with a line break stays one label", savedLabels: []string{"two\nlines", "sre"}, cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: "two\nlines\nops", specification: "Run it.",
+		{name: "label with a line break stays one label", savedLabels: []string{"two\nlines", "sre"}, cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: scheduleLabelText([]string{"two\nlines", "ops"}), specification: "Run it.",
 			want: storage.TaskScheduleUpdate{Labels: &[]string{"two\nlines", "ops"}}},
+		{name: "removing a label with a line break keeps the labels its lines spell", savedLabels: []string{"note\nos:linux", "note", "os:linux"}, cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: "note\nos:linux", specification: "Run it.",
+			want: storage.TaskScheduleUpdate{Labels: &[]string{"note", "os:linux"}}},
+		{name: "label with a backslash stays apart from one with a line break", savedLabels: []string{`a\nb`, "a\nb"}, cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: `a\\nb` + "\nops", specification: "Run it.",
+			want: storage.TaskScheduleUpdate{Labels: &[]string{`a\nb`, "ops"}}},
 		{name: "label with a comma stays one label", savedLabels: []string{"a,b"}, cron: "0 * * * *", timezone: "UTC", machine: "alpha", title: "Loop", labels: "a,b\nc", specification: "Run it.",
 			want: storage.TaskScheduleUpdate{Labels: &[]string{"a,b", "c"}}},
 	}
