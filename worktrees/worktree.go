@@ -367,13 +367,23 @@ func untrackedDiff(directory, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	header := "new file\n--- /dev/null\n+++ b/" + path + "\n"
+	// Like Git, the header quotes a name that would not stay on its line.
+	name = "b/" + path
+	if strings.ContainsAny(name, "\"\\\t\r\n") {
+		name = strconv.Quote(name)
+	}
+	header := "new file\n--- /dev/null\n+++ " + name + "\n"
 	if len(content) == 0 {
 		return header, nil
 	}
 	if bytes.IndexByte(content, 0) >= 0 {
 		return header + "Binary file\n", nil
 	}
-	lines := strings.Split(strings.TrimSuffix(string(content), "\n"), "\n")
-	return header + "@@ -0,0 +1," + strconv.Itoa(len(lines)) + " @@\n+" + strings.Join(lines, "\n+") + "\n", nil
+	text, ending := strings.CutSuffix(string(content), "\n")
+	lines := strings.Split(text, "\n")
+	patch := header + "@@ -0,0 +1," + strconv.Itoa(len(lines)) + " @@\n+" + strings.Join(lines, "\n+") + "\n"
+	if !ending {
+		patch += "\\ No newline at end of file\n"
+	}
+	return patch, nil
 }

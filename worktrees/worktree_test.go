@@ -253,7 +253,7 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 	}{
 		{name: "file a merge brought in", commit: merge.Hash, change: merge.Files[0], want: "@@ -0,0 +1 @@\n+feature\n"},
 		{name: "uncommitted change", change: FileChange{Status: "M", Path: "base.txt"}, want: "@@ -1,2 +1,2 @@\n one\n-two\n+three\n"},
-		{name: "untracked file", change: repo.Changes[0], want: "+++ b/untracked.txt\n@@ -0,0 +1,1 @@\n+x\n"},
+		{name: "untracked file", change: repo.Changes[0], want: "+++ b/untracked.txt\n@@ -0,0 +1,1 @@\n+x\n\\ No newline at end of file\n"},
 		{name: "committed file with a non-ASCII name", commit: committed.Hash, change: committed.Files[0], want: "@@ -0,0 +1 @@\n+old\n"},
 		{name: "committed file with a space", commit: committed.Hash, change: committed.Files[2], want: "@@ -0,0 +1 @@\n+old\n"},
 		{name: "committed file with a quote and an arrow", commit: committed.Hash, change: committed.Files[1], want: "@@ -0,0 +1 @@\n+quoted\n"},
@@ -297,7 +297,8 @@ func TestUntrackedDiff(t *testing.T) {
 		wantErr    bool
 	}{
 		{name: "text", path: "notes.txt", content: []byte("one\ntwo\n"), want: "new file\n--- /dev/null\n+++ b/notes.txt\n@@ -0,0 +1,2 @@\n+one\n+two\n"},
-		{name: "no trailing newline", path: "tail.txt", content: []byte("one"), want: "new file\n--- /dev/null\n+++ b/tail.txt\n@@ -0,0 +1,1 @@\n+one\n"},
+		{name: "no trailing newline", path: "tail.txt", content: []byte("one"), want: "new file\n--- /dev/null\n+++ b/tail.txt\n@@ -0,0 +1,1 @@\n+one\n\\ No newline at end of file\n"},
+		{name: "name with a quote and a tab", path: "odd\t\"name\".txt", content: []byte("one\n"), want: "new file\n--- /dev/null\n+++ \"b/odd\\t\\\"name\\\".txt\"\n@@ -0,0 +1,1 @@\n+one\n"},
 		{name: "empty", path: "empty.txt", content: []byte{}, want: "new file\n--- /dev/null\n+++ b/empty.txt\n"},
 		{name: "binary", path: "image.bin", content: []byte{1, 0, 2}, want: "new file\n--- /dev/null\n+++ b/image.bin\nBinary file\n"},
 		{name: "directory", path: "folder/", wantErr: true},
