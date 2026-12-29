@@ -210,8 +210,10 @@ retrying. Other CLI subcommands include `reply`, `action`, `resolve`, and
 
 An agent finishes file-changing work itself: it commits without attribution
 lines, brings the commit onto the project's latest default branch and pushes
-it. Where the project has CI the machine can see, it waits for a green run on
-the pushed commit; otherwise it runs the project's tests. It then calls the MCP
+it. Where the project has CI the machine can see, it first calls the MCP
+`task_ci_wait` tool with the task `id` and integer `minutes` (0–60), then blocks
+on the run, for example `gh run watch <run-id> --exit-status`, until the pushed
+commit is green; otherwise it runs the project's tests. It then calls the MCP
 `complete_work` tool with `commit` (the full hash) and optionally `id`. The
 tool checks that the caller owns the task, records a `Work completed: <hash>`
 comment and moves the task from In Progress to Done. Reviews and follow-up

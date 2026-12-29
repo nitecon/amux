@@ -164,8 +164,10 @@ reviewer each work in their own worktree.
 
 The agent that did the work finishes it. It commits without attribution lines,
 fetches the project's default branch, brings its commit onto the latest tip and
-pushes without force. Where the project has CI the machine can see, it waits
-for a green run on the pushed commit and fixes any failure; otherwise it runs
+pushes without force. Where the project has CI the machine can see, it first calls
+`task_ci_wait` with the task `id` and integer `minutes` (0–60), then blocks on
+the run, for example `gh run watch <run-id> --exit-status`, waits for a green
+run on the pushed commit and fixes any failure; otherwise it runs
 the project's tests. It then calls `complete_work` with the full commit hash.
 
 The task stays In Progress until that call and then moves to Done. The gateway

@@ -157,7 +157,9 @@ the gateway.
 
 An agent commits and pushes its own changes: commit without attribution lines,
 bring the commit onto the project's latest default branch and push it. Where the
-project has CI the machine can see, wait for a green run on the pushed commit;
+project has CI the machine can see, first call the MCP `task_ci_wait` tool with
+the task `id` and integer `minutes` (0–60), then block on the run, for example
+`gh run watch <run-id> --exit-status`, until the pushed commit is green;
 otherwise run the project's tests.
 
 Then call the native MCP `complete_work` tool with `commit`, the full hash of

@@ -56,7 +56,9 @@ again to read it.
 Hints also tie completion to visible CI. The agent commits and pushes its own
 work onto the project's default branch. Where the project has CI the machine can
 see, such as GitHub Actions workflows in the checkout or runs visible through
-`gh`, it waits for a green run on the pushed commit. Where no CI is visible, it
+`gh`, it first calls `task_ci_wait` with the task `id` and integer `minutes`
+(0–60), then blocks on the run, for example `gh run watch <run-id> --exit-status`,
+until the pushed commit is green (see [stalled-work recovery](gateway-delivery.md)). Where no CI is visible, it
 treats the project as offline and runs the tests if any exist. It then calls
 `complete_work` with the commit hash, which moves the task from in progress to
 done.

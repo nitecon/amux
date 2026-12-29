@@ -146,10 +146,15 @@ pings. Tasks with an open `task_ask` question (`waiting_on_user: true`) keep
 their owner and progress window fresh while waiting on the user, so they are not
 marked **Stalled**, pinged or requeued; once answered, a fresh progress window
 starts. An owner that is about to block on CI calls `task_ci_wait` with `id`
-and `minutes` (at most 60); while that wait lasts and the owner's client stays
-connected, the task is not marked **Stalled**, pinged or requeued, so a long
-`gh run watch` is not interrupted. Calling it again extends the wait and
-`minutes: 0` ends it. Recovery prompts also name this tool. Recovery is durable across server restarts. Queued reservations use the
+and integer `minutes` (0–60) before a separate watch such as
+`gh run watch <run-id> --exit-status`. The wait suppresses two things. While it
+is unexpired and the owner's project session is present, stalled-work recovery
+does not mark the task **Stalled**, ping it or requeue it. While it is
+unexpired, the periodic quiet-task reminder also skips the task. Restart
+notices, comments and other task delivery keep their own rules. Each call
+replaces the deadline with the current time plus `minutes`, so a shorter value
+moves expiry earlier, and `minutes: 0` clears the wait. Recovery prompts also
+name this tool. Recovery is durable across server restarts. Queued reservations use the
 same ping/release schedule while remaining Queued
 until actually claimed. Output on another task cannot renew that reservation.
 Releasing an unstarted reservation does not exclude its owner; the same agent
