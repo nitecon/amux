@@ -43,7 +43,7 @@ func migrateNativeDelivery(ctx context.Context, tx *sql.Tx) error {
 }
 
 // settleTerminalTaskPrompts keeps a finished task from replaying its backlog.
-// Task notices and adoption prompts are queued in the task conversation and
+// Task notices are queued in the task conversation and
 // follow it across owners, so the ones nobody ran would otherwise be delivered
 // one by one after completion, each hosting the agent again with a snapshot
 // that predates the result. Prompts queued after the task finished, and every
@@ -57,7 +57,6 @@ func settleTerminalTaskPrompts(ctx context.Context, tx *sql.Tx) error {
 	CREATE TRIGGER amux_terminal_task_prompts BEFORE UPDATE OF status ON tasks
 	WHEN NEW.status IN ('done','cancelled') AND OLD.status NOT IN ('done','cancelled') BEGIN
 	`+settle+`(SELECT conversation_id,command_id FROM amux_native_delivery_receipts WHERE task_id=NEW.id AND command_id IS NOT NULL);
-	`+settle+`(SELECT conversation_id,prompt_id FROM amux_thread_runs WHERE task_id=NEW.id);
 	END;
 	`+settle+`(SELECT r.conversation_id,r.command_id FROM amux_native_delivery_receipts r JOIN tasks t ON t.id=r.task_id
 	 WHERE t.status='done' AND r.created_at<t.done_at AND r.command_id IS NOT NULL);`)

@@ -203,9 +203,11 @@ func TestAdoptWorkerAssignmentCreatesFreshBindingForNewClaim(t *testing.T) {
 	tests := []struct {
 		name   string
 		reopen bool
+		unrun  bool
 	}{
 		{name: "resumed work"},
 		{name: "reopened review fix", reopen: true},
+		{name: "requeued before delivery", unrun: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -223,6 +225,18 @@ func TestAdoptWorkerAssignmentCreatesFreshBindingForNewClaim(t *testing.T) {
 			first, err := s.AdoptWorkerAssignment(ctx, "tasks", actor)
 			if err != nil || first == nil {
 				t.Fatalf("first claim adoption %+v: %v", first, err)
+			}
+			if !tt.unrun {
+				opening, err := s.ConversationCommands(ctx, "tasks", first.Conversation.ID, 0, 10)
+				if err != nil || len(opening) != 1 {
+					t.Fatalf("opening prompt %+v: %v", opening, err)
+				}
+				if _, err := s.ClaimConversationCommand(ctx, "tasks", first.Conversation.ID, opening[0].ID, actor); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.FinishConversationCommand(ctx, "tasks", first.Conversation.ID, opening[0].ID, "done", actor); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if tt.reopen {
 				if _, err := s.CompleteTaskWork(ctx, "tasks", task.ID, strings.Repeat("a", 40), actor); err != nil {
@@ -253,6 +267,21 @@ func TestAdoptWorkerAssignmentCreatesFreshBindingForNewClaim(t *testing.T) {
 				t.Fatalf("canonical conversation prompt count %d: %v", len(commands), err)
 			}
 			initial, followUp := commands[0].Command.Text, commands[1].Command.Text
+			if tt.unrun {
+				// Nobody ran the first opening prompt, so the new claim opens in full
+				// and the superseded one cannot start the agent again once the task is done.
+				if commands[0].State != "rejected" || commands[1].State != "queued" || followUp != initial {
+					t.Errorf("superseded opening\n Recv: states=%q,%q same=%t\n Want rejected, queued and a full second opening", commands[0].State, commands[1].State, followUp == initial)
+				}
+				if _, err := s.CompleteTaskWork(ctx, "tasks", task.ID, strings.Repeat("a", 40), actor); err != nil {
+					t.Fatal(err)
+				}
+				var queued int
+				if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM amux_thread_commands WHERE conversation_id=? AND state='queued'", first.Conversation.ID).Scan(&queued); err != nil || queued != 0 {
+					t.Errorf("prompts left for the finished task\n Recv: %#v (%v)\n Want 0", queued, err)
+				}
+				return
+			}
 			for _, want := range []string{task.ID, task.Title, "task_get", "latest comments", "reopened or resumed", "existing conversation history"} {
 				if !strings.Contains(followUp, want) {
 					t.Errorf("continuation\n Recv: %q\n Want substring %q", followUp, want)
