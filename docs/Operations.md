@@ -639,6 +639,16 @@ Navigation preferences in the OS user configuration directory store device-local
 favorites, filters and selection without the gateway credential. Use
 `--preferences PATH` for another file or `--preferences=` for memory only.
 
+Saved project and task filters restored for the same project are populated into
+the search fields on startup so active filters stay visible and synchronized
+with the task list. Changing projects clears task search and selects **Active**.
+Choosing any status filter—through the **Active**, **User Review** or
+**Completed** buttons, or the `⋯` status menu including **All** and **User
+Review**—clears task search and reloads that status scope even if the status was
+already selected. Opening a task in the Tasks view from another panel also
+clears task search so the target task is visible under **All**. Each resulting
+filter and status selection is saved to navigation preferences.
+
 The cross-project **Issues** view, next to Questions in the toolbar, is a
 read-only table of projects whose delegated tasks have no possible runner. A
 task is an issue when it is the target of a delegation, its status is `todo`,
