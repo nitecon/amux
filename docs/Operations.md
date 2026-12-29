@@ -928,8 +928,8 @@ in its database indefinitely, with no automatic cleanup.
 ### Task output
 
 In **Tasks**, selecting a task opens the **Detail** tab. Choose **Output** to open
-the most recently updated run; a task with several runs offers one button per run
-there. **Detail** pins the title, status, task ID copy and refresh, then shows the
+the most recently updated run; when several runs are loaded, it offers one button
+per loaded run, and **Load more runs** fetches older ones when there are more. **Detail** pins the title, status, task ID copy and refresh, then shows the
 specification, subtasks and comments, with **Task settings** in the section below.
 Above the transcript, **Output** shows the agent and provider, machine,
 execution date and time, last update, and time since that update. If there are no
