@@ -1729,6 +1729,7 @@ func (b *Browser) refreshWorkspaceTasks(workspaceID, project string) {
 	firstLoad := len(state.items) == 0
 	started := b.launch(func(ctx context.Context) {
 		items, err := b.client.Tasks(ctx, project, statuses)
+		items = collapseScheduledRuns(items)
 		if err == nil {
 			preview := loadTaskParents(ctx, project, items, nil)
 			if len(preview) != len(items) {
@@ -1900,10 +1901,18 @@ func (b *Browser) refreshTaskDetail() {
 		if detailErr == nil {
 			children, subtaskErr = b.client.TaskSubtasks(ctx, project, task)
 		}
+		var runs []storage.TaskScheduleRun
+		if detailErr == nil && detail != nil {
+			if name, scheduled := strings.CutPrefix(detail.Task.Reporter, "schedule:"); scheduled {
+				// The runs are extra; a task without them still opens.
+				runs, _ = b.client.TaskScheduleRuns(ctx, project, name, 20)
+			}
+		}
 		b.dispatch(func() {
 			b.applyTaskDetail(project, task, generation, detail, conversations, after, more, detailErr)
 			if !b.closing && generation == b.taskGen && project == b.selectedProject && task == b.selectedTask {
 				b.showTaskSubtasks(children, subtaskErr)
+				b.showScheduleRuns(project, task, runs)
 			}
 		})
 	})
@@ -2016,6 +2025,7 @@ func (b *Browser) applyTaskDetail(project, task string, generation uint64, detai
 	if detail.Task.TaskType != "" {
 		meta += " · " + detail.Task.TaskType
 	}
+	meta += scheduledCaption(detail.Task.Reporter, detail.Task.CreatedAt)
 	b.showTaskParent(project, task, detail.Task.Parent)
 	b.taskTitle.SetText(detail.Task.Title)
 	b.taskMeta.SetText(meta)
