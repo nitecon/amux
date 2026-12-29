@@ -585,7 +585,12 @@ func (c *taskComposer) refreshWidgets() {
 			c.createSubmit.SetText("Creating…")
 			c.createSubmit.Disable()
 		case taskCreateAccepted:
+			// A draft typed after the previous task was accepted is submitted by
+			// the same click that dismisses the receipt.
 			c.createSubmit.SetText("Submit a new task")
+			if validateCreateDraft(create) == "" {
+				c.createSubmit.SetText("Create task")
+			}
 			c.createSubmit.Enable()
 		case taskCreateUnknown:
 			c.createSubmit.SetText("New task request")
@@ -675,8 +680,13 @@ func (c *taskComposer) handleCreateButton() {
 		if receipt.state == taskCreatePending || receipt.inFlight {
 			return
 		}
+		accepted := receipt.state == taskCreateAccepted
 		c.newTaskRequest()
-		return
+		// An accepted receipt is settled, so a draft typed since then is a new
+		// request and is submitted now. An unknown outcome keeps its own step.
+		if !accepted || validateCreateDraft(c.createDraft(c.activeProject)) != "" {
+			return
+		}
 	}
 	draft := c.createDraft(c.activeProject)
 	if draft.state == taskCreateAccepted || draft.state == taskCreateUnknown {
