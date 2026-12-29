@@ -350,7 +350,22 @@ func TestWorkspaceFilesExpandAllRespectsHidden(t *testing.T) {
 	}
 }
 
-func TestWorkspaceFilesCollapseFolderCancelsExpandAll(t *testing.T) {
+func TestWorkspaceFilesCollapseFolderCancelsLoading(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		bulk bool
+	}{
+		{name: "individual folder load"},
+		{name: "expand all", bulk: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testWorkspaceFilesCancelFolderLoad(t, tt.bulk)
+		})
+	}
+}
+
+func testWorkspaceFilesCancelFolderLoad(t *testing.T, bulk bool) {
+	t.Helper()
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "src"), 0755); err != nil {
 		t.Fatal(err)
@@ -363,16 +378,24 @@ func TestWorkspaceFilesCollapseFolderCancelsExpandAll(t *testing.T) {
 	t.Cleanup(pane.Close)
 	pane.Bind("workspace", root)
 	waitApplied(t, callbacks, &applied, 1)
-	pane.list.Select(0)
-	waitApplied(t, callbacks, &applied, 2)
+	wantApplied := int32(2)
+	if bulk {
+		pane.list.Select(0)
+		waitApplied(t, callbacks, &applied, 2)
+		wantApplied++
+	}
 
 	pane.readDirectory = func(ctx context.Context, _, _ string) ([]workspaceFileEntry, bool, error) {
 		<-ctx.Done()
 		return nil, false, ctx.Err()
 	}
-	pane.expand.OnTapped()
+	if bulk {
+		pane.expand.OnTapped()
+	} else {
+		pane.list.Select(0)
+	}
 	pane.list.Select(0)
-	waitApplied(t, callbacks, &applied, 3)
+	waitApplied(t, callbacks, &applied, wantApplied)
 
 	if pane.status.Text != "" || pane.branches["src"] != nil {
 		t.Errorf("collapsed folder and cleared progress\n Recv: status %q, branch %#v\n Want: empty status, nil branch",

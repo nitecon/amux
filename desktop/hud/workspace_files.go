@@ -21,6 +21,7 @@ const (
 	maxWorkspaceFileEntries  = 2000
 	maxWorkspaceTreeEntries  = 20000
 	maxWorkspacePreviewBytes = 64 << 10
+	workspaceFilesLoading    = "Loading workspace files…"
 )
 
 type workspaceFileEntry struct {
@@ -407,14 +408,20 @@ func validWorkspaceRelative(relative string) bool {
 
 func (p *workspaceFilesPane) toggleDirectory(relative string) {
 	p.cancelExpandAll()
-	if branch := p.branches[relative]; branch != nil {
+	if p.branches[relative] != nil {
+		loading := false
 		for name, child := range p.branches {
 			if name == relative || strings.HasPrefix(name, relative+"/") {
 				if child.cancel != nil {
 					child.cancel()
 				}
 				delete(p.branches, name)
+				continue
 			}
+			loading = loading || child.cancel != nil
+		}
+		if !loading && p.status.Text == workspaceFilesLoading {
+			p.status.SetText("")
 		}
 		p.refreshVisible()
 		return
@@ -429,7 +436,7 @@ func (p *workspaceFilesPane) loadDirectory(relative string) {
 	ctx, cancel := context.WithCancel(p.ctx)
 	branch := &workspaceFileBranch{cancel: cancel}
 	p.branches[relative] = branch
-	p.status.SetText("Loading workspace files…")
+	p.status.SetText(workspaceFilesLoading)
 	p.refreshVisible()
 	rootPath, reader := p.rootPath, p.readDirectory
 	go func() {
