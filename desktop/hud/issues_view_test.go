@@ -212,3 +212,79 @@ func TestIssuesPageListsAProjectsTasksAndOpensOneInItsProject(t *testing.T) {
 		})
 	}
 }
+
+func TestIssuesRefreshKeepsTheSelectionOnItsProject(t *testing.T) {
+	named := func(idents ...string) []storage.ProjectIssues {
+		var items []storage.ProjectIssues
+		for _, ident := range idents {
+			item := issueFixture(time.Now())
+			item.ProjectIdent = ident
+			items = append(items, item)
+		}
+		return items
+	}
+	tests := []struct {
+		name         string
+		after        []string
+		wantSelected string
+		wantRows     int
+		// reselect is the project shown after selecting the first row again.
+		reselect string
+	}{
+		{name: "selected project cleared while another remains", after: []string{"b"}, wantSelected: "", wantRows: 0, reselect: "b"},
+		{name: "selected project moved to another row", after: []string{"c", "a"}, wantSelected: "a", wantRows: 2, reselect: "c"},
+		{name: "nothing left", after: nil, wantSelected: "", wantRows: 0, reselect: ""},
+	}
+	app := fynetest.NewApp()
+	defer app.Quit()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := &Browser{}
+			b.issues = b.newIssuesView()
+			b.issues.items = named("a", "b")
+			b.renderIssues()
+			b.issues.table.Select(widget.TableCellID{Row: 0, Col: 0})
+			b.issues.items = named(tt.after...)
+			b.renderIssues()
+			if got := b.issues.selected; got != tt.wantSelected || len(b.issues.tasks.Objects) != tt.wantRows {
+				t.Errorf("after refresh\n Recv: %#v with %d task rows\n Want %#v with %d", got, len(b.issues.tasks.Objects), tt.wantSelected, tt.wantRows)
+			}
+			b.issues.table.Select(widget.TableCellID{Row: 0, Col: 0})
+			if got := b.issues.selected; got != tt.reselect {
+				t.Errorf("selecting the first row\n Recv: %#v\n Want %#v", got, tt.reselect)
+			}
+		})
+	}
+}
+
+func TestIssuesTaskListScrollsInsteadOfGrowingThePage(t *testing.T) {
+	tests := []struct {
+		name  string
+		tasks int
+	}{
+		{name: "one blocked task", tasks: 1},
+		{name: "more blocked tasks than fit a window", tasks: 300},
+	}
+	app := fynetest.NewApp()
+	defer app.Quit()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := &Browser{}
+			b.issues = b.newIssuesView()
+			empty := b.issues.content.MinSize().Height
+			project := issueFixture(time.Now())
+			for len(project.Tasks) < tt.tasks {
+				project.Tasks = append(project.Tasks, project.Tasks[0])
+			}
+			b.issues.items = []storage.ProjectIssues{project}
+			b.renderIssues()
+			b.issues.table.Select(widget.TableCellID{Row: 0, Col: 0})
+			if rows := len(b.issues.tasks.Objects); rows != tt.tasks+1 {
+				t.Fatalf("task rows\n Recv: %#v\n Want %#v", rows, tt.tasks+1)
+			}
+			if got := b.issues.content.MinSize().Height; got != empty {
+				t.Errorf("page minimum height\n Recv: %#v\n Want %#v", got, empty)
+			}
+		})
+	}
+}

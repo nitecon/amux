@@ -3,6 +3,7 @@ package hud
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,7 +61,10 @@ func (b *Browser) newIssuesView() *issuesView {
 			b.renderIssueTasks()
 		}
 	}
-	view.content = container.NewBorder(container.NewVBox(browserSectionHeading("ISSUES"), view.status), view.tasks, nil, nil, view.table)
+	// The task list scrolls in its own pane so a long list never crowds out the table.
+	split := container.NewVSplit(view.table, container.NewVScroll(view.tasks))
+	split.Offset = .6
+	view.content = container.NewBorder(container.NewVBox(browserSectionHeading("ISSUES"), view.status), nil, nil, nil, split)
 	return view
 }
 
@@ -162,8 +166,17 @@ func (b *Browser) renderIssues() {
 	default:
 		view.status.SetText(fmt.Sprintf("%d projects have delegated tasks that no machine can run, longest waiting first. Select one to list its tasks.", len(view.items)))
 	}
+	// The table selects by row index, so follow the selected project to its new
+	// row, or drop the selection once the project is no longer listed.
+	view.table.UnselectAll()
 	view.table.Refresh()
-	b.renderIssueTasks()
+	row := slices.IndexFunc(view.items, func(project storage.ProjectIssues) bool { return project.ProjectIdent == view.selected })
+	if row < 0 {
+		view.selected = ""
+		b.renderIssueTasks()
+		return
+	}
+	view.table.Select(widget.TableCellID{Row: row, Col: 0})
 }
 
 // renderIssueTasks lists the selected project's blocked tasks; each opens its
