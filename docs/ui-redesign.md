@@ -34,6 +34,14 @@ existing checkout or clone from a Git repository URL. Amux registers the project
 with the gateway, and the checkout must have a Git origin. **Clone in Projects
 Directory** is available after you set the projects directory in **Settings → Workspace**.
 
+A repository-backed gateway project without a repository mapping cannot be checked
+out. Select the project in the sidebar, open **Settings → Workspace → Repository
+mapping**, enter its SSH or HTTPS Git URL and choose **Save repository mapping**,
+then retry the checkout. The mapping is stored on the gateway and shared by all
+machines. These controls are enabled only while a gateway project is selected,
+not a local-only workspace. Invalid Git remote URLs and repositories already
+mapped to another project are rejected.
+
 Project stars pin favorites above the rest of the list and persist on this device
 with the saved layout. Added local projects sort alphabetically without changing
 workspace or session identity; unadded local checkouts remain before remote
