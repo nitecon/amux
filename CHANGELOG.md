@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.20.0 — 2026-12-29
+
+- Browse branch history as a commit graph in the desktop Git view. Page through history and changed files, see committers, and filter branch references grouped by remote.
+- Read task details and execution output in separate tabs.
+- Use the redesigned Files view with a right-hand tree and contracting tabs. Long file headers truncate, active tabs stay visible, and tab actions preserve scrolling.
+
 ## v0.19.0 — 2026-12-29
 
 - The desktop Issues page lists delegated tasks that have no eligible runner. Task views show which projects are involved.
