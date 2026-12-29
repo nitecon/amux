@@ -677,7 +677,7 @@ the project in its `device.yaml` clears a task only if that machine is online,
 is the machine the task is routed to when it names one, and meets the task's
 `os:` label; rerouting clears it only if the new target has such an agent.
 
-The task details accordion includes a metadata editor with explicit Save/Cancel.
+**Detail** → **Task settings** holds the metadata editor with explicit Save/Cancel.
 Drafts remain in memory per task across navigation and incoming detail updates;
 only changed fields are submitted. Failed writes keep the draft and are not
 automatically retried. Existing labels with embedded line breaks are preserved
@@ -713,7 +713,7 @@ The desktop and gateway both require a build containing the release toggle
 (the release after v0.18.14 or later). With an older gateway, the desktop shows
 the request error in the browser status line.
 
-The task details accordion also contains a comment composer. Posting as a user
+A comment composer is pinned at the bottom of **Detail**. Posting as a user
 does not save or discard metadata edits. Typing during a pending post is kept,
 and late replies cannot clear another task's draft. If the outcome is unknown,
 **Refresh task before retrying** must successfully reload the task before another
