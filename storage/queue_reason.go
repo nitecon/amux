@@ -184,6 +184,12 @@ func (s *Store) TaskIssues(ctx context.Context) ([]ProjectIssues, error) {
 		}
 		links = append(links, link)
 	}
+	// Next closes the rows when it fails, so Close alone would report a failed
+	// read as an empty list.
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
