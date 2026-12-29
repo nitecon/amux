@@ -152,8 +152,8 @@ is unexpired and the owner's project session is present, stalled-work recovery
 does not mark the task **Stalled**, ping it or requeue it. While it is
 unexpired, the periodic quiet-task reminder also skips the task. Restart
 notices, comments and other task delivery keep their own rules. Each call
-replaces the deadline with the current time plus `minutes`, so a shorter value
-moves expiry earlier, and `minutes: 0` clears the wait. A wait belongs to one
+replaces the deadline with the current time plus `minutes`, so it can shorten
+or extend the remaining wait, and `minutes: 0` clears the wait. A wait belongs to one
 claim: it ends when the task leaves In Progress or Stalled or its owner or
 start changes, so a reopened or reclaimed task never inherits it. A live wait
 also holds the requeue that follows an answered question the owner has not

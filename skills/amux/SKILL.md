@@ -23,8 +23,11 @@ the registered tool schemas for arguments and availability.
 Commit task changes yourself, without attribution lines, bring them onto the
 project's latest default branch and push. Finishing depends on the CI this
 machine can see. When the project has visible CI, such as GitHub Actions
-workflows in the checkout or runs visible through `gh`, wait for the run on your
-pushed commit and fix the work until it is green. With no visible CI, treat the
+workflows in the checkout or runs visible through `gh`, first call `task_ci_wait`
+with the task `id` and integer `minutes` (0–60), then block on the run, for
+example `gh run watch <run-id> --exit-status`, and fix the work until it is
+green. The declared wait pauses stalled-work nudges and automatic reassignment
+while you stay connected. With no visible CI, treat the
 project as offline and run its tests if it has any. Then call `complete_work`
 with the full hash of the pushed commit. The task stays in progress until then.
 A task that changed no files is finished with `task_done` and a null changeset.
