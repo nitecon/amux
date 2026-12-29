@@ -2,57 +2,267 @@ package worktrees
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"strings"
+	"time"
 
 	projectid "github.com/nitecon/amux/identity/project"
 )
 
-// WorktreeStatus is a bounded, read-only snapshot of a Git checkout.
-type WorktreeStatus struct {
-	Branch  string
-	Changes string
-	Commits []string
+// HistoryLimit is the number of commits ReadHistory returns at most.
+const HistoryLimit = 1000
+
+// historyOutputLimit bounds the Git output of one history or commit read.
+const historyOutputLimit = 4 << 20
+
+// Ref is a branch, remote branch or tag and the commit it points to.
+type Ref struct {
+	Name   string // short name, such as main, origin/main or v1.2.3
+	Full   string // full name, such as refs/heads/main
+	Commit string
 }
 
-// ReadWorktreeStatus observes the current branch, short status, and the eight
-// most recent commits using the same bounded, environment-scrubbed Git runner
-// as checkout identity resolution.
-func (w *Worktrees) ReadWorktreeStatus(ctx context.Context) (WorktreeStatus, error) {
+// FileChange is one changed path and its Git status letters.
+type FileChange struct {
+	Status string
+	Path   string
+}
+
+// Repository is a read-only snapshot of a checkout's references and
+// uncommitted changes.
+type Repository struct {
+	Head       string // full name of the checked-out ref, HEAD when detached, empty when unborn
+	HeadCommit string
+	Default    string // full name of the default branch
+	Branches   []Ref
+	Remotes    []Ref
+	Tags       []Ref
+	Changes    []FileChange
+}
+
+// Commit is one line of history.
+type Commit struct {
+	Hash    string
+	Parents []string
+	Author  string
+	Email   string
+	When    time.Time
+	Subject string
+}
+
+// CommitDetail is a commit with its full message and changed files.
+type CommitDetail struct {
+	Commit
+	Committer      string
+	CommitterEmail string
+	Committed      time.Time
+	Message        string
+	Files          []FileChange
+	Insertions     int
+	Deletions      int
+}
+
+const refFormat = "--format=%(refname)%09%(objectname)%09%(*objectname)%09%(HEAD)"
+
+// ReadRepository observes the checkout's branches, remote branches, tags,
+// default branch and uncommitted changes without contacting a remote.
+func (w *Worktrees) ReadRepository(ctx context.Context) (Repository, error) {
 	checkout, err := projectid.ResolveCheckout(ctx, w.directory)
 	if err != nil {
-		return WorktreeStatus{}, err
+		return Repository{}, err
 	}
-	return w.readWorktreeStatus(ctx, checkout.Directory)
+	directory := checkout.Directory
+	branches, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, directory, "for-each-ref", refFormat, "refs/heads", "refs/remotes")
+	if err != nil {
+		return Repository{}, err
+	}
+	tags, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, directory, "for-each-ref", "--sort=-version:refname", refFormat, "refs/tags")
+	if err != nil {
+		return Repository{}, err
+	}
+	changes, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, directory, "-c", "core.fsmonitor=false", "status", "--porcelain")
+	if err != nil {
+		return Repository{}, err
+	}
+	// Both fail on an ordinary checkout: HEAD on an unborn branch, and the
+	// remote default when origin never advertised one.
+	head, err := w.readGit(ctx, directory, "rev-parse", "--verify", "--quiet", "HEAD")
+	if projectid.IsGitContextError(err) {
+		return Repository{}, err
+	}
+	remoteDefault, err := w.readGit(ctx, directory, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+	if projectid.IsGitContextError(err) {
+		return Repository{}, err
+	}
+	repo := parseRefs(branches + tags)
+	repo.HeadCommit = strings.TrimSpace(head)
+	if repo.Head == "" && repo.HeadCommit != "" {
+		repo.Head = "HEAD"
+		repo.Branches = append([]Ref{{Name: "HEAD (detached)", Full: "HEAD", Commit: repo.HeadCommit}}, repo.Branches...)
+	}
+	repo.Default = defaultRef(repo, strings.TrimSpace(remoteDefault))
+	repo.Changes = parseStatus(changes)
+	return repo, nil
 }
 
-func (w *Worktrees) readWorktreeStatus(ctx context.Context, directory string) (WorktreeStatus, error) {
-	branch, err := w.readGit(ctx, directory, "branch", "--show-current")
-	if err != nil {
-		return WorktreeStatus{}, err
-	}
-	changes, err := w.readGit(ctx, directory, "-c", "core.fsmonitor=false", "status", "--short")
-	if err != nil {
-		return WorktreeStatus{}, err
-	}
-	commits, err := w.readGit(ctx, directory, "log", "-8", "--format=%h  %s")
-	if err != nil {
-		if projectid.IsGitContextError(err) {
-			return WorktreeStatus{}, err
+// parseRefs reads for-each-ref output in refFormat. A tag points to the commit
+// it was peeled to.
+func parseRefs(output string) Repository {
+	var repo Repository
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Split(strings.TrimSuffix(line, "\r"), "\t")
+		if len(fields) != 4 {
+			continue
 		}
-		// Git treats log on an unborn branch as an error; the branch and short
-		// status remain useful, with no recent commits to display.
-		if _, headErr := w.readGit(ctx, directory, "rev-parse", "--verify", "--quiet", "HEAD"); headErr == nil {
-			return WorktreeStatus{}, err
-		} else if projectid.IsGitContextError(headErr) {
-			return WorktreeStatus{}, headErr
+		ref := Ref{Full: fields[0], Commit: fields[1]}
+		if fields[2] != "" {
+			ref.Commit = fields[2]
 		}
-		commits = ""
-	}
-	result := WorktreeStatus{Branch: strings.TrimRight(branch, "\r\n"), Changes: strings.TrimRight(changes, "\r\n")}
-	for _, line := range strings.Split(strings.TrimRight(commits, "\r\n"), "\n") {
-		if line != "" {
-			result.Commits = append(result.Commits, strings.TrimSuffix(line, "\r"))
+		switch {
+		case strings.HasPrefix(ref.Full, "refs/heads/"):
+			ref.Name = strings.TrimPrefix(ref.Full, "refs/heads/")
+			repo.Branches = append(repo.Branches, ref)
+			if fields[3] == "*" {
+				repo.Head = ref.Full
+			}
+		case strings.HasPrefix(ref.Full, "refs/remotes/"):
+			ref.Name = strings.TrimPrefix(ref.Full, "refs/remotes/")
+			if !strings.HasSuffix(ref.Name, "/HEAD") {
+				repo.Remotes = append(repo.Remotes, ref)
+			}
+		case strings.HasPrefix(ref.Full, "refs/tags/"):
+			ref.Name = strings.TrimPrefix(ref.Full, "refs/tags/")
+			repo.Tags = append(repo.Tags, ref)
 		}
 	}
-	return result, nil
+	return repo
+}
+
+// defaultRef picks the default branch: the local branch origin's HEAD names,
+// then that remote branch, then main, master, the checked-out branch and the
+// first branch.
+func defaultRef(repo Repository, remoteDefault string) string {
+	has := func(refs []Ref, full string) bool {
+		for _, ref := range refs {
+			if ref.Full == full {
+				return true
+			}
+		}
+		return false
+	}
+	if name, ok := strings.CutPrefix(remoteDefault, "refs/remotes/origin/"); ok {
+		if has(repo.Branches, "refs/heads/"+name) {
+			return "refs/heads/" + name
+		}
+		if has(repo.Remotes, remoteDefault) {
+			return remoteDefault
+		}
+	}
+	for _, full := range []string{"refs/heads/main", "refs/heads/master", repo.Head} {
+		if full != "" && has(repo.Branches, full) {
+			return full
+		}
+	}
+	if len(repo.Branches) > 0 {
+		return repo.Branches[0].Full
+	}
+	return ""
+}
+
+// parseStatus reads `git status --porcelain` output.
+func parseStatus(output string) []FileChange {
+	var changes []FileChange
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if len(line) < 4 {
+			continue
+		}
+		changes = append(changes, FileChange{Status: strings.TrimSpace(line[:2]), Path: line[3:]})
+	}
+	return changes
+}
+
+const commitFormat = "%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s"
+
+// ReadHistory returns the newest HistoryLimit commits reachable from a full
+// ref name, children before parents.
+func (w *Worktrees) ReadHistory(ctx context.Context, ref string) ([]Commit, error) {
+	if ref != "HEAD" && !strings.HasPrefix(ref, "refs/") {
+		return nil, errors.New("history needs a full ref name")
+	}
+	output, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, w.directory, "log", "-n", strconv.Itoa(HistoryLimit), "--topo-order", "--format="+commitFormat+"%x1e", ref, "--")
+	if err != nil {
+		return nil, err
+	}
+	var commits []Commit
+	for _, record := range strings.Split(output, "\x1e") {
+		if commit, ok := parseCommit(strings.TrimLeft(record, "\r\n")); ok {
+			commits = append(commits, commit)
+		}
+	}
+	return commits, nil
+}
+
+// parseCommit reads one record in commitFormat. Fields after the subject are
+// ignored.
+func parseCommit(record string) (Commit, bool) {
+	fields := strings.Split(record, "\x1f")
+	if len(fields) < 6 || fields[0] == "" {
+		return Commit{}, false
+	}
+	return Commit{Hash: fields[0], Parents: strings.Fields(fields[1]), Author: fields[2], Email: fields[3], When: unixTime(fields[4]), Subject: fields[5]}, true
+}
+
+func unixTime(seconds string) time.Time {
+	value, err := strconv.ParseInt(seconds, 10, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Unix(value, 0)
+}
+
+// ReadCommit returns a commit's author, committer, message and the files it
+// changed. A merge lists its changes against the first parent.
+func (w *Worktrees) ReadCommit(ctx context.Context, hash string) (CommitDetail, error) {
+	if hash == "" || strings.Trim(hash, "0123456789abcdef") != "" {
+		return CommitDetail{}, errors.New("commit needs a hash")
+	}
+	output, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, w.directory, "show", "--format="+commitFormat+"%x1f%cn%x1f%ce%x1f%ct%x1f%B%x1e", "--raw", "--numstat", "--diff-merges=first-parent", hash, "--")
+	if err != nil {
+		return CommitDetail{}, err
+	}
+	return parseCommitDetail(output)
+}
+
+// parseCommitDetail reads ReadCommit's output: one record in commitFormat
+// extended with the committer and message, then raw and numstat lines.
+func parseCommitDetail(output string) (CommitDetail, error) {
+	record, files, _ := strings.Cut(output, "\x1e")
+	fields := strings.SplitN(record, "\x1f", 10)
+	commit, ok := parseCommit(record)
+	if !ok || len(fields) != 10 {
+		return CommitDetail{}, errors.New("cannot read commit")
+	}
+	detail := CommitDetail{Commit: commit, Committer: fields[6], CommitterEmail: fields[7], Committed: unixTime(fields[8]), Message: strings.TrimSpace(fields[9])}
+	for _, line := range strings.Split(files, "\n") {
+		columns := strings.Split(strings.TrimSuffix(line, "\r"), "\t")
+		if len(columns) < 2 {
+			continue
+		}
+		if !strings.HasPrefix(columns[0], ":") {
+			// A binary file counts "-" for both.
+			added, _ := strconv.Atoi(columns[0])
+			deleted, _ := strconv.Atoi(columns[1])
+			detail.Insertions += added
+			detail.Deletions += deleted
+			continue
+		}
+		status := columns[0][strings.LastIndex(columns[0], " ")+1:]
+		if status == "" {
+			continue
+		}
+		detail.Files = append(detail.Files, FileChange{Status: status[:1], Path: strings.Join(columns[1:], " → ")})
+	}
+	return detail, nil
 }

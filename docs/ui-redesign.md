@@ -85,7 +85,11 @@ the action; drafts are retained. Switching workspaces never retargets a pending
 operation.
 
 Files browses actual workspace directories and previews text. Git shows the
-actual branch, working tree and recent commits. Both are read-only. Settings
+history of a branch or tag as a commit graph with each commit's author, hash and
+date. It opens on the default branch; the references panel on the right lists
+branches, remote branches and tags. Selecting a commit shows its author,
+committer, message and changed files, and uncommitted changes lead the
+checked-out branch. It reads the latest 1000 commits. Both are read-only. Settings
 persists process-exit notifications and startup agent resume alongside the
 existing gateway preferences. General changes do not rebind the gateway or
 discard an uncertain task request. The update bell uses the existing verified

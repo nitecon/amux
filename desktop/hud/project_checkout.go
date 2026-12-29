@@ -295,7 +295,7 @@ func (b *Browser) applyClientWorkspace(workspace control.Workspace) {
 		b.selection.CheckoutPath = binding.Directory
 		b.selection.CheckoutOrigin = binding.Origin
 		b.syncWorkspaceFiles()
-		b.refreshWorktreeStatus()
+		b.refreshGitView()
 	}
 }
 

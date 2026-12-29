@@ -1,0 +1,636 @@
+package hud
+
+import (
+	"context"
+	"fmt"
+	"image/color"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
+	"github.com/nitecon/amux/worktrees"
+)
+
+const (
+	gitRowHeight   = 26
+	gitLaneWidth   = 14
+	gitMaxLanes    = 12
+	gitAuthorWidth = 150
+	gitHashWidth   = 70
+	gitDateWidth   = 126
+	gitListedRefs  = 200
+	gitListedFiles = 300
+	gitReadTimeout = 30 * time.Second
+
+	// gitPending stands in for the hash of the uncommitted-changes row.
+	gitPending = "uncommitted"
+)
+
+var gitLaneColors = []color.NRGBA{chatCyan, chatIndigo, chatEmerald, chatOrange, chatRose, chatAmber, chatSlate}
+
+// gitReader reads a checkout's references, history and commits.
+type gitReader interface {
+	ReadRepository(context.Context) (worktrees.Repository, error)
+	ReadHistory(context.Context, string) ([]worktrees.Commit, error)
+	ReadCommit(context.Context, string) (worktrees.CommitDetail, error)
+}
+
+// gitGraphRow is one commit's slice of the history graph. An edge runs from
+// one lane to another: top edges from the row above to the middle of this
+// row, bottom edges from the middle to the row below.
+type gitGraphRow struct {
+	lane, lanes int
+	top, bottom [][2]int
+}
+
+// gitGraph lays commits, listed children before parents, out in lanes. A
+// commit takes the lane a child reserved for it and passes the lane on to its
+// first parent; further parents open lanes of their own.
+func gitGraph(commits []worktrees.Commit) []gitGraphRow {
+	rows := make([]gitGraphRow, len(commits))
+	var lanes []string
+	free := func() int {
+		lane := slices.Index(lanes, "")
+		if lane < 0 {
+			lanes = append(lanes, "")
+			lane = len(lanes) - 1
+		}
+		return lane
+	}
+	for i, commit := range commits {
+		row := gitGraphRow{lane: slices.Index(lanes, commit.Hash), lanes: len(lanes)}
+		if row.lane < 0 {
+			row.lane = free()
+		}
+		for lane, waiting := range lanes {
+			switch waiting {
+			case "":
+			case commit.Hash:
+				row.top = append(row.top, [2]int{lane, row.lane})
+				lanes[lane] = ""
+			default:
+				row.top = append(row.top, [2]int{lane, lane})
+				row.bottom = append(row.bottom, [2]int{lane, lane})
+			}
+		}
+		for n, parent := range commit.Parents {
+			lane := slices.Index(lanes, parent)
+			if lane < 0 {
+				lane = row.lane
+				if n > 0 || lanes[lane] != "" {
+					lane = free()
+				}
+				lanes[lane] = parent
+			}
+			row.bottom = append(row.bottom, [2]int{row.lane, lane})
+		}
+		row.lanes = max(row.lanes, len(lanes))
+		for len(lanes) > 0 && lanes[len(lanes)-1] == "" {
+			lanes = lanes[:len(lanes)-1]
+		}
+		rows[i] = row
+	}
+	return rows
+}
+
+// gitRefLabel is a reference drawn beside the commit it points to.
+type gitRefLabel struct {
+	name   string
+	accent color.NRGBA
+	text   color.Color
+}
+
+// gitRefLabels maps each commit to the references pointing at it.
+func gitRefLabels(repo worktrees.Repository) map[string][]gitRefLabel {
+	labels := map[string][]gitRefLabel{}
+	add := func(refs []worktrees.Ref, accent color.NRGBA, text color.Color) {
+		for _, ref := range refs {
+			label := gitRefLabel{name: ref.Name, accent: accent, text: text}
+			if ref.Full == repo.Head {
+				label.accent, label.text = chatCyan, chatCyanText
+			}
+			labels[ref.Commit] = append(labels[ref.Commit], label)
+		}
+	}
+	add(repo.Branches, chatEmerald, chatEmeraldText)
+	add(repo.Remotes, chatIndigo, chatIndigoText)
+	add(repo.Tags, chatAmber, chatOrangeText)
+	return labels
+}
+
+// gitSelectedRef keeps the selected reference while it exists and falls back
+// to the default branch.
+func gitSelectedRef(repo worktrees.Repository, selected string) string {
+	for _, refs := range [][]worktrees.Ref{repo.Branches, repo.Remotes, repo.Tags} {
+		if slices.ContainsFunc(refs, func(ref worktrees.Ref) bool { return ref.Full == selected }) {
+			return selected
+		}
+	}
+	return repo.Default
+}
+
+func gitShortHash(hash string) string {
+	if len(hash) > 8 {
+		return hash[:8]
+	}
+	return hash
+}
+
+func gitTime(when time.Time) string {
+	if when.IsZero() {
+		return ""
+	}
+	return when.Local().Format("2006-01-02 15:04")
+}
+
+// gitView is the Git page: the history of the selected reference as a graph,
+// the selected commit below it and the checkout's references on the right.
+// It only reads the checkout.
+type gitView struct {
+	browser *Browser
+	open    func(checkout string) gitReader
+
+	content    fyne.CanvasObject
+	list       *widget.List
+	title      *fyne.Container
+	status     *canvas.Text
+	filter     *widget.Entry
+	refs       *fyne.Container
+	detail     *fyne.Container
+	graphWidth float32
+
+	checkout, selectedRef, selectedCommit string
+	repo                                  worktrees.Repository
+	commits                               []worktrees.Commit
+	graph                                 []gitGraphRow
+	labels                                map[string][]gitRefLabel
+	epoch, detailEpoch                    uint64
+}
+
+func newGitView(b *Browser) *gitView {
+	v := &gitView{browser: b, open: func(checkout string) gitReader { return worktrees.New(checkout) }}
+	v.title = container.New(layout.NewCustomPaddedHBoxLayout(6))
+	v.status = chatText("", 11, chatDim, fyne.TextStyle{})
+	v.detail = container.New(layout.NewCustomPaddedVBoxLayout(6))
+	v.refs = container.New(layout.NewCustomPaddedVBoxLayout(10))
+	v.filter = widget.NewEntry()
+	v.filter.SetPlaceHolder("Filter branches and tags…")
+	v.filter.OnChanged = func(string) { v.renderRefs() }
+	v.list = widget.NewList(func() int { return len(v.commits) }, v.newRow, v.updateRow)
+	v.list.HideSeparators = true
+	v.list.OnSelected = v.selectCommit
+
+	refresh := widget.NewButtonWithIcon("Refresh", theme.ViewRefreshIcon(), func() { b.refreshGitView() })
+	toolbar := container.NewStack(canvas.NewRectangle(chatPanel), container.New(layout.NewCustomPaddedLayout(4, 4, 10, 10),
+		container.NewBorder(nil, nil, v.title, container.NewThemeOverride(refresh, toolbarTheme{Theme: WorkspaceTheme()}),
+			container.New(layout.NewCustomPaddedLayout(0, 0, 8, 8), container.NewCenter(v.status)))))
+	heading := func(text string) fyne.CanvasObject { return chatText(text, 10, chatDim, fyne.TextStyle{Bold: true}) }
+	columns := container.New(&gitRowLayout{view: v, height: 20}, heading("  GRAPH"), container.NewHBox(), heading("DESCRIPTION"), heading("AUTHOR"), heading("COMMIT"), heading("DATE"))
+	top := container.New(layout.NewCustomPaddedVBoxLayout(0), toolbar, widget.NewSeparator(), columns, widget.NewSeparator())
+	history := container.NewVSplit(v.list, container.NewVScroll(container.New(layout.NewCustomPaddedLayout(10, 10, 14, 14), v.detail)))
+	history.Offset = .6
+
+	title := chatText("REFERENCES", 11, chatBright, fyne.TextStyle{Bold: true})
+	paneHeading := container.New(layout.NewCustomPaddedLayout(8, 6, 12, 12), container.New(layout.NewCustomPaddedVBoxLayout(3),
+		title, chatText("Click a branch or tag to view its history", 11, chatDim, fyne.TextStyle{})))
+	edge := canvas.NewRectangle(chatBorder)
+	edge.SetMinSize(fyne.NewSize(1, 0))
+	body := container.NewBorder(
+		container.NewVBox(paneHeading, widget.NewSeparator(), container.New(layout.NewCustomPaddedLayout(8, 8, 10, 10), v.filter), widget.NewSeparator()),
+		nil, nil, nil, container.NewVScroll(container.New(layout.NewCustomPaddedLayout(10, 10, 10, 10), v.refs)))
+	pane := container.NewStack(container.NewGridWrap(fyne.NewSize(268, 0)), canvas.NewRectangle(chatBackground), container.NewBorder(nil, nil, edge, nil, body))
+	v.content = container.NewStack(canvas.NewRectangle(chatBackground), container.NewBorder(nil, nil, nil, pane, container.NewBorder(top, nil, nil, nil, history)))
+	v.show(worktrees.Repository{}, "", nil)
+	v.setStatus("Attach a checkout to view Git history.")
+	return v
+}
+
+// refreshGitView reads the selected project's checkout into the Git page. A
+// hidden page only drops what it shows for another checkout; it reads when it
+// is opened.
+func (b *Browser) refreshGitView() {
+	if b.gitView == nil {
+		return
+	}
+	b.gitView.bind(b.selection.CheckoutPath, b.mainView == "Git")
+}
+
+func (v *gitView) bind(checkout string, visible bool) {
+	checkout = strings.TrimSpace(checkout)
+	if checkout != v.checkout {
+		v.checkout, v.selectedRef, v.selectedCommit = checkout, "", ""
+		v.epoch++
+		v.show(worktrees.Repository{}, "", nil)
+	}
+	if checkout == "" {
+		v.setStatus("Attach a checkout to view Git history.")
+		return
+	}
+	if visible {
+		v.load()
+	}
+}
+
+// load reads the references and the history of the selected one. A read that
+// finishes after a newer one started is dropped.
+func (v *gitView) load() {
+	v.epoch++
+	epoch, reader, selected := v.epoch, v.open(v.checkout), v.selectedRef
+	v.setStatus("Reading Git history…")
+	started := v.browser.launchWithTimeout(gitReadTimeout, func(ctx context.Context) {
+		repo, err := reader.ReadRepository(ctx)
+		var commits []worktrees.Commit
+		if err == nil {
+			if selected = gitSelectedRef(repo, selected); selected != "" {
+				commits, err = reader.ReadHistory(ctx, selected)
+			}
+		}
+		v.browser.dispatch(func() {
+			if epoch != v.epoch {
+				return
+			}
+			if err != nil {
+				v.setStatus("Git history unavailable: " + err.Error())
+				return
+			}
+			v.show(repo, selected, commits)
+		})
+	})
+	if !started {
+		v.setStatus("Git history will load when the browser starts.")
+	}
+}
+
+func (v *gitView) setStatus(text string) {
+	v.status.Text = text
+	v.status.Refresh()
+}
+
+// show draws a repository snapshot and keeps the selected commit selected
+// when the history still holds it. Uncommitted changes lead the history of
+// the checked-out reference as a row of their own.
+func (v *gitView) show(repo worktrees.Repository, selected string, commits []worktrees.Commit) {
+	v.repo, v.selectedRef, v.labels = repo, selected, gitRefLabels(repo)
+	v.commits = commits
+	if len(repo.Changes) > 0 && selected == repo.Head {
+		pending := worktrees.Commit{Hash: gitPending, Subject: fmt.Sprintf("Uncommitted changes (%d)", len(repo.Changes))}
+		if repo.HeadCommit != "" {
+			pending.Parents = []string{repo.HeadCommit}
+		}
+		v.commits = append([]worktrees.Commit{pending}, commits...)
+	}
+	v.graph = gitGraph(v.commits)
+	lanes := 1
+	for _, row := range v.graph {
+		lanes = max(lanes, row.lanes)
+	}
+	v.graphWidth = float32(min(lanes, gitMaxLanes))*gitLaneWidth + 12
+
+	v.title.RemoveAll()
+	v.title.Add(container.NewCenter(chatText("GIT", 11, chatBright, fyne.TextStyle{Bold: true})))
+	for _, refs := range [][]worktrees.Ref{repo.Branches, repo.Remotes, repo.Tags} {
+		for _, ref := range refs {
+			if ref.Full == selected {
+				v.title.Add(container.NewCenter(chatChip(nil, ref.Name, chatIndigoText, tint(chatIndigo, 31), tint(chatIndigo, 82))))
+			}
+		}
+	}
+	v.title.Refresh()
+	switch {
+	case len(commits) >= worktrees.HistoryLimit:
+		v.setStatus(fmt.Sprintf("Latest %d commits", len(commits)))
+	case len(commits) == 1:
+		v.setStatus("1 commit")
+	case selected == "" && len(repo.Changes) == 0:
+		v.setStatus("No commits yet")
+	default:
+		v.setStatus(fmt.Sprintf("%d commits", len(commits)))
+	}
+	v.renderRefs()
+
+	v.detailEpoch++
+	v.list.UnselectAll()
+	v.list.Refresh()
+	index := slices.IndexFunc(v.commits, func(commit worktrees.Commit) bool { return commit.Hash == v.selectedCommit })
+	if index < 0 {
+		v.selectedCommit = ""
+		v.showDetail(gitHint("Select a commit to see its author, message and changed files."))
+		return
+	}
+	v.list.Select(index)
+}
+
+func gitHint(text string) fyne.CanvasObject {
+	hint := widget.NewLabel(text)
+	hint.Wrapping = fyne.TextWrapWord
+	hint.Importance = widget.LowImportance
+	return hint
+}
+
+func (v *gitView) showDetail(objects ...fyne.CanvasObject) {
+	v.detail.Objects = objects
+	v.detail.Refresh()
+}
+
+func (v *gitView) selectRef(ref string) {
+	v.selectedRef, v.selectedCommit = ref, ""
+	v.renderRefs()
+	v.load()
+}
+
+// gitRowLayout places a history row's graph, reference chips, subject,
+// author, hash and date in columns.
+type gitRowLayout struct {
+	view   *gitView
+	height float32
+}
+
+func (l *gitRowLayout) MinSize([]fyne.CanvasObject) fyne.Size {
+	return fyne.NewSize(l.view.graphWidth+160+gitAuthorWidth+gitHashWidth+gitDateWidth, l.height)
+}
+
+func (l *gitRowLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	place := func(object fyne.CanvasObject, x, width float32) {
+		height := object.MinSize().Height
+		object.Resize(fyne.NewSize(max(width, 0), height))
+		object.Move(fyne.NewPos(x, (size.Height-height)/2))
+	}
+	graph, chips := l.view.graphWidth, objects[1].MinSize().Width
+	right := size.Width - gitAuthorWidth - gitHashWidth - gitDateWidth
+	objects[0].Resize(fyne.NewSize(graph, size.Height))
+	objects[0].Move(fyne.NewPos(0, 0))
+	if _, heading := objects[0].(*canvas.Text); heading {
+		place(objects[0], 0, graph)
+	}
+	place(objects[1], graph, chips)
+	place(objects[2], graph+chips, right-graph-chips)
+	place(objects[3], right, gitAuthorWidth)
+	place(objects[4], right+gitAuthorWidth, gitHashWidth)
+	place(objects[5], right+gitAuthorWidth+gitHashWidth, gitDateWidth)
+}
+
+func (v *gitView) newRow() fyne.CanvasObject {
+	subject, author := widget.NewLabel(""), widget.NewLabel("")
+	subject.Truncation, author.Truncation = fyne.TextTruncateEllipsis, fyne.TextTruncateEllipsis
+	author.Importance = widget.LowImportance
+	return container.New(&gitRowLayout{view: v, height: gitRowHeight}, container.NewWithoutLayout(), container.New(layout.NewCustomPaddedHBoxLayout(4)),
+		subject, author, chatText("", 11, chatMuted, fyne.TextStyle{Monospace: true}), chatText("", 11, chatDim, fyne.TextStyle{Monospace: true}))
+}
+
+func (v *gitView) updateRow(id widget.ListItemID, object fyne.CanvasObject) {
+	if id < 0 || id >= len(v.commits) {
+		return
+	}
+	commit, row := v.commits[id], object.(*fyne.Container)
+	v.drawGraph(row.Objects[0].(*fyne.Container), v.graph[id], commit.Hash == gitPending)
+	chips := row.Objects[1].(*fyne.Container)
+	chips.RemoveAll()
+	for n, label := range v.labels[commit.Hash] {
+		if n == 3 {
+			chips.Add(container.NewCenter(chatChip(nil, "+"+strconv.Itoa(len(v.labels[commit.Hash])-n), chatBody, chatRaised, chatBorderStrong)))
+			break
+		}
+		chips.Add(container.NewCenter(chatChip(nil, shorten(label.name, 24), label.text, tint(label.accent, 31), tint(label.accent, 82))))
+	}
+	subject := row.Objects[2].(*widget.Label)
+	subject.TextStyle = fyne.TextStyle{Italic: commit.Hash == gitPending}
+	subject.SetText(commit.Subject)
+	row.Objects[3].(*widget.Label).SetText(commit.Author)
+	hash, date := row.Objects[4].(*canvas.Text), row.Objects[5].(*canvas.Text)
+	hash.Text, date.Text = gitShortHash(commit.Hash), gitTime(commit.When)
+	if commit.Hash == gitPending {
+		hash.Text = ""
+	}
+	row.Refresh()
+}
+
+// drawGraph draws a row's lanes. Lines reach half the list's row gap past the
+// row so the graph is continuous from row to row.
+func (v *gitView) drawGraph(cell *fyne.Container, row gitGraphRow, pending bool) {
+	gap := theme.Padding() / 2
+	x := func(lane int) float32 { return float32(min(lane, gitMaxLanes-1))*gitLaneWidth + gitLaneWidth/2 + 4 }
+	tone := func(lane int) color.NRGBA { return gitLaneColors[lane%len(gitLaneColors)] }
+	const middle = float32(gitRowHeight) / 2
+	cell.Objects = cell.Objects[:0]
+	edge := func(from, to int, top, bottom float32, lane int) {
+		line := canvas.NewLine(tone(lane))
+		line.StrokeWidth = 2
+		line.Position1, line.Position2 = fyne.NewPos(x(from), top), fyne.NewPos(x(to), bottom)
+		cell.Objects = append(cell.Objects, line)
+	}
+	for _, e := range row.top {
+		edge(e[0], e[1], -gap, middle, e[0])
+	}
+	for _, e := range row.bottom {
+		edge(e[0], e[1], middle, gitRowHeight+gap, e[1])
+	}
+	node := canvas.NewCircle(tone(row.lane))
+	if pending {
+		node.FillColor, node.StrokeColor, node.StrokeWidth = chatBackground, tone(row.lane), 2
+	}
+	node.Resize(fyne.NewSquareSize(9))
+	node.Move(fyne.NewPos(x(row.lane)-4.5, middle-4.5))
+	cell.Objects = append(cell.Objects, node)
+}
+
+// selectCommit shows the tapped row: the uncommitted changes directly, a
+// commit once it is read.
+func (v *gitView) selectCommit(id widget.ListItemID) {
+	if id < 0 || id >= len(v.commits) {
+		return
+	}
+	commit := v.commits[id]
+	v.selectedCommit = commit.Hash
+	v.detailEpoch++
+	if commit.Hash == gitPending {
+		v.showDetail(append([]fyne.CanvasObject{
+			chatText(commit.Subject, 15, chatBright, fyne.TextStyle{Bold: true}),
+			chatText("Changes in the checkout that are not committed yet.", 11, chatDim, fyne.TextStyle{}),
+			widget.NewSeparator(),
+		}, gitFileRows(v.repo.Changes)...)...)
+		return
+	}
+	epoch, reader := v.detailEpoch, v.open(v.checkout)
+	v.showDetail(gitHint("Reading commit " + gitShortHash(commit.Hash) + "…"))
+	v.browser.launchWithTimeout(gitReadTimeout, func(ctx context.Context) {
+		detail, err := reader.ReadCommit(ctx, commit.Hash)
+		v.browser.dispatch(func() {
+			if epoch != v.detailEpoch {
+				return
+			}
+			if err != nil {
+				v.showDetail(gitHint("Commit unavailable: " + err.Error()))
+				return
+			}
+			v.showCommit(detail)
+		})
+	})
+}
+
+func gitField(name string, value fyne.CanvasObject) fyne.CanvasObject {
+	label := container.NewGridWrap(fyne.NewSize(92, 18), chatText(name, 10, chatDim, fyne.TextStyle{Bold: true}))
+	return container.NewBorder(nil, nil, container.NewCenter(label), nil, value)
+}
+
+func gitPerson(name, email string, when time.Time) fyne.CanvasObject {
+	return container.New(layout.NewCustomPaddedHBoxLayout(8),
+		chatText(name, 12, chatBright, fyne.TextStyle{Bold: true}),
+		chatText("<"+email+">", 12, chatBody, fyne.TextStyle{}),
+		chatText(gitTime(when), 11, chatMuted, fyne.TextStyle{Monospace: true}))
+}
+
+func (v *gitView) showCommit(detail worktrees.CommitDetail) {
+	subject := wrappedLabel(detail.Subject)
+	subject.TextStyle = fyne.TextStyle{Bold: true}
+	objects := []fyne.CanvasObject{subject}
+	if labels := v.labels[detail.Hash]; len(labels) > 0 {
+		chips := container.New(layout.NewCustomPaddedHBoxLayout(4))
+		for _, label := range labels {
+			chips.Add(chatChip(nil, label.name, label.text, tint(label.accent, 31), tint(label.accent, 82)))
+		}
+		objects = append(objects, container.NewHScroll(chips))
+	}
+	objects = append(objects, gitField("AUTHOR", gitPerson(detail.Author, detail.Email, detail.When)))
+	if detail.Committer != detail.Author || detail.CommitterEmail != detail.Email || !detail.Committed.Equal(detail.When) {
+		objects = append(objects, gitField("COMMITTER", gitPerson(detail.Committer, detail.CommitterEmail, detail.Committed)))
+	}
+	objects = append(objects, gitField("COMMIT", selectableLabel(detail.Hash)))
+	if len(detail.Parents) > 0 {
+		parents := make([]string, len(detail.Parents))
+		for i, parent := range detail.Parents {
+			parents[i] = gitShortHash(parent)
+		}
+		objects = append(objects, gitField("PARENTS", chatText(strings.Join(parents, "  "), 12, chatBody, fyne.TextStyle{Monospace: true})))
+	}
+	if body := strings.TrimSpace(strings.TrimPrefix(detail.Message, detail.Subject)); body != "" {
+		objects = append(objects, widget.NewSeparator(), wrappedLabel(body))
+	}
+	files := "files"
+	if len(detail.Files) == 1 {
+		files = "file"
+	}
+	summary := container.New(layout.NewCustomPaddedHBoxLayout(8),
+		chatText(fmt.Sprintf("%d %s changed", len(detail.Files), files), 11, chatBright, fyne.TextStyle{Bold: true}),
+		chatText("+"+strconv.Itoa(detail.Insertions), 11, chatEmeraldText, fyne.TextStyle{Monospace: true}),
+		chatText("−"+strconv.Itoa(detail.Deletions), 11, chatRoseText, fyne.TextStyle{Monospace: true}))
+	objects = append(objects, widget.NewSeparator(), summary)
+	v.showDetail(append(objects, gitFileRows(detail.Files)...)...)
+}
+
+// gitFileRows lists changed files, each led by its status.
+func gitFileRows(files []worktrees.FileChange) []fyne.CanvasObject {
+	rows := make([]fyne.CanvasObject, 0, min(len(files), gitListedFiles)+1)
+	for i, file := range files {
+		if i == gitListedFiles {
+			rows = append(rows, chatText(fmt.Sprintf("%d more files not listed", len(files)-i), 11, chatDim, fyne.TextStyle{}))
+			break
+		}
+		accent, text := chatSlate, color.Color(chatSlateText)
+		switch file.Status[:min(len(file.Status), 1)] {
+		case "A":
+			accent, text = chatEmerald, chatEmeraldText
+		case "D":
+			accent, text = chatRose, chatRoseText
+		case "M":
+			accent, text = chatAmber, chatOrangeText
+		case "R", "C":
+			accent, text = chatIndigo, chatIndigoText
+		}
+		status := container.NewGridWrap(fyne.NewSize(30, 18), chatChip(nil, file.Status, text, tint(accent, 31), tint(accent, 82)))
+		path := widget.NewLabel(file.Path)
+		path.Truncation = fyne.TextTruncateEllipsis
+		rows = append(rows, container.NewBorder(nil, nil, container.NewCenter(status), nil, path))
+	}
+	return rows
+}
+
+// renderRefs draws the branches, each remote's branches and the tags whose
+// name contains the filter.
+func (v *gitView) renderRefs() {
+	query := strings.ToLower(strings.TrimSpace(v.filter.Text))
+	v.refs.RemoveAll()
+	section := func(title, prefix string, refs []worktrees.Ref) {
+		rows := container.New(layout.NewCustomPaddedVBoxLayout(4))
+		shown := 0
+		for _, ref := range refs {
+			if !strings.Contains(strings.ToLower(ref.Name), query) {
+				continue
+			}
+			if shown++; shown <= gitListedRefs {
+				rows.Add(v.refRow(ref, strings.TrimPrefix(ref.Name, prefix)))
+			}
+		}
+		if shown == 0 {
+			return
+		}
+		if shown > gitListedRefs {
+			rows.Add(chatText(fmt.Sprintf("%d more — filter to find them", shown-gitListedRefs), 11, chatDim, fyne.TextStyle{}))
+		}
+		header := container.NewBorder(nil, nil, nil,
+			container.NewCenter(chatText(strconv.Itoa(shown), 10, chatMuted, fyne.TextStyle{Monospace: true})),
+			chatText(shorten(title, 28), 12, chatBright, fyne.TextStyle{Bold: true}))
+		v.refs.Add(container.NewStack(chatSurface(chatPanel, chatBorder, 8), container.New(layout.NewCustomPaddedVBoxLayout(0),
+			container.New(layout.NewCustomPaddedLayout(8, 8, 10, 10), header), widget.NewSeparator(),
+			container.New(layout.NewCustomPaddedLayout(6, 6, 6, 6), rows))))
+	}
+	// The checked-out and default branches lead the others.
+	branches := slices.Clone(v.repo.Branches)
+	slices.SortStableFunc(branches, func(a, b worktrees.Ref) int {
+		lead := func(ref worktrees.Ref) int {
+			switch ref.Full {
+			case v.repo.Head:
+				return 0
+			case v.repo.Default:
+				return 1
+			}
+			return 2
+		}
+		return lead(a) - lead(b)
+	})
+	section("BRANCHES", "", branches)
+	for start := 0; start < len(v.repo.Remotes); {
+		remote, _, _ := strings.Cut(v.repo.Remotes[start].Name, "/")
+		end := start
+		for end < len(v.repo.Remotes) && strings.HasPrefix(v.repo.Remotes[end].Name, remote+"/") {
+			end++
+		}
+		end = max(end, start+1)
+		section("REMOTE · "+remote, remote+"/", v.repo.Remotes[start:end])
+		start = end
+	}
+	section("TAGS", "", v.repo.Tags)
+	if len(v.refs.Objects) == 0 {
+		message := "No branches or tags."
+		if query != "" {
+			message = "No branches or tags match “" + strings.TrimSpace(v.filter.Text) + "”."
+		}
+		v.refs.Add(gitHint(message))
+	}
+	v.refs.Refresh()
+}
+
+func (v *gitView) refRow(ref worktrees.Ref, name string) fyne.CanvasObject {
+	fill, stroke, tone := color.Color(color.Transparent), color.Color(color.Transparent), chatBody
+	if ref.Full == v.selectedRef {
+		fill, stroke, tone = tint(chatIndigo, 46), tint(chatIndigo, 140), chatBright
+	}
+	trail := container.New(layout.NewCustomPaddedHBoxLayout(4))
+	if ref.Full == v.repo.Head {
+		trail.Add(container.NewCenter(chatChip(nil, "HEAD", chatCyanText, tint(chatCyan, 31), tint(chatCyan, 82))))
+	}
+	if ref.Full == v.repo.Default {
+		trail.Add(container.NewCenter(chatChip(nil, "default", chatBody, chatRaised, chatBorderStrong)))
+	}
+	limit := 30 - 6*len(trail.Objects)
+	text := container.New(layout.NewCustomPaddedVBoxLayout(1), chatText(shorten(name, limit), 12, tone, fyne.TextStyle{}),
+		chatText(gitShortHash(ref.Commit), 10, chatDim, fyne.TextStyle{Monospace: true}))
+	return newTapSurface(chatSurface(fill, stroke, 6), container.New(layout.NewCustomPaddedLayout(6, 6, 8, 8),
+		container.NewBorder(nil, nil, nil, trail, text)), func() { v.selectRef(ref.Full) })
+}

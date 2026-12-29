@@ -57,7 +57,7 @@ func (b *Browser) refreshMainView() {
 		b.renderIssues()
 		b.refreshIssues()
 	case "Git":
-		b.refreshWorktreeStatus()
+		b.refreshGitView()
 	}
 }
 

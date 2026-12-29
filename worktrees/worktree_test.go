@@ -2,118 +2,239 @@ package worktrees
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
-	"slices"
-	"strings"
 	"testing"
+	"time"
 
 	projectid "github.com/nitecon/amux/identity/project"
 )
 
-func TestReadWorktreeStatus(t *testing.T) {
-	requireGitIntegration(t)
-	dir := t.TempDir()
-	fixtureGit(t, dir, "init", "--quiet", "-b", "main")
-	fixtureGit(t, dir, "config", "user.name", "Fixture")
-	fixtureGit(t, dir, "config", "user.email", "fixture@example.test")
-	for i := 1; i <= 9; i++ {
-		if err := os.WriteFile(filepath.Join(dir, "commit.txt"), []byte(fmt.Sprint(i)), 0600); err != nil {
-			t.Fatal(err)
-		}
-		fixtureGit(t, dir, "add", "commit.txt")
-		fixtureGit(t, dir, "commit", "--quiet", "-m", fmt.Sprintf("commit %d", i))
-	}
-	if err := os.WriteFile(filepath.Join(dir, "untracked.txt"), []byte("x"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	got, err := New(dir).ReadWorktreeStatus(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Branch != "main" || got.Changes != "?? untracked.txt" || len(got.Commits) != 8 || !strings.Contains(got.Commits[0], "commit 9") || strings.Contains(strings.Join(got.Commits, "\n"), "commit 1\n") {
-		t.Fatalf("status = %+v", got)
-	}
-}
-
-func TestReadWorktreeStatusHonorsCancellation(t *testing.T) {
-	dir := t.TempDir()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := New(dir).ReadWorktreeStatus(ctx); err == nil {
-		t.Fatal("cancelled status read succeeded")
-	}
-}
-
-func TestReadWorktreeStatusObservations(t *testing.T) {
-	gitError := errors.New("git exited with status 128")
+func TestParseRefs(t *testing.T) {
 	tests := []struct {
-		name, log                string
-		logErr, headErr, wantErr error
-		want                     []string
+		name, output string
+		want         Repository
 	}{
-		{name: "commits with Windows newlines", log: "a1  newest\r\nb2  oldest\r\n", want: []string{"a1  newest", "b2  oldest"}},
-		{name: "unborn checkout", logErr: gitError, headErr: gitError},
-		{name: "log fails for an existing commit", logErr: gitError, wantErr: gitError},
-		{name: "log deadline", logErr: context.DeadlineExceeded, wantErr: context.DeadlineExceeded},
-		{name: "HEAD canceled while checking unborn checkout", logErr: gitError, headErr: context.Canceled, wantErr: context.Canceled},
+		{name: "empty repository"},
+		{
+			name: "branches remotes and tags",
+			output: "refs/heads/feature\taa\t\t \r\nrefs/heads/main\tbb\t\t*\nrefs/remotes/origin/HEAD\tbb\t\t \n" +
+				"refs/remotes/origin/main\tbb\t\t \nrefs/tags/v1.1.0\ttag\tcc\t \nrefs/tags/v1.0.0\tdd\t\t \nmalformed\n",
+			want: Repository{
+				Head:     "refs/heads/main",
+				Branches: []Ref{{Name: "feature", Full: "refs/heads/feature", Commit: "aa"}, {Name: "main", Full: "refs/heads/main", Commit: "bb"}},
+				Remotes:  []Ref{{Name: "origin/main", Full: "refs/remotes/origin/main", Commit: "bb"}},
+				Tags:     []Ref{{Name: "v1.1.0", Full: "refs/tags/v1.1.0", Commit: "cc"}, {Name: "v1.0.0", Full: "refs/tags/v1.0.0", Commit: "dd"}},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			w := New(dir)
-			w.observeGit = func(_ context.Context, directory string, args ...string) (string, error) {
-				if directory != dir {
-					t.Fatalf("observeGit directory = %q, want %q", directory, dir)
-				}
-				switch strings.Join(args, " ") {
-				case "branch --show-current":
-					return "main\r\n", nil
-				case "-c core.fsmonitor=false status --short":
-					return "?? untracked.txt\r\n", nil
-				case "log -8 --format=%h  %s":
-					return tt.log, tt.logErr
-				case "rev-parse --verify --quiet HEAD":
-					if projectid.IsGitContextError(tt.logErr) {
-						t.Fatal("read HEAD after Git context failure")
-					}
-					return "a1\n", tt.headErr
-				default:
-					t.Fatalf("unexpected Git command: %q", args)
-					return "", nil
-				}
-			}
-			got, err := w.readWorktreeStatus(t.Context(), dir)
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("readWorktreeStatus error\n Recv: %v\n Want: %v", err, tt.wantErr)
-			}
-			if err == nil && (got.Branch != "main" || got.Changes != "?? untracked.txt" || !slices.Equal(got.Commits, tt.want)) {
-				t.Errorf("readWorktreeStatus\n Recv: %#v\n Want: branch main, untracked.txt, commits %#v", got, tt.want)
+			if got := parseRefs(tt.output); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("parseRefs(%q)\n Recv: %#v\n Want %#v", tt.output, got, tt.want)
 			}
 		})
 	}
 }
 
-func TestReadWorktreeStatusForUnbornCheckout(t *testing.T) {
+func TestDefaultRef(t *testing.T) {
+	branch := func(names ...string) []Ref {
+		var refs []Ref
+		for _, name := range names {
+			refs = append(refs, Ref{Name: name, Full: "refs/heads/" + name})
+		}
+		return refs
+	}
+	remote := []Ref{{Name: "origin/trunk", Full: "refs/remotes/origin/trunk"}}
+	tests := []struct {
+		name, remoteDefault string
+		repo                Repository
+		want                string
+	}{
+		{name: "local branch of the remote default", remoteDefault: "refs/remotes/origin/trunk", repo: Repository{Branches: branch("main", "trunk"), Remotes: remote}, want: "refs/heads/trunk"},
+		{name: "remote default without a local branch", remoteDefault: "refs/remotes/origin/trunk", repo: Repository{Branches: branch("main"), Remotes: remote}, want: "refs/remotes/origin/trunk"},
+		{name: "main without a remote default", repo: Repository{Branches: branch("feature", "main", "master")}, want: "refs/heads/main"},
+		{name: "master without main", repo: Repository{Branches: branch("feature", "master")}, want: "refs/heads/master"},
+		{name: "checked-out branch", repo: Repository{Head: "refs/heads/work", Branches: branch("feature", "work")}, want: "refs/heads/work"},
+		{name: "first branch when detached", repo: Repository{Head: "HEAD", Branches: branch("feature", "work")}, want: "refs/heads/feature"},
+		{name: "no branches"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := defaultRef(tt.repo, tt.remoteDefault); got != tt.want {
+				t.Errorf("defaultRef(%q)\n Recv: %#v\n Want %#v", tt.remoteDefault, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseStatus(t *testing.T) {
+	tests := []struct {
+		name, output string
+		want         []FileChange
+	}{
+		{name: "clean"},
+		{name: "staged unstaged and untracked", output: "M  staged.go\r\n M unstaged.go\n?? new file.txt\nR  old.go -> new.go\n", want: []FileChange{
+			{Status: "M", Path: "staged.go"}, {Status: "M", Path: "unstaged.go"}, {Status: "??", Path: "new file.txt"}, {Status: "R", Path: "old.go -> new.go"},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := parseStatus(tt.output); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("parseStatus(%q)\n Recv: %#v\n Want %#v", tt.output, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseCommitDetail(t *testing.T) {
+	commit := Commit{Hash: "aa", Parents: []string{"bb", "cc"}, Author: "Ada", Email: "ada@example.test", When: time.Unix(100, 0), Subject: "Subject"}
+	header := "aa\x1fbb cc\x1fAda\x1fada@example.test\x1f100\x1fSubject\x1fBob\x1fbob@example.test\x1f200\x1f"
+	tests := []struct {
+		name, output string
+		want         CommitDetail
+		wantErr      bool
+	}{
+		{name: "missing commit record", output: "not a commit", wantErr: true},
+		{name: "commit without files", output: header + "Subject\n\x1e\n", want: CommitDetail{
+			Commit: commit, Committer: "Bob", CommitterEmail: "bob@example.test", Committed: time.Unix(200, 0), Message: "Subject",
+		}},
+		{
+			name: "changed renamed and binary files",
+			output: header + "Subject\n\nBody with \x1f separator\n\x1e\n\n:100644 100644 1111 2222 M\tmain.go\r\n:000000 100644 0000 3333 A\tadded.go\n" +
+				":100644 100644 4444 4444 R100\told.go\tnew.go\n:100644 100644 5555 6666 M\tlogo.png\n3\t1\tmain.go\n10\t0\tadded.go\n0\t0\told.go => new.go\n-\t-\tlogo.png\n",
+			want: CommitDetail{
+				Commit: commit, Committer: "Bob", CommitterEmail: "bob@example.test", Committed: time.Unix(200, 0), Message: "Subject\n\nBody with \x1f separator",
+				Files:      []FileChange{{Status: "M", Path: "main.go"}, {Status: "A", Path: "added.go"}, {Status: "R", Path: "old.go → new.go"}, {Status: "M", Path: "logo.png"}},
+				Insertions: 13, Deletions: 1,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseCommitDetail(tt.output)
+			if (err != nil) != tt.wantErr || !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("parseCommitDetail(%q)\n Recv: %#v, %v\n Want %#v, error %v", tt.output, got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestReadHistoryAndCommitRejectUnsafeRevisions(t *testing.T) {
+	tests := []struct{ name, revision string }{
+		{name: "empty", revision: ""},
+		{name: "option", revision: "--output=/tmp/out"},
+		{name: "short name", revision: "main"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := New(t.TempDir())
+			if _, err := w.ReadHistory(t.Context(), tt.revision); err == nil {
+				t.Errorf("ReadHistory(%q)\n Recv: %#v\n Want %#v", tt.revision, err, "error")
+			}
+			if _, err := w.ReadCommit(t.Context(), tt.revision); err == nil {
+				t.Errorf("ReadCommit(%q)\n Recv: %#v\n Want %#v", tt.revision, err, "error")
+			}
+		})
+	}
+}
+
+func TestReadRepositoryHistoryAndCommit(t *testing.T) {
+	requireGitIntegration(t)
+	dir := t.TempDir()
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixtureGit(t, dir, "init", "--quiet", "-b", "main")
+	fixtureGit(t, dir, "config", "user.name", "Fixture")
+	fixtureGit(t, dir, "config", "user.email", "fixture@example.test")
+	write("base.txt", "one\n")
+	fixtureGit(t, dir, "add", "base.txt")
+	fixtureGit(t, dir, "commit", "--quiet", "-m", "base")
+	fixtureGit(t, dir, "tag", "-a", "v1.0.0", "-m", "release")
+	fixtureGit(t, dir, "checkout", "--quiet", "-b", "feature")
+	write("feature.txt", "feature\n")
+	fixtureGit(t, dir, "add", "feature.txt")
+	fixtureGit(t, dir, "commit", "--quiet", "-m", "feature", "-m", "Feature body")
+	fixtureGit(t, dir, "checkout", "--quiet", "main")
+	write("base.txt", "one\ntwo\n")
+	fixtureGit(t, dir, "commit", "--quiet", "-am", "main change")
+	fixtureGit(t, dir, "merge", "--quiet", "--no-ff", "-m", "merge feature", "feature")
+	write("untracked.txt", "x")
+
+	w := New(dir)
+	repo, err := w.ReadRepository(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repo.Head != "refs/heads/main" || repo.Default != "refs/heads/main" || len(repo.Branches) != 2 || len(repo.Tags) != 1 ||
+		!reflect.DeepEqual(repo.Changes, []FileChange{{Status: "??", Path: "untracked.txt"}}) {
+		t.Fatalf("repository = %+v", repo)
+	}
+	history, err := w.ReadHistory(t.Context(), repo.Default)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 4 || history[0].Subject != "merge feature" || len(history[0].Parents) != 2 || history[0].Hash != repo.HeadCommit ||
+		history[3].Subject != "base" || history[3].Hash != repo.Tags[0].Commit || history[0].Author != "Fixture" || history[0].When.IsZero() {
+		t.Fatalf("history = %+v", history)
+	}
+	merge, err := w.ReadCommit(t.Context(), history[0].Hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(merge.Files, []FileChange{{Status: "A", Path: "feature.txt"}}) || merge.Insertions != 1 || merge.Committer != "Fixture" {
+		t.Fatalf("merge detail = %+v", merge)
+	}
+	feature, err := w.ReadHistory(t.Context(), "refs/heads/feature")
+	if err != nil || len(feature) != 2 {
+		t.Fatalf("feature history = %+v, %v", feature, err)
+	}
+	detail, err := w.ReadCommit(t.Context(), feature[0].Hash)
+	if err != nil || detail.Message != "feature\n\nFeature body" || detail.CommitterEmail != "fixture@example.test" {
+		t.Fatalf("feature detail = %+v, %v", detail, err)
+	}
+
+	fixtureGit(t, dir, "checkout", "--quiet", "--detach", feature[0].Hash)
+	repo, err = w.ReadRepository(t.Context())
+	if err != nil || repo.Head != "HEAD" || repo.Branches[0].Full != "HEAD" || repo.Branches[0].Commit != feature[0].Hash {
+		t.Fatalf("detached repository = %+v, %v", repo, err)
+	}
+	if detached, err := w.ReadHistory(t.Context(), "HEAD"); err != nil || len(detached) != 2 {
+		t.Fatalf("detached history = %+v, %v", detached, err)
+	}
+}
+
+func TestReadRepositoryHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := New(t.TempDir()).ReadRepository(ctx); err == nil {
+		t.Fatal("cancelled repository read succeeded")
+	}
+}
+
+func TestReadRepositoryForUnbornCheckout(t *testing.T) {
 	requireGitIntegration(t)
 	dir := t.TempDir()
 	fixtureGit(t, dir, "init", "--quiet", "-b", "initial")
 	if err := os.WriteFile(filepath.Join(dir, "untracked.txt"), []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := New(dir).ReadWorktreeStatus(context.Background())
+	got, err := New(dir).ReadRepository(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Branch != "initial" || got.Changes != "?? untracked.txt" || len(got.Commits) != 0 {
-		t.Fatalf("unborn checkout status = %+v", got)
+	if got.Head != "" || got.Default != "" || len(got.Branches) != 0 || len(got.Changes) != 1 {
+		t.Fatalf("unborn checkout repository = %+v", got)
 	}
 }
 
-func TestReadWorktreeStatusDisablesConfiguredFSMonitor(t *testing.T) {
+func TestReadRepositoryDisablesConfiguredFSMonitor(t *testing.T) {
 	requireGitIntegration(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses a local shell hook")
@@ -126,11 +247,11 @@ func TestReadWorktreeStatusDisablesConfiguredFSMonitor(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixtureGit(t, dir, "config", "core.fsmonitor", hook)
-	if _, err := New(dir).ReadWorktreeStatus(context.Background()); err != nil {
+	if _, err := New(dir).ReadRepository(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatalf("configured fsmonitor executed during status read: stat err=%v", err)
+		t.Fatalf("configured fsmonitor executed during repository read: stat err=%v", err)
 	}
 }
 

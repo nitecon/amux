@@ -130,7 +130,7 @@ type Browser struct {
 	taskWorkflow                                        *taskWorkflow
 	taskHeaderActions                                   fyne.CanvasObject
 	taskAssignment                                      *taskAssignment
-	worktreeStatus                                      *worktreeStatusView
+	gitView                                             *gitView
 	workspaceFiles                                      *workspaceFilesPane
 	newTaskAccordion                                    *widget.Accordion
 	pluginSettings                                      *pluginSettingsPanel
@@ -316,7 +316,7 @@ func NewBrowser(config BrowserConfig) (*Browser, error) {
 	b := &Browser{version: config.Version, clientConfigPath: config.ClientConfigPath, client: config.Client, appControls: config.AppControls, projectOverride: strings.TrimSpace(config.Project), prefsPath: config.PreferencesPath, endpoint: config.Client.Endpoint(), dispatch: config.Dispatch, taskWindowFactory: config.NewWindow, prefs: prefs, chats: map[string]*UI{}, chatStarted: map[string]bool{}, browserStatus: widget.NewLabel("Loading projects…")}
 	b.configureGlobalNotifications(config.NotifyGlobal)
 	b.taskComposer = newTaskComposer(b)
-	b.worktreeStatus = newWorktreeStatusView(func() { b.refreshWorktreeStatus() })
+	b.gitView = newGitView(b)
 	b.discoverLocalCheckouts = projectid.DiscoverLocalCheckouts
 	b.navigationRefreshWindow = time.Second
 	b.navigationRetryDelay = 250 * time.Millisecond
@@ -921,7 +921,7 @@ func (b *Browser) buildUI() {
 		),
 		"Chat":  conversationView,
 		"Files": b.workspaceFiles.Content(),
-		"Git":   container.NewBorder(nil, nil, nil, nil, container.NewVBox(browserSectionHeading("GIT"), b.worktreeStatus.accordion)),
+		"Git":   b.gitView.content,
 	}
 	b.taskBoard = newTaskBoard(b)
 	b.mainViews["Board"] = b.taskBoard.content
@@ -989,7 +989,7 @@ func (b *Browser) Start(parent context.Context) {
 		b.machineSettings.reload(false)
 		b.scanProjectCheckouts()
 		b.syncWorkspaceFiles()
-		b.refreshWorktreeStatus()
+		b.refreshGitView()
 		b.refreshOnUI()
 	})
 	if b.notifyGlobal != nil {
@@ -1139,9 +1139,6 @@ func (b *Browser) Close() {
 	}
 	b.mu.Unlock()
 	b.dispatch(b.closeTaskWindow)
-	if b.worktreeStatus != nil {
-		b.dispatch(b.worktreeStatus.close)
-	}
 	if b.workspaceFiles != nil {
 		b.dispatch(b.workspaceFiles.Close)
 	}
@@ -1447,7 +1444,7 @@ func (b *Browser) selectProject(project string) {
 	b.showEmptyChat("Select a run under Task output to open it.")
 	b.persist()
 	b.syncWorkspaceFiles()
-	b.refreshWorktreeStatus()
+	b.refreshGitView()
 	b.refreshWorkspaceSelector()
 	if checkoutBindingChanged && b.client != nil && b.pluginSettings != nil {
 		b.Refresh()
@@ -1617,7 +1614,7 @@ func (b *Browser) bindWorkspaceCheckoutWithOrigin(workspaceID string, bindingRev
 	b.prefs.ProjectCheckouts[FavoriteKey(b.prefKey, project)] = localProjectBinding{directory, b.selection.CheckoutOrigin}
 	b.persist()
 	b.syncWorkspaceFiles()
-	b.refreshWorktreeStatus()
+	b.refreshGitView()
 	if b.reconcileWorkspaceProjectFavorites() {
 		b.persist()
 		b.applyProjectFilter()

@@ -1029,16 +1029,9 @@ func TestBrowserFilesFollowAttachedWorkspace(t *testing.T) {
 	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler { return next })
 	b := fixture.browser
 	checkout := t.TempDir()
-	b.worktreeStatus.readStatus = func(_ context.Context, path string) (worktrees.WorktreeStatus, error) {
-		status := worktrees.WorktreeStatus{Branch: "fixture"}
-		_, err := os.Stat(filepath.Join(path, "pending.txt"))
-		if err == nil {
-			status.Changes = "?? pending.txt"
-		} else if !os.IsNotExist(err) {
-			return status, err
-		}
-		return status, nil
-	}
+	git := &fakeGitReader{}
+	b.gitView.open = func(string) gitReader { return git }
+	b.setMainView("Git")
 	if err := os.WriteFile(filepath.Join(checkout, "notes.md"), []byte("workspace fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -1083,10 +1076,11 @@ func TestBrowserFilesFollowAttachedWorkspace(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(checkout, "pending.txt"), []byte("new change"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	fynetest.Tap(b.worktreeStatus.refresh)
-	waitBrowser(t, fixture.callbacks, func() bool {
-		return b.worktreeStatus.changes.Text == "?? pending.txt"
-	})
+	git.mu.Lock()
+	git.repo.Changes = []worktrees.FileChange{{Status: "??", Path: "pending.txt"}}
+	git.mu.Unlock()
+	b.refreshGitView()
+	waitBrowser(t, fixture.callbacks, func() bool { return len(b.gitView.commits) == 1 })
 	if pane.selected != "notes.md" || pane.preview.Text != "Loading preview…" {
 		t.Fatalf("refreshing Git replaced the pending Files preview: %q", pane.preview.Text)
 	}

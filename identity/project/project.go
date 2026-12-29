@@ -219,11 +219,14 @@ func resolveOrigin(ctx context.Context, local Identity, observe gitObserver) (Id
 
 // boundedOutput drains command stdout while retaining only the accepted limit.
 // Draining avoids the pipe-capacity deadlock in the original Rust observer.
-type boundedOutput struct{ data []byte }
+type boundedOutput struct {
+	data  []byte
+	limit int
+}
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
 	n := len(p)
-	if remain := 4099 - len(b.data); remain > 0 {
+	if remain := b.limit + 1 - len(b.data); remain > 0 {
 		if len(p) > remain {
 			p = p[:remain]
 		}
@@ -247,6 +250,12 @@ var ErrGitOutputLimit = errors.New("Git checkout response exceeds limit")
 
 // ObserveGit runs Git with bounded output and a bounded, non-interactive environment.
 func ObserveGit(ctx context.Context, directory string, args ...string) (string, error) {
+	return ObserveGitOutput(ctx, 4098, directory, args...)
+}
+
+// ObserveGitOutput is ObserveGit for queries such as history, whose output
+// outgrows the default bound. It accepts at most limit bytes.
+func ObserveGitOutput(ctx context.Context, limit int, directory string, args ...string) (string, error) {
 	observeCtx, cancel := context.WithTimeout(ctx, observeTimeout)
 	defer cancel()
 	base := []string{"--no-optional-locks", "-c", "core.hooksPath=" + os.DevNull, "-C", directory}
@@ -258,7 +267,7 @@ func ObserveGit(ctx context.Context, directory string, args ...string) (string, 
 		}
 	}
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
-	var out boundedOutput
+	out := boundedOutput{limit: limit}
 	cmd.Stdout = &out
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = 100 * time.Millisecond
@@ -268,7 +277,7 @@ func ObserveGit(ctx context.Context, directory string, args ...string) (string, 
 		}
 		return "", fmt.Errorf("cannot observe Git checkout")
 	}
-	if len(out.data) > 4098 {
+	if len(out.data) > limit {
 		return "", ErrGitOutputLimit
 	}
 	return string(out.data), nil

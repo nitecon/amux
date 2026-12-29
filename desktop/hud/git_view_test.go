@@ -1,0 +1,238 @@
+package hud
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/widget"
+	"github.com/nitecon/amux/worktrees"
+)
+
+// fakeGitReader serves a fixed repository. A read waits for hold to close.
+type fakeGitReader struct {
+	mu      sync.Mutex
+	repo    worktrees.Repository
+	history map[string][]worktrees.Commit
+	err     error
+	hold    chan struct{}
+}
+
+func (r *fakeGitReader) ReadRepository(ctx context.Context) (worktrees.Repository, error) {
+	r.mu.Lock()
+	repo, err, hold := r.repo, r.err, r.hold
+	r.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return worktrees.Repository{}, ctx.Err()
+		}
+	}
+	return repo, err
+}
+
+func (r *fakeGitReader) ReadHistory(_ context.Context, ref string) ([]worktrees.Commit, error) {
+	return r.history[ref], nil
+}
+
+func (r *fakeGitReader) ReadCommit(_ context.Context, hash string) (worktrees.CommitDetail, error) {
+	for _, commits := range r.history {
+		for _, commit := range commits {
+			if commit.Hash == hash {
+				return worktrees.CommitDetail{Commit: commit, Committer: "Release Bot", CommitterEmail: "bot@example.test", Committed: time.Unix(500, 0),
+					Message: commit.Subject + "\n\nExplains the change.", Files: []worktrees.FileChange{{Status: "M", Path: "desktop/main.go"}}, Insertions: 4, Deletions: 2}, nil
+			}
+		}
+	}
+	return worktrees.CommitDetail{}, errors.New("unknown commit")
+}
+
+func gitFixture() *fakeGitReader {
+	base := worktrees.Commit{Hash: "base0000000", Author: "Ada", Email: "ada@example.test", When: time.Unix(100, 0), Subject: "Base"}
+	side := worktrees.Commit{Hash: "side0000000", Parents: []string{base.Hash}, Author: "Grace", Email: "grace@example.test", When: time.Unix(200, 0), Subject: "Side work"}
+	tip := worktrees.Commit{Hash: "tip00000000", Parents: []string{base.Hash}, Author: "Ada", Email: "ada@example.test", When: time.Unix(300, 0), Subject: "Tip"}
+	return &fakeGitReader{
+		repo: worktrees.Repository{
+			Head: "refs/heads/main", HeadCommit: tip.Hash, Default: "refs/heads/main",
+			Branches: []worktrees.Ref{{Name: "feature", Full: "refs/heads/feature", Commit: side.Hash}, {Name: "main", Full: "refs/heads/main", Commit: tip.Hash}},
+			Remotes:  []worktrees.Ref{{Name: "origin/main", Full: "refs/remotes/origin/main", Commit: base.Hash}, {Name: "upstream/main", Full: "refs/remotes/upstream/main", Commit: base.Hash}},
+			Tags:     []worktrees.Ref{{Name: "v1.0.0", Full: "refs/tags/v1.0.0", Commit: base.Hash}},
+			Changes:  []worktrees.FileChange{{Status: "??", Path: "pending.txt"}},
+		},
+		history: map[string][]worktrees.Commit{"refs/heads/main": {tip, base}, "refs/heads/feature": {side, base}, "refs/tags/v1.0.0": {base}},
+	}
+}
+
+// gitTexts collects the text drawn under an object.
+func gitTexts(object fyne.CanvasObject) []string {
+	switch value := object.(type) {
+	case *canvas.Text:
+		return []string{value.Text}
+	case *widget.Label:
+		return []string{value.Text}
+	case *tapSurface:
+		return gitTexts(value.content)
+	case *container.Scroll:
+		return gitTexts(value.Content)
+	case *fyne.Container:
+		var texts []string
+		for _, child := range value.Objects {
+			texts = append(texts, gitTexts(child)...)
+		}
+		return texts
+	}
+	return nil
+}
+
+func TestGitGraph(t *testing.T) {
+	commit := func(hash string, parents ...string) worktrees.Commit {
+		return worktrees.Commit{Hash: hash, Parents: parents}
+	}
+	tests := []struct {
+		name    string
+		commits []worktrees.Commit
+		want    []gitGraphRow
+	}{
+		{name: "no commits", want: []gitGraphRow{}},
+		{name: "linear history", commits: []worktrees.Commit{commit("c", "b"), commit("b", "a"), commit("a")}, want: []gitGraphRow{
+			{lanes: 1, bottom: [][2]int{{0, 0}}},
+			{lanes: 1, top: [][2]int{{0, 0}}, bottom: [][2]int{{0, 0}}},
+			{lanes: 1, top: [][2]int{{0, 0}}},
+		}},
+		{name: "merge of a side branch", commits: []worktrees.Commit{commit("m", "b", "s"), commit("s", "a"), commit("b", "a"), commit("a")}, want: []gitGraphRow{
+			{lanes: 2, bottom: [][2]int{{0, 0}, {0, 1}}},
+			{lane: 1, lanes: 2, top: [][2]int{{0, 0}, {1, 1}}, bottom: [][2]int{{0, 0}, {1, 1}}},
+			{lanes: 2, top: [][2]int{{0, 0}, {1, 1}}, bottom: [][2]int{{1, 1}, {0, 1}}},
+			{lane: 1, lanes: 2, top: [][2]int{{1, 1}}},
+		}},
+		{name: "uncommitted changes above the head", commits: []worktrees.Commit{commit(gitPending, "b"), commit("b")}, want: []gitGraphRow{
+			{lanes: 1, bottom: [][2]int{{0, 0}}},
+			{lanes: 1, top: [][2]int{{0, 0}}},
+		}},
+		{name: "history cut before a parent", commits: []worktrees.Commit{commit("c", "b"), commit("x", "y")}, want: []gitGraphRow{
+			{lanes: 1, bottom: [][2]int{{0, 0}}},
+			{lane: 1, lanes: 2, top: [][2]int{{0, 0}}, bottom: [][2]int{{0, 0}, {1, 1}}},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := gitGraph(tt.commits); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("gitGraph(%v)\n Recv: %#v\n Want %#v", tt.commits, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGitSelectedRef(t *testing.T) {
+	repo := gitFixture().repo
+	tests := []struct{ name, selected, want string }{
+		{name: "nothing selected opens the default branch", want: "refs/heads/main"},
+		{name: "selected branch", selected: "refs/heads/feature", want: "refs/heads/feature"},
+		{name: "selected remote branch", selected: "refs/remotes/upstream/main", want: "refs/remotes/upstream/main"},
+		{name: "selected tag", selected: "refs/tags/v1.0.0", want: "refs/tags/v1.0.0"},
+		{name: "deleted branch falls back to the default", selected: "refs/heads/gone", want: "refs/heads/main"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := gitSelectedRef(repo, tt.selected); got != tt.want {
+				t.Errorf("gitSelectedRef(%q)\n Recv: %#v\n Want %#v", tt.selected, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBrowserGitViewShowsHistoryReferencesAndCommit(t *testing.T) {
+	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler { return next })
+	b, reader := fixture.browser, gitFixture()
+	view := b.gitView
+	opened := make(chan string, 8)
+	view.open = func(checkout string) gitReader {
+		opened <- checkout
+		return reader
+	}
+	checkout := t.TempDir()
+	workspace := b.activeWorkspaceID
+	if !b.bindWorkspaceCheckoutWithOrigin(workspace, b.workspaceBindingGeneration[workspace], "demo", checkout, nil) {
+		t.Fatal("attach fixture checkout")
+	}
+	if len(opened) != 0 || view.checkout != checkout {
+		t.Fatalf("hidden Git view read the checkout: reads=%d checkout=%q", len(opened), view.checkout)
+	}
+	b.setMainView("Git")
+	waitBrowser(t, fixture.callbacks, func() bool { return len(view.commits) == 3 })
+	if got := <-opened; got != checkout {
+		t.Errorf("read checkout\n Recv: %#v\n Want %#v", got, checkout)
+	}
+	if view.selectedRef != "refs/heads/main" || view.commits[0].Hash != gitPending || view.commits[1].Subject != "Tip" || view.status.Text != "2 commits" {
+		t.Fatalf("default history: ref=%q commits=%+v status=%q", view.selectedRef, view.commits, view.status.Text)
+	}
+	references := strings.Join(gitTexts(view.refs), "|")
+	for _, want := range []string{"BRANCHES", "feature", "HEAD", "default", "REMOTE · origin", "REMOTE · upstream", "TAGS", "v1.0.0"} {
+		if !strings.Contains(references, want) {
+			t.Errorf("references\n Recv: %#v\n Want %#v", references, want)
+		}
+	}
+
+	view.list.Select(0)
+	if changes := strings.Join(gitTexts(view.detail), "|"); !strings.Contains(changes, "Uncommitted changes (1)") || !strings.Contains(changes, "pending.txt") {
+		t.Errorf("uncommitted detail\n Recv: %#v\n Want %#v", changes, "pending.txt")
+	}
+	view.list.Select(1)
+	waitBrowser(t, fixture.callbacks, func() bool { return slices.Contains(gitTexts(view.detail), "desktop/main.go") })
+	detail := strings.Join(gitTexts(view.detail), "|")
+	for _, want := range []string{"Tip", "Ada", "<ada@example.test>", "Release Bot", "tip00000000", "base0000", "Explains the change.", "1 file changed", "+4", "−2"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("commit detail\n Recv: %#v\n Want %#v", detail, want)
+		}
+	}
+
+	view.filter.SetText("feat")
+	rows := tapSurfaces(view.refs)
+	if len(rows) != 1 {
+		t.Fatalf("filtered references\n Recv: %#v\n Want %#v", len(rows), 1)
+	}
+	rows[0].Tapped(nil)
+	waitBrowser(t, fixture.callbacks, func() bool { return len(view.commits) == 2 && view.commits[0].Subject == "Side work" })
+	if view.selectedRef != "refs/heads/feature" || view.selectedCommit != "" {
+		t.Errorf("selected reference\n Recv: %#v, commit %#v\n Want %#v", view.selectedRef, view.selectedCommit, "refs/heads/feature")
+	}
+
+	// A commit that is still in the history stays selected across a refresh.
+	view.list.Select(1)
+	waitBrowser(t, fixture.callbacks, func() bool { return slices.Contains(gitTexts(view.detail), "desktop/main.go") })
+	b.refreshGitView()
+	waitBrowser(t, fixture.callbacks, func() bool { return view.status.Text == "2 commits" })
+	if view.selectedCommit != "base0000000" {
+		t.Errorf("selected commit after refresh\n Recv: %#v\n Want %#v", view.selectedCommit, "base0000000")
+	}
+}
+
+func TestGitViewDropsReadsForAnotherCheckout(t *testing.T) {
+	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler { return next })
+	view, reader := fixture.browser.gitView, gitFixture()
+	reader.hold = make(chan struct{})
+	view.open = func(string) gitReader { return reader }
+	view.bind("/first", true)
+	view.bind("", true)
+	close(reader.hold)
+	fixture.callbacks.wait(200*time.Millisecond, func() bool { return len(view.commits) > 0 })
+	if len(view.commits) != 0 || view.status.Text != "Attach a checkout to view Git history." {
+		t.Fatalf("stale read replaced the view: commits=%d status=%q", len(view.commits), view.status.Text)
+	}
+
+	reader.mu.Lock()
+	reader.hold, reader.err = nil, errors.New("not a checkout")
+	reader.mu.Unlock()
+	view.bind("/second", true)
+	waitBrowser(t, fixture.callbacks, func() bool { return view.status.Text == "Git history unavailable: not a checkout" })
+}

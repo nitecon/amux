@@ -12,7 +12,6 @@ import (
 	gatewayclient "github.com/nitecon/amux/gateway/client"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
-	"github.com/nitecon/amux/worktrees"
 )
 
 func TestProjectFavoriteReconcilesLocalCheckoutAfterProjectResolution(t *testing.T) {
@@ -141,9 +140,7 @@ func TestBrowserProjectResolutionReconcilesSavedCheckoutFavorite(t *testing.T) {
 		t.Fatal(err)
 	}
 	origin := stringPtrDesktop("git@github.com:example/widget.git")
-	b.worktreeStatus.readStatus = func(context.Context, string) (worktrees.WorktreeStatus, error) {
-		return worktrees.WorktreeStatus{Branch: "fixture"}, nil
-	}
+	b.gitView.open = func(string) gitReader { return &fakeGitReader{} }
 	matchedRemote := identity.Upstream
 	unmatchedRemote, err := projectid.CanonicalRemote("github.com/example/other")
 	if err != nil {
