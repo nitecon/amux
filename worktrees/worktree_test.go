@@ -306,6 +306,9 @@ func TestUntrackedDiff(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if runtime.GOOS == "windows" && strings.ContainsAny(tt.path, "\t\"") {
+				t.Skip("Windows file names cannot hold a tab or a quote")
+			}
 			if tt.content != nil {
 				if err := os.WriteFile(filepath.Join(dir, tt.path), tt.content, 0600); err != nil {
 					t.Fatal(err)
