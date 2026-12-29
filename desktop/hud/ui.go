@@ -767,13 +767,20 @@ func (u *UI) readMore() {
 		return
 	}
 	u.lines += chat.WindowLines
-	if u.total >= u.lines || u.model.First() <= 1 {
+	dismissed := 0
+	for _, n := range u.notices {
+		if n.dismissed {
+			dismissed++
+		}
+	}
+	if u.total-dismissed >= u.lines || u.model.First() <= 1 {
 		u.refreshTranscript()
 		u.scroll.ScrollToTop()
 		return
 	}
 	u.loadingOlder = true
-	lines := u.lines
+	// The model pages by retained lines, including dismissed notices.
+	lines := u.lines + dismissed
 	u.launch(func(ctx context.Context) {
 		err := u.loadOlder(ctx, 0, lines)
 		u.dispatch(func() {

@@ -769,3 +769,43 @@ func TestDismissedNoticesFreeTranscriptWindow(t *testing.T) {
 		t.Fatal("expand all resurrected dismissed notices")
 	}
 }
+
+func TestReadMoreFetchesAfterNoticeDismissal(t *testing.T) {
+	app := fynetest.NewApp()
+	defer app.Quit()
+	gateway := newFakeGateway(t)
+	for i := 1; i <= 240; i++ {
+		event := conversation.Event{Kind: "user_message", SessionID: testSession, Text: "Message " + strconv.Itoa(i)}
+		if i > 120 && i%2 == 1 {
+			event.Kind, event.Text = "state", "Informational notice"
+		}
+		gateway.events = append(gateway.events, storage.ConversationEvent{ID: strconv.Itoa(i), ConversationID: testConv, Sequence: int64(i), Event: event})
+	}
+	client, err := gatewayclient.New(gateway.server.URL, "fixture-token", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := newUICallbacks()
+	view, err := New(Config{Client: client, Project: testProject, ConversationID: testConv, Dispatch: queue.dispatch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { view.Close(); view.Wait(); queue.pump() }()
+	view.pageEvents = 30
+	if err := view.model.Prepend(gateway.events[120:]); err != nil {
+		t.Fatal(err)
+	}
+	view.refreshTranscript()
+	for _, n := range view.notices {
+		n.expires = time.Now().Add(-noticeFade - time.Second)
+	}
+	view.refreshTranscript()
+	view.readMore()
+	if !view.loadingOlder {
+		t.Fatal("dismissed notices prevented fetching older messages")
+	}
+	waitForUI(t, queue, 5*time.Second, func() bool { return !view.loadingOlder })
+	if first := view.model.First(); first >= 121 {
+		t.Errorf("first loaded event after read more\n Recv: %#v\n Want below 121", first)
+	}
+}
