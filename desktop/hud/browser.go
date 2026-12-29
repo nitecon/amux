@@ -365,12 +365,14 @@ func NewBrowser(config BrowserConfig) (*Browser, error) {
 		b.selection = prefs.Selections[b.prefKey]
 	}
 	if b.projectOverride != "" {
-		if b.selection.Project != "" && b.selection.Project != b.projectOverride {
+		if b.selection.Project != b.projectOverride {
 			b.selection.Task = ""
 			b.selection.Conversation = ""
 			b.selection.ProjectConversation = ""
 			b.selection.CheckoutPath = ""
 			b.selection.CheckoutOrigin = nil
+			b.selection.TaskFilter = ""
+			b.selection.Status = browserStatusActive
 		}
 		b.selection.Project = b.projectOverride
 	}
@@ -512,8 +514,10 @@ func browserCardObject(card *fyne.Container, index int) fyne.CanvasObject {
 func (b *Browser) buildUI() {
 	b.projectSearch = widget.NewEntry()
 	b.projectSearch.SetPlaceHolder("Search projects")
+	b.projectSearch.SetText(b.selection.ProjectFilter)
 	b.taskSearch = widget.NewEntry()
 	b.taskSearch.SetPlaceHolder("Filter by title, ID or label")
+	b.taskSearch.SetText(b.selection.TaskFilter)
 	b.projectLabel = widget.NewLabel("Select a project")
 	b.projectLabel.TextStyle = fyne.TextStyle{Bold: true}
 	b.taskTitle = selectableLabel("Select a task")
@@ -849,8 +853,9 @@ func (b *Browser) buildUI() {
 	b.statusShortcuts = make(map[string]*widget.Button)
 	filters := container.NewGridWithColumns(3)
 	for _, status := range []string{browserStatusActive, browserStatusUserReview, browserStatusCompleted} {
+		status := status
 		label := browserStatusLabel(status)
-		button := widget.NewButton(label, func() { b.statusSelect.SetSelected(label) })
+		button := widget.NewButton(label, func() { b.selectStatus(status) })
 		b.statusShortcuts[status] = button
 		filters.Add(button)
 	}
@@ -861,14 +866,8 @@ func (b *Browser) buildUI() {
 		if canvas == nil {
 			return
 		}
-		menu := fyne.NewMenu("")
-		for _, label := range browserStatusLabels() {
-			item := fyne.NewMenuItem(label, func() { b.statusSelect.SetSelected(label) })
-			item.Checked = b.statusSelect.Selected == label
-			menu.Items = append(menu.Items, item)
-		}
 		position := fyne.CurrentApp().Driver().AbsolutePositionForObject(moreFilters)
-		widget.ShowPopUpMenuAtPosition(menu, canvas, position.AddXY(0, moreFilters.Size().Height))
+		widget.ShowPopUpMenuAtPosition(b.statusFilterMenu(), canvas, position.AddXY(0, moreFilters.Size().Height))
 	})
 	taskToolbar := container.NewVBox(
 		b.taskSearch,
@@ -1357,6 +1356,7 @@ func (b *Browser) selectProject(project string) {
 		return
 	}
 	b.localRailSelection = ""
+	projectChanged := b.selection.Project != project || (b.selectedProject != "" && b.selectedProject != project)
 	if b.selection.Project != project {
 		b.selection.ProjectConversation = ""
 	} else if b.selection.MainView == "Chat" && b.selection.ProjectConversation == "" {
@@ -1383,13 +1383,17 @@ func (b *Browser) selectProject(project string) {
 	b.visibleTasks = nil
 	b.detailLoading = false
 	b.mu.Unlock()
-	if b.activeWorkspaceID != "" && b.selection.Project != project {
+	if projectChanged {
+		b.resetTaskFilters()
+	}
+	if b.activeWorkspaceID != "" && projectChanged {
 		b.workspaceBindingGeneration[b.activeWorkspaceID]++
 		if state := b.taskLists[b.activeWorkspaceID]; state != nil {
 			state.bindingGeneration = b.workspaceBindingGeneration[b.activeWorkspaceID]
 			state.queryGeneration++
 			state.project = project
 			state.status = b.selection.Status
+			state.allStates = taskSearchIncludesAllStates(b.selection.Status, b.selection.TaskFilter)
 			state.items = nil
 			state.loading = false
 			state.refreshPending = false
@@ -2300,16 +2304,57 @@ func (b *Browser) refreshStatusShortcuts() {
 	}
 }
 
+func (b *Browser) statusFilterMenu() *fyne.Menu {
+	menu := fyne.NewMenu("")
+	for _, option := range browserStatusOptions {
+		status := option.value
+		item := fyne.NewMenuItem(option.label, func() { b.selectStatus(status) })
+		item.Checked = b.selection.Status == status
+		menu.Items = append(menu.Items, item)
+	}
+	return menu
+}
+
+func (b *Browser) resetTaskFilters() {
+	b.selection.TaskFilter = ""
+	b.selection.Status = browserStatusActive
+	previousUpdating := b.updatingNavigationWidgets
+	b.updatingNavigationWidgets = true
+	if b.taskSearch != nil {
+		b.taskSearch.SetText("")
+	}
+	if b.statusSelect != nil {
+		b.statusSelect.SetSelected(browserStatusLabel(browserStatusActive))
+	}
+	b.updatingNavigationWidgets = previousUpdating
+	b.refreshStatusShortcuts()
+}
+
+func (b *Browser) selectStatus(status string) {
+	b.changeStatus(status)
+}
+
 func (b *Browser) changeStatus(status string) {
 	status = browserStatusValue(status)
 	if b.updatingNavigationWidgets || !validBrowserStatus(status) {
 		return
 	}
 	b.selection.Status = status
+	b.selection.TaskFilter = ""
+	previousUpdating := b.updatingNavigationWidgets
+	b.updatingNavigationWidgets = true
+	if b.statusSelect != nil {
+		b.statusSelect.SetSelected(browserStatusLabel(status))
+	}
+	if b.taskSearch != nil {
+		b.taskSearch.SetText("")
+	}
+	b.updatingNavigationWidgets = previousUpdating
 	b.refreshStatusShortcuts()
 	if state := b.taskLists[b.activeWorkspaceID]; state != nil {
 		state.queryGeneration++
 		state.status = status
+		state.allStates = taskSearchIncludesAllStates(status, "")
 		state.items = nil
 		state.loading = false
 		state.refreshPending = false
@@ -2335,6 +2380,8 @@ func (b *Browser) changeStatus(status string) {
 	b.taskMeta.Hide()
 	b.taskSpec.SetText("Choose a task to view its specification and comments.")
 	b.taskComments.RemoveAll()
+	b.tasks.UnselectAll()
+	b.tasks.Refresh()
 	b.conversations.Refresh()
 	b.conversations.UnselectAll()
 	b.loadMoreConversations.Enable()
@@ -2347,6 +2394,7 @@ func (b *Browser) changeTaskSearch(query string) {
 	previousAllStates := taskSearchIncludesAllStates(b.selection.Status, b.selection.TaskFilter)
 	b.selection.TaskFilter = query
 	allStates := taskSearchIncludesAllStates(b.selection.Status, query)
+	b.persist()
 	if previousAllStates != allStates {
 		b.taskItems = nil
 		b.visibleTasks = nil
@@ -2355,7 +2403,6 @@ func (b *Browser) changeTaskSearch(query string) {
 	} else {
 		b.applyTaskFilter()
 	}
-	b.persist()
 }
 
 func (b *Browser) applyProjectFilter() {

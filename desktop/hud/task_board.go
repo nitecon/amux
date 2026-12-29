@@ -293,8 +293,8 @@ func (b *Browser) openTaskFromProject(project, taskID string) {
 	if b.selectedProject != project {
 		b.selectProject(project)
 	}
-	if b.selection.Status != browserStatusAll {
-		b.statusSelect.SetSelected(browserStatusLabel(browserStatusAll))
+	if b.selection.Status != browserStatusAll || b.selection.TaskFilter != "" || (b.taskSearch != nil && b.taskSearch.Text != "") {
+		b.selectStatus(browserStatusAll)
 	}
 	b.setMainView("Tasks")
 	b.selectTask(taskID)

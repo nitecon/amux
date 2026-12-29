@@ -822,7 +822,7 @@ func startEditorBrowser(t *testing.T, wrap func(http.Handler) http.Handler) edit
 		t.Fatal(err)
 	}
 	callbacks := newUICallbacks()
-	browser, err := NewBrowser(BrowserConfig{Client: client, Dispatch: callbacks.dispatch})
+	browser, err := NewBrowser(BrowserConfig{Client: client, Project: "demo", Dispatch: callbacks.dispatch})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2948,22 +2948,22 @@ func TestBrowserWorkspaceAddSwitchClosePersistsProjectBinding(t *testing.T) {
 	b.selection.CheckoutPath = firstCheckout
 	b.persist()
 	b.projectSearch.SetText("demo")
-	b.taskSearch.SetText("First")
 	b.statusSelect.SetSelected("Queued")
+	b.taskSearch.SetText("First")
 	fynetest.Tap(b.workspaceAdd)
 	second := b.activeWorkspaceID
 	if first == second || len(b.workspaceIDs) != 2 {
 		t.Fatalf("workspace add did not allocate stable identity: ids=%v active=%q", b.workspaceIDs, second)
 	}
 	b.projectSearch.SetText("beta")
-	b.taskSearch.SetText("Beta task")
-	b.statusSelect.SetSelected("All")
 	for i, item := range b.visibleProjects {
 		if item.Ident == "beta" {
 			b.projects.Select(i)
 			break
 		}
 	}
+	b.statusSelect.SetSelected("All")
+	b.taskSearch.SetText("Beta task")
 	if b.selectedProject != "beta" || b.prefs.Selections[workspaceSelectionKey(b.prefKey, second)].Project != "beta" {
 		t.Fatalf("project selector did not bind beta to the active workspace: selected=%q prefs=%+v", b.selectedProject, b.prefs.Selections)
 	}
@@ -2988,6 +2988,9 @@ func TestBrowserWorkspaceAddSwitchClosePersistsProjectBinding(t *testing.T) {
 	}
 	if b.selection.CheckoutPath != "" || b.prefs.Selections[workspaceSelectionKey(b.prefKey, second)].CheckoutPath != "" {
 		t.Fatalf("changing project retained the previous checkout binding: selection=%+v", b.selection)
+	}
+	if b.taskSearch.Text != "" || b.selection.TaskFilter != "" || b.selection.Status != browserStatusActive || b.statusSelect.Selected != "Active" {
+		t.Fatalf("changing project did not reset task filters and Active status: search=%q selection=%+v status=%q", b.taskSearch.Text, b.selection, b.statusSelect.Selected)
 	}
 	fynetest.Tap(b.workspaceClose)
 	if len(b.workspaceIDs) != 1 || b.workspaceIDs[0] != first || b.activeWorkspaceID != first || b.selectedProject != "demo" {
@@ -3249,4 +3252,523 @@ func selectWorkspaceID(t *testing.T, b *Browser, id string) {
 		}
 	}
 	t.Fatalf("workspace %q is absent from selector options", id)
+}
+
+func triggerStatusMenuItem(t *testing.T, b *Browser, label string) {
+	t.Helper()
+	menu := b.statusFilterMenu()
+	for _, item := range menu.Items {
+		if item.Label == label {
+			if item.Action == nil {
+				t.Fatalf("status menu item %q has nil action", label)
+			}
+			item.Action()
+			return
+		}
+	}
+	t.Fatalf("status menu item %q not found", label)
+}
+
+type projectTaskSearchFixture struct {
+	active atomic.Bool
+	mu     sync.Mutex
+	reads  []projectStatusQuery
+	rows   map[string][]storage.TaskSummary
+}
+
+type projectStatusQuery struct {
+	project  string
+	statuses []string
+}
+
+func (f *projectTaskSearchFixture) wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !f.active.Load() || r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, "/v1/projects/") || !strings.HasSuffix(r.URL.Path, "/tasks") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		project := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/tasks")
+		statuses := strings.Split(r.URL.Query().Get("status"), ",")
+		f.mu.Lock()
+		f.reads = append(f.reads, projectStatusQuery{project: project, statuses: append([]string(nil), statuses...)})
+		f.mu.Unlock()
+		allowed := make(map[string]bool, len(statuses))
+		for _, status := range statuses {
+			allowed[status] = true
+		}
+		rows := make([]storage.TaskSummary, 0, len(f.rows[project]))
+		for _, row := range f.rows[project] {
+			if allowed[row.Status] {
+				rows = append(rows, row)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(rows)
+	})
+}
+
+func (f *projectTaskSearchFixture) lastQuery() (projectStatusQuery, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.reads) == 0 {
+		return projectStatusQuery{}, false
+	}
+	last := f.reads[len(f.reads)-1]
+	return projectStatusQuery{project: last.project, statuses: append([]string(nil), last.statuses...)}, true
+}
+
+func (f *projectTaskSearchFixture) clearReads() {
+	f.mu.Lock()
+	f.reads = nil
+	f.mu.Unlock()
+}
+
+func TestBrowserRestoresVisibleSavedTaskFilterAndSyncsStatusReset(t *testing.T) {
+	doneID := "01a16c87-1234-4567-890a-123456789abc"
+	tests := []struct {
+		name            string
+		saved           NavigationSelection
+		projectOverride string
+		wantProject     string
+		wantProjectText string
+		wantSearchText  string
+		wantStatus      string
+		wantVisible     map[string]bool
+		tapActiveReset  bool
+	}{
+		{
+			name: "restored ID filter under Active stays visible and Active click clears completed task",
+			saved: NavigationSelection{
+				Project:       "demo",
+				ProjectFilter: "de",
+				TaskFilter:    "#01a16c87",
+				Status:        browserStatusActive,
+			},
+			wantProject:     "demo",
+			wantProjectText: "de",
+			wantSearchText:  "#01a16c87",
+			wantStatus:      browserStatusActive,
+			wantVisible:     map[string]bool{doneID: true},
+			tapActiveReset:  true,
+		},
+		{
+			name: "project override clears saved task filter and selects Active",
+			saved: NavigationSelection{
+				Project:    "demo",
+				TaskFilter: "#01a16c87",
+				Status:     browserStatusCompleted,
+			},
+			projectOverride: "beta",
+			wantProject:     "beta",
+			wantSearchText:  "",
+			wantStatus:      browserStatusActive,
+			wantVisible:     map[string]bool{"beta-active": true},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			search := &projectTaskSearchFixture{rows: map[string][]storage.TaskSummary{
+				"demo": {
+					{ID: doneID, Title: "Completed Windows check", Status: browserStatusDone},
+					{ID: "demo-active", Title: "Active task", Status: browserStatusTodo},
+					{ID: "demo-review", Title: "Review task", Status: browserStatusUserReview},
+				},
+				"beta": {
+					{ID: "beta-active", Title: "Beta active task", Status: browserStatusTodo},
+					{ID: "beta-done", Title: "Beta completed task", Status: browserStatusDone},
+				},
+			}}
+			base := startEditorBrowser(t, search.wrap)
+			if err := base.store.InsertProject(context.Background(), storage.Project{Ident: "beta", ChannelName: "beta", Kind: "adhoc"}); err != nil {
+				t.Fatal(err)
+			}
+			prefsPath := filepath.Join(t.TempDir(), "navigation.json")
+			prefs := NavigationPreferences{
+				Favorites:  map[string]bool{},
+				Selections: map[string]NavigationSelection{base.browser.endpoint: tt.saved},
+			}
+			if err := SaveNavigationPreferences(prefsPath, prefs); err != nil {
+				t.Fatal(err)
+			}
+			search.active.Store(true)
+
+			callbacks := newUICallbacks()
+			b, err := NewBrowser(BrowserConfig{
+				Client:          base.browser.client,
+				Project:         tt.projectOverride,
+				PreferencesPath: prefsPath,
+				Dispatch:        callbacks.dispatch,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { b.Close(); b.Wait(); callbacks.pump() })
+
+			if b.projectSearch.Text != tt.wantProjectText {
+				t.Errorf("initial projectSearch.Text\n Recv: %#v\n Want %#v", b.projectSearch.Text, tt.wantProjectText)
+			}
+			if b.taskSearch.Text != tt.wantSearchText {
+				t.Errorf("initial taskSearch.Text\n Recv: %#v\n Want %#v", b.taskSearch.Text, tt.wantSearchText)
+			}
+			if b.selection.TaskFilter != tt.wantSearchText {
+				t.Errorf("initial selection.TaskFilter\n Recv: %#v\n Want %#v", b.selection.TaskFilter, tt.wantSearchText)
+			}
+			if b.selection.Status != tt.wantStatus || b.statusSelect.Selected != browserStatusLabel(tt.wantStatus) {
+				t.Errorf("initial status\n Recv: %#v (%#v)\n Want %#v (%#v)", b.selection.Status, b.statusSelect.Selected, tt.wantStatus, browserStatusLabel(tt.wantStatus))
+			}
+
+			b.Start(context.Background())
+			waitBrowser(t, callbacks, func() bool {
+				state := b.taskLists[b.activeWorkspaceID]
+				return b.selectedProject == tt.wantProject && state != nil && !state.loading && visibleTaskIDsMatch(b.visibleTasks, tt.wantVisible)
+			})
+
+			saved, err := LoadNavigationPreferences(prefsPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotSelection := saved.Selections[workspaceSelectionKey(b.prefKey, b.activeWorkspaceID)]
+			if gotSelection.TaskFilter != tt.wantSearchText || gotSelection.Status != tt.wantStatus {
+				t.Errorf("persisted initial selection\n Recv: %#v\n Want filter=%#v status=%#v", gotSelection, tt.wantSearchText, tt.wantStatus)
+			}
+
+			if tt.tapActiveReset {
+				search.clearReads()
+				fynetest.Tap(b.statusShortcuts[browserStatusActive])
+				waitBrowser(t, callbacks, func() bool {
+					state := b.taskLists[b.activeWorkspaceID]
+					return state != nil && !state.loading && !state.allStates && visibleTaskIDsMatch(b.visibleTasks, map[string]bool{"demo-active": true})
+				})
+				if b.taskSearch.Text != "" || b.selection.TaskFilter != "" {
+					t.Errorf("Active click did not clear search\n Recv: text=%#v filter=%#v\n Want \"\"", b.taskSearch.Text, b.selection.TaskFilter)
+				}
+				query, ok := search.lastQuery()
+				if !ok || !reflect.DeepEqual(query.statuses, browserTaskStatuses(browserStatusActive)) {
+					t.Errorf("Active click query statuses\n Recv: %#v\n Want %#v", query, browserTaskStatuses(browserStatusActive))
+				}
+				savedAfter, err := LoadNavigationPreferences(prefsPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				afterSelection := savedAfter.Selections[workspaceSelectionKey(b.prefKey, b.activeWorkspaceID)]
+				if afterSelection.TaskFilter != "" || afterSelection.Status != browserStatusActive {
+					t.Errorf("persisted selection after Active click\n Recv: %#v\n Want empty filter and active status", afterSelection)
+				}
+			}
+		})
+	}
+}
+
+func TestBrowserProjectChangeResetsTaskFiltersAndSelectsActive(t *testing.T) {
+	doneID := "01a16c87-1234-4567-890a-123456789abc"
+	tests := []struct {
+		name          string
+		initialStatus string
+		initialSearch string
+		switchProject func(t *testing.T, b *Browser)
+	}{
+		{
+			name:          "rail switch from Completed with ID search",
+			initialStatus: browserStatusCompleted,
+			initialSearch: "#01a16c87",
+			switchProject: func(t *testing.T, b *Browser) {
+				for i, item := range b.visibleProjects {
+					if item.Ident == "beta" {
+						b.projects.Select(i)
+						return
+					}
+				}
+				t.Fatal("beta project not found in rail")
+			},
+		},
+		{
+			name:          "rail switch from All with title search",
+			initialStatus: browserStatusAll,
+			initialSearch: "Completed",
+			switchProject: func(t *testing.T, b *Browser) {
+				for i, item := range b.visibleProjects {
+					if item.Ident == "beta" {
+						b.projects.Select(i)
+						return
+					}
+				}
+				t.Fatal("beta project not found in rail")
+			},
+		},
+		{
+			name:          "rail switch from User Review with search",
+			initialStatus: browserStatusUserReview,
+			initialSearch: "Review",
+			switchProject: func(t *testing.T, b *Browser) {
+				for i, item := range b.visibleProjects {
+					if item.Ident == "beta" {
+						b.projects.Select(i)
+						return
+					}
+				}
+				t.Fatal("beta project not found in rail")
+			},
+		},
+		{
+			name:          "rail switch from Active with completed ID search",
+			initialStatus: browserStatusActive,
+			initialSearch: "#01a16c87",
+			switchProject: func(t *testing.T, b *Browser) {
+				for i, item := range b.visibleProjects {
+					if item.Ident == "beta" {
+						b.projects.Select(i)
+						return
+					}
+				}
+				t.Fatal("beta project not found in rail")
+			},
+		},
+		{
+			name:          "direct selectProject from Done with search",
+			initialStatus: browserStatusDone,
+			initialSearch: "Completed",
+			switchProject: func(_ *testing.T, b *Browser) {
+				b.selectProject("beta")
+			},
+		},
+		{
+			name:          "switch through empty project to beta",
+			initialStatus: browserStatusCompleted,
+			initialSearch: "#01a16c87",
+			switchProject: func(t *testing.T, b *Browser) {
+				b.selectProject("")
+				if b.taskSearch.Text != "" || b.selection.TaskFilter != "" || b.selection.Status != browserStatusActive {
+					t.Errorf("selectProject(\"\") did not reset task filters\n Recv: text=%#v filter=%#v status=%#v\n Want empty filter and active", b.taskSearch.Text, b.selection.TaskFilter, b.selection.Status)
+				}
+				b.selectProject("beta")
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			search := &projectTaskSearchFixture{rows: map[string][]storage.TaskSummary{
+				"demo": {
+					{ID: doneID, Title: "Completed task", Status: browserStatusDone},
+					{ID: "demo-active", Title: "Demo active", Status: browserStatusTodo},
+					{ID: "demo-review", Title: "Demo review", Status: browserStatusUserReview},
+				},
+				"beta": {
+					{ID: "beta-active", Title: "Beta active", Status: browserStatusTodo},
+					{ID: "beta-review", Title: "Beta review", Status: browserStatusUserReview},
+					{ID: "beta-done", Title: "Beta completed", Status: browserStatusDone},
+				},
+			}}
+			fixture := startEditorBrowser(t, search.wrap)
+			b := fixture.browser
+			prefsPath := filepath.Join(t.TempDir(), "navigation.json")
+			b.prefsPath = prefsPath
+			if err := fixture.store.InsertProject(context.Background(), storage.Project{Ident: "beta", ChannelName: "beta", Kind: "adhoc"}); err != nil {
+				t.Fatal(err)
+			}
+			b.Refresh()
+			waitBrowser(t, fixture.callbacks, func() bool { return projectExists(b.projectItems, "beta") })
+
+			search.active.Store(true)
+			b.selectStatus(tt.initialStatus)
+			waitBrowser(t, fixture.callbacks, func() bool {
+				state := b.taskLists[b.activeWorkspaceID]
+				return state != nil && !state.loading && state.status == tt.initialStatus
+			})
+			b.taskSearch.SetText(tt.initialSearch)
+			waitBrowser(t, fixture.callbacks, func() bool {
+				state := b.taskLists[b.activeWorkspaceID]
+				return state != nil && !state.loading && state.allStates && b.selection.TaskFilter == tt.initialSearch
+			})
+
+			search.clearReads()
+			tt.switchProject(t, b)
+			waitBrowser(t, fixture.callbacks, func() bool {
+				state := b.taskLists[b.activeWorkspaceID]
+				return b.selectedProject == "beta" && state != nil && !state.loading && !state.allStates && visibleTaskIDsMatch(b.visibleTasks, map[string]bool{"beta-active": true})
+			})
+
+			if b.taskSearch.Text != "" {
+				t.Errorf("taskSearch.Text after project switch\n Recv: %#v\n Want %#v", b.taskSearch.Text, "")
+			}
+			if b.selection.TaskFilter != "" {
+				t.Errorf("selection.TaskFilter after project switch\n Recv: %#v\n Want %#v", b.selection.TaskFilter, "")
+			}
+			if b.selection.Status != browserStatusActive || b.statusSelect.Selected != "Active" {
+				t.Errorf("status after project switch\n Recv: %#v (%#v)\n Want %#v (%#v)", b.selection.Status, b.statusSelect.Selected, browserStatusActive, "Active")
+			}
+			if b.statusShortcuts[browserStatusActive].Importance != widget.HighImportance {
+				t.Errorf("Active shortcut importance\n Recv: %#v\n Want %#v", b.statusShortcuts[browserStatusActive].Importance, widget.HighImportance)
+			}
+			query, ok := search.lastQuery()
+			if !ok || query.project != "beta" || !reflect.DeepEqual(query.statuses, browserTaskStatuses(browserStatusActive)) {
+				t.Errorf("gateway query after project switch\n Recv: %#v\n Want project=\"beta\" statuses=%#v", query, browserTaskStatuses(browserStatusActive))
+			}
+			saved, err := LoadNavigationPreferences(prefsPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotSelection := saved.Selections[workspaceSelectionKey(b.prefKey, b.activeWorkspaceID)]
+			if gotSelection.Project != "beta" || gotSelection.Status != browserStatusActive || gotSelection.TaskFilter != "" {
+				t.Errorf("persisted selection after project switch\n Recv: %#v\n Want project=\"beta\" status=%#v task_filter=\"\"", gotSelection, browserStatusActive)
+			}
+		})
+	}
+}
+
+func TestBrowserExplicitStatusActionsClearTaskSearch(t *testing.T) {
+	doneID := "01a16c87-1234-4567-890a-123456789abc"
+	allIDs := map[string]bool{
+		doneID:        true,
+		"demo-active": true,
+		"demo-review": true,
+	}
+	tests := []struct {
+		name          string
+		initialStatus string
+		initialSearch string
+		trigger       func(t *testing.T, b *Browser)
+		wantStatus    string
+		wantVisible   map[string]bool
+	}{
+		{
+			name:          "Active shortcut clears search when Active is already selected",
+			initialStatus: browserStatusActive,
+			initialSearch: "#01a16c87",
+			trigger: func(_ *testing.T, b *Browser) {
+				fynetest.Tap(b.statusShortcuts[browserStatusActive])
+			},
+			wantStatus:  browserStatusActive,
+			wantVisible: map[string]bool{"demo-active": true},
+		},
+		{
+			name:          "User Review shortcut clears search when User Review is already selected",
+			initialStatus: browserStatusUserReview,
+			initialSearch: "#01a16c87",
+			trigger: func(_ *testing.T, b *Browser) {
+				fynetest.Tap(b.statusShortcuts[browserStatusUserReview])
+			},
+			wantStatus:  browserStatusUserReview,
+			wantVisible: map[string]bool{"demo-review": true},
+		},
+		{
+			name:          "Completed shortcut clears search when Completed is already selected",
+			initialStatus: browserStatusCompleted,
+			initialSearch: "demo-active",
+			trigger: func(_ *testing.T, b *Browser) {
+				fynetest.Tap(b.statusShortcuts[browserStatusCompleted])
+			},
+			wantStatus:  browserStatusCompleted,
+			wantVisible: map[string]bool{doneID: true},
+		},
+		{
+			name:          "All menu item clears search when All is already selected",
+			initialStatus: browserStatusAll,
+			initialSearch: "#01a16c87",
+			trigger: func(t *testing.T, b *Browser) {
+				triggerStatusMenuItem(t, b, "All")
+			},
+			wantStatus:  browserStatusAll,
+			wantVisible: allIDs,
+		},
+		{
+			name:          "User Review menu item clears search when User Review is already selected",
+			initialStatus: browserStatusUserReview,
+			initialSearch: "demo-active",
+			trigger: func(t *testing.T, b *Browser) {
+				triggerStatusMenuItem(t, b, "User Review")
+			},
+			wantStatus:  browserStatusUserReview,
+			wantVisible: map[string]bool{"demo-review": true},
+		},
+		{
+			name:          "All menu item from Active clears search and shows all tasks",
+			initialStatus: browserStatusActive,
+			initialSearch: "demo-active",
+			trigger: func(t *testing.T, b *Browser) {
+				triggerStatusMenuItem(t, b, "All")
+			},
+			wantStatus:  browserStatusAll,
+			wantVisible: allIDs,
+		},
+		{
+			name:          "User Review shortcut from Active clears search",
+			initialStatus: browserStatusActive,
+			initialSearch: "#01a16c87",
+			trigger: func(_ *testing.T, b *Browser) {
+				fynetest.Tap(b.statusShortcuts[browserStatusUserReview])
+			},
+			wantStatus:  browserStatusUserReview,
+			wantVisible: map[string]bool{"demo-review": true},
+		},
+		{
+			name:          "openTaskFromProject clears search even when All is already selected",
+			initialStatus: browserStatusAll,
+			initialSearch: "nonexistent",
+			trigger: func(_ *testing.T, b *Browser) {
+				b.openTaskFromProject("demo", "demo-active")
+			},
+			wantStatus:  browserStatusAll,
+			wantVisible: allIDs,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			search := &projectTaskSearchFixture{rows: map[string][]storage.TaskSummary{
+				"demo": {
+					{ID: doneID, Title: "Completed task", Status: browserStatusDone},
+					{ID: "demo-active", Title: "Active task", Status: browserStatusTodo},
+					{ID: "demo-review", Title: "Review task", Status: browserStatusUserReview},
+				},
+			}}
+			fixture := startEditorBrowser(t, search.wrap)
+			b := fixture.browser
+			prefsPath := filepath.Join(t.TempDir(), "navigation.json")
+			b.prefsPath = prefsPath
+			search.active.Store(true)
+
+			b.selectStatus(tt.initialStatus)
+			waitBrowser(t, fixture.callbacks, func() bool {
+				state := b.taskLists[b.activeWorkspaceID]
+				return state != nil && !state.loading && state.status == tt.initialStatus
+			})
+			b.taskSearch.SetText(tt.initialSearch)
+			waitBrowser(t, fixture.callbacks, func() bool {
+				state := b.taskLists[b.activeWorkspaceID]
+				return state != nil && !state.loading && state.allStates && b.selection.TaskFilter == tt.initialSearch
+			})
+
+			search.clearReads()
+			tt.trigger(t, b)
+			wantAllStates := tt.wantStatus == browserStatusAll
+			waitBrowser(t, fixture.callbacks, func() bool {
+				state := b.taskLists[b.activeWorkspaceID]
+				return state != nil && !state.loading && state.status == tt.wantStatus && state.allStates == wantAllStates && visibleTaskIDsMatch(b.visibleTasks, tt.wantVisible)
+			})
+
+			if b.taskSearch.Text != "" {
+				t.Errorf("taskSearch.Text after status action\n Recv: %#v\n Want %#v", b.taskSearch.Text, "")
+			}
+			if b.selection.TaskFilter != "" {
+				t.Errorf("selection.TaskFilter after status action\n Recv: %#v\n Want %#v", b.selection.TaskFilter, "")
+			}
+			if b.selection.Status != tt.wantStatus || b.statusSelect.Selected != browserStatusLabel(tt.wantStatus) {
+				t.Errorf("status after status action\n Recv: %#v (%#v)\n Want %#v (%#v)", b.selection.Status, b.statusSelect.Selected, tt.wantStatus, browserStatusLabel(tt.wantStatus))
+			}
+			query, ok := search.lastQuery()
+			if !ok || !reflect.DeepEqual(query.statuses, browserTaskStatuses(tt.wantStatus)) {
+				t.Errorf("gateway query statuses\n Recv: %#v\n Want %#v", query, browserTaskStatuses(tt.wantStatus))
+			}
+			saved, err := LoadNavigationPreferences(prefsPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotSelection := saved.Selections[workspaceSelectionKey(b.prefKey, b.activeWorkspaceID)]
+			if gotSelection.Status != tt.wantStatus || gotSelection.TaskFilter != "" {
+				t.Errorf("persisted selection after status action\n Recv: %#v\n Want status=%#v task_filter=\"\"", gotSelection, tt.wantStatus)
+			}
+		})
+	}
 }
