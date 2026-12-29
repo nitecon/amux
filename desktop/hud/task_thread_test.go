@@ -234,3 +234,41 @@ func TestTaskOutputOpensWithItsTaskAndStaysOutOfChat(t *testing.T) {
 		t.Fatal("task output opened as a chat")
 	}
 }
+
+func TestTaskOutputOffersRunsFromALaterPage(t *testing.T) {
+	fixture := startEditorBrowser(t, withoutComposerNavigationStream)
+	b := fixture.browser
+	created := time.Date(2026, 11, 25, 21, 4, 0, 0, time.Local).UnixMilli()
+	run := func(session string, updated int64) storage.Conversation {
+		return storage.Conversation{
+			ID:           uuid.NewString(),
+			ProjectIdent: "demo",
+			TaskID:       fixture.first.ID,
+			Provider:     "claude",
+			Owner:        agent.Origin{SessionID: session, Provider: "claude"},
+			CreatedAt:    created,
+			UpdatedAt:    updated,
+		}
+	}
+	shown, fetched := run("session-shown", created+30_000), run("session-fetched", created+10_000)
+	b.conversationItems = []storage.Conversation{shown}
+	b.openTaskOutput(shown)
+	if buttons := taskThreadButtons(b.taskChatPage); len(buttons) != 0 {
+		t.Fatalf("a task with one run offers %d run buttons", len(buttons))
+	}
+
+	b.conversationsMore = true
+	b.applyMoreConversations("demo", fixture.first.ID, b.taskGen, []storage.Conversation{fetched}, nil)
+	buttons := taskThreadButtons(b.taskChatPage)
+	want := []string{conversationLabel(shown), conversationLabel(fetched)}
+	if got := buttonLabels(buttons); !reflect.DeepEqual(got, want) {
+		t.Fatalf("run labels after loading more\n Recv: %#v\n Want %#v", got, want)
+	}
+	if b.selectedConversation != shown.ID || buttons[0].Importance != widget.HighImportance {
+		t.Fatalf("loading more runs changed the selected run to %q", b.selectedConversation)
+	}
+	fynetest.Tap(buttons[1])
+	if b.selectedConversation != fetched.ID {
+		t.Fatalf("selected run = %q, want the fetched run %q", b.selectedConversation, fetched.ID)
+	}
+}

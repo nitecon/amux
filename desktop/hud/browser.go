@@ -2225,6 +2225,13 @@ func (b *Browser) applyMoreConversations(project, task string, generation uint64
 	} else {
 		b.loadMoreConversations.Hide()
 	}
+	// The Output run buttons are the only way to reach the runs just fetched.
+	for _, item := range b.conversationItems {
+		if item.ID == b.selectedConversation {
+			b.refreshTaskOutputRuns(item)
+			break
+		}
+	}
 	if b.selection.Conversation != "" {
 		for _, item := range items {
 			if item.ID == b.selection.Conversation && item.ProjectIdent == project && item.TaskID == task {
