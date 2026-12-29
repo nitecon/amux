@@ -154,17 +154,20 @@ func run(parent context.Context, version string, args []string) (err error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	managedClient := false
-	// Nothing of amux keeps running once its desktop has gone, however it ended,
-	// unless the client hosts the server other machines depend on. A restarting
-	// desktop keeps the client for the window that reopens. On macOS a client
-	// left behind also counts as the running app, so the app cannot be opened.
+	// The desktop owns the client it starts. However the desktop ends, also when
+	// it restarts for an update, the client is asked to stop and then killed, and
+	// the next desktop starts its own. A client that hosts the server other
+	// machines depend on keeps running. On macOS a client left behind counts as
+	// the running app, so the app could not be opened again.
+	clientLifetime, killClient := context.WithCancel(context.Background())
 	defer func() {
-		if !managedClient || errors.Is(err, errRestartDesktop) || config.Get().HostedGateway != nil {
+		if !managedClient || config.Get().HostedGateway != nil {
 			return
 		}
 		if stopErr := stopDesktopClient(context.Background(), clientConfigPath); stopErr != nil {
 			log.Warn().Err(stopErr).Msg("stop local client on close")
 		}
+		killClient()
 	}()
 	attachClient := func(endpoint string, hosted *config.HostedGateway) error {
 		if !existingClientConfig {
@@ -179,7 +182,7 @@ func run(parent context.Context, version string, args []string) (err error) {
 		if err != nil {
 			return err
 		}
-		if err := startOrAttachClient(ctx, cli, clientConfigPath, endpoint); err != nil {
+		if err := startOrAttachClient(ctx, clientLifetime, cli, clientConfigPath, endpoint); err != nil {
 			return err
 		}
 		managedClient = true
@@ -287,7 +290,7 @@ func run(parent context.Context, version string, args []string) (err error) {
 		return err
 	}
 	installUpdate := func(archive string) error {
-		if err := scheduleDesktopUpdate(ctx, cliExecutable, clientConfigPath, client.Endpoint(), archive, args); err != nil {
+		if err := scheduleDesktopUpdate(ctx, clientLifetime, cliExecutable, clientConfigPath, client.Endpoint(), archive, args); err != nil {
 			return err
 		}
 		fyne.Do(windowApp.Quit)

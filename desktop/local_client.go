@@ -49,7 +49,7 @@ func desktopCLI() (string, error) {
 	return packaged, nil
 }
 
-func scheduleDesktopUpdate(ctx context.Context, cli, settings, endpoint, archive string, args []string) error {
+func scheduleDesktopUpdate(ctx, lifetime context.Context, cli, settings, endpoint, archive string, args []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -66,7 +66,7 @@ func scheduleDesktopUpdate(ctx context.Context, cli, settings, endpoint, archive
 		if settings != "" {
 			clientCLI, resolveErr := amuxCLIPath()
 			if resolveErr == nil {
-				resolveErr = startOrAttachClient(ctx, clientCLI, settings, endpoint)
+				resolveErr = startOrAttachClient(ctx, lifetime, clientCLI, settings, endpoint)
 			}
 			if resolveErr != nil {
 				return fmt.Errorf("schedule update: %w; restart local client: %v", err, resolveErr)
@@ -203,7 +203,9 @@ func writeClientConfig(ctx context.Context, path, enrollment, endpoint, preferen
 	return config.SaveClient(path, settings)
 }
 
-func startOrAttachClient(ctx context.Context, cli, path, endpoint string) error {
+// startOrAttachClient starts the local client, or attaches to a running one of
+// the same build. A client it starts is killed when lifetime ends.
+func startOrAttachClient(ctx, lifetime context.Context, cli, path, endpoint string) error {
 	expected, err := control.ExecutableDigest(cli)
 	if err != nil {
 		return fmt.Errorf("identify companion amux binary: %w", err)
@@ -245,7 +247,7 @@ func startOrAttachClient(ctx context.Context, cli, path, endpoint string) error 
 		_ = lock.Close()
 	}
 	// --desktop marks the client as one a desktop stops when it closes.
-	command := exec.Command(cli, "headless", "--desktop")
+	command := exec.CommandContext(lifetime, cli, "headless", "--desktop")
 	hideClientWindow(command)
 	log, err := os.OpenFile(filepath.Join(filepath.Dir(path), "client.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 	if err != nil {

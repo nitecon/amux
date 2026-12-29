@@ -79,7 +79,7 @@ func TestRefusedUpdateLeavesLocalClientRunning(t *testing.T) {
 	defer lock.Close()
 	// The running client holds the profile and has no control endpoint here, so
 	// any attempt to stop it would report "stop local client".
-	err = scheduleDesktopUpdate(t.Context(), filepath.Join(t.TempDir(), "amux"), settings, "https://gateway.test", "", nil)
+	err = scheduleDesktopUpdate(t.Context(), t.Context(), filepath.Join(t.TempDir(), "amux"), settings, "https://gateway.test", "", nil)
 	if err == nil || !strings.Contains(err.Error(), "schedule update") || strings.Contains(err.Error(), "local client") {
 		t.Fatalf("refused update error = %v", err)
 	}
@@ -132,14 +132,14 @@ func TestAttachReusesRunningClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := startOrAttachClient(ctx, cli, settings, endpoint); err != nil {
+	if err := startOrAttachClient(ctx, ctx, cli, settings, endpoint); err != nil {
 		t.Fatal(err)
 	}
 	outdated.Store(true)
-	if err := startOrAttachClient(ctx, cli, settings, "https://other.test"); err == nil || shutdowns.Load() != 0 {
+	if err := startOrAttachClient(ctx, ctx, cli, settings, "https://other.test"); err == nil || shutdowns.Load() != 0 {
 		t.Fatal("attempted to restart a client attached to a different gateway")
 	}
-	if err := startOrAttachClient(ctx, cli, settings, endpoint); err == nil || !strings.Contains(err.Error(), "test shutdown refused") || shutdowns.Load() != 1 {
+	if err := startOrAttachClient(ctx, ctx, cli, settings, endpoint); err == nil || !strings.Contains(err.Error(), "test shutdown refused") || shutdowns.Load() != 1 {
 		t.Fatalf("outdated client restart returned %v with %d shutdown calls", err, shutdowns.Load())
 	}
 
@@ -153,7 +153,7 @@ func TestAttachReusesRunningClient(t *testing.T) {
 	replaceOnShutdown.Store(true)
 	waitCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if err := startOrAttachClient(waitCtx, cli, settings, endpoint); err != nil || shutdowns.Load() != 2 {
+	if err := startOrAttachClient(waitCtx, ctx, cli, settings, endpoint); err != nil || shutdowns.Load() != 2 {
 		t.Fatalf("attach during concurrent restart returned %v with %d shutdown calls", err, shutdowns.Load())
 	}
 }
