@@ -102,8 +102,11 @@ changed-file list starts with 300 files, and **Show more files** adds up to 300
 more below them. Clicking a changed file replaces the commit details with
 that file's diff: a commit's change against its first parent, or an
 uncommitted change against `HEAD`, with an untracked file shown as added.
-**Back**, or a click on any history row including the same one, returns to
-the commit. A diff shows its first 2000 lines. Both are read-only. Settings
+**Back**, or a click on the same history row, returns to the details that
+were showing; a click on another row shows that row's details. A diff shows
+its first 2000 lines. A patch larger than 4 MiB, or an untracked path that is
+not a regular file of at most 4 MiB, such as a symlink or a directory, shows
+**Diff unavailable** instead of a partial diff. Both are read-only. Settings
 persists process-exit notifications and startup agent resume alongside the
 existing gateway preferences. General changes do not rebind the gateway or
 discard an uncertain task request. The update bell uses the existing verified

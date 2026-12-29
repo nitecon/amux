@@ -678,7 +678,7 @@
       "test": "project_views_use_real_files_and_git_and_bound_preview",
       "status": "ported",
       "go_test": "desktop/hud/browser_test.go::TestBrowserFilesFollowAttachedWorkspace;desktop/hud/workspace_files_test.go::TestWorkspacePreviewIsRootedAndLimited;desktop/hud/git_view_test.go::TestBrowserGitViewShowsHistoryReferencesAndCommit;worktrees/worktree_test.go::TestReadRepositoryHistoryAndCommit",
-      "disposition": "Fyne Files follows the verified checkout binding across workspace switches, previews real file contents, stays inside the checkout, and caps reads at 64 KiB. The read-only Git view reads the attached checkout's branches, configured remotes and tags, and shows the selected reference's history as a commit graph that loads 1000 commits at a time, with the selected commit's details and changed files. Clicking a changed file flips the commit details to that file's diff, and Back or any history row returns to the commit."
+      "disposition": "Fyne Files follows the verified checkout binding across workspace switches, previews real file contents, stays inside the checkout, and caps reads at 64 KiB. The read-only Git view reads the attached checkout's branches, configured remotes and tags, and shows the selected reference's history as a commit graph that loads 1000 commits at a time, with the selected commit's details and changed files. Clicking a changed file flips the commit details to that file's diff; Back or the same history row restores those details, and another row shows that row's details. A diff shows its first 2000 lines, and a patch over 4 MiB is reported as unavailable."
     },
     {
       "source": "src/desktop_design.rs",
