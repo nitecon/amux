@@ -136,6 +136,38 @@ func gitSelectedRef(repo worktrees.Repository, selected string) string {
 	return repo.Default
 }
 
+// gitRemoteGroup is a remote and its fetched branches.
+type gitRemoteGroup struct {
+	name string
+	refs []worktrees.Ref
+}
+
+// gitRemoteGroups lists every configured remote, fetched or not, with its
+// branches. A branch belongs to the longest remote name that prefixes it, so
+// team/upstream/main is a branch of team/upstream and not of team. A branch
+// left behind by a removed remote gets a group named by its first segment.
+func gitRemoteGroups(repo worktrees.Repository) []gitRemoteGroup {
+	var groups []gitRemoteGroup
+	for _, name := range repo.RemoteNames {
+		groups = append(groups, gitRemoteGroup{name: name})
+	}
+	for _, ref := range repo.Remotes {
+		owner := -1
+		for i, group := range groups {
+			if strings.HasPrefix(ref.Name, group.name+"/") && (owner < 0 || len(group.name) > len(groups[owner].name)) {
+				owner = i
+			}
+		}
+		if owner < 0 {
+			name, _, _ := strings.Cut(ref.Name, "/")
+			groups = append(groups, gitRemoteGroup{name: name})
+			owner = len(groups) - 1
+		}
+		groups[owner].refs = append(groups[owner].refs, ref)
+	}
+	return groups
+}
+
 // gitRefCommit returns the commit a reference points to in a snapshot.
 func gitRefCommit(repo worktrees.Repository, full string) string {
 	for _, refs := range [][]worktrees.Ref{repo.Branches, repo.Remotes, repo.Tags} {
@@ -677,23 +709,8 @@ func (v *gitView) renderRefs() {
 		return lead(a) - lead(b)
 	})
 	section("BRANCHES", "", "", branches)
-	// Every configured remote has a section, fetched or not. A remote branch
-	// left behind by a removed remote keeps a section of its own.
-	remotes := slices.Clone(v.repo.RemoteNames)
-	for _, ref := range v.repo.Remotes {
-		if !slices.ContainsFunc(remotes, func(remote string) bool { return strings.HasPrefix(ref.Name, remote+"/") }) {
-			remote, _, _ := strings.Cut(ref.Name, "/")
-			remotes = append(remotes, remote)
-		}
-	}
-	for _, remote := range remotes {
-		var refs []worktrees.Ref
-		for _, ref := range v.repo.Remotes {
-			if strings.HasPrefix(ref.Name, remote+"/") {
-				refs = append(refs, ref)
-			}
-		}
-		section("REMOTE · "+remote, remote+"/", "No fetched branches", refs)
+	for _, remote := range gitRemoteGroups(v.repo) {
+		section("REMOTE · "+remote.name, remote.name+"/", "No fetched branches", remote.refs)
 	}
 	section("TAGS", "", "", v.repo.Tags)
 	if len(v.refs.Objects) == 0 {

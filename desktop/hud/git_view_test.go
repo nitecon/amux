@@ -307,3 +307,49 @@ func TestGitFileListPagesThroughEveryFile(t *testing.T) {
 		t.Errorf("listed files\n Recv: %#v\n Want %#v", len(texts), "file600")
 	}
 }
+
+func TestGitRemoteGroups(t *testing.T) {
+	ref := func(name string) worktrees.Ref { return worktrees.Ref{Name: name, Full: "refs/remotes/" + name} }
+	tests := []struct {
+		name    string
+		remotes []string
+		refs    []worktrees.Ref
+		want    []gitRemoteGroup
+	}{
+		{name: "no remotes"},
+		{name: "fetched and unfetched remotes", remotes: []string{"backup", "origin"}, refs: []worktrees.Ref{ref("origin/dev"), ref("origin/main")}, want: []gitRemoteGroup{
+			{name: "backup"}, {name: "origin", refs: []worktrees.Ref{ref("origin/dev"), ref("origin/main")}},
+		}},
+		{name: "remote name nested under an unfetched remote", remotes: []string{"team", "team/upstream"}, refs: []worktrees.Ref{ref("team/upstream/main")}, want: []gitRemoteGroup{
+			{name: "team"}, {name: "team/upstream", refs: []worktrees.Ref{ref("team/upstream/main")}},
+		}},
+		{name: "nested remotes both fetched", remotes: []string{"team/upstream", "team"}, refs: []worktrees.Ref{ref("team/main"), ref("team/upstream/main")}, want: []gitRemoteGroup{
+			{name: "team/upstream", refs: []worktrees.Ref{ref("team/upstream/main")}}, {name: "team", refs: []worktrees.Ref{ref("team/main")}},
+		}},
+		{name: "branches of a removed remote", remotes: []string{"origin"}, refs: []worktrees.Ref{ref("gone/main"), ref("gone/dev")}, want: []gitRemoteGroup{
+			{name: "origin"}, {name: "gone", refs: []worktrees.Ref{ref("gone/main"), ref("gone/dev")}},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := gitRemoteGroups(worktrees.Repository{RemoteNames: tt.remotes, Remotes: tt.refs})
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("gitRemoteGroups(%v, %v)\n Recv: %#v\n Want %#v", tt.remotes, tt.refs, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGitViewListsANestedRemoteBranchOnce(t *testing.T) {
+	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler { return next })
+	view := fixture.browser.gitView
+	view.show(worktrees.Repository{
+		RemoteNames: []string{"team", "team/upstream"},
+		Remotes:     []worktrees.Ref{{Name: "team/upstream/main", Full: "refs/remotes/team/upstream/main", Commit: "aa"}},
+	}, "", nil)
+	texts := gitTexts(view.refs)
+	if rows := tapSurfaces(view.refs); len(rows) != 1 || !slices.Contains(texts, "REMOTE · team") || !slices.Contains(texts, "REMOTE · team/upstream") ||
+		!slices.Contains(texts, "main") || !slices.Contains(texts, "No fetched branches") {
+		t.Errorf("nested remote sidebar\n Recv: %#v rows, %#v\n Want %#v", len(rows), texts, "one main row under team/upstream and an empty team")
+	}
+}
