@@ -202,8 +202,17 @@ func parseStatus(output string) []FileChange {
 			continue
 		}
 		change := FileChange{Status: strings.TrimSpace(line[:2]), Path: line[3:]}
-		if from, to, renamed := strings.Cut(change.Path, " -> "); renamed {
-			change.From, change.Path = gitPath(from), to
+		// Only a rename or copy lists two paths; a quoted source ends at its
+		// closing quote, so an arrow inside a name is not a separator.
+		if strings.ContainsAny(change.Status, "RC") {
+			separator := " -> "
+			if strings.HasPrefix(change.Path, "\"") {
+				separator = "\" -> "
+			}
+			if at := strings.Index(change.Path, separator); at >= 0 {
+				end := at + len(separator) - len(" -> ")
+				change.From, change.Path = gitPath(change.Path[:end]), change.Path[end+len(" -> "):]
+			}
 		}
 		change.Path = gitPath(change.Path)
 		changes = append(changes, change)
@@ -306,7 +315,8 @@ func parseCommitDetail(output string) (CommitDetail, error) {
 }
 
 // ReadFileDiff returns the patch of one changed file: what a commit changed
-// in it or, without a commit, what the checkout changed since HEAD. A merge
+// in it or, without a commit, what the checkout changed since HEAD, or since
+// nothing before the first commit. A merge
 // is compared with its first parent, and an untracked file reads as added.
 func (w *Worktrees) ReadFileDiff(ctx context.Context, commit string, change FileChange) (string, error) {
 	if commit != "" && !isHash(commit) {
@@ -329,7 +339,19 @@ func (w *Worktrees) ReadFileDiff(ctx context.Context, commit string, change File
 	case change.Status == "??":
 		return untrackedDiff(checkout.Directory, change.Path)
 	default:
-		base = append(append(append(base, "diff"), options...), "HEAD", "--")
+		// Before the first commit the checkout is compared with an empty tree.
+		against := "HEAD"
+		if _, err := projectid.ObserveGit(ctx, checkout.Directory, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+			if projectid.IsGitContextError(err) {
+				return "", err
+			}
+			empty, err := projectid.ObserveGit(ctx, checkout.Directory, "hash-object", "-t", "tree", "--stdin")
+			if err != nil {
+				return "", err
+			}
+			against = strings.TrimSpace(empty)
+		}
+		base = append(append(append(base, "diff"), options...), against, "--")
 	}
 	return projectid.ObserveGitOutput(ctx, historyOutputLimit, checkout.Directory, append(base, paths...)...)
 }

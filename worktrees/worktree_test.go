@@ -80,6 +80,9 @@ func TestParseStatus(t *testing.T) {
 		{name: "staged unstaged and untracked", output: "M  staged.go\r\n M unstaged.go\n?? new file.txt\nR  old.go -> new.go\n", want: []FileChange{
 			{Status: "M", Path: "staged.go"}, {Status: "M", Path: "unstaged.go"}, {Status: "??", Path: "new file.txt"}, {Status: "R", Path: "new.go", From: "old.go"},
 		}},
+		{name: "arrows inside names", output: " M a -> b.txt\nR  \"old -> x.go\" -> \"new -> y.go\"\n", want: []FileChange{
+			{Status: "M", Path: "a -> b.txt"}, {Status: "R", Path: "new -> y.go", From: "old -> x.go"},
+		}},
 		{name: "quoted paths", output: " M \"with space.txt\"\n?? \"caf\\303\\251.txt\"\nR  \"old name.go\" -> \"new \\\"name\\\".go\"\n", want: []FileChange{
 			{Status: "M", Path: "with space.txt"}, {Status: "??", Path: "café.txt"}, {Status: "R", Path: "new \"name\".go", From: "old name.go"},
 		}},
@@ -326,6 +329,18 @@ func TestReadRepositoryForUnbornCheckout(t *testing.T) {
 	dir := t.TempDir()
 	fixtureGit(t, dir, "init", "--quiet", "-b", "initial")
 	if err := os.WriteFile(filepath.Join(dir, "untracked.txt"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, dir, "add", "README.md")
+	staged := FileChange{Status: "A", Path: "README.md"}
+	if diff, err := New(dir).ReadFileDiff(context.Background(), "", staged); err != nil || !strings.HasSuffix(diff, "@@ -0,0 +1 @@\n+hello\n") {
+		t.Errorf("ReadFileDiff before the first commit\n Recv: %#v, %v\n Want %#v", diff, err, "+hello")
+	}
+	fixtureGit(t, dir, "rm", "--quiet", "--cached", "README.md")
+	if err := os.Remove(filepath.Join(dir, "README.md")); err != nil {
 		t.Fatal(err)
 	}
 	got, err := New(dir).ReadRepository(context.Background())

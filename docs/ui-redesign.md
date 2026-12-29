@@ -103,7 +103,8 @@ lane keeps its own column, and a graph wider than the page scrolls sideways. A l
 changed-file list starts with 300 files, and **Show more files** adds up to 300
 more below them. Clicking a changed file replaces the commit details with
 that file's diff: a commit's change against its first parent, or an
-uncommitted change against `HEAD`, with an untracked file shown as added.
+uncommitted change against `HEAD`, or against nothing before the first
+commit, with an untracked file shown as added.
 **Back**, or a click on the same history row, returns to the details that
 were showing; a click on another row shows that row's details. A diff shows
 its first 2000 lines. A patch larger than 4 MiB, or an untracked path that is
