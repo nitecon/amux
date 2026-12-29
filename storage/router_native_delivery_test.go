@@ -715,3 +715,74 @@ func TestNativeDeliveryFinishedTaskDropsItsUnrunNotices(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeDeliveryStartupSettlesOrphanedAdoptionPrompts(t *testing.T) {
+	tests := []struct {
+		name      string
+		status    string
+		state     string
+		prompt    string
+		afterDone bool
+		want      string
+	}{
+		{name: "orphaned opening", status: "done", state: "queued", prompt: "opening", want: "interrupted"},
+		{name: "orphaned continuation", status: "done", state: "queued", prompt: "continuation", want: "interrupted"},
+		{name: "user prompt", status: "done", state: "queued", prompt: "user", want: "queued"},
+		{name: "different task", status: "done", state: "queued", prompt: "other", want: "queued"},
+		{name: "later follow-up", status: "done", state: "queued", prompt: "opening", afterDone: true, want: "queued"},
+		{name: "reopened work", status: "in_progress", state: "queued", prompt: "opening", want: "queued"},
+		{name: "claimed prompt", status: "done", state: "claimed", prompt: "opening", want: "claimed"},
+		{name: "cancelled backlog", status: "cancelled", state: "queued", prompt: "opening", want: "queued"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			s, c, _ := commandConversation(t)
+			task, err := readTask(ctx, s.db, c.ProjectIdent, c.TaskID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt := AssignmentPrompt(task)
+			switch tt.prompt {
+			case "continuation":
+				prompt = "Task ID: " + task.ID + "\nTitle: Old title\n\nThis task has been reopened or resumed. Use the amux MCP task_get tool to read the current task and its latest comments, review the updates, and continue the work with your existing conversation history."
+			case "user":
+				prompt = "Please inspect this task's latest comments."
+			case "other":
+				prompt = strings.ReplaceAll(prompt, task.ID, uuid.NewString())
+			}
+			// Model a pre-upgrade backlog with no surviving run or receipt.
+			created := int64(100)
+			if tt.afterDone {
+				created = 300
+			}
+			if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET status=?,done_at=200 WHERE id=?", tt.status, task.ID); err != nil {
+				t.Fatal(err)
+			}
+			request := mustJSONBytes(t, conversation.Command{Kind: "prompt", Text: prompt})
+			if _, err := s.db.ExecContext(ctx, `INSERT INTO amux_thread_commands(conversation_id,id,sequence,kind,request_json,request_id,target_instance_id,state,created_at,updated_at) VALUES(?,'legacy',1,'prompt',?,'','',?,?,?)`, c.ID, string(request), tt.state, created, created); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				tx, err := s.db.BeginTx(ctx, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := settleTerminalTaskPrompts(ctx, tx); err != nil {
+					tx.Rollback()
+					t.Fatal(err)
+				}
+				if err := tx.Commit(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var got string
+			if err := s.db.QueryRowContext(ctx, "SELECT state FROM amux_thread_commands WHERE conversation_id=? AND id='legacy'", c.ID).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("startup prompt state\n Recv: %#v\n Want %#v", got, tt.want)
+			}
+		})
+	}
+}

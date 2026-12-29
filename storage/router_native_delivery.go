@@ -43,7 +43,7 @@ func migrateNativeDelivery(ctx context.Context, tx *sql.Tx) error {
 }
 
 // settleTerminalTaskPrompts keeps a finished task from replaying its backlog.
-// Task notices and adoption prompts are queued in the task conversation and
+// Task notices are queued in the task conversation and
 // follow it across owners, so the ones nobody ran would otherwise be delivered
 // one by one after completion, each hosting the agent again with a snapshot
 // that predates the result. Prompts queued after the task finished, and every
@@ -57,10 +57,16 @@ func settleTerminalTaskPrompts(ctx context.Context, tx *sql.Tx) error {
 	CREATE TRIGGER amux_terminal_task_prompts BEFORE UPDATE OF status ON tasks
 	WHEN NEW.status IN ('done','cancelled') AND OLD.status NOT IN ('done','cancelled') BEGIN
 	`+settle+`(SELECT conversation_id,command_id FROM amux_native_delivery_receipts WHERE task_id=NEW.id AND command_id IS NOT NULL);
-	`+settle+`(SELECT conversation_id,prompt_id FROM amux_thread_runs WHERE task_id=NEW.id);
 	END;
 	`+settle+`(SELECT r.conversation_id,r.command_id FROM amux_native_delivery_receipts r JOIN tasks t ON t.id=r.task_id
-	 WHERE t.status='done' AND r.created_at<t.done_at AND r.command_id IS NOT NULL);`)
+	 WHERE t.status='done' AND r.created_at<t.done_at AND r.command_id IS NOT NULL);
+	`+settle+`(SELECT c.conversation_id,c.id FROM amux_thread_commands c
+	 JOIN amux_threads h ON h.id=c.conversation_id JOIN tasks t ON t.id=h.task_id
+	 WHERE t.status='done' AND c.created_at<t.done_at AND (
+	 (json_extract(c.request_json,'$.text') GLOB 'Use the configured amux MCP server for task work.*'
+	  AND instr(json_extract(c.request_json,'$.text'),char(10)||'Task ID: '||t.id||char(10)||'Title: ')>0)
+	 OR json_extract(c.request_json,'$.text') GLOB 'Task ID: '||t.id||char(10)||'Title: *'||char(10)||char(10)||
+	 'This task has been reopened or resumed. Use the amux MCP task_get tool to read the current task and its latest comments, review the updates, and continue the work with your existing conversation history.'));`)
 	return err
 }
 

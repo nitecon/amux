@@ -22,6 +22,10 @@ type WorkerAssignment struct {
 	Conversation Conversation `json:"conversation"`
 }
 
+// The claim trigger also rejects the run's opening prompt when nobody ran it:
+// the run row is the only record of which prompt that is, and the next claim
+// queues its own. Left queued, it would follow the conversation and start the
+// agent again after the task is finished.
 func migrateAssignmentAdoption(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS amux_thread_runs(
  run_id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id),session_id TEXT NOT NULL,
@@ -30,6 +34,8 @@ func migrateAssignmentAdoption(ctx context.Context, tx *sql.Tx) error {
  DROP TRIGGER IF EXISTS amux_assignment_run_claim_changed;
  CREATE TRIGGER amux_assignment_run_claim_changed AFTER UPDATE OF status ON tasks
  WHEN NEW.status IS NOT OLD.status AND NEW.status NOT IN ('in_progress','stalled') BEGIN
+ UPDATE amux_thread_commands SET state='rejected',updated_at=CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+ WHERE kind='prompt' AND state='queued' AND (conversation_id,id) IN (SELECT conversation_id,prompt_id FROM amux_thread_runs WHERE task_id=NEW.id);
  DELETE FROM amux_thread_runs WHERE task_id=NEW.id;
  END;
  INSERT OR IGNORE INTO amux_go_migrations(version) VALUES(10);`)
@@ -165,8 +171,9 @@ func (s *Store) AdoptWorkerTask(ctx context.Context, project, taskID string, ori
 	if _, err := openOwnedThread(ctx, tx, project, conversationID, task.ID, *actor, principal); err != nil {
 		return nil, err
 	}
+	// A rejected opening prompt was never run, so it is not history to continue.
 	var continuation bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM amux_thread_commands WHERE conversation_id=? AND kind='prompt')", conversationID).Scan(&continuation); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM amux_thread_commands WHERE conversation_id=? AND kind='prompt' AND state!='rejected')", conversationID).Scan(&continuation); err != nil {
 		return nil, err
 	}
 	var text string

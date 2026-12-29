@@ -279,6 +279,11 @@ notices in the exact native conversation. Receipts freeze receiver identity and
 authenticated source; replay cannot create a second prompt or result. Busy
 provider turns and reported drafts defer idle-only notices, while task ownership
 alone does not block them. Delivery means durable intent, not task completion.
+When a task becomes done or cancelled, queued receipt-linked gateway notices are
+interrupted. When an active claim ends, its queued adoption prompt is rejected
+before the run mapping is removed, including adoption without an assignment offer.
+Claimed commands and user prompts retain their state; later follow-ups and valid
+reopened work remain eligible.
 `amux server --config PATH` starts the gateway with the complete controller
 registry. `fism` reconciles durable inputs through the shared queues and Go channels.
 The authenticated `/v1/events/stream` forwards task and presence events,

@@ -52,7 +52,13 @@ own binary or image update.
    For Docker, rebuild or replace the image and reuse the data volume and YAML
    mount. For systemd, reload the unit definitions with `systemctl daemon-reload`.
 4. Start the gateway first and check its logs. Startup can upgrade SQLite and
-   recover valid accepted work from the previous scheduler. Start the updated
+   recover valid accepted work from the previous scheduler. The updated gateway must
+   start against the existing database to settle stale prompt backlogs: for tasks
+   currently done, startup interrupts queued receipt-linked notices whose receipts
+   predate `done_at`, plus orphaned adoption prompts matching the gateway opening or
+   continuation text and task ID whose commands predate `done_at`. This repair is
+   idempotent. It preserves ordinary user prompts, claimed commands, later follow-ups,
+   reopened work, and backlogs of already-cancelled tasks. Start the updated
    clients and confirm that they reconnect and see their projects and tasks.
 
 For a same-host Rust-to-Go upgrade, retain the existing `application.sqlite`,
