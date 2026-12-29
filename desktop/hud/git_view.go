@@ -26,7 +26,7 @@ const (
 	gitHashWidth   = 70
 	gitDateWidth   = 126
 	gitListedRefs  = 200
-	gitListedFiles = 300
+	gitFilePage    = 300
 	gitReadTimeout = 30 * time.Second
 
 	// gitPending stands in for the hash of the uncommitted-changes row.
@@ -38,7 +38,7 @@ var gitLaneColors = []color.NRGBA{chatCyan, chatIndigo, chatEmerald, chatOrange,
 // gitReader reads a checkout's references, history and commits.
 type gitReader interface {
 	ReadRepository(context.Context) (worktrees.Repository, error)
-	ReadHistory(context.Context, string) ([]worktrees.Commit, error)
+	ReadHistory(ctx context.Context, ref string, skip int) ([]worktrees.Commit, error)
 	ReadCommit(context.Context, string) (worktrees.CommitDetail, error)
 }
 
@@ -171,6 +171,7 @@ type gitView struct {
 	commits                               []worktrees.Commit
 	graph                                 []gitGraphRow
 	labels                                map[string][]gitRefLabel
+	more, loadingMore                     bool // older commits may follow; a read for them is running
 	epoch, detailEpoch                    uint64
 }
 
@@ -192,7 +193,7 @@ func newGitView(b *Browser) *gitView {
 		container.NewBorder(nil, nil, v.title, container.NewThemeOverride(refresh, toolbarTheme{Theme: WorkspaceTheme()}),
 			container.New(layout.NewCustomPaddedLayout(0, 0, 8, 8), container.NewCenter(v.status)))))
 	heading := func(text string) fyne.CanvasObject { return chatText(text, 10, chatDim, fyne.TextStyle{Bold: true}) }
-	columns := container.New(&gitRowLayout{view: v, height: 20}, heading("  GRAPH"), container.NewHBox(), heading("DESCRIPTION"), heading("AUTHOR"), heading("COMMIT"), heading("DATE"))
+	columns := container.New(&gitRowLayout{view: v, height: 20}, heading("  GRAPH"), container.NewHBox(), heading("DESCRIPTION"), heading("COMMITTER"), heading("COMMIT"), heading("DATE"))
 	top := container.New(layout.NewCustomPaddedVBoxLayout(0), toolbar, widget.NewSeparator(), columns, widget.NewSeparator())
 	history := container.NewVSplit(v.list, container.NewVScroll(container.New(layout.NewCustomPaddedLayout(10, 10, 14, 14), v.detail)))
 	history.Offset = .6
@@ -208,7 +209,6 @@ func newGitView(b *Browser) *gitView {
 	pane := container.NewStack(container.NewGridWrap(fyne.NewSize(268, 0)), canvas.NewRectangle(chatBackground), container.NewBorder(nil, nil, edge, nil, body))
 	v.content = container.NewStack(canvas.NewRectangle(chatBackground), container.NewBorder(nil, nil, nil, pane, container.NewBorder(top, nil, nil, nil, history)))
 	v.show(worktrees.Repository{}, "", nil)
-	v.setStatus("Attach a checkout to view Git history.")
 	return v
 }
 
@@ -249,7 +249,7 @@ func (v *gitView) load() {
 		var commits []worktrees.Commit
 		if err == nil {
 			if selected = gitSelectedRef(repo, selected); selected != "" {
-				commits, err = reader.ReadHistory(ctx, selected)
+				commits, err = reader.ReadHistory(ctx, selected, 0)
 			}
 		}
 		v.browser.dispatch(func() {
@@ -278,7 +278,7 @@ func (v *gitView) setStatus(text string) {
 // the checked-out reference as a row of their own.
 func (v *gitView) show(repo worktrees.Repository, selected string, commits []worktrees.Commit) {
 	v.repo, v.selectedRef, v.labels = repo, selected, gitRefLabels(repo)
-	v.commits = commits
+	v.commits, v.more, v.loadingMore = commits, len(commits) >= worktrees.HistoryLimit, false
 	if len(repo.Changes) > 0 && selected == repo.Head {
 		pending := worktrees.Commit{Hash: gitPending, Subject: fmt.Sprintf("Uncommitted changes (%d)", len(repo.Changes))}
 		if repo.HeadCommit != "" {
@@ -286,12 +286,7 @@ func (v *gitView) show(repo worktrees.Repository, selected string, commits []wor
 		}
 		v.commits = append([]worktrees.Commit{pending}, commits...)
 	}
-	v.graph = gitGraph(v.commits)
-	lanes := 1
-	for _, row := range v.graph {
-		lanes = max(lanes, row.lanes)
-	}
-	v.graphWidth = float32(min(lanes, gitMaxLanes))*gitLaneWidth + 12
+	v.layoutGraph()
 
 	v.title.RemoveAll()
 	v.title.Add(container.NewCenter(chatText("GIT", 11, chatBright, fyne.TextStyle{Bold: true})))
@@ -303,16 +298,7 @@ func (v *gitView) show(repo worktrees.Repository, selected string, commits []wor
 		}
 	}
 	v.title.Refresh()
-	switch {
-	case len(commits) >= worktrees.HistoryLimit:
-		v.setStatus(fmt.Sprintf("Latest %d commits", len(commits)))
-	case len(commits) == 1:
-		v.setStatus("1 commit")
-	case selected == "" && len(repo.Changes) == 0:
-		v.setStatus("No commits yet")
-	default:
-		v.setStatus(fmt.Sprintf("%d commits", len(commits)))
-	}
+	v.showCount()
 	v.renderRefs()
 
 	v.detailEpoch++
@@ -402,13 +388,16 @@ func (v *gitView) updateRow(id widget.ListItemID, object fyne.CanvasObject) {
 	subject := row.Objects[2].(*widget.Label)
 	subject.TextStyle = fyne.TextStyle{Italic: commit.Hash == gitPending}
 	subject.SetText(commit.Subject)
-	row.Objects[3].(*widget.Label).SetText(commit.Author)
+	row.Objects[3].(*widget.Label).SetText(commit.Committer)
 	hash, date := row.Objects[4].(*canvas.Text), row.Objects[5].(*canvas.Text)
-	hash.Text, date.Text = gitShortHash(commit.Hash), gitTime(commit.When)
+	hash.Text, date.Text = gitShortHash(commit.Hash), gitTime(commit.Committed)
 	if commit.Hash == gitPending {
 		hash.Text = ""
 	}
 	row.Refresh()
+	if id == len(v.commits)-1 {
+		v.loadMore()
+	}
 }
 
 // drawGraph draws a row's lanes. Lines reach half the list's row gap past the
@@ -450,11 +439,11 @@ func (v *gitView) selectCommit(id widget.ListItemID) {
 	v.selectedCommit = commit.Hash
 	v.detailEpoch++
 	if commit.Hash == gitPending {
-		v.showDetail(append([]fyne.CanvasObject{
+		v.showDetail([]fyne.CanvasObject{
 			chatText(commit.Subject, 15, chatBright, fyne.TextStyle{Bold: true}),
 			chatText("Changes in the checkout that are not committed yet.", 11, chatDim, fyne.TextStyle{}),
-			widget.NewSeparator(),
-		}, gitFileRows(v.repo.Changes)...)...)
+			widget.NewSeparator(), gitFileList(v.repo.Changes),
+		}...)
 		return
 	}
 	epoch, reader := v.detailEpoch, v.open(v.checkout)
@@ -497,8 +486,8 @@ func (v *gitView) showCommit(detail worktrees.CommitDetail) {
 		}
 		objects = append(objects, container.NewHScroll(chips))
 	}
-	objects = append(objects, gitField("AUTHOR", gitPerson(detail.Author, detail.Email, detail.When)))
-	if detail.Committer != detail.Author || detail.CommitterEmail != detail.Email || !detail.Committed.Equal(detail.When) {
+	objects = append(objects, gitField("AUTHOR", gitPerson(detail.Author, detail.AuthorEmail, detail.Authored)))
+	if detail.Committer != detail.Author || detail.CommitterEmail != detail.AuthorEmail || !detail.Committed.Equal(detail.Authored) {
 		objects = append(objects, gitField("COMMITTER", gitPerson(detail.Committer, detail.CommitterEmail, detail.Committed)))
 	}
 	objects = append(objects, gitField("COMMIT", selectableLabel(detail.Hash)))
@@ -521,34 +510,107 @@ func (v *gitView) showCommit(detail worktrees.CommitDetail) {
 		chatText("+"+strconv.Itoa(detail.Insertions), 11, chatEmeraldText, fyne.TextStyle{Monospace: true}),
 		chatText("−"+strconv.Itoa(detail.Deletions), 11, chatRoseText, fyne.TextStyle{Monospace: true}))
 	objects = append(objects, widget.NewSeparator(), summary)
-	v.showDetail(append(objects, gitFileRows(detail.Files)...)...)
+	v.showDetail(append(objects, gitFileList(detail.Files))...)
 }
 
-// gitFileRows lists changed files, each led by its status.
-func gitFileRows(files []worktrees.FileChange) []fyne.CanvasObject {
-	rows := make([]fyne.CanvasObject, 0, min(len(files), gitListedFiles)+1)
-	for i, file := range files {
-		if i == gitListedFiles {
-			rows = append(rows, chatText(fmt.Sprintf("%d more files not listed", len(files)-i), 11, chatDim, fyne.TextStyle{}))
-			break
+// gitFileList lists changed files, each led by its status, a page at a time:
+// a button under the last row adds the next page.
+func gitFileList(files []worktrees.FileChange) fyne.CanvasObject {
+	list := container.New(layout.NewCustomPaddedVBoxLayout(6))
+	var add func(from int)
+	add = func(from int) {
+		end := min(from+gitFilePage, len(files))
+		for _, file := range files[from:end] {
+			accent, text := chatSlate, color.Color(chatSlateText)
+			switch file.Status[:min(len(file.Status), 1)] {
+			case "A":
+				accent, text = chatEmerald, chatEmeraldText
+			case "D":
+				accent, text = chatRose, chatRoseText
+			case "M":
+				accent, text = chatAmber, chatOrangeText
+			case "R", "C":
+				accent, text = chatIndigo, chatIndigoText
+			}
+			status := container.NewGridWrap(fyne.NewSize(30, 18), chatChip(nil, file.Status, text, tint(accent, 31), tint(accent, 82)))
+			path := widget.NewLabel(file.Path)
+			path.Truncation = fyne.TextTruncateEllipsis
+			list.Add(container.NewBorder(nil, nil, container.NewCenter(status), nil, path))
 		}
-		accent, text := chatSlate, color.Color(chatSlateText)
-		switch file.Status[:min(len(file.Status), 1)] {
-		case "A":
-			accent, text = chatEmerald, chatEmeraldText
-		case "D":
-			accent, text = chatRose, chatRoseText
-		case "M":
-			accent, text = chatAmber, chatOrangeText
-		case "R", "C":
-			accent, text = chatIndigo, chatIndigoText
+		if end < len(files) {
+			var next *widget.Button
+			next = widget.NewButton(fmt.Sprintf("Show more files (%d left)", len(files)-end), func() {
+				list.Remove(next)
+				add(end)
+			})
+			list.Add(next)
 		}
-		status := container.NewGridWrap(fyne.NewSize(30, 18), chatChip(nil, file.Status, text, tint(accent, 31), tint(accent, 82)))
-		path := widget.NewLabel(file.Path)
-		path.Truncation = fyne.TextTruncateEllipsis
-		rows = append(rows, container.NewBorder(nil, nil, container.NewCenter(status), nil, path))
+		list.Refresh()
 	}
-	return rows
+	add(0)
+	return list
+}
+
+// layoutGraph lays the loaded commits out in lanes and sizes the graph column.
+func (v *gitView) layoutGraph() {
+	v.graph = gitGraph(v.commits)
+	lanes := 1
+	for _, row := range v.graph {
+		lanes = max(lanes, row.lanes)
+	}
+	v.graphWidth = float32(min(lanes, gitMaxLanes))*gitLaneWidth + 12
+}
+
+// loaded counts the commits read so far, without the uncommitted-changes row.
+func (v *gitView) loaded() int {
+	if len(v.commits) > 0 && v.commits[0].Hash == gitPending {
+		return len(v.commits) - 1
+	}
+	return len(v.commits)
+}
+
+func (v *gitView) showCount() {
+	count := v.loaded()
+	switch {
+	case v.checkout == "":
+		v.setStatus("Attach a checkout to view Git history.")
+	case v.more:
+		v.setStatus(fmt.Sprintf("%d commits loaded — scroll down for older ones", count))
+	case count == 1:
+		v.setStatus("1 commit")
+	case count == 0 && len(v.repo.Changes) == 0:
+		v.setStatus("No commits yet")
+	default:
+		v.setStatus(fmt.Sprintf("%d commits", count))
+	}
+}
+
+// loadMore reads the next batch of older commits when the last loaded row
+// comes into view, and extends the graph with it.
+func (v *gitView) loadMore() {
+	if !v.more || v.loadingMore {
+		return
+	}
+	epoch, reader, ref, skip := v.epoch, v.open(v.checkout), v.selectedRef, v.loaded()
+	v.loadingMore = v.browser.launchWithTimeout(gitReadTimeout, func(ctx context.Context) {
+		commits, err := reader.ReadHistory(ctx, ref, skip)
+		v.browser.dispatch(func() {
+			if epoch != v.epoch {
+				return
+			}
+			v.loadingMore = false
+			if err != nil {
+				// The next refresh retries; rows already shown stay.
+				v.more = false
+				v.setStatus("Older commits unavailable: " + err.Error())
+				return
+			}
+			v.commits, v.more = append(v.commits, commits...), len(commits) >= worktrees.HistoryLimit
+			v.layoutGraph()
+			v.showCount()
+			v.list.Refresh()
+		})
+	})
 }
 
 // renderRefs draws the branches, each remote's branches and the tags whose

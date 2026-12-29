@@ -10,7 +10,7 @@ import (
 	projectid "github.com/nitecon/amux/identity/project"
 )
 
-// HistoryLimit is the number of commits ReadHistory returns at most.
+// HistoryLimit is the number of commits one ReadHistory call returns at most.
 const HistoryLimit = 1000
 
 // historyOutputLimit bounds the Git output of one history or commit read.
@@ -43,24 +43,24 @@ type Repository struct {
 
 // Commit is one line of history.
 type Commit struct {
-	Hash    string
-	Parents []string
-	Author  string
-	Email   string
-	When    time.Time
-	Subject string
+	Hash           string
+	Parents        []string
+	Committer      string
+	CommitterEmail string
+	Committed      time.Time
+	Subject        string
 }
 
 // CommitDetail is a commit with its full message and changed files.
 type CommitDetail struct {
 	Commit
-	Committer      string
-	CommitterEmail string
-	Committed      time.Time
-	Message        string
-	Files          []FileChange
-	Insertions     int
-	Deletions      int
+	Author      string
+	AuthorEmail string
+	Authored    time.Time
+	Message     string
+	Files       []FileChange
+	Insertions  int
+	Deletions   int
 }
 
 const refFormat = "--format=%(refname)%09%(objectname)%09%(*objectname)%09%(HEAD)"
@@ -183,15 +183,16 @@ func parseStatus(output string) []FileChange {
 	return changes
 }
 
-const commitFormat = "%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s"
+const commitFormat = "%H%x1f%P%x1f%cn%x1f%ce%x1f%ct%x1f%s"
 
-// ReadHistory returns the newest HistoryLimit commits reachable from a full
-// ref name, children before parents.
-func (w *Worktrees) ReadHistory(ctx context.Context, ref string) ([]Commit, error) {
+// ReadHistory returns up to HistoryLimit commits reachable from a full ref
+// name, children before parents, after skipping the newest skip commits. A
+// full batch means older commits may follow.
+func (w *Worktrees) ReadHistory(ctx context.Context, ref string, skip int) ([]Commit, error) {
 	if ref != "HEAD" && !strings.HasPrefix(ref, "refs/") {
 		return nil, errors.New("history needs a full ref name")
 	}
-	output, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, w.directory, "log", "-n", strconv.Itoa(HistoryLimit), "--topo-order", "--format="+commitFormat+"%x1e", ref, "--")
+	output, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, w.directory, "log", "--skip="+strconv.Itoa(max(skip, 0)), "-n", strconv.Itoa(HistoryLimit), "--topo-order", "--format="+commitFormat+"%x1e", ref, "--")
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +212,7 @@ func parseCommit(record string) (Commit, bool) {
 	if len(fields) < 6 || fields[0] == "" {
 		return Commit{}, false
 	}
-	return Commit{Hash: fields[0], Parents: strings.Fields(fields[1]), Author: fields[2], Email: fields[3], When: unixTime(fields[4]), Subject: fields[5]}, true
+	return Commit{Hash: fields[0], Parents: strings.Fields(fields[1]), Committer: fields[2], CommitterEmail: fields[3], Committed: unixTime(fields[4]), Subject: fields[5]}, true
 }
 
 func unixTime(seconds string) time.Time {
@@ -228,7 +229,7 @@ func (w *Worktrees) ReadCommit(ctx context.Context, hash string) (CommitDetail, 
 	if hash == "" || strings.Trim(hash, "0123456789abcdef") != "" {
 		return CommitDetail{}, errors.New("commit needs a hash")
 	}
-	output, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, w.directory, "show", "--format="+commitFormat+"%x1f%cn%x1f%ce%x1f%ct%x1f%B%x1e", "--raw", "--numstat", "--diff-merges=first-parent", hash, "--")
+	output, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, w.directory, "show", "--format="+commitFormat+"%x1f%an%x1f%ae%x1f%at%x1f%B%x1e", "--raw", "--numstat", "--diff-merges=first-parent", hash, "--")
 	if err != nil {
 		return CommitDetail{}, err
 	}
@@ -236,7 +237,7 @@ func (w *Worktrees) ReadCommit(ctx context.Context, hash string) (CommitDetail, 
 }
 
 // parseCommitDetail reads ReadCommit's output: one record in commitFormat
-// extended with the committer and message, then raw and numstat lines.
+// extended with the author and message, then raw and numstat lines.
 func parseCommitDetail(output string) (CommitDetail, error) {
 	record, files, _ := strings.Cut(output, "\x1e")
 	fields := strings.SplitN(record, "\x1f", 10)
@@ -244,7 +245,7 @@ func parseCommitDetail(output string) (CommitDetail, error) {
 	if !ok || len(fields) != 10 {
 		return CommitDetail{}, errors.New("cannot read commit")
 	}
-	detail := CommitDetail{Commit: commit, Committer: fields[6], CommitterEmail: fields[7], Committed: unixTime(fields[8]), Message: strings.TrimSpace(fields[9])}
+	detail := CommitDetail{Commit: commit, Author: fields[6], AuthorEmail: fields[7], Authored: unixTime(fields[8]), Message: strings.TrimSpace(fields[9])}
 	for _, line := range strings.Split(files, "\n") {
 		columns := strings.Split(strings.TrimSuffix(line, "\r"), "\t")
 		if len(columns) < 2 {

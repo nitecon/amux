@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 	"github.com/nitecon/amux/worktrees"
 )
@@ -41,15 +43,17 @@ func (r *fakeGitReader) ReadRepository(ctx context.Context) (worktrees.Repositor
 	return repo, err
 }
 
-func (r *fakeGitReader) ReadHistory(_ context.Context, ref string) ([]worktrees.Commit, error) {
-	return r.history[ref], nil
+func (r *fakeGitReader) ReadHistory(_ context.Context, ref string, skip int) ([]worktrees.Commit, error) {
+	commits := r.history[ref]
+	commits = commits[min(skip, len(commits)):]
+	return commits[:min(len(commits), worktrees.HistoryLimit)], nil
 }
 
 func (r *fakeGitReader) ReadCommit(_ context.Context, hash string) (worktrees.CommitDetail, error) {
 	for _, commits := range r.history {
 		for _, commit := range commits {
 			if commit.Hash == hash {
-				return worktrees.CommitDetail{Commit: commit, Committer: "Release Bot", CommitterEmail: "bot@example.test", Committed: time.Unix(500, 0),
+				return worktrees.CommitDetail{Commit: commit, Author: "Linus", AuthorEmail: "linus@example.test", Authored: time.Unix(50, 0),
 					Message: commit.Subject + "\n\nExplains the change.", Files: []worktrees.FileChange{{Status: "M", Path: "desktop/main.go"}}, Insertions: 4, Deletions: 2}, nil
 			}
 		}
@@ -58,9 +62,9 @@ func (r *fakeGitReader) ReadCommit(_ context.Context, hash string) (worktrees.Co
 }
 
 func gitFixture() *fakeGitReader {
-	base := worktrees.Commit{Hash: "base0000000", Author: "Ada", Email: "ada@example.test", When: time.Unix(100, 0), Subject: "Base"}
-	side := worktrees.Commit{Hash: "side0000000", Parents: []string{base.Hash}, Author: "Grace", Email: "grace@example.test", When: time.Unix(200, 0), Subject: "Side work"}
-	tip := worktrees.Commit{Hash: "tip00000000", Parents: []string{base.Hash}, Author: "Ada", Email: "ada@example.test", When: time.Unix(300, 0), Subject: "Tip"}
+	base := worktrees.Commit{Hash: "base0000000", Committer: "Ada", CommitterEmail: "ada@example.test", Committed: time.Unix(100, 0), Subject: "Base"}
+	side := worktrees.Commit{Hash: "side0000000", Parents: []string{base.Hash}, Committer: "Grace", CommitterEmail: "grace@example.test", Committed: time.Unix(200, 0), Subject: "Side work"}
+	tip := worktrees.Commit{Hash: "tip00000000", Parents: []string{base.Hash}, Committer: "Ada", CommitterEmail: "ada@example.test", Committed: time.Unix(300, 0), Subject: "Tip"}
 	return &fakeGitReader{
 		repo: worktrees.Repository{
 			Head: "refs/heads/main", HeadCommit: tip.Hash, Default: "refs/heads/main",
@@ -190,7 +194,7 @@ func TestBrowserGitViewShowsHistoryReferencesAndCommit(t *testing.T) {
 	view.list.Select(1)
 	waitBrowser(t, fixture.callbacks, func() bool { return slices.Contains(gitTexts(view.detail), "desktop/main.go") })
 	detail := strings.Join(gitTexts(view.detail), "|")
-	for _, want := range []string{"Tip", "Ada", "<ada@example.test>", "Release Bot", "tip00000000", "base0000", "Explains the change.", "1 file changed", "+4", "−2"} {
+	for _, want := range []string{"Tip", "Ada", "<ada@example.test>", "Linus", "<linus@example.test>", "tip00000000", "base0000", "Explains the change.", "1 file changed", "+4", "−2"} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("commit detail\n Recv: %#v\n Want %#v", detail, want)
 		}
@@ -235,4 +239,66 @@ func TestGitViewDropsReadsForAnotherCheckout(t *testing.T) {
 	reader.mu.Unlock()
 	view.bind("/second", true)
 	waitBrowser(t, fixture.callbacks, func() bool { return view.status.Text == "Git history unavailable: not a checkout" })
+}
+
+func TestGitViewLoadsOlderCommitsWhenTheLastRowShows(t *testing.T) {
+	fixture := startEditorBrowser(t, func(next http.Handler) http.Handler { return next })
+	view, reader := fixture.browser.gitView, gitFixture()
+	total := worktrees.HistoryLimit + 2
+	commits := make([]worktrees.Commit, total)
+	for i := range commits {
+		commits[i] = worktrees.Commit{Hash: "c" + strconv.Itoa(i), Subject: "Commit " + strconv.Itoa(i)}
+		if i+1 < total {
+			commits[i].Parents = []string{"c" + strconv.Itoa(i+1)}
+		}
+	}
+	reader.repo.Changes, reader.history["refs/heads/main"] = nil, commits
+	view.open = func(string) gitReader { return reader }
+	view.bind("/checkout", true)
+	waitBrowser(t, fixture.callbacks, func() bool { return len(view.commits) == worktrees.HistoryLimit })
+	if !view.more || view.status.Text != "1000 commits loaded — scroll down for older ones" {
+		t.Fatalf("first batch: more=%v status=%q", view.more, view.status.Text)
+	}
+	view.updateRow(len(view.commits)-1, view.newRow())
+	waitBrowser(t, fixture.callbacks, func() bool { return len(view.commits) == total })
+	last := view.graph[total-1]
+	if view.more || view.status.Text != "1002 commits" || view.commits[total-1].Hash != commits[total-1].Hash || !reflect.DeepEqual(last.top, [][2]int{{0, 0}}) || last.bottom != nil {
+		t.Fatalf("older batch: more=%v status=%q last=%+v graph=%+v", view.more, view.status.Text, view.commits[total-1], last)
+	}
+}
+
+func TestGitFileListPagesThroughEveryFile(t *testing.T) {
+	fynetest.NewApp()
+	files := make([]worktrees.FileChange, 2*gitFilePage+1)
+	for i := range files {
+		files[i] = worktrees.FileChange{Status: "M", Path: "file" + strconv.Itoa(i)}
+	}
+	list := gitFileList(files).(*fyne.Container)
+	tests := []struct {
+		name      string
+		wantFiles int
+		wantMore  string
+	}{
+		{name: "first page", wantFiles: gitFilePage, wantMore: "Show more files (301 left)"},
+		{name: "second page", wantFiles: 2 * gitFilePage, wantMore: "Show more files (1 left)"},
+		{name: "last file", wantFiles: 2*gitFilePage + 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			next, _ := list.Objects[len(list.Objects)-1].(*widget.Button)
+			files, more := len(list.Objects), ""
+			if next != nil {
+				files, more = files-1, next.Text
+			}
+			if files != tt.wantFiles || more != tt.wantMore {
+				t.Errorf("gitFileList page\n Recv: %#v files, %#v\n Want %#v files, %#v", files, more, tt.wantFiles, tt.wantMore)
+			}
+			if next != nil {
+				fynetest.Tap(next)
+			}
+		})
+	}
+	if texts := gitTexts(list); !slices.Contains(texts, "file600") {
+		t.Errorf("listed files\n Recv: %#v\n Want %#v", len(texts), "file600")
+	}
 }

@@ -90,7 +90,7 @@ func TestParseStatus(t *testing.T) {
 }
 
 func TestParseCommitDetail(t *testing.T) {
-	commit := Commit{Hash: "aa", Parents: []string{"bb", "cc"}, Author: "Ada", Email: "ada@example.test", When: time.Unix(100, 0), Subject: "Subject"}
+	commit := Commit{Hash: "aa", Parents: []string{"bb", "cc"}, Committer: "Ada", CommitterEmail: "ada@example.test", Committed: time.Unix(100, 0), Subject: "Subject"}
 	header := "aa\x1fbb cc\x1fAda\x1fada@example.test\x1f100\x1fSubject\x1fBob\x1fbob@example.test\x1f200\x1f"
 	tests := []struct {
 		name, output string
@@ -99,14 +99,14 @@ func TestParseCommitDetail(t *testing.T) {
 	}{
 		{name: "missing commit record", output: "not a commit", wantErr: true},
 		{name: "commit without files", output: header + "Subject\n\x1e\n", want: CommitDetail{
-			Commit: commit, Committer: "Bob", CommitterEmail: "bob@example.test", Committed: time.Unix(200, 0), Message: "Subject",
+			Commit: commit, Author: "Bob", AuthorEmail: "bob@example.test", Authored: time.Unix(200, 0), Message: "Subject",
 		}},
 		{
 			name: "changed renamed and binary files",
 			output: header + "Subject\n\nBody with \x1f separator\n\x1e\n\n:100644 100644 1111 2222 M\tmain.go\r\n:000000 100644 0000 3333 A\tadded.go\n" +
 				":100644 100644 4444 4444 R100\told.go\tnew.go\n:100644 100644 5555 6666 M\tlogo.png\n3\t1\tmain.go\n10\t0\tadded.go\n0\t0\told.go => new.go\n-\t-\tlogo.png\n",
 			want: CommitDetail{
-				Commit: commit, Committer: "Bob", CommitterEmail: "bob@example.test", Committed: time.Unix(200, 0), Message: "Subject\n\nBody with \x1f separator",
+				Commit: commit, Author: "Bob", AuthorEmail: "bob@example.test", Authored: time.Unix(200, 0), Message: "Subject\n\nBody with \x1f separator",
 				Files:      []FileChange{{Status: "M", Path: "main.go"}, {Status: "A", Path: "added.go"}, {Status: "R", Path: "old.go → new.go"}, {Status: "M", Path: "logo.png"}},
 				Insertions: 13, Deletions: 1,
 			},
@@ -131,7 +131,7 @@ func TestReadHistoryAndCommitRejectUnsafeRevisions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := New(t.TempDir())
-			if _, err := w.ReadHistory(t.Context(), tt.revision); err == nil {
+			if _, err := w.ReadHistory(t.Context(), tt.revision, 0); err == nil {
 				t.Errorf("ReadHistory(%q)\n Recv: %#v\n Want %#v", tt.revision, err, "error")
 			}
 			if _, err := w.ReadCommit(t.Context(), tt.revision); err == nil {
@@ -176,27 +176,30 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 		!reflect.DeepEqual(repo.Changes, []FileChange{{Status: "??", Path: "untracked.txt"}}) {
 		t.Fatalf("repository = %+v", repo)
 	}
-	history, err := w.ReadHistory(t.Context(), repo.Default)
+	history, err := w.ReadHistory(t.Context(), repo.Default, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(history) != 4 || history[0].Subject != "merge feature" || len(history[0].Parents) != 2 || history[0].Hash != repo.HeadCommit ||
-		history[3].Subject != "base" || history[3].Hash != repo.Tags[0].Commit || history[0].Author != "Fixture" || history[0].When.IsZero() {
+		history[3].Subject != "base" || history[3].Hash != repo.Tags[0].Commit || history[0].Committer != "Fixture" || history[0].Committed.IsZero() {
 		t.Fatalf("history = %+v", history)
 	}
 	merge, err := w.ReadCommit(t.Context(), history[0].Hash)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(merge.Files, []FileChange{{Status: "A", Path: "feature.txt"}}) || merge.Insertions != 1 || merge.Committer != "Fixture" {
+	if !reflect.DeepEqual(merge.Files, []FileChange{{Status: "A", Path: "feature.txt"}}) || merge.Insertions != 1 || merge.Author != "Fixture" {
 		t.Fatalf("merge detail = %+v", merge)
 	}
-	feature, err := w.ReadHistory(t.Context(), "refs/heads/feature")
+	if older, err := w.ReadHistory(t.Context(), repo.Default, 3); err != nil || len(older) != 1 || older[0].Subject != "base" {
+		t.Fatalf("skipped history = %+v, %v", older, err)
+	}
+	feature, err := w.ReadHistory(t.Context(), "refs/heads/feature", 0)
 	if err != nil || len(feature) != 2 {
 		t.Fatalf("feature history = %+v, %v", feature, err)
 	}
 	detail, err := w.ReadCommit(t.Context(), feature[0].Hash)
-	if err != nil || detail.Message != "feature\n\nFeature body" || detail.CommitterEmail != "fixture@example.test" {
+	if err != nil || detail.Message != "feature\n\nFeature body" || detail.AuthorEmail != "fixture@example.test" {
 		t.Fatalf("feature detail = %+v, %v", detail, err)
 	}
 
@@ -205,7 +208,7 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 	if err != nil || repo.Head != "HEAD" || repo.Branches[0].Full != "HEAD" || repo.Branches[0].Commit != feature[0].Hash {
 		t.Fatalf("detached repository = %+v, %v", repo, err)
 	}
-	if detached, err := w.ReadHistory(t.Context(), "HEAD"); err != nil || len(detached) != 2 {
+	if detached, err := w.ReadHistory(t.Context(), "HEAD", 0); err != nil || len(detached) != 2 {
 		t.Fatalf("detached history = %+v, %v", detached, err)
 	}
 }
