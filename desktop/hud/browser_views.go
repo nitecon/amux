@@ -99,8 +99,8 @@ func (b *Browser) applyHeaderPresence(summary storage.PresenceSummary, err error
 	if summary.ThisMachine != nil {
 		machine = fmt.Sprintf("This machine: %d agents · %d busy · %d idle", summary.ThisMachine.Agents, summary.ThisMachine.Active, summary.ThisMachine.Idle)
 	}
-	b.headerGateway.SetText(fmt.Sprintf("Gateway: connected · %d machines%s · %d agents · %d busy · %d idle\n%s",
-		summary.Machines, platforms, summary.Agents, summary.Active, summary.Idle, machine))
+	b.headerGateway.SetText(fmt.Sprintf("Gateway%s: connected · %d machines%s · %d agents · %d busy · %d idle\n%s",
+		gatewayRelease(summary.GatewayVersion), summary.Machines, platforms, summary.Agents, summary.Active, summary.Idle, machine))
 }
 
 func (b *Browser) loadProjectConversations() {
@@ -315,4 +315,16 @@ func (b *Browser) showCheckoutAlerts(project string, checkouts []storage.Checkou
 			return
 		}
 	}
+}
+
+// gatewayRelease is the gateway's version as the header shows it after the word
+// Gateway. A gateway that does not report one shows nothing.
+func gatewayRelease(release string) string {
+	switch {
+	case release == "":
+		return ""
+	case release[0] >= '0' && release[0] <= '9':
+		return " v" + release
+	}
+	return " " + release
 }

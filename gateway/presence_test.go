@@ -89,7 +89,7 @@ func TestPresenceSummaryRoute(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"machines": float64(0), "os": []any{}, "agents": float64(0), "active": float64(0), "idle": float64(0)}
+	want := map[string]any{"machines": float64(0), "os": []any{}, "agents": float64(0), "active": float64(0), "idle": float64(0), "gateway_version": "source"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("summary=%v want=%v", got, want)
 	}

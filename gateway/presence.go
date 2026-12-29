@@ -76,6 +76,7 @@ func (a *Gateway) registerPresenceSummaryRoutes(mux *http.ServeMux) {
 			writeError(w, http.StatusInternalServerError, "presence summary failed")
 			return
 		}
+		summary.GatewayVersion = version
 		writeJSON(w, summary)
 	})
 }

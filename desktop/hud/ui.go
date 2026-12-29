@@ -29,7 +29,6 @@ import (
 // Config identifies a remote conversation. Dispatch is mainly useful to make
 // widget updates deterministic in tests; normal applications use fyne.Do.
 type conversationClient interface {
-	ServerVersion(context.Context) (string, error)
 	Conversation(context.Context, string, string) (*storage.Conversation, error)
 	Task(context.Context, string, string) (*storage.Task, error)
 	Stream(context.Context, string, string, gatewayclient.Cursor, func(gatewayclient.Frame) error) error
@@ -383,11 +382,7 @@ func (u *UI) consume(frame gatewayclient.Frame) error {
 		u.mu.Lock()
 		u.cursor.Generation = frame.Generation
 		u.mu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		// A gateway that predates the version route shows no version.
-		release, _ := u.client.ServerVersion(ctx)
-		cancel()
-		u.setConnection(connectedText(release))
+		u.setConnection("Gateway connected")
 	case "reset":
 		u.resetTranscript(frame.Generation)
 	case "owner":
@@ -1124,17 +1119,6 @@ func (u *UI) updateButtons() {
 		u.cancelButton.Disable()
 		u.cancelButton.Hide()
 	}
-}
-
-// connectedText is the header's connection label with the gateway's release.
-func connectedText(release string) string {
-	switch {
-	case release == "":
-		return "Gateway connected"
-	case release[0] >= '0' && release[0] <= '9':
-		return "Gateway connected · v" + release
-	}
-	return "Gateway connected · " + release
 }
 
 func (u *UI) setConnection(text string) {

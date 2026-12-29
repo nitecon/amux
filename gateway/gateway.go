@@ -168,9 +168,6 @@ func New(store *storage.Store, apiKey string, config HandlerConfig) (*Gateway, e
 	api.registerProviderRoutes(mux)
 	api.registerMachineRoutes(mux)
 	api.registerLogRoutes(mux)
-	mux.HandleFunc("GET /v1/server/version", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]string{"version": version})
-	})
 	api.registerSkillRoutes(mux)
 	api.registerArtifactReadRoutes(mux)
 	api.registerArtifactWriteRoutes(mux)

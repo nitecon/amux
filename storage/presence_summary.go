@@ -41,6 +41,8 @@ type PresenceSummary struct {
 	Active      int                 `json:"active"`
 	Idle        int                 `json:"idle"`
 	ThisMachine *MachineAgentCounts `json:"this_machine,omitempty"`
+	// GatewayVersion is the release the answering gateway runs.
+	GatewayVersion string `json:"gateway_version,omitempty"`
 }
 
 type MachineAgentCounts struct {
