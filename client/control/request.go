@@ -70,4 +70,31 @@ type CheckoutChange struct {
 	Checkout          string  `json:"checkout,omitempty"`
 	Recreate          bool    `json:"recreate,omitempty"`
 	ExcludeExecution  *bool   `json:"exclude_execution,omitempty"`
+	AutoPull          *bool   `json:"auto_pull,omitempty"`
+}
+
+func (c CheckoutChange) valid() bool {
+	targets := 0
+	if c.ProjectsDirectory != nil {
+		targets++
+	}
+	if c.Project != "" {
+		targets++
+	}
+	if c.AutoPull != nil {
+		targets++
+	}
+	if targets != 1 {
+		return false
+	}
+	if c.Project == "" && (c.Checkout != "" || c.Recreate || c.ExcludeExecution != nil) {
+		return false
+	}
+	if c.Recreate && c.Checkout == "" {
+		return false
+	}
+	if c.ExcludeExecution != nil && c.Checkout != "" {
+		return false
+	}
+	return true
 }

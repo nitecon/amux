@@ -15,6 +15,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/nitecon/amux/client/control"
+	"github.com/nitecon/amux/config"
 	projectid "github.com/nitecon/amux/identity/project"
 	"github.com/nitecon/amux/storage"
 )
@@ -118,6 +119,76 @@ func (b *Browser) projectsDirectory() string {
 	return b.prefs.ProjectsDirectories[b.prefKey]
 }
 
+func (b *Browser) autoPullEnabled() bool {
+	if b.clientConfigPath != "" {
+		if b.prefs.AutoPull != nil {
+			return *b.prefs.AutoPull
+		}
+		return config.Get().AutoPullEnabled()
+	}
+	return b.prefs.AutoPullEnabled()
+}
+
+func (b *Browser) setAutoPullChecked(enabled bool) {
+	if b.autoPullCheck == nil {
+		return
+	}
+	onChanged := b.autoPullCheck.OnChanged
+	b.autoPullCheck.OnChanged = nil
+	b.autoPullCheck.SetChecked(enabled)
+	b.autoPullCheck.OnChanged = onChanged
+}
+
+func (b *Browser) saveAutoPull(enabled bool) {
+	setStatus := func(text string) {
+		if b.autoPullStatus != nil {
+			b.autoPullStatus.SetText(text)
+		}
+	}
+	if b.clientConfigPath == "" {
+		value := enabled
+		b.prefs.AutoPull = &value
+		b.persist()
+		if enabled {
+			setStatus("Auto pull enabled.")
+		} else {
+			setStatus("Auto pull disabled.")
+		}
+		return
+	}
+	if b.autoPullCheck != nil {
+		b.autoPullCheck.Disable()
+	}
+	setStatus("Saving auto pull setting…")
+	if !b.launch(func(ctx context.Context) {
+		value := enabled
+		err := b.updateClientCheckout(ctx, control.CheckoutChange{AutoPull: &value})
+		b.dispatch(func() {
+			if b.autoPullCheck != nil {
+				b.autoPullCheck.Enable()
+			}
+			if err != nil {
+				b.setAutoPullChecked(!enabled)
+				setStatus("Could not update auto pull: " + err.Error())
+				return
+			}
+			b.prefs.AutoPull = &value
+			b.persist()
+			if enabled {
+				setStatus("Auto pull enabled.")
+			} else {
+				setStatus("Auto pull disabled.")
+			}
+		})
+	}) {
+		if b.autoPullCheck != nil {
+			b.autoPullCheck.Enable()
+		}
+		b.setAutoPullChecked(!enabled)
+		setStatus("Could not update auto pull: client is unavailable.")
+	}
+}
+
 func (b *Browser) saveProjectsDirectory(value string) error {
 	value = strings.TrimSpace(value)
 	if value != "" {
@@ -213,6 +284,11 @@ func (b *Browser) applyClientWorkspace(workspace control.Workspace) {
 	}
 	if b.projectsDirectoryEntry != nil && b.projectsDirectoryEntry.Text == previousDirectory && previousDirectory != workspace.ProjectsDirectory {
 		b.projectsDirectoryEntry.SetText(workspace.ProjectsDirectory)
+	}
+	autoPull := workspace.AutoPullEnabled()
+	b.prefs.AutoPull = &autoPull
+	if b.autoPullCheck != nil && !b.autoPullCheck.Disabled() && b.autoPullCheck.Checked != autoPull {
+		b.setAutoPullChecked(autoPull)
 	}
 	binding := b.prefs.ProjectCheckouts[FavoriteKey(b.prefKey, b.selectedProject)]
 	if b.selection.CheckoutPath != binding.Directory {

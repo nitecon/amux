@@ -48,3 +48,52 @@ func TestClientBootstrapMigratesExistingDeviceSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClientAutoPullRoundTripsInDeviceFile(t *testing.T) {
+	on, off := true, false
+	tests := []struct {
+		name        string
+		autoPull    *bool
+		wantEnabled bool
+		wantInFile  bool
+	}{
+		{name: "unset defaults to enabled", wantEnabled: true, wantInFile: false},
+		{name: "explicit true saved in device file", autoPull: &on, wantEnabled: true, wantInFile: true},
+		{name: "explicit false saved in device file", autoPull: &off, wantEnabled: false, wantInFile: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.yaml")
+			want := Client{
+				GatewayEndpoint: "https://gateway.example",
+				APIKeyEnv:       "GATEWAY_API_KEY",
+				AutoPull:        tt.autoPull,
+			}
+			if err := SaveClient(path, want); err != nil {
+				t.Fatal(err)
+			}
+			bootstrap, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(bootstrap, []byte("auto_pull")) {
+				t.Errorf("config.yaml unexpectedly contains auto_pull: %s", bootstrap)
+			}
+			device, err := os.ReadFile(filepath.Join(dir, "device.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := bytes.Contains(device, []byte("auto_pull")); got != tt.wantInFile {
+				t.Errorf("device.yaml contains auto_pull\n Recv: %#v\n Want %#v\n content: %s", got, tt.wantInFile, device)
+			}
+			got, err := ReadClient(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.AutoPullEnabled() != tt.wantEnabled {
+				t.Errorf("ReadClient().AutoPullEnabled()\n Recv: %#v\n Want %#v", got.AutoPullEnabled(), tt.wantEnabled)
+			}
+		})
+	}
+}

@@ -68,8 +68,17 @@ func (b *Browser) settingsView() fyne.CanvasObject {
 		}
 	}
 	directoryField := container.NewBorder(nil, nil, nil, browseDirectory, b.projectsDirectoryEntry)
+	b.autoPullCheck = widget.NewCheck("Auto pull", b.saveAutoPull)
+	b.setAutoPullChecked(b.autoPullEnabled())
+	autoPullNote := widget.NewLabel("Automatically pull clean repositories on their default branch every 15 minutes.")
+	autoPullNote.Wrapping = fyne.TextWrapWord
+	b.autoPullStatus = widget.NewLabel("")
+	b.autoPullStatus.Wrapping = fyne.TextWrapWord
 	workspace := container.NewVBox(widget.NewLabel("Projects directory"), directoryField,
-		container.NewHBox(saveDirectory, layout.NewSpacer()), directoryStatus, b.localCheckoutSummary, widget.NewSeparator(),
+		container.NewHBox(saveDirectory, layout.NewSpacer()), directoryStatus, b.localCheckoutSummary,
+		widget.NewSeparator(),
+		b.autoPullCheck, autoPullNote, b.autoPullStatus,
+		widget.NewSeparator(),
 		widget.NewLabel("Workspace"), container.NewBorder(nil, nil, nil, b.workspaceClose, b.workspaceSelect),
 		widget.NewLabel("Workspace name"), b.workspaceName,
 		b.repositorySettings(),

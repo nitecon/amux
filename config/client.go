@@ -28,7 +28,9 @@ type Client struct {
 	GatewayEndpoint string         `yaml:"gateway_endpoint,omitempty"`
 	APIKeyEnv       string         `yaml:"api_key_env,omitempty"`
 	// AutoUpdate turns automatic updates off when set to false; unset means on.
-	AutoUpdate         *bool             `yaml:"auto_update,omitempty"`
+	AutoUpdate *bool `yaml:"auto_update,omitempty"`
+	// AutoPull turns automatic repository pulls off when set to false; unset means on.
+	AutoPull           *bool             `yaml:"auto_pull,omitempty"`
 	TaskToolsCommand   string            `yaml:"task_tools_command,omitempty"`
 	WorkPreferences    string            `yaml:"work_preferences,omitempty"`
 	ProjectsDirectory  string            `yaml:"projects_directory,omitempty"`
@@ -226,4 +228,11 @@ func generateYAML(path string, value any, notes string) error {
 // itself. It is on unless auto_update is set to false.
 func (config Client) AutoUpdateEnabled() bool {
 	return config.AutoUpdate == nil || *config.AutoUpdate
+}
+
+// AutoPullEnabled reports whether this machine periodically pulls clean
+// checkouts that are on their default branch. It is on unless auto_pull is
+// set to false.
+func (config Client) AutoPullEnabled() bool {
+	return config.AutoPull == nil || *config.AutoPull
 }

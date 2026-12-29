@@ -24,6 +24,7 @@ type clientConnection struct {
 type clientDevice struct {
 	HostedGateway      *HostedGateway    `yaml:"hosted_gateway,omitempty"`
 	WorkerJournal      string            `yaml:"worker_journal,omitempty"`
+	AutoPull           *bool             `yaml:"auto_pull,omitempty"`
 	TaskToolsCommand   string            `yaml:"task_tools_command,omitempty"`
 	WorkPreferences    string            `yaml:"work_preferences,omitempty"`
 	ProjectsDirectory  string            `yaml:"projects_directory,omitempty"`
@@ -72,7 +73,7 @@ func readClientFiles(path string) (Client, error) {
 	}
 	settings := Client{
 		GatewayEndpoint: connection.GatewayEndpoint, EnrolledProfile: connection.EnrolledProfile, APIKeyEnv: connection.APIKeyEnv, AutoUpdate: connection.AutoUpdate,
-		HostedGateway: device.HostedGateway, WorkerJournal: device.WorkerJournal, TaskToolsCommand: device.TaskToolsCommand,
+		HostedGateway: device.HostedGateway, WorkerJournal: device.WorkerJournal, AutoPull: device.AutoPull, TaskToolsCommand: device.TaskToolsCommand,
 		WorkPreferences: device.WorkPreferences, ProjectsDirectory: device.ProjectsDirectory,
 		WorktreesDirectory: device.WorktreesDirectory, MaxRepositoryBytes: device.MaxRepositoryBytes,
 		Projects: device.Projects, ExcludedProjects: device.ExcludedProjects, ProjectURLs: device.ProjectURLs,
@@ -86,7 +87,7 @@ func readClientFiles(path string) (Client, error) {
 func splitClient(settings Client) (clientConnection, clientDevice) {
 	connection := clientConnection{GatewayEndpoint: settings.GatewayEndpoint, EnrolledProfile: settings.EnrolledProfile, APIKeyEnv: settings.APIKeyEnv, AutoUpdate: settings.AutoUpdate}
 	deviceSettings := clientDevice{
-		HostedGateway: settings.HostedGateway, WorkerJournal: settings.WorkerJournal, TaskToolsCommand: settings.TaskToolsCommand,
+		HostedGateway: settings.HostedGateway, WorkerJournal: settings.WorkerJournal, AutoPull: settings.AutoPull, TaskToolsCommand: settings.TaskToolsCommand,
 		WorkPreferences: settings.WorkPreferences, ProjectsDirectory: settings.ProjectsDirectory,
 		WorktreesDirectory: settings.WorktreesDirectory, MaxRepositoryBytes: settings.MaxRepositoryBytes,
 		Projects: settings.Projects, ExcludedProjects: settings.ExcludedProjects, ProjectURLs: settings.ProjectURLs,

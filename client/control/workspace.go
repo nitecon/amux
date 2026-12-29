@@ -12,7 +12,13 @@ type Workspace struct {
 	ProjectsDirectory string
 	Projects          map[string]string
 	ExcludedProjects  map[string]bool
+	AutoPull          *bool `json:"auto_pull,omitempty"`
 	LocalCheckouts    []projectid.LocalCheckout
+}
+
+// AutoPullEnabled reports whether automatic repository pulls are active.
+func (w Workspace) AutoPullEnabled() bool {
+	return w.AutoPull == nil || *w.AutoPull
 }
 
 func LoadWorkspace(ctx context.Context, configPath string) (Workspace, error) {

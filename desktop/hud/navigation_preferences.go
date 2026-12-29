@@ -20,11 +20,17 @@ type NavigationPreferences struct {
 	WorkerPools           map[string]string                        `json:"worker_pools,omitempty"`
 	NotificationConsumers map[string]string                        `json:"notification_consumers,omitempty"`
 	ProjectsDirectory     string                                   `json:"projects_directory,omitempty"`
+	AutoPull              *bool                                    `json:"auto_pull,omitempty"`
 	ProjectCheckouts      map[string]localProjectBinding           `json:"project_checkouts,omitempty"`
 	ProjectsDirectories   map[string]string                        `json:"projects_directories,omitempty"`
 	WorkspaceIDs          map[string][]string                      `json:"workspace_ids,omitempty"`
 	ActiveWorkspace       map[string]string                        `json:"active_workspace,omitempty"`
 	ConversationLaunch    map[string]ConversationLaunchPreferences `json:"conversation_launch,omitempty"`
+}
+
+// AutoPullEnabled reports whether automatic repository pulls are enabled.
+func (p NavigationPreferences) AutoPullEnabled() bool {
+	return p.AutoPull == nil || *p.AutoPull
 }
 
 type ConversationLaunchPreferences = providers.Preferences

@@ -146,6 +146,7 @@ func writeClientConfig(ctx context.Context, path, enrollment, endpoint, preferen
 		settings.TaskToolsCommand = existing.TaskToolsCommand
 		settings.ProjectsDirectory = existing.ProjectsDirectory
 		settings.AutoUpdate = existing.AutoUpdate
+		settings.AutoPull = existing.AutoPull
 	}
 	if preferences != "" {
 		prefs, err := hud.LoadNavigationPreferences(preferences)
@@ -166,6 +167,7 @@ func writeClientConfig(ctx context.Context, path, enrollment, endpoint, preferen
 		}
 		if !hadConfig {
 			settings.ProjectsDirectory = directory
+			settings.AutoPull = prefs.AutoPull
 		}
 		settings.Projects = bindings
 	}

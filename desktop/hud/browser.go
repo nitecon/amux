@@ -148,6 +148,8 @@ type Browser struct {
 	checkoutScan                                        uint64
 	projectsDirectoryEntry                              *widget.Entry
 	localCheckoutSummary                                *widget.Label
+	autoPullCheck                                       *widget.Check
+	autoPullStatus                                      *widget.Label
 	checkoutPage                                        *fyne.Container
 	addProjectButton                                    *widget.Button
 	workspaceIDs                                        []string

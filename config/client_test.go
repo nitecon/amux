@@ -75,3 +75,23 @@ func TestAutoUpdateEnabled(t *testing.T) {
 		})
 	}
 }
+
+func TestAutoPullEnabled(t *testing.T) {
+	on, off := true, false
+	tests := []struct {
+		name    string
+		setting *bool
+		want    bool
+	}{
+		{name: "on when unset", want: true},
+		{name: "on when true", setting: &on, want: true},
+		{name: "off when false", setting: &off, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := (Client{AutoPull: tt.setting}).AutoPullEnabled(); got != tt.want {
+				t.Errorf("AutoPullEnabled()\n Recv: %#v\n Want %#v", got, tt.want)
+			}
+		})
+	}
+}

@@ -76,11 +76,7 @@ func Serve(settings, endpoint, build string, desktop bool, reload func(context.C
 		var change CheckoutChange
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&change); err != nil ||
-			(change.ProjectsDirectory == nil) == (change.Project == "") ||
-			(change.Project == "" && change.Checkout != "") ||
-			(change.Recreate && change.Checkout == "") ||
-			(change.ExcludeExecution != nil && (change.Project == "" || change.Checkout != "")) {
+		if err := decoder.Decode(&change); err != nil || !change.valid() {
 			http.Error(w, "invalid checkout change", http.StatusBadRequest)
 			return
 		}

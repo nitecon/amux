@@ -187,12 +187,29 @@ func runConfiguredClient(parent context.Context, path, state string, desktop boo
 		}
 	}
 	publishWorkspace := func(settings config.Client) {
+		autoPull := settings.AutoPullEnabled()
 		currentWorkspace.Store(workspaceSnapshot{control.Workspace{
-			ProjectsDirectory: settings.ProjectsDirectory, Projects: bindings, ExcludedProjects: settings.ExcludedProjects,
+			ProjectsDirectory: settings.ProjectsDirectory, Projects: bindings, ExcludedProjects: settings.ExcludedProjects, AutoPull: &autoPull,
 		}, settings.Providers})
 		wakeFleet()
 	}
 	publishWorkspace(settings)
+	autoPullWake := make(chan struct{}, 1)
+	wakeAutoPull := func() {
+		select {
+		case autoPullWake <- struct{}{}:
+		default:
+		}
+	}
+	stopAutoPull := startAutoPull(ctx, func() []string {
+		workspace := currentWorkspace.Load().(workspaceSnapshot)
+		directories := make([]string, 0, len(workspace.Projects))
+		for _, directory := range workspace.Projects {
+			directories = append(directories, directory)
+		}
+		return directories
+	}, autoPullWake)
+	defer stopAutoPull()
 	if settings.EnrolledProfile != "" {
 		fleetCtx, stopFleet := context.WithCancel(ctx)
 		fleetDone := make(chan struct{})
@@ -358,6 +375,7 @@ func runConfiguredClient(parent context.Context, path, state string, desktop boo
 
 	reload := func(change *control.CheckoutChange) string {
 		settings := config.Get()
+		wasAutoPull := settings.AutoPullEnabled()
 		checkReload := func(candidate config.Client) error {
 			if candidate.EnrolledProfile != settings.EnrolledProfile || candidate.GatewayEndpoint != settings.GatewayEndpoint ||
 				candidate.APIKeyEnv != settings.APIKeyEnv || candidate.TaskToolsCommand != settings.TaskToolsCommand || candidate.WorkPreferences != settings.WorkPreferences {
@@ -388,6 +406,9 @@ func runConfiguredClient(parent context.Context, path, state string, desktop boo
 				} else {
 					delete(candidate.ExcludedProjects, change.Project)
 				}
+			} else if change.AutoPull != nil {
+				value := *change.AutoPull
+				candidate.AutoPull = &value
 			} else if change.ProjectsDirectory != nil {
 				candidate.ProjectsDirectory = *change.ProjectsDirectory
 			} else if change.Checkout == "" {
@@ -419,7 +440,11 @@ func runConfiguredClient(parent context.Context, path, state string, desktop boo
 			return "Rejected configuration: " + err.Error()
 		}
 		bindings, bindingErr = candidateBindings, nil
-		return reconcile()
+		result := reconcile()
+		if !wasAutoPull && config.Get().AutoPullEnabled() {
+			wakeAutoPull()
+		}
+		return result
 	}
 	if bindingErr == nil {
 		fmt.Fprintln(stdout, reconcile())

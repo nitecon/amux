@@ -195,9 +195,11 @@ func TestMigrateClientConfigPreservesJournalAndExistingYAML(t *testing.T) {
 func TestChangingGatewayStopsPreviousClientBeforeReplacingConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
+	autoPullOff := false
 	current := config.Client{
 		EnrolledProfile:  filepath.Join(dir, "old", "client-profile.json"),
 		WorkerJournal:    filepath.Join(dir, "workers.db"),
+		AutoPull:         &autoPullOff,
 		WorkPreferences:  filepath.Join(dir, "work-preferences.json"),
 		TaskToolsCommand: filepath.Join(dir, "amux"),
 		Projects:         map[string]string{"old-project": filepath.Join(dir, "old-checkout")},
@@ -236,6 +238,7 @@ func TestChangingGatewayStopsPreviousClientBeforeReplacingConfig(t *testing.T) {
 	settings, err := config.ReadClient(path)
 	if err != nil || settings.EnrolledProfile != replacement || settings.WorkerJournal != current.WorkerJournal ||
 		settings.WorkPreferences != current.WorkPreferences || settings.TaskToolsCommand != current.TaskToolsCommand ||
+		settings.AutoPullEnabled() ||
 		len(settings.Projects) != 0 || len(settings.Providers) != 1 || settings.Providers[0] != "codex" ||
 		!settings.ExcludedProjects["old-project"] {
 		t.Fatalf("unexpected replacement configuration: %+v, %v", settings, err)
