@@ -463,8 +463,10 @@ eligible machine takes the task. OS labels still apply. An explicit assignment
 or hand-off of such a task to another machine is refused, and a task that
 returns to the queue stays on its machine. If the named machine is
 not connected at an occurrence, the run is still `started`: the task waits in
-`todo` for that machine, shows which machine it waits for, and is assigned when
-the machine connects. It never goes to another machine, and while it waits the
+`todo` for that machine and shows which machine it waits for. It stays queued,
+also after the machine reconnects, until a task agent on that hostname can take
+it: the agent must be idle, the machine must have a free task agent slot, and
+its OS must meet the task's labels. It never goes to another machine, and while it waits the
 following occurrences are recorded as `skipped_overlap`. Give different
 schedules in one project different hostnames to run different work on
 different machines. `--hostname ""` on `update` returns a schedule to any

@@ -159,10 +159,12 @@ capacity.
 
 The bound MCP `task_schedule` tool manages the project's scheduled tasks, the
 same saved tasks as `amux schedule`: `add`, `list`, `update`, `pause`, `resume`,
-`remove` and `runs`. `list` returns each schedule's full definition, and
-`update` changes the supplied fields among cron, timezone, title,
-specification, labels and hostname in place. `add` and `update` take a
-`hostname` that limits the started tasks to one machine. The task board marks
+`remove` and `runs`. `list` returns each schedule's full definition. `update`
+changes the schedule with the given `name` in place: supply any of cron,
+timezone, title, specification, labels and hostname, and every field left out
+keeps its saved value. Supplied `labels` replace the saved set. `add` and
+`update` take a `hostname` that limits the started tasks to one machine, and
+`hostname: ""` on `update` returns the schedule to any machine. The task board marks
 each task a schedule started with the schedule's name and the occurrence that
 started it, and the desktop edits the same definition from the board's
 schedule list and from a started task.
