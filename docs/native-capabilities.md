@@ -157,10 +157,15 @@ The bound MCP `task_agents` tool lists every machine that runs task agents for
 the current project, busy machines included, with its providers and free
 capacity.
 
+The bound MCP `task_schedule` tool manages the project's scheduled tasks, the
+same saved tasks as `amux schedule`: `add`, `list`, `pause`, `resume`, `remove`
+and `runs`. The task board marks each task a schedule started with the
+schedule's name and the occurrence that started it.
+
 The bound MCP `logs` tool returns recent Amux logs for diagnosing Amux itself.
 `source: "client"` reads the end of this machine's `~/.amux/client.log`;
 `source: "server"` reads the gateway's newest log events from
-`GET /v1/server/logs`. `lines` (default 100, at most 1000) and `contains` narrow
+`GET /v1/gateway-logs`. `lines` (default 100, at most 1000) and `contains` narrow
 the result. The server keeps its newest 5,000 events in memory and logs every
 request: a served request at debug, a refused one (4xx) as a warning with the
 reason and code it answered, and a failure (5xx) as an error.

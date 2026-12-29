@@ -3,6 +3,7 @@ package hud
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/nitecon/amux/storage"
 )
@@ -35,5 +36,24 @@ func TestTaskBoardKeepsGatewayRankAfterAReorder(t *testing.T) {
 	})
 	if got, want := taskIDs(board.lanes[2].items), []string{"later-title", "earlier-title"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("Complete lane order = %v, want gateway rank %v", got, want)
+	}
+}
+
+func TestScheduledCaptionMarksTasksAScheduleStarted(t *testing.T) {
+	at := time.Date(2026, 12, 28, 20, 0, 0, 0, time.Local).UnixMilli()
+	tests := []struct {
+		name     string
+		reporter string
+		want     string
+	}{
+		{name: "task started by a schedule", reporter: "schedule:hourly-loop", want: " · Scheduled hourly-loop · Dec 28 8:00 PM"},
+		{name: "task a person or agent created", reporter: "user", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := scheduledCaption(tt.reporter, at); got != tt.want {
+				t.Errorf("scheduledCaption(%q)\n Recv: %#v\n Want %#v", tt.reporter, got, tt.want)
+			}
+		})
 	}
 }

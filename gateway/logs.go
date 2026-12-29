@@ -69,7 +69,7 @@ func keepRecentLogs(console io.Writer) {
 }
 
 func (a *Gateway) registerLogRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/server/logs", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v1/gateway-logs", func(w http.ResponseWriter, r *http.Request) {
 		limit := 200
 		if raw := r.URL.Query().Get("lines"); raw != "" {
 			parsed, err := strconv.Atoi(raw)

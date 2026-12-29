@@ -16,7 +16,7 @@ func (c *Client) ServerLogs(ctx context.Context, lines int, contains string) ([]
 	var response struct {
 		Lines []string `json:"lines"`
 	}
-	if err := c.do(ctx, "GET", "/v1/server/logs?"+query.Encode(), nil, nil, &response); err != nil {
+	if err := c.do(ctx, "GET", "/v1/gateway-logs?"+query.Encode(), nil, nil, &response); err != nil {
 		return nil, err
 	}
 	return response.Lines, nil

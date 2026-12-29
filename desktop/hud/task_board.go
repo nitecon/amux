@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"image/color"
 	"sort"
+	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -96,6 +98,7 @@ func newTaskBoard(b *Browser) *taskBoard {
 			} else if task.QueueReason != "" {
 				caption += " · " + task.QueueReason
 			}
+			caption += scheduledCaption(task.Reporter, task.CreatedAt)
 			if task.Parent != nil {
 				caption += " · Subtask of " + task.Parent.Title
 			}
@@ -360,4 +363,14 @@ func (board *taskBoard) setItems(items []storage.TaskSummary) {
 		}
 		lane.list.Refresh()
 	}
+}
+
+// scheduledCaption marks a task a schedule started, with the occurrence that
+// started it, so the copies of one schedule can be told apart.
+func scheduledCaption(reporter string, createdAt int64) string {
+	name, scheduled := strings.CutPrefix(reporter, "schedule:")
+	if !scheduled {
+		return ""
+	}
+	return " · Scheduled " + name + " · " + time.UnixMilli(createdAt).Format("Jan 2 3:04 PM")
 }

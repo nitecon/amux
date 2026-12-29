@@ -33,8 +33,8 @@ func TestServerLogsRequestsLinesAndFilter(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := client.ServerLogs(context.Background(), tt.lines, tt.contains)
-			if err != nil || !reflect.DeepEqual(got, tt.want) || query != "/v1/server/logs?"+tt.query {
-				t.Errorf("ServerLogs(%d, %q)\n Recv: %#v, %v, %q\n Want %#v, nil, %q", tt.lines, tt.contains, got, err, query, tt.want, "/v1/server/logs?"+tt.query)
+			if err != nil || !reflect.DeepEqual(got, tt.want) || query != "/v1/gateway-logs?"+tt.query {
+				t.Errorf("ServerLogs(%d, %q)\n Recv: %#v, %v, %q\n Want %#v, nil, %q", tt.lines, tt.contains, got, err, query, tt.want, "/v1/gateway-logs?"+tt.query)
 			}
 		})
 	}
