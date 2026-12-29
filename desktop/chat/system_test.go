@@ -1,11 +1,53 @@
 package chat
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestGroupRecovery(t *testing.T) {
+	item := func(id, status, phase string) Item {
+		kind := "state"
+		if status == "worker_failed" {
+			kind = "error"
+		}
+		return Item{ID: id, Kind: kind, Status: status, Text: id, Details: json.RawMessage(fmt.Sprintf(`{"phase":%q}`, phase))}
+	}
+	down := item("down", "worker_disconnected", "gateway_stream")
+	failed := item("failed", "worker_failed", "provider_start")
+	message := Item{ID: "message", Kind: "message", Text: "hello"}
+	tests := []struct {
+		name     string
+		items    []Item
+		resolved bool
+	}{
+		{name: "unresolved gateway", items: []Item{down}},
+		{name: "matching gateway recovers across messages", items: []Item{down, message, item("up", "worker_connected", "gateway_stream")}, resolved: true},
+		{name: "other gateway channel cannot recover", items: []Item{down, item("up", "worker_connected", "gateway_append")}},
+		{name: "provider cannot recover gateway", items: []Item{down, item("up", "worker_connected", "provider_start")}},
+		{name: "gateway cannot recover provider", items: []Item{failed, item("up", "worker_connected", "gateway_stream")}},
+		{name: "provider recovers failed startup", items: []Item{failed, item("up", "worker_connected", "provider_start")}, resolved: true},
+		{name: "mixed block needs both recoveries", items: []Item{down, failed, item("up", "worker_connected", "gateway_stream")}},
+		{name: "mixed block recovered", items: []Item{down, failed, item("gateway", "worker_connected", "gateway_stream"), item("provider", "worker_connected", "provider_start")}, resolved: true},
+		{name: "new failure after recovery stays visible", items: []Item{item("up", "worker_connected", "gateway_stream"), down}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			blocks := Group(tt.items)
+			for _, block := range blocks {
+				if block.Failed && block.Resolved != tt.resolved {
+					t.Errorf("Group() resolved\n Recv: %#v\n Want %#v", block.Resolved, tt.resolved)
+				}
+			}
+			if got := blocks[len(blocks)-1].LastEventID; got != tt.items[len(tt.items)-1].ID {
+				t.Errorf("Group() last event\n Recv: %#v\n Want %#v", got, tt.items[len(tt.items)-1].ID)
+			}
+		})
+	}
+}
 
 func TestGroup(t *testing.T) {
 	const missing = "initialize Claude stream protocol: Claude native session is missing: 1c5858c8"

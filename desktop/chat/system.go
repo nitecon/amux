@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -17,9 +18,11 @@ var failurePrefix = regexp.MustCompile(`^(Agent \S+ failed|Fleet conversation st
 
 // attempt is one run of lifecycle steps and the failures that ended it.
 type attempt struct {
-	id     string
-	steps  []Item
-	errors []string
+	id       string
+	steps    []Item
+	errors   []string
+	resolved bool
+	lastID   string
 }
 
 // Group folds each run of consecutive lifecycle and error items into "system"
@@ -28,6 +31,21 @@ type attempt struct {
 // attempts that failed the same way, apart from the announced retry delay, are
 // one block that counts them. Other items pass through unchanged.
 func Group(items []Item) []Item {
+	// Work backwards so recovery can settle earlier failures even when chat
+	// messages separate their system blocks. Gateway channels recover separately
+	// from the provider process, and from each other.
+	recovered := map[string]bool{}
+	resolved := map[string]bool{}
+	for i := len(items) - 1; i >= 0; i-- {
+		item := items[i]
+		key := lifecycleKey(item)
+		if item.Status == "worker_connected" {
+			recovered[key] = true
+		}
+		if _, failed := systemText(item); failed {
+			resolved[item.ID] = recovered[key]
+		}
+	}
 	grouped := make([]Item, 0, len(items))
 	var run []attempt
 	flush := func() {
@@ -52,11 +70,13 @@ func Group(items []Item) []Item {
 			continue
 		}
 		if len(run) == 0 || (!failed && len(run[len(run)-1].errors) > 0) {
-			run = append(run, attempt{id: item.ID})
+			run = append(run, attempt{id: item.ID, resolved: true})
 		}
 		current := &run[len(run)-1]
+		current.lastID = item.ID
 		if failed {
 			current.errors = append(current.errors, text)
+			current.resolved = current.resolved && resolved[item.ID]
 		} else {
 			item.Text = text
 			current.steps = append(current.steps, item)
@@ -64,6 +84,23 @@ func Group(items []Item) []Item {
 	}
 	flush()
 	return grouped
+}
+
+// lifecycleKey keeps gateway stream/append recovery from clearing provider
+// failures. Older records without phase metadata still have a gateway status
+// or connection message identifying their channel.
+func lifecycleKey(item Item) string {
+	var detail struct {
+		Phase string `json:"phase"`
+	}
+	_ = json.Unmarshal(item.Details, &detail)
+	if strings.HasPrefix(detail.Phase, "gateway_") {
+		return detail.Phase
+	}
+	if item.Status == "worker_disconnected" || strings.HasPrefix(item.Text, "Gateway connection ") {
+		return "gateway"
+	}
+	return "provider"
 }
 
 // systemText is the text a lifecycle or error item shows, and whether it
@@ -92,6 +129,11 @@ func failureKey(a attempt) string {
 func systemBlock(attempts []attempt) Item {
 	latest := attempts[len(attempts)-1]
 	block := Item{ID: attempts[0].id, Kind: "system", Failed: len(latest.errors) > 0, Text: strings.Join(latest.errors, "\n\n")}
+	block.LastEventID = latest.lastID
+	block.Resolved = block.Failed
+	for _, a := range attempts {
+		block.Resolved = block.Resolved && a.resolved
+	}
 	for i, step := range latest.steps {
 		state := "done"
 		if i == len(latest.steps)-1 && step.Status == "worker_starting" {

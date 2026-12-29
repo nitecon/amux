@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -96,6 +97,7 @@ type UI struct {
 	total          int
 	loadingOlder   bool
 	rendered       map[string]renderedItem
+	notices        map[string]*notice
 	refreshPending atomic.Bool
 
 	ctx           context.Context
@@ -132,6 +134,7 @@ func New(config Config) (*UI, error) {
 		u.heading.SetText(config.Project + " · " + shortID(config.ConversationID))
 	}
 	u.ctx, u.cancel = context.WithCancel(context.Background())
+	u.notices = map[string]*notice{}
 	u.heading.TextStyle = fyne.TextStyle{Bold: true}
 	u.heading.Wrapping = fyne.TextWrapWord
 	u.composer = &conversationComposer{pasteEntry: pasteEntry{Entry: widget.Entry{MultiLine: true}, attach: u.attachPastedImage}, submit: u.Submit}
@@ -200,8 +203,7 @@ func (u *UI) setIdentity(identity fyne.CanvasObject) {
 // toggleAllBlocks expands every loaded tool call and system block, or
 // collapses them when all are already expanded.
 func (u *UI) toggleAllBlocks() {
-	total, expanded := u.model.Blocks()
-	u.model.ExpandAll(expanded < total)
+	u.model.ExpandAll(u.expandToggle.Text == "Expand all")
 	u.refreshTranscript()
 }
 
@@ -222,6 +224,7 @@ func (u *UI) Start(parent context.Context) {
 	u.mu.Unlock()
 	u.launch(func(ctx context.Context) { u.loadConversation(ctx) })
 	u.launch(func(ctx context.Context) { u.stream(ctx) })
+	u.launch(u.watchNotices)
 }
 
 func (u *UI) Close() {
@@ -654,7 +657,29 @@ func (u *UI) refreshTranscript() {
 	// view that has not been laid out yet has no scroll position to keep.
 	viewport := u.scroll.Size().Height
 	follow := u.lines == chat.WindowLines && (viewport == 0 || u.scroll.Offset.Y >= u.scroll.Content.MinSize().Height-viewport-1)
-	snapshot, more := u.model.Tail(u.lines)
+	// Dismiss before selecting the line window so old notices cannot crowd
+	// messages out of the transcript after they disappear.
+	snapshot, _ := u.model.Tail(math.MaxInt)
+	visible := snapshot.Items[:0]
+	loadedNotices := make(map[string]*notice)
+	now := time.Now()
+	for _, item := range snapshot.Items {
+		if item.Kind == "system" {
+			n := u.notices[item.ID]
+			if n == nil {
+				n = &notice{}
+			}
+			loadedNotices[item.ID] = n
+			if n.update(item, now) {
+				continue
+			}
+		}
+		visible = append(visible, item)
+	}
+	u.notices = loadedNotices
+	window := chat.TailLines(visible, u.lines)
+	snapshot.Items = window.Items
+	more := window.More
 	u.toolButtons = map[string]*widget.Button{}
 	u.systemButtons = map[string]*widget.Button{}
 	u.permissionButtons = map[string]*widget.Button{}
@@ -709,7 +734,15 @@ func (u *UI) refreshTranscript() {
 	if len(objects) == 0 {
 		objects = append(objects, widget.NewLabel(u.empty))
 	}
-	total, expanded := u.model.Blocks()
+	total, expanded := 0, 0
+	for _, item := range visible {
+		if item.Kind == "tool" || item.Kind == "system" {
+			total++
+			if item.Expanded {
+				expanded++
+			}
+		}
+	}
 	caption := "Expand all"
 	if total > 0 && expanded == total {
 		caption = "Collapse all"
@@ -890,7 +923,7 @@ var (
 // renderBlock draws a block that is collapsed to one line until opened: a
 // badge, an optional name, a one-line summary and a status. A prominent block
 // has a heavier border and a stronger fill. The drawer is the expanded body.
-func renderBlock(style blockStyle, name, summary, status string, expanded, prominent bool, toggle func(), drawer fyne.CanvasObject) (fyne.CanvasObject, *widget.Button) {
+func renderBlock(style blockStyle, name, summary, status string, expanded, prominent bool, toggle func(), drawer fyne.CanvasObject, hover func(bool)) (fyne.CanvasObject, *widget.Button) {
 	caption, chevron, fill, stroke := "Inspect", theme.NavigateNextIcon(), tint(style.accent, 17), tint(style.accent, 74)
 	if expanded {
 		caption, chevron, fill, stroke = "Hide", theme.MenuDropDownIcon(), tint(style.accent, 22), tint(style.accent, 130)
@@ -899,7 +932,9 @@ func renderBlock(style blockStyle, name, summary, status string, expanded, promi
 	if prominent {
 		surface.FillColor, surface.StrokeColor, surface.StrokeWidth = tint(style.accent, 40), tint(style.accent, 220), 2
 	}
-	button := widget.NewButton(caption, toggle)
+	hoverButton := &noticeButton{Button: widget.Button{Text: caption, OnTapped: toggle}, onHover: hover}
+	hoverButton.ExtendBaseWidget(hoverButton)
+	button := &hoverButton.Button
 	button.Importance = widget.LowImportance
 	preview := widget.NewLabel(summary)
 	preview.Truncation = fyne.TextTruncateEllipsis
@@ -914,7 +949,7 @@ func renderBlock(style blockStyle, name, summary, status string, expanded, promi
 	if status != "" {
 		trail.Add(container.NewCenter(chatText(status, 11, style.text, fyne.TextStyle{Monospace: true})))
 	}
-	trail.Add(button)
+	trail.Add(hoverButton)
 	row := newTapSurface(canvas.NewRectangle(color.Transparent),
 		container.New(layout.NewCustomPaddedLayout(0, 0, 8, 4), container.NewBorder(nil, nil, lead, trail, preview)), toggle)
 	block := container.New(layout.NewCustomPaddedVBoxLayout(0), row)
@@ -949,7 +984,7 @@ func (u *UI) renderTool(item chat.Item) fyne.CanvasObject {
 	block, button := renderBlock(style, name, summary, item.Status, item.Expanded, false, func() {
 		_ = u.model.SetExpanded(item.ToolCallID, !item.Expanded)
 		u.dispatch(u.refreshTranscript)
-	}, drawer)
+	}, drawer, nil)
 	u.toolButtons[item.ToolCallID] = button
 	return block
 }
@@ -958,6 +993,11 @@ func (u *UI) renderTool(item chat.Item) fyne.CanvasObject {
 // steps, rose for a failure. Its drawer lists the steps of the latest attempt,
 // the full error and the retry delays announced so far.
 func (u *UI) renderSystem(item chat.Item, current bool) fyne.CanvasObject {
+	n := u.notices[item.ID]
+	if n == nil {
+		n = &notice{}
+		u.notices[item.ID] = n
+	}
 	style := systemStyle
 	if item.Failed {
 		style = errorStyle
@@ -977,9 +1017,12 @@ func (u *UI) renderSystem(item chat.Item, current bool) fyne.CanvasObject {
 	block, button := renderBlock(style, "", item.Title, item.Status, item.Expanded, current, func() {
 		u.model.SetSystemExpanded(item.ID, !item.Expanded)
 		u.dispatch(u.refreshTranscript)
-	}, drawer)
+	}, drawer, n.hover)
 	u.systemButtons[item.ID] = button
-	return block
+	n.overlay = canvas.NewRectangle(color.Transparent)
+	surface := &noticeSurface{content: block, notice: n}
+	surface.ExtendBaseWidget(surface)
+	return surface
 }
 
 func toolPreview(text string) string {

@@ -727,3 +727,45 @@ func TestSystemBlockUpdatesInPlaceWhileStreaming(t *testing.T) {
 		})
 	}
 }
+
+func TestDismissedNoticesFreeTranscriptWindow(t *testing.T) {
+	app := fynetest.NewApp()
+	defer app.Quit()
+	client, err := gatewayclient.New("http://127.0.0.1:1", "fixture-token", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := New(Config{Client: client, Project: testProject, ConversationID: testConv, Dispatch: func(f func()) { f() }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	apply := func(event conversation.Event) {
+		t.Helper()
+		sequence := view.model.Sequence() + 1
+		if err := view.model.Apply(storage.ConversationEvent{ID: strconv.FormatInt(sequence, 10), ConversationID: testConv, Sequence: sequence, Event: event}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(conversation.Event{Kind: "user_message", SessionID: testSession, Text: "Original message"})
+	for i := 0; i < chat.WindowLines+1; i++ {
+		apply(conversation.Event{Kind: "state", Status: "worker_disconnected", Text: "Gateway connection interrupted: " + strconv.Itoa(i)})
+		apply(conversation.Event{Kind: "state", Status: "worker_connected", Text: "Gateway connection established"})
+	}
+	view.refreshTranscript()
+	for _, n := range view.notices {
+		n.expires = time.Now().Add(-noticeFade - time.Second)
+	}
+	view.refreshTranscript()
+	if len(view.systemButtons) != 0 || view.expandToggle.Visible() || len(view.transcript.Objects) != 1 {
+		t.Fatalf("dismissed notices still occupy transcript: %d blocks, %d objects, toggle %v", len(view.systemButtons), len(view.transcript.Objects), view.expandToggle.Visible())
+	}
+	if view.model.Sequence() != 1+2*(chat.WindowLines+1) {
+		t.Fatal("dismissing notices changed durable transcript")
+	}
+	// Expanding the remaining visible blocks must not resurrect dismissed ones.
+	view.toggleAllBlocks()
+	if len(view.systemButtons) != 0 {
+		t.Fatal("expand all resurrected dismissed notices")
+	}
+}

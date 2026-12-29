@@ -51,6 +51,10 @@ type Item struct {
 	Failed bool
 	Steps  []string
 	Notes  []string
+	// Resolved marks a failure followed by recovery of the same lifecycle.
+	Resolved bool
+	// LastEventID changes when a grouped notice receives another event.
+	LastEventID string
 }
 
 type Permission struct {
