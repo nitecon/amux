@@ -87,6 +87,8 @@ type Task struct {
 	DelegationReady         bool                `json:"delegation_ready"`
 	// WaitingOnUser reports an unanswered task_ask question; ownership is unchanged.
 	WaitingOnUser bool `json:"waiting_on_user"`
+	// QueueReason says what a queued task waits on. It is set when a task is read.
+	QueueReason string `json:"queue_reason,omitempty"`
 }
 type TaskComment struct {
 	Attribution *agent.Attribution `json:"attribution,omitempty"`
@@ -559,6 +561,15 @@ func (s *Store) TaskRecent(ctx context.Context, project, id string, limit *uint6
 	t, err := readTask(ctx, tx, project, id)
 	if err != nil || t == nil {
 		return nil, err
+	}
+	if t.Status == "todo" {
+		view, err := readQueueView(ctx, tx, time.Now().UnixMilli())
+		if err != nil {
+			return nil, err
+		}
+		if t.QueueReason, err = view.reason(ctx, tx, *t); err != nil {
+			return nil, err
+		}
 	}
 	comments, err := readTaskComments(ctx, tx, id, limit)
 	if err != nil {

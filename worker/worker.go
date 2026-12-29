@@ -215,10 +215,16 @@ func Run(parent context.Context, config Config) (runErr error) {
 			return
 		}
 		status := "worker_stopped"
-		if runErr != nil && !errors.Is(runErr, errPoolWaiting) && (parent.Err() == nil || backgroundFailure || (!errors.Is(runErr, context.Canceled) && !errors.Is(runErr, context.DeadlineExceeded))) {
+		// A follow-up that found no prompt to run ended with nothing to do.
+		idle := errors.Is(runErr, errFollowUpNoProgress)
+		if runErr != nil && !idle && !errors.Is(runErr, errPoolWaiting) && (parent.Err() == nil || backgroundFailure || (!errors.Is(runErr, context.Canceled) && !errors.Is(runErr, context.DeadlineExceeded))) {
 			status = "worker_failed"
 		}
-		if err := recordLifecycle(finishCtx, config, phase, status, runErr); err != nil {
+		reported := runErr
+		if idle {
+			reported = nil
+		}
+		if err := recordLifecycle(finishCtx, config, phase, status, reported); err != nil {
 			runErr = errors.Join(runErr, err)
 			return
 		}

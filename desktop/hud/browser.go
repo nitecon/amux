@@ -2010,6 +2010,8 @@ func (b *Browser) applyTaskDetail(project, task string, generation uint64, detai
 	meta := browserStatusLabel(detail.Task.Status)
 	if detail.Task.WaitingOnUser {
 		meta = waitingOnUserLabel + " · " + meta
+	} else if detail.Task.QueueReason != "" {
+		meta += " · " + detail.Task.QueueReason
 	}
 	if detail.Task.TaskType != "" {
 		meta += " · " + detail.Task.TaskType

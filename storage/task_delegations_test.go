@@ -764,6 +764,8 @@ func TestTaskDelegationUpdateUsesOnlySourceLookupAndAllowsOrdinaryOwnedMetadata(
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The queue reason is derived when a task is read; it is not task state.
+	afterSource.Task.QueueReason, afterTarget.Task.QueueReason = "", ""
 	if !reflect.DeepEqual(stableSource, afterSource.Task) || !reflect.DeepEqual(stableTarget, afterTarget.Task) || delegationUpdateCounts(t, s) != stableCounts {
 		t.Fatal("rejected OS retag changed either task or emitted effects")
 	}

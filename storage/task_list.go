@@ -32,6 +32,7 @@ type TaskSummary struct {
 	DelegatedToTaskID       *string         `json:"delegated_to_task_id"`
 	DelegationReady         bool            `json:"delegation_ready"`
 	WaitingOnUser           bool            `json:"waiting_on_user"`
+	QueueReason             string          `json:"queue_reason,omitempty"`
 }
 
 func (s *Store) Tasks(ctx context.Context, project string, statuses []string, includeStale bool) ([]TaskSummary, error) {
@@ -63,11 +64,15 @@ func (s *Store) Tasks(ctx context.Context, project string, statuses []string, in
 	if err != nil {
 		return nil, err
 	}
+	queued := map[string]Task{}
 	for rows.Next() {
 		t, err := scanTask(rows)
 		if err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if t.Status == "todo" {
+			queued[t.ID] = *t
 		}
 		result = append(result, TaskSummary{TaskType: t.TaskType, Parent: t.Parent, Routing: t.Routing, Requester: t.Requester, ID: t.ID, Title: t.Title, Goal: t.Goal, Status: t.Status, Rank: t.Rank, Labels: t.Labels, OwnerAgentID: t.OwnerAgentID, Hostname: t.Hostname, Reporter: t.Reporter, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Kind: t.Kind, DelegatedToProjectIdent: t.DelegatedToProjectIdent, DelegatedToTaskID: t.DelegatedToTaskID, DelegationReady: t.DelegationReady, WaitingOnUser: t.WaitingOnUser})
 	}
@@ -77,6 +82,19 @@ func (s *Store) Tasks(ctx context.Context, project string, statuses []string, in
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
+	}
+	if len(queued) > 0 {
+		view, err := readQueueView(ctx, tx, time.Now().UnixMilli())
+		if err != nil {
+			return nil, err
+		}
+		for i := range result {
+			if task, ok := queued[result[i].ID]; ok {
+				if result[i].QueueReason, err = view.reason(ctx, tx, task); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 	counts, err := tx.QueryContext(ctx, "SELECT c.task_id,COUNT(*) FROM task_comments c JOIN tasks t ON t.id=c.task_id WHERE t.project_ident=? GROUP BY c.task_id", projectid.NormalizeIdent(project))
 	if err != nil {

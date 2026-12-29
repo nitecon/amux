@@ -1,0 +1,128 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/nitecon/amux/tasks/platform"
+)
+
+// queueView is what one read needs to say why queued tasks have not started:
+// the live task agent sessions and the machines' task agent limits.
+type queueView struct {
+	peers  []AgentPresence
+	policy machinePolicy
+}
+
+// readQueueView reads the sessions automatic assignment considers, without the
+// idle filter: a busy machine still explains why a task waits.
+func readQueueView(ctx context.Context, q queryer, nowMS int64) (queueView, error) {
+	presence, observed, err := livePresenceSnapshot(ctx, q, nowMS)
+	if err != nil {
+		return queueView{}, err
+	}
+	disabled, err := disabledProviders(ctx, q)
+	if err != nil {
+		return queueView{}, err
+	}
+	chat, err := sessionSet(ctx, q, `SELECT s.session_id FROM amux_agent_sessions s JOIN amux_agents a ON a.id=s.agent_id WHERE a.chat=1`)
+	if err != nil {
+		return queueView{}, err
+	}
+	view := queueView{}
+	for _, agent := range presence {
+		if agent.State == "gone" || !agent.AutoAssign || agent.Source == "" || observed-agent.SeenAt >= presenceGoneAfter ||
+			chat[agent.Origin.SessionID] || disabled[agent.Origin.Provider] {
+			continue
+		}
+		view.peers = append(view.peers, agent)
+	}
+	view.policy, err = readMachinePolicy(ctx, q)
+	return view, err
+}
+
+// reason says in one line what a queued task waits on. A task that is not
+// queued has no reason.
+func (v queueView) reason(ctx context.Context, q queryer, task Task) (string, error) {
+	if task.Status != "todo" {
+		return "", nil
+	}
+	if task.WaitingOnUser {
+		return "Waiting for your answer to its question", nil
+	}
+	if (task.Kind == "delegated" || task.DelegatedToTaskID != nil) && !task.DelegationReady {
+		var project, id, status string
+		err := q.QueryRowContext(ctx, `SELECT d.target_project_ident,d.target_task_id,target.status FROM task_delegations d
+ JOIN tasks target ON target.id=d.target_task_id AND target.project_ident=d.target_project_ident
+ WHERE d.source_project_ident=? AND d.source_task_id=?`, task.ProjectIdent, task.ID).Scan(&project, &id, &status)
+		if err == sql.ErrNoRows {
+			return "Waiting on a delegated task that no longer exists", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Waiting on %s task %s (%s)", project, shortTaskID(id), strings.ReplaceAll(status, "_", " ")), nil
+	}
+	if task.OwnerOrigin != nil {
+		for _, peer := range v.peers {
+			if peer.Origin.SessionID == task.OwnerOrigin.SessionID {
+				return "Offered to its agent on " + machineName(peer.Hostname) + "; waiting for it to start", nil
+			}
+		}
+		return "Reserved for an agent that is not running", nil
+	}
+	var routing struct {
+		Mode string `json:"mode"`
+	}
+	_ = json.Unmarshal(task.Routing, &routing)
+	if routing.Mode == "session" {
+		return "Routed to one agent session that has not taken it", nil
+	}
+	var online, fitting []AgentPresence
+	for _, peer := range v.peers {
+		if peer.ProjectIdent != task.ProjectIdent {
+			continue
+		}
+		online = append(online, peer)
+		if platform.Matches(task.Labels, peer.Origin.OS) {
+			fitting = append(fitting, peer)
+		}
+	}
+	if len(online) == 0 {
+		return "No machine is running agents for this project", nil
+	}
+	if len(fitting) == 0 {
+		return "No online machine meets this task's platform requirement", nil
+	}
+	full := map[string]bool{}
+	for _, peer := range fitting {
+		if v.policy.free(peer.Hostname) > 0 {
+			return "Waiting for an idle agent", nil
+		}
+		full[machineName(peer.Hostname)] = true
+	}
+	names := make([]string, 0, len(full))
+	for name := range full {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return "All task agent slots are in use on " + strings.Join(names, ", "), nil
+}
+
+func machineName(hostname *string) string {
+	if hostname == nil || *hostname == "" {
+		return "an unnamed machine"
+	}
+	return *hostname
+}
+
+func shortTaskID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
