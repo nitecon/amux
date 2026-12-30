@@ -68,7 +68,10 @@ of the project may comment on any of its tasks; a comment on a task another
 agent is working on is delivered to that agent in its task conversation. Set
 `reopen` to `true` when the comment reports a problem the task's agent must
 fix: a done task returns to work and its original agent is started again with
-its history. `amux tasks comment` posts a user comment and has no reopen flag.
+its history. `amux tasks comment` posts a human comment. On an ordinary task in
+Done or User review, a non-empty human comment returns the task to the queue
+automatically. On a delegated tracker, it resumes the target task. Completing
+the work again triggers the usual completion reviews.
 
 Cross-project `task_delegate` creates a source tracking task and a linked target
 task. Target completion makes the tracker available for inspection; closing an

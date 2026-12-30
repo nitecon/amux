@@ -318,7 +318,7 @@ All events are version 1. Payload schemas are validated by the registry.
 | `inbound` | `channel.message_received` | — | direct runtime message ingestion |
 | `remote` | every forwarded event | — (wakes stream connections) | — |
 | `presence` | `client.heartbeat`, `terminal.activity`, `clock.tick` | `agent.online/idle/busy/gone` | `backlog_ready`, idle detection as a scheduling input |
-| `assignment` | `clock.tick` (depends on `presence`), `agent.notify_result` | `agent.notify` | `desktop_backlog.rs`, `backlog.rs` FIFO/eligibility |
+| `assignment` | `clock.tick` (depends on `presence`), `agent.idle`, `task.created`, `task.unclaimed`, `task.commented`, `agent.notify_result` | `agent.notify` | `desktop_backlog.rs`, `backlog.rs` FIFO/eligibility |
 | `notifier` | `task.created/commented/completed` | `agent.notify` | audience selection in `delegation.rs` / `delegation_queue.rs` |
 | `reminder` | `clock.tick`, `client.heartbeat` (depends on `presence`) | `agent.notify` | periodic updates and current-server restart reminders |
 | `review` | `task.completed` | (review task via `task.created`) | `desktop_autoreview.rs`, client review journal |
@@ -376,7 +376,10 @@ Rules carried over from the desktop:
   sweep fills every eligible free session while work remains; empty or blocked
   projects do not stop other workspaces. Fresh Presence state is authoritative,
   including sessions that stayed idle since the previous tick. Task creation, unclaim and agent-idle events also trigger assignment against
-  fresh presence, so available capacity need not wait for the next tick. The first clock tick is 30 s
+  fresh presence. A `task.commented` event from a user or `agent-gateway`
+  triggers an assignment pass for that task alone. It skips machine-rank
+  deferral so an eligible idle worker can take it immediately. The first clock
+  tick is 30 s
   after startup; missed ticks are skipped rather than replayed in a burst.
   Claim conflicts skip an ineligible task; storage failures fail the delivery
   for retry. A rejected notification consumes its offer and releases the task
@@ -418,9 +421,11 @@ Rules carried over from the desktop:
   has no agent-selected classification. A completed main task with file changes
   queues independent code and documentation reviews as siblings under the source;
   null queues neither. Generated review/documentation steps and their workflow
-  descendants never create another review workflow. The original stays done
-  unless a comment with `reopen` (the `task_comment` tool) reports a defect:
-  it then returns to `todo` reserved for the agent that finished it, or to the
+  descendants never create another review workflow. A non-empty human comment
+  returns an ordinary task in Done or User review to the queue. A comment on a
+  delegated tracker acts on its target. An agent can reopen a completed task
+  by reporting a defect with `task_comment` and `reopen`.
+  The task returns to `todo` reserved for the agent that finished it, or to the
   automatic queue when that agent cannot be reached. Its next completion queues
   reviews again, except for a stage whose earlier review is still open.
   Durable `(source, completion, stage)` identities prevent replay duplicates;
@@ -448,7 +453,9 @@ Rules carried over from the desktop:
   crash cannot emit a second set of notification UIDs. Retiring the source
   event also removes that marker.
   Any registered agent of the project may comment on any task. A comment by
-  another agent on an in-progress or stalled task is also queued as a prompt in
+  another agent, a human comment, or a gateway comment mirroring a delegation
+  comment or contract update on an in-progress or stalled task is also queued
+  as a prompt in
   the owner's task conversation, with the comment ID as command ID; the
   notifier skips the owner for a comment that has such a command, as it does
   for a user answer.

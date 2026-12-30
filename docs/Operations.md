@@ -77,7 +77,10 @@ Any registered agent of a project, chat agents included, may call
 `task_comment` on any task of that project. When the task is in progress under
 another agent, the gateway also queues the comment as a prompt in that agent's
 task conversation: a running agent receives it during its turn and a parked
-agent is hosted again to read it. `task_comment` accepts an optional `reopen`
+agent is hosted again to read it. The same prompt delivery applies to human
+comments and gateway comments that mirror delegation comments or contract
+updates on in-progress or stalled tasks. `task_comment` accepts an optional
+`reopen`
 boolean. Set it when the comment reports a problem the task's agent must fix:
 a done task returns to the queue reserved for the agent that finished it, which
 is started again with its history. On a task that is not done, `reopen` is an
@@ -712,6 +715,13 @@ creates and pushes the next appropriate `vMAJOR.MINOR.PATCH` tag.
 The desktop and gateway both require a build containing the release toggle
 (the release after v0.18.14 or later). With an older gateway, the desktop shows
 the request error in the browser status line.
+
+Use **Nudge** beside the **Detail** comment composer to send “Please resume
+work on this task and address its latest comments.” A live owner receives the
+prompt. Work that needs reassignment goes to the first eligible worker on a
+machine with the project checked out. If no machine reports a checkout, the
+gateway returns `project not checked out on any machine`. Nudging a cancelled
+task returns a task-state conflict.
 
 A comment composer is pinned at the bottom of **Detail**. Posting as a user
 does not save or discard metadata edits. Typing during a pending post is kept,

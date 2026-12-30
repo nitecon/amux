@@ -73,7 +73,8 @@ or acknowledges delivery records.
 
 Open a task to manage it in the right-hand column. The **Detail** tab opens by
 default, and **Output** shows the execution details and transcript. **Detail** displays its
-description, specification and comment thread, with Close task among the header
+description, specification and comment thread. **Nudge** beside the composer
+asks a worker to resume the task. Close task is among the header
 actions. Edit and Assign are in the **Task settings** section below the comments. Edit changes the title, description and specification; Close task marks
 it completed. Comments are posted as the user. Assignment lists the gateway's
 machine and provider pairs with their free task capacity and queues the task

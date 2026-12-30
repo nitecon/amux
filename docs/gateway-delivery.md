@@ -194,6 +194,14 @@ OS-restricted tasks use one explicit `os:windows`, `os:linux` or `os:macos`
 label; only agents on that OS receive them. See the project-agent and OS-routing
 tools in [gateway-cli.md](gateway-cli.md#project-agents-and-os-routing).
 
+A human comment can also trigger recovery immediately. When a machine reports a
+checkout, the gateway requeues work whose owner is absent and stalled work that
+is not waiting for the user. The automatic route sets `require_checkout`.
+Assignment considers workers on machines holding that project. Delegation
+creation and contract updates route the destination task the same way. A human
+comment on a delegated tracker is mirrored to the target and resumes its work.
+An answer to a specific question resumes the worker that asked it.
+
 ## Questions
 
 A question to the user is the last resort. An agent first does what it can
@@ -229,6 +237,11 @@ HTTP API routes for questions:
 - `GET /v1/questions`: list unanswered questions on unfinished tasks, newest
   first, with an optional `?project=` filter.
 - `POST /v1/projects/{ident}/tasks/{id}/comments`: accepts optional
+  `nudge: true` to post the fixed resume prompt. A nudge requires a non-empty
+  `content` field and a human caller. An agent origin, non-user author type, or
+  accompanying `question_id` returns HTTP 400 (`only a user can nudge a task`).
+  If no machine reports a checkout, the gateway returns HTTP 409 with code
+  `project_not_checked_out`. The same endpoint accepts
   `question_id` for user comments only (agent origin headers or non-user
   `author_type` are rejected) to quote the question and close that open
   question.
@@ -247,7 +260,10 @@ blank actions and actions over 4096 bytes are rejected. Reordering cannot enter
 review without that PATCH. The action is shown in bold directly below the task's
 description (or specification when there is no description), and is cleared when
 review ends. Existing parked tasks without an action remain readable.
-Human comments retain their existing return-to-queue behavior.
+A non-empty human comment returns an ordinary task in User review or Done to
+the queue. The gateway reserves it for the previous worker when available or
+uses automatic assignment. On a delegated tracker the comment acts on the
+target task. Its next completion queues the applicable reviews again.
 Only the exact owning agent can request this transition. The acknowledgment must
 confirm that ownership and execution timestamps were cleared. An uncertain
 response requires inspection before any retry.
