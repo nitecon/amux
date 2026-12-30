@@ -6,7 +6,7 @@
 - Diff pending changes more reliably. Untracked files are listed individually, files can be diffed before the first commit, and odd file names, renames and copies show the correct patch.
 - Task detail uses chat-style tabs with a dedicated settings section. Output run buttons stay available after loading more runs.
 - Copy question text and suggested answers.
-- A comment on an in-progress task wakes its worker, and stalled-work nudges account for the task checkout.
+- A user comment on a task wakes its worker. Commenting on a completed or user-review task, or selecting **Nudge** in the desktop task detail, reopens it and can restart work. Delegated source tasks are not reopened.
 
 ## v0.20.0 — 2026-12-29
 
