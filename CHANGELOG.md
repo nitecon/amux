@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.21.1 — 2026-12-29
+
+- Preserve explicit machine and provider routes when a user comment or desktop **Nudge** recovers stalled or disappeared work, and keep already queued, unowned tasks on their existing route when commented or nudged.
+- Document task nudges, comment routing, reopening, and checkout-report routing behavior.
+
 ## v0.21.0 — 2026-12-29
 
 - Open a changed file's diff from the commit details in the desktop Git view.
