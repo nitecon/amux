@@ -320,15 +320,23 @@ func (w *Worktrees) ReadFileDiff(ctx context.Context, commit string, change File
 	if err != nil {
 		return "", err
 	}
-	base := []string{"-c", "core.fsmonitor=false"}
+	base := []string{"-c", "core.fsmonitor=false", "-c", "core.quotePath=false"}
 	options := []string{"--patch", "--no-color", "--no-ext-diff", "--no-textconv"}
 	// Both paths of a rename are needed to show it as one. A path names the
 	// file alone: when a directory took the file's place, or the reverse, what
 	// lies under that name is another change.
+	// A rename into or out of a directory named like the file has one path
+	// under the other, so nothing can be left out by path; its patch is picked
+	// from those Git returns instead.
+	nested := change.From != "" && (strings.HasPrefix(change.Path, change.From+"/") || strings.HasPrefix(change.From, change.Path+"/"))
 	var paths []string
 	for _, path := range []string{change.Path, change.From} {
-		if path != "" {
-			paths = append(paths, ":(literal)"+path, ":(exclude,literal)"+path+"/")
+		if path == "" {
+			continue
+		}
+		paths = append(paths, ":(literal)"+path)
+		if !nested {
+			paths = append(paths, ":(exclude,literal)"+path+"/")
 		}
 	}
 	switch {
@@ -351,7 +359,46 @@ func (w *Worktrees) ReadFileDiff(ctx context.Context, commit string, change File
 		}
 		base = append(append(append(base, "diff"), options...), against, "--")
 	}
-	return projectid.ObserveGitOutput(ctx, historyOutputLimit, checkout.Directory, append(base, paths...)...)
+	output, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, checkout.Directory, append(base, paths...)...)
+	if err != nil || !nested {
+		return output, err
+	}
+	return filePatch(output, change.From, change.Path), nil
+}
+
+// filePatch returns the patch among several that takes one path to another.
+func filePatch(patches, from, to string) string {
+	header := gitQuote("a/"+from) + " " + gitQuote("b/"+to) + "\n"
+	for _, patch := range strings.Split("\n"+patches, "\ndiff --git ") {
+		if strings.HasPrefix(patch+"\n", header) {
+			return "diff --git " + strings.TrimSuffix(patch, "\n") + "\n"
+		}
+	}
+	return ""
+}
+
+// gitQuote writes a path the way Git does in a patch header when it leaves
+// bytes outside ASCII alone: quoted only when it holds a quote, a backslash or
+// a control character.
+func gitQuote(path string) string {
+	const named = "\a\b\t\n\v\f\r\"\\"
+	var quoted strings.Builder
+	for i := 0; i < len(path); i++ {
+		c := path[i]
+		switch at := strings.IndexByte(named, c); {
+		case at >= 0:
+			quoted.WriteByte('\\')
+			quoted.WriteByte("abtnvfr\"\\"[at])
+		case c < 0x20 || c == 0x7f:
+			quoted.WriteString("\\" + string([]byte{'0' + c>>6, '0' + c>>3&7, '0' + c&7}))
+		default:
+			quoted.WriteByte(c)
+		}
+	}
+	if quoted.Len() == len(path) {
+		return path
+	}
+	return "\"" + quoted.String() + "\""
 }
 
 // untrackedDiff renders a file Git does not track yet as a patch adding it.

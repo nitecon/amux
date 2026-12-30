@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -259,7 +260,7 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 		{name: "committed file with a quote and an arrow", commit: committed.Hash, change: committed.Files[1], want: "@@ -0,0 +1 @@\n+quoted\n"},
 		{name: "uncommitted rename from a quote and an arrow", change: pending.Changes[1], want: "rename from \"old\\\" -> x.txt\"\nrename to new.txt\n"},
 		{name: "uncommitted file with a space", change: pending.Changes[3], want: "@@ -1 +1 @@\n-old\n+new\n"},
-		{name: "uncommitted rename", change: pending.Changes[2], want: "rename from \"caf\\303\\251.txt\"\nrename to \"th\\303\\251 noir.txt\"\n"},
+		{name: "uncommitted rename", change: pending.Changes[2], want: "rename from café.txt\nrename to thé noir.txt\n"},
 		{name: "untracked file in a new directory", change: pending.Changes[4], want: "+++ b/new folder/inner file.txt\n@@ -0,0 +1,1 @@\n+inner\n"},
 	}
 	for _, tt := range diffs {
@@ -337,6 +338,121 @@ func TestReadFileDiffOfAFileReplacedByADirectory(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if strings.Count(tt.diff, "diff --git ") != 1 || !strings.HasSuffix(tt.diff, tt.want) {
 				t.Errorf("ReadFileDiff\n Recv: %#v\n Want one patch ending in %#v", tt.diff, tt.want)
+			}
+		})
+	}
+}
+
+func TestReadFileDiffOfARenameUnderItsOwnName(t *testing.T) {
+	requireGitIntegration(t)
+	// A quote in the name needs Git's header quoting; Windows cannot create it.
+	name := "it\"em"
+	if runtime.GOOS == "windows" {
+		name = "item"
+	}
+	inside := name + "/child"
+	tests := []struct {
+		name, from, to string
+	}{
+		{name: "file into a directory of its name", from: name, to: inside},
+		{name: "file out of a directory onto its name", from: inside, to: name},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			fixtureGit(t, dir, "init", "--quiet", "-b", "main")
+			fixtureGit(t, dir, "config", "user.name", "Fixture")
+			fixtureGit(t, dir, "config", "user.email", "fixture@example.test")
+			write := func(path, content string) {
+				t.Helper()
+				full := filepath.Join(dir, filepath.FromSlash(path))
+				if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(full, []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(tt.from, "moved one\nmoved two\nmoved three\n")
+			if tt.from == inside {
+				write(name+"/other", "stays out of the patch\n")
+			}
+			fixtureGit(t, dir, "add", "--all")
+			fixtureGit(t, dir, "commit", "--quiet", "-m", "before")
+			if err := os.Rename(filepath.Join(dir, filepath.FromSlash(tt.from)), filepath.Join(dir, "moving")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+			if tt.to == inside {
+				write(name+"/other", "stays out of the patch\n")
+			}
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, filepath.FromSlash(tt.to))), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(filepath.Join(dir, "moving"), filepath.Join(dir, filepath.FromSlash(tt.to))); err != nil {
+				t.Fatal(err)
+			}
+			fixtureGit(t, dir, "add", "--all")
+			w := New(dir)
+			repo, err := w.ReadRepository(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := slices.IndexFunc(repo.Changes, func(change FileChange) bool { return change.From != "" })
+			if at < 0 || repo.Changes[at].Path != tt.to || repo.Changes[at].From != tt.from {
+				t.Fatalf("pending changes = %+v", repo.Changes)
+			}
+			pending, err := w.ReadFileDiff(t.Context(), "", repo.Changes[at])
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixtureGit(t, dir, "commit", "--quiet", "-m", "after")
+			head, err := projectid.ObserveGit(t.Context(), dir, "rev-parse", "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			detail, err := w.ReadCommit(t.Context(), strings.TrimSpace(head))
+			if err != nil {
+				t.Fatal(err)
+			}
+			at = slices.IndexFunc(detail.Files, func(change FileChange) bool { return change.From != "" })
+			if at < 0 || detail.Files[at].Path != tt.to || detail.Files[at].From != tt.from {
+				t.Fatalf("committed files = %+v", detail.Files)
+			}
+			committed, err := w.ReadFileDiff(t.Context(), detail.Hash, detail.Files[at])
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "similarity index 100%\nrename from " + gitQuote(tt.from) + "\nrename to " + gitQuote(tt.to) + "\n"
+			for state, diff := range map[string]string{"pending": pending, "committed": committed} {
+				if strings.Count(diff, "diff --git ") != 1 || !strings.HasSuffix(diff, want) {
+					t.Errorf("%s ReadFileDiff\n Recv: %#v\n Want one patch ending in %#v", state, diff, want)
+				}
+			}
+		})
+	}
+}
+
+func TestGitQuoteAndFilePatch(t *testing.T) {
+	patches := "diff --git a/item/other b/item/other\nnew file mode 100644\n@@ -0,0 +1 @@\n+diff --git a/item b/item/child\n" +
+		"diff --git \"a/it\\\"em\" \"b/it\\\"em/child\"\nrename from \"it\\\"em\"\ndiff --git a/item b/item/child\nrename from item\n"
+	tests := []struct {
+		name, from, to, wantQuoted, want string
+	}{
+		{name: "plain names", from: "item", to: "item/child", wantQuoted: "item", want: "diff --git a/item b/item/child\nrename from item\n"},
+		{name: "quote in the name", from: "it\"em", to: "it\"em/child", wantQuoted: "\"it\\\"em\"", want: "diff --git \"a/it\\\"em\" \"b/it\\\"em/child\"\nrename from \"it\\\"em\"\n"},
+		{name: "space and non-ASCII stay unquoted", from: "a café", to: "a café/x", wantQuoted: "a café"},
+		{name: "control characters", from: "a\tb\x01\\", to: "a\tb\x01\\/x", wantQuoted: "\"a\\tb\\001\\\\\""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := gitQuote(tt.from); got != tt.wantQuoted {
+				t.Errorf("gitQuote(%q)\n Recv: %#v\n Want %#v", tt.from, got, tt.wantQuoted)
+			}
+			if got := filePatch(patches, tt.from, tt.to); got != tt.want {
+				t.Errorf("filePatch(%q, %q)\n Recv: %#v\n Want %#v", tt.from, tt.to, got, tt.want)
 			}
 		})
 	}
