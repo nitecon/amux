@@ -43,22 +43,37 @@ func TestTaskNudgeRoutesStalledWork(t *testing.T) {
 		name      string
 		checkout  bool
 		button    bool
+		machine   bool
+		queued    bool
 		wantError bool
 	}{
 		{name: "button reports missing checkout", button: true, wantError: true},
 		{name: "button requeues stalled execution", checkout: true, button: true},
 		{name: "human comment requeues stalled execution", checkout: true},
+		{name: "human comment preserves queued machine route", checkout: true, machine: true, queued: true},
+		{name: "button preserves queued machine route", checkout: true, machine: true, queued: true, button: true},
+		{name: "stalled recovery preserves machine and provider", checkout: true, machine: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, now := context.Background(), time.Now()
-			s, task, _, _ := reassignmentFixture(t, nil, now)
+			s, task, _, target := reassignmentFixture(t, nil, now)
+			var priorRoute string
+			if tt.machine {
+				assigned, err := s.AssignTaskFromUser(ctx, "tasks", task.ID, target, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				priorRoute = string(assigned.Routing)
+			}
 			host := "worker"
 			if _, err := s.db.ExecContext(ctx, "UPDATE task_target_presence SET hostname=?", host); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET status='stalled' WHERE id=?", task.ID); err != nil {
-				t.Fatal(err)
+			if !tt.queued {
+				if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET status='stalled' WHERE id=?", task.ID); err != nil {
+					t.Fatal(err)
+				}
 			}
 			directory, err := s.TargetDirectory(ctx, "tasks", now)
 			if err != nil || len(directory.Targets) != 1 {
@@ -95,8 +110,17 @@ func TestTaskNudgeRoutesStalledWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			var route TaskRouting
-			if err := json.Unmarshal(detail.Task.Routing, &route); err != nil || !route.RequireCheckout || route.Mode != "auto" || detail.Task.Status != "todo" {
-				t.Errorf("routed task\n Recv: %s %+v\n Want todo on a checked-out machine", detail.Task.Status, route)
+			if err := json.Unmarshal(detail.Task.Routing, &route); err != nil {
+				t.Fatal(err)
+			}
+			if tt.queued && string(detail.Task.Routing) != priorRoute {
+				t.Errorf("queued route\n Recv: %s\n Want %s", detail.Task.Routing, priorRoute)
+			}
+			if tt.machine && (route.Mode != "machine" || route.Target == nil || *route.Target != target) {
+				t.Errorf("machine route\n Recv: %+v\n Want %+v", route, target)
+			}
+			if detail.Task.Status != "todo" || (!tt.queued && !route.RequireCheckout) || (!tt.machine && route.Mode != "auto") {
+				t.Errorf("routed task\n Recv: %s %+v\n Want queued with requested routing", detail.Task.Status, route)
 			}
 			event := notifierCause(t, s, "task.commented", `{"comment":{"task_id":"`+task.ID+`","author_type":"user"}}`)
 			if err := s.ReconcileRouterAssignmentsWithRegistry(ctx, notifierRegistry(t), event); err != nil {

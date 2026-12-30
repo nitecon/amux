@@ -74,6 +74,9 @@ func routeTaskComment(ctx context.Context, tx *sql.Tx, task *Task, explicit bool
 		}
 		return nil
 	}
+	if task.Status == "todo" && task.OwnerOrigin == nil && task.OwnerAgentID == nil {
+		return nil
+	}
 	now := time.Now()
 	directory, err := readTargetDirectory(ctx, tx, task.ProjectIdent, now)
 	if err != nil {
@@ -99,7 +102,14 @@ func routeTaskComment(ctx context.Context, tx *sql.Tx, task *Task, explicit bool
 		}
 		return err
 	}
-	route := TaskRouting{Mode: "auto", Hostname: taskRoutingHostname(task.Routing), RequireCheckout: true}
+	var route TaskRouting
+	if err := json.Unmarshal(task.Routing, &route); err != nil {
+		return err
+	}
+	if route.Mode != "machine" {
+		route.Mode, route.Target = "auto", nil
+	}
+	route.RequireCheckout = true
 	return commitTaskTransfer(ctx, tx, task, nil, route, now.UnixMilli())
 }
 

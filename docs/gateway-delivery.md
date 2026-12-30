@@ -195,9 +195,10 @@ label; only agents on that OS receive them. See the project-agent and OS-routing
 tools in [gateway-cli.md](gateway-cli.md#project-agents-and-os-routing).
 
 A human comment can also trigger recovery immediately. When a machine reports a
-checkout, the gateway requeues work whose owner is absent and stalled work that
-is not waiting for the user. The automatic route sets `require_checkout`.
-Assignment considers workers on machines holding that project. Delegation
+checkout, the gateway requeues work whose execution disappeared or stalled
+without waiting for the user. Recovery sets `require_checkout` and preserves
+an explicit machine and provider. A comment or nudge on an already queued,
+unowned task triggers assignment using its existing route. Delegation
 creation and contract updates route the destination task the same way. A human
 comment on a delegated tracker is mirrored to the target and resumes its work.
 An answer to a specific question resumes the worker that asked it.
