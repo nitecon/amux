@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
 	"testing"
 	"time"
 
@@ -35,6 +36,78 @@ func reassignmentFixture(t *testing.T, labels []string, now time.Time) (*Store, 
 		t.Fatal(err)
 	}
 	return s, task, actor, TaskMachineTarget{MachineID: registered.Agent.MachineID, Provider: target.Provider}
+}
+
+func TestTaskNudgeRoutesStalledWork(t *testing.T) {
+	tests := []struct {
+		name      string
+		checkout  bool
+		button    bool
+		wantError bool
+	}{
+		{name: "button reports missing checkout", button: true, wantError: true},
+		{name: "button requeues stalled execution", checkout: true, button: true},
+		{name: "human comment requeues stalled execution", checkout: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, now := context.Background(), time.Now()
+			s, task, _, _ := reassignmentFixture(t, nil, now)
+			host := "worker"
+			if _, err := s.db.ExecContext(ctx, "UPDATE task_target_presence SET hostname=?", host); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET status='stalled' WHERE id=?", task.ID); err != nil {
+				t.Fatal(err)
+			}
+			directory, err := s.TargetDirectory(ctx, "tasks", now)
+			if err != nil || len(directory.Targets) != 1 {
+				t.Fatalf("target directory: %+v %v", directory, err)
+			}
+			origin := directory.Targets[0].Target.Origin
+			activity := now.UnixMilli()
+			if _, err := s.ReportPresence(ctx, PresenceReport{Source: "worker/1", Sequence: 1, Agents: []PresenceAgent{
+				{ProjectIdent: "tasks", Origin: origin, Hostname: &host, AutoAssign: true, ExecutionIdle: true, LastActivityAt: &activity},
+			}}, now); err != nil {
+				t.Fatal(err)
+			}
+			if tt.checkout {
+				if err := s.ReportMachineCheckouts(ctx, MachineCheckoutReport{Hostname: host, Checkouts: []CheckoutReportItem{{Project: "tasks"}}}, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.button {
+				_, err = s.NudgeTask(ctx, "tasks", task.ID)
+			} else {
+				_, err = s.AddTaskComment(ctx, "tasks", task.ID, "user", "user", "Please continue", nil, nil)
+			}
+			if tt.wantError {
+				if !errors.Is(err, ErrProjectNotCheckedOut) {
+					t.Errorf("NudgeTask error\n Recv: %v\n Want missing checkout", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			detail, err := s.Task(ctx, "tasks", task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var route TaskRouting
+			if err := json.Unmarshal(detail.Task.Routing, &route); err != nil || !route.RequireCheckout || route.Mode != "auto" || detail.Task.Status != "todo" {
+				t.Errorf("routed task\n Recv: %s %+v\n Want todo on a checked-out machine", detail.Task.Status, route)
+			}
+			event := notifierCause(t, s, "task.commented", `{"comment":{"task_id":"`+task.ID+`","author_type":"user"}}`)
+			if err := s.ReconcileRouterAssignmentsWithRegistry(ctx, notifierRegistry(t), event); err != nil {
+				t.Fatal(err)
+			}
+			detail, err = s.Task(ctx, "tasks", task.ID)
+			if err != nil || detail.Task.OwnerOrigin == nil || *detail.Task.OwnerOrigin != origin {
+				t.Errorf("assigned owner\n Recv: %+v, %v\n Want %+v", detail, err, origin)
+			}
+		})
+	}
 }
 
 func TestReassignTaskRequiresExactOwnerAndLiveCompatibleTarget(t *testing.T) {

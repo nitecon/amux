@@ -435,7 +435,7 @@ func TestAgentCommentsReachTheTaskOwnerOfAnyProjectTask(t *testing.T) {
 		{name: "chat agent comments on a task another agent works on", commenter: "chat", owned: true, wantPrompt: true},
 		{name: "another task agent comments on an owned task", commenter: "peer", owned: true, wantPrompt: true},
 		{name: "owner comment is not sent back to the owner", commenter: "owner", owned: true},
-		{name: "user comment keeps its notification path", commenter: "user", owned: true},
+		{name: "user comment wakes its task owner", commenter: "user", owned: true, wantPrompt: true},
 		{name: "chat agent comments on an unowned task", commenter: "chat"},
 		{name: "agent of another project is rejected", commenter: "outsider", owned: true, wantErr: ErrTaskOwnership},
 	}

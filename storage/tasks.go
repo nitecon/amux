@@ -691,14 +691,14 @@ func insertTaskComment(ctx context.Context, q queryer, id, author, authorType, c
 	return &TaskComment{ID: commentID.String(), TaskID: id, Author: author, AuthorType: authorType, Content: content, CreatedAt: now, Hostname: hostname, Origin: origin, Attribution: attribution}, nil
 }
 func (s *Store) AddTaskComment(ctx context.Context, project, id, author, authorType, content string, hostname *string, origin *agent.Origin) (*TaskComment, error) {
-	return s.addTaskComment(ctx, project, id, author, authorType, content, hostname, origin, "", false)
+	return s.addTaskComment(ctx, project, id, author, authorType, content, hostname, origin, "", false, false)
 }
 
 // ReopenTaskWithComment posts a comment that reports a problem the task's
 // agent must fix. A done task returns to the queue reserved for the agent that
 // finished it. On a task that is still open it is an ordinary comment.
 func (s *Store) ReopenTaskWithComment(ctx context.Context, project, id, author, authorType, content string, hostname *string, origin *agent.Origin) (*TaskComment, error) {
-	return s.addTaskComment(ctx, project, id, author, authorType, content, hostname, origin, "", true)
+	return s.addTaskComment(ctx, project, id, author, authorType, content, hostname, origin, "", true, false)
 }
 
 // AnswerTaskQuestion posts a user comment that answers exactly one open
@@ -707,10 +707,17 @@ func (s *Store) AnswerTaskQuestion(ctx context.Context, project, taskID, questio
 	if strings.TrimSpace(questionID) == "" {
 		return nil, fmt.Errorf("%w: question_id is required", ErrTaskQuestionInput)
 	}
-	return s.addTaskComment(ctx, project, taskID, "user", "user", content, nil, nil, questionID, false)
+	return s.addTaskComment(ctx, project, taskID, "user", "user", content, nil, nil, questionID, false, false)
 }
 
-func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorType, content string, hostname *string, origin *agent.Origin, questionID string, reopen bool) (*TaskComment, error) {
+// NudgeTask prompts the current worker or routes the task to a checked-out machine.
+func (s *Store) NudgeTask(ctx context.Context, project, id string) (*TaskComment, error) {
+	return s.addTaskComment(ctx, project, id, "user", "user", TaskNudgeComment, nil, nil, "", false, true)
+}
+
+const TaskNudgeComment = "Please resume work on this task and address its latest comments."
+
+func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorType, content string, hostname *string, origin *agent.Origin, questionID string, reopen, nudge bool) (*TaskComment, error) {
 	var result *TaskComment
 	queued := false
 	err := s.taskMutation(ctx, origin, func(tx *sql.Tx, actor *agent.Origin) error {
@@ -729,6 +736,9 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 				return err
 			}
 		}
+		if nudge && t.Status != "done" && t.Status != "user_review" && t.Status != "todo" && !IsActiveTaskStatus(t.Status) {
+			return fmt.Errorf("%w: task is %s", ErrTaskConflict, t.Status)
+		}
 		if reopen {
 			switch {
 			case t.Status == "cancelled":
@@ -744,12 +754,10 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 				}
 			}
 		}
-		if t.Status == "user_review" && authorType == "user" && actor == nil && strings.TrimSpace(content) != "" {
-			if err := ordinaryWorkflowTask(ctx, tx, t); err == nil {
-				if err := resumeTaskOnUserComment(ctx, tx, t); err != nil {
-					return err
-				}
-			} else if !errors.Is(err, ErrTaskUnsupported) {
+		human := authorType == "user" && actor == nil && strings.TrimSpace(content) != ""
+		if human && t.DelegatedToTaskID == nil {
+			t, err = resumeCommentedTask(ctx, tx, t)
+			if err != nil {
 				return err
 			}
 		}
@@ -774,8 +782,13 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 			if err := queueAnsweredTask(ctx, tx, t, result); err != nil {
 				return err
 			}
-		} else if authorType == "agent" {
-			if queued, err = queueAgentComment(ctx, tx, t, result); err != nil {
+		} else if authorType == "agent" || authorType == "user" {
+			if human && t.DelegatedToTaskID == nil {
+				if err := routeTaskComment(ctx, tx, t, nudge); err != nil {
+					return err
+				}
+			}
+			if queued, err = queueTaskComment(ctx, tx, t, result); err != nil {
 				return err
 			}
 		}
@@ -783,7 +796,34 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 			return err
 		} else if delegation != nil {
 			body := fmt.Sprintf("Sender project `%s`, ticket `%s`:\n\n%s: %s", delegation.SourceProjectIdent, delegation.SourceTaskID, result.Author, content)
-			if _, err := insertTaskComment(ctx, tx, delegation.TargetTaskID, "agent-gateway", "system", capTaskComment(body), nil, actor); err != nil {
+			mirrored, err := insertTaskComment(ctx, tx, delegation.TargetTaskID, "agent-gateway", "system", capTaskComment(body), nil, actor)
+			if err != nil {
+				return err
+			}
+			// An answer resumes the worker that asked the question. Keep its
+			// mirrored record without reopening work in the other project.
+			if questionID != "" {
+				return nil
+			}
+			target, err := readTask(ctx, tx, delegation.TargetProjectIdent, delegation.TargetTaskID)
+			if err != nil {
+				return err
+			}
+			if target == nil {
+				return ErrTaskNotFound
+			}
+			if human {
+				target, err = resumeCommentedTask(ctx, tx, target)
+				if err != nil {
+					return err
+				}
+			}
+			if err := routeTaskComment(ctx, tx, target, nudge); err != nil {
+				return err
+			}
+			delivered, err := queueTaskComment(ctx, tx, target, mirrored)
+			queued = queued || delivered
+			if err != nil {
 				return err
 			}
 		}
@@ -803,14 +843,14 @@ func (s *Store) addTaskComment(ctx context.Context, project, id, author, authorT
 	return result, err
 }
 
-// queueAgentComment delivers a comment written by another agent to the agent
+// queueTaskComment delivers a human, delegated, or peer comment to the agent
 // that works on the task, as a prompt in its task conversation. A running
 // agent receives it during its turn and a parked agent is hosted again to
 // read it. The comment ID is the command ID, so the notifier does not send the
 // owner the same comment twice. It reports whether a prompt was queued; a
 // task without a started conversation leaves delivery to the notifier.
-func queueAgentComment(ctx context.Context, tx *sql.Tx, task *Task, comment *TaskComment) (bool, error) {
-	if task.OwnerOrigin == nil || comment.Origin == nil || comment.Origin.SessionID == task.OwnerOrigin.SessionID {
+func queueTaskComment(ctx context.Context, tx *sql.Tx, task *Task, comment *TaskComment) (bool, error) {
+	if task.OwnerOrigin == nil || (comment.Origin == nil && comment.AuthorType != "user" && comment.AuthorType != "system") || (comment.Origin != nil && comment.Origin.SessionID == task.OwnerOrigin.SessionID) {
 		return false, nil
 	}
 	var ready bool

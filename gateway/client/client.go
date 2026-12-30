@@ -248,7 +248,7 @@ func (c *Client) doTaskGoalLimitWithHeaders(ctx context.Context, method, path st
 			}
 			if err == nil && len(raw) <= 4096 && json.Unmarshal(raw, &envelope) == nil {
 				switch envelope.Code {
-				case "task_confirmation_required", "changeset_confirmation_required", "agent_session_retired", "agent_instance_retired":
+				case "project_not_checked_out", "task_confirmation_required", "changeset_confirmation_required", "agent_session_retired", "agent_instance_retired":
 					failure.Code = envelope.Code
 				}
 			}

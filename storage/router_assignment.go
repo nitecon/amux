@@ -79,7 +79,7 @@ func (s *Store) ReconcileRouterAssignmentsWithRegistry(ctx context.Context, regi
 
 func validAssignmentCause(event fism.Event) bool {
 	switch event.ID {
-	case "clock.tick", "agent.idle", "task.created", "task.unclaimed":
+	case "clock.tick", "agent.idle", "task.created", "task.commented", "task.unclaimed":
 		return event.Version == 1 && canonicalUUID(event.UID)
 	default:
 		return false

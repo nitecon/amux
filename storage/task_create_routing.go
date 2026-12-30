@@ -21,8 +21,9 @@ type TaskMachineTarget struct {
 
 // TaskRouting selects how newly created work is exposed to agents.
 type TaskRouting struct {
-	Mode   string             `json:"mode"`
-	Target *TaskMachineTarget `json:"target,omitempty"`
+	Mode            string             `json:"mode"`
+	Target          *TaskMachineTarget `json:"target,omitempty"`
+	RequireCheckout bool               `json:"require_checkout,omitempty"`
 	// Hostname limits an automatically routed task to the task agents of one
 	// machine. Schedules set it; a task created by a caller never carries it.
 	Hostname string `json:"hostname,omitempty"`
@@ -41,6 +42,7 @@ func taskCreationRouting(ctx context.Context, tx *sql.Tx, project *Project, cano
 	if requested != nil {
 		routing = *requested
 		routing.Hostname = ""
+		routing.RequireCheckout = false
 		requestedMode = &routing.Mode
 	}
 	var readTarget func() (*agent.Origin, error)

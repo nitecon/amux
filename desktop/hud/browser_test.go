@@ -1996,7 +1996,7 @@ func TestBrowserUnknownWorkflowRemainsRecoverableAfterAnotherMutationRefresh(t *
 	b.taskComposer.commentEntry.SetText("Independent comment while the status reply is pending")
 	fynetest.Tap(b.taskComposer.commentSubmit)
 	waitBrowser(t, fixture.callbacks, func() bool {
-		return b.taskComposer.commentStatus.Text == "Comment posted." && !b.detailLoading && b.selectedTaskDetail != nil && b.selectedTaskDetail.Task.Status == "done"
+		return b.taskComposer.commentStatus.Text == "Comment posted." && !b.detailLoading && b.selectedTaskDetail != nil && b.selectedTaskDetail.Task.Status == "todo"
 	})
 	gate.unblock()
 	waitBrowser(t, fixture.callbacks, func() bool { return !w.currentDraft().inFlight && w.currentDraft().unknown })

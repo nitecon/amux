@@ -248,6 +248,9 @@ func (s *Store) DelegateTask(ctx context.Context, input TaskDelegationInput, ori
 		if _, err := insertTaskComment(ctx, tx, target.ID, "agent-gateway", "system", fmt.Sprintf("Delegated from project `%s`; source tracking task `%s`.", input.SourceProject, source.ID), nil, current); err != nil {
 			return err
 		}
+		if err := routeTaskComment(ctx, tx, target, false); err != nil {
+			return err
+		}
 		messageID, err := insertDelegationNudge(ctx, tx, input.TargetProject, "Delegated task created", fmt.Sprintf("Project `%s` delegated task `%s`: %s\n\nFetch task `%s` in project `%s` to claim and execute it.", input.SourceProject, target.ID, input.Title, target.ID, input.TargetProject))
 		if err != nil {
 			return err
@@ -348,7 +351,8 @@ func (s *Store) UpdateTaskDelegationContract(ctx context.Context, sourceProject,
 			}
 			targetMetadata.Title = &title
 		}
-		if _, err := applyDelegationContractMetadata(ctx, tx, target, targetMetadata, actor); err != nil {
+		target, err = applyDelegationContractMetadata(ctx, tx, target, targetMetadata, actor)
+		if err != nil {
 			return err
 		}
 
@@ -356,7 +360,14 @@ func (s *Store) UpdateTaskDelegationContract(ctx context.Context, sourceProject,
 		if _, err := insertTaskComment(ctx, tx, source.ID, "agent-gateway", "system", note, nil, actor); err != nil {
 			return err
 		}
-		if _, err := insertTaskComment(ctx, tx, target.ID, "agent-gateway", "system", note, nil, actor); err != nil {
+		comment, err := insertTaskComment(ctx, tx, target.ID, "agent-gateway", "system", note, nil, actor)
+		if err != nil {
+			return err
+		}
+		if err := routeTaskComment(ctx, tx, target, false); err != nil {
+			return err
+		}
+		if _, err := queueTaskComment(ctx, tx, target, comment); err != nil {
 			return err
 		}
 		messageID, err := insertDelegationNudge(ctx, tx, delegation.TargetProjectIdent, "Delegated task updated", fmt.Sprintf("Project `%s` updated delegated task `%s`. Review the latest title, description, specification, and labels before continuing.", delegation.SourceProjectIdent, delegation.TargetTaskID))
@@ -377,6 +388,7 @@ func (s *Store) UpdateTaskDelegationContract(ctx context.Context, sourceProject,
 	if err != nil {
 		return nil, err
 	}
+	s.wakeConversations()
 	return result, nil
 }
 

@@ -89,6 +89,10 @@ func taskError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, storage.ErrTaskCancellationInput):
 		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, storage.ErrProjectNotCheckedOut):
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error(), "code": "project_not_checked_out"})
 	case errors.Is(err, storage.ErrTaskGuidedQuestion):
 		var question *storage.TaskGuidedQuestion
 		if errors.As(err, &question) {
@@ -475,6 +479,7 @@ func (a *Gateway) commentTask(w http.ResponseWriter, r *http.Request) {
 		Hostname   *string `json:"hostname"`
 		Author     *string `json:"author"`
 		AuthorType *string `json:"author_type"`
+		Nudge      bool    `json:"nudge,omitempty"`
 		QuestionID *string `json:"question_id"`
 	}
 	if !readTaskRequest(w, r, &req) {
@@ -511,7 +516,13 @@ func (a *Gateway) commentTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var comment *storage.TaskComment
-	if req.QuestionID != nil {
+	if req.Nudge {
+		if kind != "user" || origin != nil || req.QuestionID != nil {
+			writeError(w, 400, "only a user can nudge a task")
+			return
+		}
+		comment, err = a.store.NudgeTask(r.Context(), r.PathValue("ident"), r.PathValue("id"))
+	} else if req.QuestionID != nil {
 		// An answer is a user comment bound to one open question.
 		if kind != "user" || origin != nil {
 			writeError(w, 400, "only the user can answer a question")

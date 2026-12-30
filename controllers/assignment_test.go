@@ -85,7 +85,7 @@ func TestAssignmentPluginMetadataAndMissingPresenceDependency(t *testing.T) {
 		enabled:   func(context.Context, string) (bool, error) { return true, nil },
 		reconcile: func(context.Context, *fism.Registry, fism.Event) error { return nil },
 	})
-	if plugin.Definition.ID != assignmentPluginID || plugin.Definition.FIFO || len(plugin.Definition.Subscriptions) != 5 {
+	if plugin.Definition.ID != assignmentPluginID || plugin.Definition.FIFO || len(plugin.Definition.Subscriptions) != 6 {
 		t.Fatalf("unexpected plugin definition: %+v", plugin.Definition)
 	}
 	sub := plugin.Definition.Subscriptions[0]
@@ -262,7 +262,7 @@ func cancelAssignmentRuntime(t *testing.T, cancel context.CancelFunc, done <-cha
 
 func assignmentTestDefinitions() []fism.EventDefinition {
 	definitions := []fism.EventDefinition{ClockDefinition()}
-	for _, id := range []string{"agent.idle", "task.created", "task.unclaimed"} {
+	for _, id := range []string{"agent.idle", "task.created", "task.commented", "task.unclaimed"} {
 		definitions = append(definitions, fism.EventDefinition{ID: id, Version: 1, Validate: fism.Object})
 	}
 	return append(definitions, NotificationEventDefinitions()...)

@@ -31,6 +31,78 @@ func ensureTaskNotManagedDispatch(ctx context.Context, q queryer, taskID string)
 	return nil
 }
 
+var ErrProjectNotCheckedOut = errors.New("project not checked out on any machine")
+
+func resumeCommentedTask(ctx context.Context, tx *sql.Tx, task *Task) (*Task, error) {
+	if task.Status != "user_review" && task.Status != "done" {
+		return task, nil
+	}
+	if err := ordinaryWorkflowTask(ctx, tx, task); err != nil {
+		if errors.Is(err, ErrTaskUnsupported) {
+			return task, nil
+		}
+		return nil, err
+	}
+	var err error
+	if task.Status == "done" {
+		err = reopenDoneTask(ctx, tx, task)
+	} else {
+		err = resumeTaskOnUserComment(ctx, tx, task)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return readTask(ctx, tx, task.ProjectIdent, task.ID)
+}
+
+// routeTaskComment keeps live work with its owner. A task whose execution has
+// disappeared goes back through normal assignment on a machine with a checkout.
+func routeTaskComment(ctx context.Context, tx *sql.Tx, task *Task, explicit bool) error {
+	if task.Status != "todo" && !IsActiveTaskStatus(task.Status) && task.Status != "user_review" {
+		if explicit {
+			return fmt.Errorf("%w: task is %s", ErrTaskConflict, task.Status)
+		}
+		return nil
+	}
+	var checkedOut bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+goMachineCheckoutsTable+" WHERE project_ident=? AND unavailable=0)", task.ProjectIdent).Scan(&checkedOut); err != nil {
+		return err
+	}
+	if !checkedOut {
+		if explicit {
+			return ErrProjectNotCheckedOut
+		}
+		return nil
+	}
+	now := time.Now()
+	directory, err := readTargetDirectory(ctx, tx, task.ProjectIdent, now)
+	if err != nil {
+		return err
+	}
+	if task.OwnerOrigin != nil && (task.Status != "stalled" || task.WaitingOnUser) {
+		for _, entry := range directory.Targets {
+			if entry.Target.Origin == *task.OwnerOrigin {
+				return nil
+			}
+		}
+		parked, err := parkedTaskAgent(ctx, tx, task.ProjectIdent, *task.OwnerOrigin, now)
+		if err != nil || parked != nil {
+			return err
+		}
+	}
+	if task.Status == "user_review" {
+		return nil // The review workflow has already selected its resume target.
+	}
+	if err := ensureTaskNotManagedDispatch(ctx, tx, task.ID); err != nil {
+		if !explicit && errors.Is(err, ErrTaskConflict) {
+			return nil
+		}
+		return err
+	}
+	route := TaskRouting{Mode: "auto", Hostname: taskRoutingHostname(task.Routing), RequireCheckout: true}
+	return commitTaskTransfer(ctx, tx, task, nil, route, now.UnixMilli())
+}
+
 // resumeTaskOnUserComment queues the reply for the worker that last ran the
 // task: a parked task agent whose worker pool is live, or a standalone worker
 // with a compatible live registration.

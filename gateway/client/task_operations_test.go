@@ -168,6 +168,9 @@ func TestTypedTaskCreateAndHumanCommentUseCurrentServerAPI(t *testing.T) {
 		t.Fatalf("unexpected human task acknowledgement: %+v", task)
 	}
 
+	if _, err := client.NudgeTask(ctx, "demo", task.ID); !errors.Is(err, storage.ErrProjectNotCheckedOut) {
+		t.Errorf("NudgeTask without a checkout\n Recv: %v\n Want %v", err, storage.ErrProjectNotCheckedOut)
+	}
 	content := "A human comment\nwith preserved lines."
 	comment, err := client.AddTaskComment(ctx, "demo", task.ID, content)
 	if err != nil {

@@ -143,7 +143,7 @@ func (c *taskComposer) buildCommentComposer() fyne.CanvasObject {
 	c.commentRefresh.Hide()
 	c.commentEntry.OnChanged = func(string) { c.captureCommentDraft() }
 	c.refreshWidgets()
-	return container.NewVBox(container.NewBorder(nil, nil, nil, container.NewVBox(c.commentSubmit, c.commentRefresh), c.commentEntry), c.commentStatus)
+	return container.NewVBox(container.NewBorder(nil, nil, nil, container.NewVBox(c.commentSubmit, widget.NewButton("Nudge", c.nudgeTask), c.commentRefresh), c.commentEntry), c.commentStatus)
 }
 
 // attachSpecImage uploads a pasted image for the specification being edited.
@@ -883,6 +883,39 @@ func (c *taskComposer) finishCreate(workspaceID, project string, operation uint6
 			c.onCreated()
 		}
 		b.refreshTasksAfterMutation(project)
+	}
+}
+
+func (c *taskComposer) nudgeTask() {
+	project, task := c.activeProject, c.activeTask
+	if project == "" || task == "" {
+		return
+	}
+	draft := c.commentDraft(project, task)
+	if draft.inFlight || draft.unknown || draft.refreshing {
+		return
+	}
+	draft.inFlight = true
+	draft.status = "Nudging task…"
+	c.refreshWidgets()
+	if !c.browser.launch(func(ctx context.Context) {
+		_, err := c.browser.client.NudgeTask(ctx, project, task)
+		c.browser.dispatch(func() {
+			draft.inFlight = false
+			draft.status = "Nudge submitted."
+			if err != nil {
+				draft.status = err.Error()
+			}
+			c.refreshWidgets()
+			if err == nil && project == c.activeProject && task == c.activeTask {
+				c.browser.refreshTaskAfterMutation(project, task)
+				c.browser.refreshTasksAfterMutation(project)
+			}
+		})
+	}) {
+		draft.inFlight = false
+		draft.status = "Browser is closed."
+		c.refreshWidgets()
 	}
 }
 

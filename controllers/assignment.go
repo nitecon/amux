@@ -58,6 +58,7 @@ func AssignmentController(store AssignmentStore) fism.Controller {
 				{Event: "clock.tick", MinVersion: 1, MaxVersion: 1, DependsOn: []string{"presence"}},
 				{Event: "agent.idle", MinVersion: 1, MaxVersion: 1},
 				{Event: "task.created", MinVersion: 1, MaxVersion: 1},
+				{Event: "task.commented", MinVersion: 1, MaxVersion: 1},
 				{Event: "task.unclaimed", MinVersion: 1, MaxVersion: 1},
 				{Event: NotifyResultEventID, MinVersion: 1, MaxVersion: 1},
 			},
@@ -71,7 +72,7 @@ func AssignmentController(store AssignmentStore) fism.Controller {
 			switch event.ID {
 			case NotifyResultEventID:
 				err = store.ReconcileRouterAssignmentFeedback(ctx, event)
-			case "clock.tick", "agent.idle", "task.created", "task.unclaimed":
+			case "clock.tick", "agent.idle", "task.created", "task.commented", "task.unclaimed":
 				if step == nil || step.Registry() == nil {
 					return fism.Outcome{Kind: fism.Fail, Error: "assignment plugin registry is nil"}
 				}

@@ -92,6 +92,22 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 	if err := releaseIneligibleReviewOffers(ctx, tx, nowMS); err != nil {
 		return err
 	}
+	var requestedTask string
+	if cause.ID == "task.commented" {
+		var payload struct {
+			Comment TaskComment `json:"comment"`
+		}
+		if err := json.Unmarshal(cause.Payload, &payload); err != nil {
+			return err
+		}
+		if payload.Comment.AuthorType != "user" && payload.Comment.Author != "agent-gateway" {
+			return nil
+		}
+		requestedTask = payload.Comment.TaskID
+		if requestedTask == "" {
+			return nil
+		}
+	}
 	candidates, peers, err := assignmentReadyCandidates(ctx, tx, nowMS)
 	if err != nil {
 		return err
@@ -121,7 +137,7 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 		if err := tx.QueryRowContext(ctx, "SELECT review_next FROM assignment_turns WHERE project=?", candidate.presence.ProjectIdent).Scan(&reviewNext); err != nil && err != sql.ErrNoRows {
 			return err
 		}
-		queued, err := queuedAssignmentTasks(ctx, tx, candidate.presence.ProjectIdent, reviewNext)
+		queued, err := queuedAssignmentTasks(ctx, tx, candidate.presence.ProjectIdent, reviewNext, requestedTask)
 		if err != nil {
 			return err
 		}
@@ -149,7 +165,7 @@ func allocateAssignmentsWithOffers(ctx context.Context, tx *sql.Tx, nowMS int64,
 			if err != nil {
 				return err
 			}
-			if deferred {
+			if deferred && requestedTask == "" {
 				continue
 			}
 			isReview := isReviewAssignment(task)
@@ -374,7 +390,14 @@ func readProjectIdents(ctx context.Context, q queryer) ([]string, error) {
 	return result, rows.Err()
 }
 
-func queuedAssignmentTasks(ctx context.Context, q queryer, project string, reviewNext bool) ([]Task, error) {
+func queuedAssignmentTasks(ctx context.Context, q queryer, project string, reviewNext bool, requestedTask string) ([]Task, error) {
+	if requestedTask != "" {
+		task, err := readTask(ctx, q, project, requestedTask)
+		if err != nil || task == nil || task.Status != "todo" {
+			return nil, err
+		}
+		return []Task{*task}, nil
+	}
 	rows, err := q.QueryContext(ctx, "SELECT "+taskSelect+` FROM tasks t
 		WHERE t.project_ident=? AND t.status='todo'
 		ORDER BY CASE
@@ -418,8 +441,9 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 		}
 	}
 	var routing struct {
-		Mode   string                    `json:"mode"`
-		Target *RegisteredTargetIdentity `json:"target"`
+		Mode            string                    `json:"mode"`
+		Target          *RegisteredTargetIdentity `json:"target"`
+		RequireCheckout bool                      `json:"require_checkout"`
 	}
 	if err := json.Unmarshal(task.Routing, &routing); err != nil {
 		return false, nil
@@ -428,6 +452,13 @@ func assignmentEligible(ctx context.Context, q queryer, task Task, candidate ass
 	// assignment or a reservation on that machine.
 	if !onRoutedMachine(task.Routing, candidate.presence.Hostname) {
 		return false, nil
+	}
+	if routing.RequireCheckout {
+		var local bool
+		err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+goMachineCheckoutsTable+" WHERE project_ident=? AND lower(trim(hostname))=? AND unavailable=0)", task.ProjectIdent, machineKey(candidate.presence.Hostname)).Scan(&local)
+		if err != nil || !local {
+			return false, err
+		}
 	}
 	switch routing.Mode {
 	case "auto":

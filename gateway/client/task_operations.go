@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -54,6 +55,19 @@ func (c *Client) AddTaskComment(ctx context.Context, project, taskID, content st
 		return nil, err
 	}
 	return userCommentAcknowledgement(raw, taskID, content)
+}
+
+func (c *Client) NudgeTask(ctx context.Context, project, taskID string) (*storage.TaskComment, error) {
+	var raw json.RawMessage
+	input := map[string]any{"content": storage.TaskNudgeComment, "nudge": true}
+	if err := c.do(ctx, "POST", taskPath(project)+"/"+url.PathEscape(taskID)+"/comments", input, nil, &raw); err != nil {
+		var response *HTTPError
+		if errors.As(err, &response) && response.Code == "project_not_checked_out" {
+			return nil, storage.ErrProjectNotCheckedOut
+		}
+		return nil, err
+	}
+	return userCommentAcknowledgement(raw, taskID, storage.TaskNudgeComment)
 }
 
 // AnswerTaskQuestion posts a user answer that closes one open question. The
