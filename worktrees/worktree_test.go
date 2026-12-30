@@ -223,26 +223,31 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 	// directory holds an untracked file.
 	write("with space.txt", "old\n")
 	write("café.txt", "old\n")
-	write("old\" -> x.txt", "quoted\n")
-	fixtureGit(t, dir, "add", "with space.txt", "café.txt", "old\" -> x.txt")
+	// Windows file names cannot hold a quote or an angle bracket.
+	odd := "old\" -> x.txt"
+	if runtime.GOOS == "windows" {
+		odd = "old - x.txt"
+	}
+	write(odd, "quoted\n")
+	fixtureGit(t, dir, "add", "with space.txt", "café.txt", odd)
 	fixtureGit(t, dir, "commit", "--quiet", "-m", "quoted names")
 	named, err := projectid.ObserveGit(t.Context(), dir, "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
 	committed, err := w.ReadCommit(t.Context(), strings.TrimSpace(named))
-	if err != nil || !reflect.DeepEqual(committed.Files, []FileChange{{Status: "A", Path: "café.txt"}, {Status: "A", Path: "old\" -> x.txt"}, {Status: "A", Path: "with space.txt"}}) {
+	if err != nil || !reflect.DeepEqual(committed.Files, []FileChange{{Status: "A", Path: "café.txt"}, {Status: "A", Path: odd}, {Status: "A", Path: "with space.txt"}}) {
 		t.Fatalf("quoted commit = %+v, %v", committed.Files, err)
 	}
 	write("with space.txt", "new\n")
 	fixtureGit(t, dir, "mv", "café.txt", "thé noir.txt")
-	fixtureGit(t, dir, "mv", "old\" -> x.txt", "new.txt")
+	fixtureGit(t, dir, "mv", odd, "new.txt")
 	if err := os.Mkdir(filepath.Join(dir, "new folder"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	write("new folder/inner file.txt", "inner\n")
 	pending, err := w.ReadRepository(t.Context())
-	wantPending := []FileChange{{Status: "M", Path: "base.txt"}, {Status: "R", Path: "new.txt", From: "old\" -> x.txt"}, {Status: "R", Path: "thé noir.txt", From: "café.txt"}, {Status: "M", Path: "with space.txt"},
+	wantPending := []FileChange{{Status: "M", Path: "base.txt"}, {Status: "R", Path: "new.txt", From: odd}, {Status: "R", Path: "thé noir.txt", From: "café.txt"}, {Status: "M", Path: "with space.txt"},
 		{Status: "??", Path: "new folder/inner file.txt"}, {Status: "??", Path: "untracked.txt"}}
 	if err != nil || !reflect.DeepEqual(pending.Changes, wantPending) {
 		t.Fatalf("pending changes\n Recv: %#v, %v\n Want %#v", pending.Changes, err, wantPending)
@@ -258,7 +263,7 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 		{name: "committed file with a non-ASCII name", commit: committed.Hash, change: committed.Files[0], want: "@@ -0,0 +1 @@\n+old\n"},
 		{name: "committed file with a space", commit: committed.Hash, change: committed.Files[2], want: "@@ -0,0 +1 @@\n+old\n"},
 		{name: "committed file with a quote and an arrow", commit: committed.Hash, change: committed.Files[1], want: "@@ -0,0 +1 @@\n+quoted\n"},
-		{name: "uncommitted rename from a quote and an arrow", change: pending.Changes[1], want: "rename from \"old\\\" -> x.txt\"\nrename to new.txt\n"},
+		{name: "uncommitted rename from a quote and an arrow", change: pending.Changes[1], want: "rename from " + gitQuote(odd) + "\nrename to new.txt\n"},
 		{name: "uncommitted file with a space", change: pending.Changes[3], want: "@@ -1 +1 @@\n-old\n+new\n"},
 		{name: "uncommitted rename", change: pending.Changes[2], want: "rename from café.txt\nrename to thé noir.txt\n"},
 		{name: "untracked file in a new directory", change: pending.Changes[4], want: "+++ b/new folder/inner file.txt\n@@ -0,0 +1,1 @@\n+inner\n"},
