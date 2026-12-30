@@ -285,6 +285,63 @@ func TestReadRepositoryHistoryAndCommit(t *testing.T) {
 	}
 }
 
+func TestReadFileDiffOfAFileReplacedByADirectory(t *testing.T) {
+	requireGitIntegration(t)
+	dir := t.TempDir()
+	fixtureGit(t, dir, "init", "--quiet", "-b", "main")
+	fixtureGit(t, dir, "config", "user.name", "Fixture")
+	fixtureGit(t, dir, "config", "user.email", "fixture@example.test")
+	if err := os.WriteFile(filepath.Join(dir, "item"), []byte("file\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, dir, "add", "item")
+	fixtureGit(t, dir, "commit", "--quiet", "-m", "file")
+	fixtureGit(t, dir, "rm", "--quiet", "item")
+	if err := os.Mkdir(filepath.Join(dir, "item"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "item", "child"), []byte("child\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, dir, "add", "item/child")
+	w := New(dir)
+	removed, added := FileChange{Status: "D", Path: "item"}, FileChange{Status: "A", Path: "item/child"}
+	pending, err := w.ReadRepository(t.Context())
+	if err != nil || !reflect.DeepEqual(pending.Changes, []FileChange{removed, added}) {
+		t.Fatalf("pending changes = %+v, %v", pending.Changes, err)
+	}
+	read := func(commit string, change FileChange) string {
+		t.Helper()
+		diff, err := w.ReadFileDiff(t.Context(), commit, change)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return diff
+	}
+	pendingRemoved, pendingAdded := read("", removed), read("", added)
+	fixtureGit(t, dir, "commit", "--quiet", "-m", "directory")
+	head, err := projectid.ObserveGit(t.Context(), dir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := strings.TrimSpace(head)
+	tests := []struct {
+		name, diff, want string
+	}{
+		{name: "pending removed file", diff: pendingRemoved, want: "@@ -1 +0,0 @@\n-file\n"},
+		{name: "pending file in the directory", diff: pendingAdded, want: "@@ -0,0 +1 @@\n+child\n"},
+		{name: "committed removed file", diff: read(commit, removed), want: "@@ -1 +0,0 @@\n-file\n"},
+		{name: "committed file in the directory", diff: read(commit, added), want: "@@ -0,0 +1 @@\n+child\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if strings.Count(tt.diff, "diff --git ") != 1 || !strings.HasSuffix(tt.diff, tt.want) {
+				t.Errorf("ReadFileDiff\n Recv: %#v\n Want one patch ending in %#v", tt.diff, tt.want)
+			}
+		})
+	}
+}
+
 func TestUntrackedDiff(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "folder"), 0700); err != nil {

@@ -320,12 +320,16 @@ func (w *Worktrees) ReadFileDiff(ctx context.Context, commit string, change File
 	if err != nil {
 		return "", err
 	}
-	base := []string{"--literal-pathspecs", "-c", "core.fsmonitor=false"}
+	base := []string{"-c", "core.fsmonitor=false"}
 	options := []string{"--patch", "--no-color", "--no-ext-diff", "--no-textconv"}
-	// Both paths of a rename are needed to show it as one.
-	paths := []string{change.Path}
-	if change.From != "" {
-		paths = append(paths, change.From)
+	// Both paths of a rename are needed to show it as one. A path names the
+	// file alone: when a directory took the file's place, or the reverse, what
+	// lies under that name is another change.
+	var paths []string
+	for _, path := range []string{change.Path, change.From} {
+		if path != "" {
+			paths = append(paths, ":(literal)"+path, ":(exclude,literal)"+path+"/")
+		}
 	}
 	switch {
 	case commit != "":
