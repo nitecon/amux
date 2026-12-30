@@ -6,6 +6,10 @@
 - Keep release tags in `vMAJOR.MINOR.PATCH` format and retain existing tags. Diagnose intermittent integration failures before making another commit.
 - Use Go and shell tooling for repository work. Do not use Python.
 
+# Release instructions
+
+When there is a request for a release a tag must be created and pushed.  All integration / tests should be completed as part of merging to main, therefor a tag will not require integration testing, all PR's should have already completed testing and documentation updates and there is no reason to retest once it landed on main.
+
 # Go structure and startup
 
 - Use clearly named packages outside `internal/` and avoid stuttering names. Put the public entry point in `<package>/<package>.go` by default. The CLI uses `cmd/main.go` and the provider interface and registry live in `providers/provider.go`.
