@@ -353,7 +353,10 @@ workspaces and lists the other projects in the sidebar: those checked out on oth
 machines first, then the rest, each alphabetically. Right-click one to clone it from
 a reported origin into the Default Projects directory or a chosen folder. To
 add a project from a checkout or a Git URL, click **+** beside **Projects** to
-open **Add project**. The checkout reports are display only and never affect routing.
+open **Add project**. Comment and nudge recovery also use these reports. A route with
+`require_checkout` accepts only workers on machines reporting an available checkout
+for the project. If no machine reports one, a nudge returns `project_not_checked_out`.
+See [Queued work assignment](#queued-work-assignment).
 
 ## Built-in agent identity
 
