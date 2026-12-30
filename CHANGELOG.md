@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.21.0 — 2026-12-29
+
+- Open a changed file's diff from the commit details in the desktop Git view.
+- Diff pending changes more reliably. Untracked files are listed individually, files can be diffed before the first commit, and odd file names, renames and copies show the correct patch.
+- Task detail uses chat-style tabs with a dedicated settings section. Output run buttons stay available after loading more runs.
+- Copy question text and suggested answers.
+- A comment on an in-progress task wakes its worker, and stalled-work nudges account for the task checkout.
+
 ## v0.20.0 — 2026-12-29
 
 - Browse branch history as a commit graph in the desktop Git view. Page through history and changed files, see committers, and filter branch references grouped by remote.
