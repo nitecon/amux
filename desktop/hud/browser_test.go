@@ -3756,3 +3756,38 @@ func TestBrowserExplicitStatusActionsClearTaskSearch(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserRefreshLeavesCheckoutReportToLocalClient(t *testing.T) {
+	tests := []struct {
+		name    string
+		managed bool
+		want    int32
+	}{
+		{name: "desktop with a local client only reads checkouts", managed: true, want: 0},
+		{name: "desktop without a local client reports its workspaces", want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var reports atomic.Int32
+			fixture := startEditorBrowser(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodPut && r.URL.Path == "/v1/checkouts" {
+						reports.Add(1)
+					}
+					next.ServeHTTP(w, r)
+				})
+			})
+			b := fixture.browser
+			waitBrowser(t, fixture.callbacks, func() bool { return !b.projectLoading })
+			if tt.managed {
+				b.clientConfigPath = filepath.Join(t.TempDir(), "client.yml")
+			}
+			before := reports.Load()
+			b.refreshOnUI()
+			waitBrowser(t, fixture.callbacks, func() bool { return !b.projectLoading })
+			if got := reports.Load() - before; got != tt.want {
+				t.Errorf("checkout reports after refresh\n Recv: %#v\n Want %#v", got, tt.want)
+			}
+		})
+	}
+}

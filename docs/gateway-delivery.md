@@ -348,8 +348,9 @@ separately. The desktop status bar polls it every
 workspace's Git origin URL without HTTP(S) credentials. Each machine's last report
 is kept, so offline machines still show where a project lives. `GET /v1/checkouts`
 lists every project with `{"ident", "canonical_remote", "machines": [{"hostname",
-"origin"}], "agents", "active"}`. Every 30 seconds the desktop reports its open
-workspaces and lists the other projects in the sidebar: those checked out on other
+"origin"}], "agents", "active"}`. The local client reports every
+checkout it serves every 30 seconds. A desktop with a local client only reads the
+list, so its open workspaces never replace that report. The desktop lists the other projects in the sidebar: those checked out on other
 machines first, then the rest, each alphabetically. Right-click one to clone it from
 a reported origin into the Default Projects directory or a chosen folder. To
 add a project from a checkout or a Git URL, click **+** beside **Projects** to

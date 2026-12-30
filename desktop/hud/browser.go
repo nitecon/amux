@@ -1296,10 +1296,16 @@ func (b *Browser) refreshOnUI() {
 		var checkouts []storage.CheckoutOverview
 		var checkoutErr error
 		if hostErr == nil {
-			var report []storage.CheckoutReportItem
-			report, checkoutErr = machineCheckoutReport(ctx, bindings)
-			if checkoutErr == nil {
-				checkouts, checkoutErr = b.client.SyncCheckouts(ctx, hostname, report)
+			if b.clientConfigPath != "" {
+				// The local client reports every checkout it serves. A report from
+				// here would replace it with only the open workspaces.
+				checkouts, checkoutErr = b.client.Checkouts(ctx)
+			} else {
+				var report []storage.CheckoutReportItem
+				report, checkoutErr = machineCheckoutReport(ctx, bindings)
+				if checkoutErr == nil {
+					checkouts, checkoutErr = b.client.SyncCheckouts(ctx, hostname, report)
+				}
 			}
 		} else {
 			checkoutErr = hostErr

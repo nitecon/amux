@@ -263,11 +263,10 @@ func runConfiguredClient(parent context.Context, path, state string, desktop boo
 				failures = append(failures, fmt.Sprintf("%s: %v", project, err))
 				continue
 			}
-			item := storage.CheckoutReportItem{Project: project}
-			if checkout.Upstream != "" {
-				item.Origin = &checkout.Upstream
-			}
-			report = append(report, item)
+			// The origin is display metadata for cloning elsewhere; a checkout
+			// without a readable one is still reported.
+			origin, _ := projectid.CloneOrigin(ctx, checkout.Directory)
+			report = append(report, storage.CheckoutReportItem{Project: project, Origin: origin})
 			if settings.ExcludedProjects[project] {
 				continue
 			}
