@@ -367,7 +367,9 @@ func (w *Worktrees) ReadFileDiff(ctx context.Context, commit string, change File
 		base = append(append(append(base, "diff"), options...), against, "--")
 	}
 	output, err := projectid.ObserveGitOutput(ctx, historyOutputLimit, checkout.Directory, append(base, paths...)...)
-	if err != nil || !nested {
+	// Naming a source also brings in what else happened to it, such as an
+	// edit to a file that was copied, so the patch for the pair is picked out.
+	if err != nil || change.From == "" {
 		return output, err
 	}
 	return filePatch(output, change.From, change.Path), nil

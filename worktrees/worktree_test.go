@@ -438,6 +438,55 @@ func TestReadFileDiffOfARenameUnderItsOwnName(t *testing.T) {
 	}
 }
 
+func TestReadFileDiffOfACopyWhoseSourceChanged(t *testing.T) {
+	requireGitIntegration(t)
+	dir := t.TempDir()
+	fixtureGit(t, dir, "init", "--quiet", "-b", "main")
+	fixtureGit(t, dir, "config", "user.name", "Fixture")
+	fixtureGit(t, dir, "config", "user.email", "fixture@example.test")
+	fixtureGit(t, dir, "config", "diff.renames", "copies")
+	source := "one\ntwo\nthree\nfour\n"
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("source.txt", source)
+	fixtureGit(t, dir, "add", "--all")
+	fixtureGit(t, dir, "commit", "--quiet", "-m", "source")
+	write("copy.txt", source)
+	write("source.txt", source+"five\n")
+	fixtureGit(t, dir, "add", "--all")
+	fixtureGit(t, dir, "commit", "--quiet", "-m", "copy and edit")
+	head, err := projectid.ObserveGit(t.Context(), dir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := New(dir)
+	detail, err := w.ReadCommit(t.Context(), strings.TrimSpace(head))
+	wantFiles := []FileChange{{Status: "C", Path: "copy.txt", From: "source.txt"}, {Status: "M", Path: "source.txt"}}
+	if err != nil || !reflect.DeepEqual(detail.Files, wantFiles) {
+		t.Fatalf("committed files\n Recv: %#v, %v\n Want %#v", detail.Files, err, wantFiles)
+	}
+	tests := []struct {
+		name   string
+		change FileChange
+		want   string
+	}{
+		{name: "copy", change: detail.Files[0], want: "similarity index 100%\ncopy from source.txt\ncopy to copy.txt\n"},
+		{name: "edited source", change: detail.Files[1], want: " four\n+five\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			diff, err := w.ReadFileDiff(t.Context(), detail.Hash, tt.change)
+			if err != nil || strings.Count(diff, "diff --git ") != 1 || !strings.HasSuffix(diff, tt.want) {
+				t.Errorf("ReadFileDiff(%+v)\n Recv: %#v, %v\n Want one patch ending in %#v", tt.change, diff, err, tt.want)
+			}
+		})
+	}
+}
+
 func TestGitQuoteAndFilePatch(t *testing.T) {
 	patches := "diff --git a/item/other b/item/other\nnew file mode 100644\n@@ -0,0 +1 @@\n+diff --git a/item b/item/child\n" +
 		"diff --git \"a/it\\\"em\" \"b/it\\\"em/child\"\nrename from \"it\\\"em\"\ndiff --git a/item b/item/child\nrename from item\n"
