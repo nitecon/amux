@@ -113,7 +113,9 @@ untracked file shown as added.
 were showing; a click on another row shows that row's details. A diff shows
 its first 2000 lines. A patch larger than 4 MiB, or an untracked path that is
 not a regular file of at most 4 MiB, such as a symlink or a directory, shows
-**Diff unavailable** instead of a partial diff. Both are read-only. Settings
+**Diff unavailable** instead of a partial diff. A rename between a file and a
+path inside a directory of the same name is read together with the other
+changes under that name, so the limit applies to their combined patch. Both are read-only. Settings
 persists process-exit notifications and startup agent resume alongside the
 existing gateway preferences. General changes do not rebind the gateway or
 discard an uncertain task request. The update bell uses the existing verified

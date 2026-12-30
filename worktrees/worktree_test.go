@@ -363,6 +363,9 @@ func TestReadFileDiffOfARenameUnderItsOwnName(t *testing.T) {
 			fixtureGit(t, dir, "init", "--quiet", "-b", "main")
 			fixtureGit(t, dir, "config", "user.name", "Fixture")
 			fixtureGit(t, dir, "config", "user.email", "fixture@example.test")
+			// The patch must not follow the checkout's own diff settings.
+			fixtureGit(t, dir, "config", "diff.noprefix", "true")
+			fixtureGit(t, dir, "config", "diff.mnemonicPrefix", "true")
 			write := func(path, content string) {
 				t.Helper()
 				full := filepath.Join(dir, filepath.FromSlash(path))

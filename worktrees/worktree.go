@@ -321,7 +321,14 @@ func (w *Worktrees) ReadFileDiff(ctx context.Context, commit string, change File
 		return "", err
 	}
 	base := []string{"-c", "core.fsmonitor=false", "-c", "core.quotePath=false"}
-	options := []string{"--patch", "--no-color", "--no-ext-diff", "--no-textconv"}
+	// The patch keeps one shape whatever the checkout configures: a/ and b/
+	// before the paths, and a listed rename or copy found again as one.
+	options := []string{"--patch", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"}
+	if strings.HasPrefix(change.Status, "C") {
+		options = append(options, "--find-copies")
+	} else if change.From != "" {
+		options = append(options, "--find-renames")
+	}
 	// Both paths of a rename are needed to show it as one. A path names the
 	// file alone: when a directory took the file's place, or the reverse, what
 	// lies under that name is another change.
