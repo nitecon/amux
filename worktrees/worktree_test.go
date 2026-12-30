@@ -487,6 +487,53 @@ func TestReadFileDiffOfACopyWhoseSourceChanged(t *testing.T) {
 	}
 }
 
+func TestReadFileDiffOfAStagedRenameRewrittenAfterwards(t *testing.T) {
+	requireGitIntegration(t)
+	dir := t.TempDir()
+	fixtureGit(t, dir, "init", "--quiet", "-b", "main")
+	fixtureGit(t, dir, "config", "user.name", "Fixture")
+	fixtureGit(t, dir, "config", "user.email", "fixture@example.test")
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("old", "one\ntwo\nthree\nfour\n")
+	write("other", "unrelated\n")
+	fixtureGit(t, dir, "add", "--all")
+	fixtureGit(t, dir, "commit", "--quiet", "-m", "before")
+	fixtureGit(t, dir, "mv", "old", "new")
+	write("new", "entirely\ndifferent\ntext\n")
+	write("other", "unrelated edit\n")
+	w := New(dir)
+	repo, err := w.ReadRepository(t.Context())
+	wantChanges := []FileChange{{Status: "RM", Path: "new", From: "old"}, {Status: "M", Path: "other"}}
+	if err != nil || !reflect.DeepEqual(repo.Changes, wantChanges) {
+		t.Fatalf("pending changes\n Recv: %#v, %v\n Want %#v", repo.Changes, err, wantChanges)
+	}
+	diff, err := w.ReadFileDiff(t.Context(), "", repo.Changes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, want string
+		count      int
+	}{
+		{name: "two patches", want: "diff --git ", count: 2},
+		{name: "new file added", want: "+++ b/new\n@@ -0,0 +1,3 @@\n+entirely\n+different\n+text\n", count: 1},
+		{name: "old file removed", want: "--- a/old\n+++ /dev/null\n@@ -1,4 +0,0 @@\n-one\n", count: 1},
+		{name: "unrelated file left out", want: "other", count: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := strings.Count(diff, tt.want); got != tt.count {
+				t.Errorf("ReadFileDiff count of %q\n Recv: %#v in %#v\n Want %#v", tt.want, got, diff, tt.count)
+			}
+		})
+	}
+}
+
 func TestGitQuoteAndFilePatch(t *testing.T) {
 	patches := "diff --git a/item/other b/item/other\nnew file mode 100644\n@@ -0,0 +1 @@\n+diff --git a/item b/item/child\n" +
 		"diff --git \"a/it\\\"em\" \"b/it\\\"em/child\"\nrename from \"it\\\"em\"\ndiff --git a/item b/item/child\nrename from item\n"

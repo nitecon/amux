@@ -372,7 +372,17 @@ func (w *Worktrees) ReadFileDiff(ctx context.Context, commit string, change File
 	if err != nil || change.From == "" {
 		return output, err
 	}
-	return filePatch(output, change.From, change.Path), nil
+	if patch := filePatch(output, change.From, change.Path); patch != "" {
+		return patch, nil
+	}
+	// Git may no longer pair the two, as when a renamed file was rewritten
+	// after it was staged. The file then shows as added and, for a rename,
+	// its source as removed; a copy's source is another row's change.
+	patch := filePatch(output, change.Path, change.Path)
+	if !strings.HasPrefix(change.Status, "C") {
+		patch += filePatch(output, change.From, change.From)
+	}
+	return patch, nil
 }
 
 // filePatch returns the patch among several that takes one path to another.
