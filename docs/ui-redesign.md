@@ -116,7 +116,10 @@ not a regular file of at most 4 MiB, such as a symlink or a directory, shows
 **Diff unavailable** instead of a partial diff. A rename or copy is read
 together with any other change to its source, and a rename between a file
 and a path inside a directory of the same name with the other changes under
-that name, so the limit applies to their combined patch. Both are read-only. Settings
+that name, so the limit applies to their combined patch. When Git no
+longer pairs a listed rename, as after the renamed file is rewritten without
+staging it, the diff shows the new file as added and the old one as removed;
+an unpaired copy shows only the new file as added. Both are read-only. Settings
 persists process-exit notifications and startup agent resume alongside the
 existing gateway preferences. General changes do not rebind the gateway or
 discard an uncertain task request. The update bell uses the existing verified
